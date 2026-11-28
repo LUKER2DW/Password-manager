@@ -79,6 +79,7 @@ impl Controller {
             || app.get_revealed_field() >= 0
             || app.get_revealed_version() >= 0
             || !app.get_editor_password_shown().is_empty()
+            || app.get_ed_ssh_private_open()
             || !app.get_kit_secret_key().is_empty()
             || self.state.borrow().codes_shown.is_some()
             || self.state.borrow().generated_shown.is_some();

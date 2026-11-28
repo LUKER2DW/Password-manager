@@ -39,7 +39,8 @@ enum Command {
     NewItem,
     Search,
     Sidebar,
-    // Ctrl+V on the Authenticator page with a picture (and no text) in the clipboard.
+    // Ctrl+V on the Authenticator page (or in the editor of a login or an authenticator) with
+    // a picture (and no text) in the clipboard.
     PastePicture,
 }
 
@@ -391,7 +392,11 @@ impl Controller {
                             "v" | "V"
                                 if weak.upgrade().is_some_and(|c| {
                                     c.app().get_screen() == Screen::Vault
-                                        && c.app().get_panel() == Panel::Authenticator
+                                        && (c.app().get_panel() == Panel::Authenticator
+                                            // The editor of a login or an authenticator:
+                                            // the key goes into its setup key.
+                                            || (c.app().get_panel() == Panel::Editor
+                                                && matches!(c.app().get_ed_kind(), 0 | 3)))
                                 }) && vault_platform::clipboard::holds_picture_only() =>
                             {
                                 Some(Command::PastePicture)

@@ -136,6 +136,8 @@ impl Controller {
         }
         self.clear_secret(field::SSH_PASSPHRASE);
         self.set_error(error::NONE, "");
+        // The field it may have been typed in hides it again.
+        self.close_private_text();
         self.show_editor_ssh(&pair.public_key, &pair.fingerprint, &pair.key_type);
     }
 
@@ -151,7 +153,7 @@ impl Controller {
 
     /// A private key brought in (pasted, or a file's text): read in any common form. One with
     /// a passphrase waits for it: the editor shows a field for it (`ssh_open`).
-    fn set_editor_key(&self, text: Zeroizing<String>) {
+    pub(super) fn set_editor_key(&self, text: Zeroizing<String>) {
         let comment = self.app().get_ed_username().trim().to_owned();
         match ssh::import(&text, None, &comment) {
             Ok(pair) => self.take_key(pair),
@@ -355,11 +357,18 @@ impl Controller {
             f.name != ssh::PUBLIC_KEY_FIELD
                 && f.name != ssh::FINGERPRINT_FIELD
                 && f.name != ssh::KEY_TYPE_FIELD
+                && f.name != ssh::HOST_FIELD
+                && f.name != ssh::PORT_FIELD
         });
+        // Where it connects: the user is the item's username, the host and port these.
+        let host = SharedString::from(app.get_ed_ssh_host().trim());
+        let port = SharedString::from(app.get_ed_ssh_port().trim());
         for (name, value) in [
             (ssh::PUBLIC_KEY_FIELD, app.get_ed_ssh_public()),
             (ssh::FINGERPRINT_FIELD, app.get_ed_ssh_fingerprint()),
             (ssh::KEY_TYPE_FIELD, app.get_ed_ssh_type()),
+            (ssh::HOST_FIELD, host),
+            (ssh::PORT_FIELD, port),
         ] {
             if !value.is_empty() {
                 item.custom_fields.push(CustomField {

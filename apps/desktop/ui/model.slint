@@ -244,6 +244,9 @@ export struct DetailField {
     warning: bool,    // e.g. an expired card date
     icon: string,     // icons.slint name
     hideable: bool,   // hidden or masked: offers Show
+    code: int,        // an identity's own detail: its place in identity::FIELDS + 1 (0 none)
+    heading: int,     // the first of an identity's sections (Messages.identity-section; 0 none)
+    note: string,     // what goes with an identity's document number (issuer, dates), quieter
 }
 
 // The item lock as every lock box shows it (set from Rust, controller.rs sync_guard_state).
@@ -357,6 +360,65 @@ export global Messages {
         return @tr("other details");
     }
 
+    // An identity's detail, by its place in vault_core::identity::FIELDS; Brazilian
+    // documents (`br`) by their own names.
+    public pure function identity-label(i: int, br: bool) -> string {
+        if (br && i == 6) { return @tr("CPF"); }
+        if (br && i == 7) { return @tr("RG"); }
+        if (br && i == 11) { return @tr("CNH (driving licence)"); }
+        if (br && i == 17) { return @tr("PIS / PASEP / NIT"); }
+        if (br && i == 18) { return @tr("CNS (SUS card)"); }
+        if (br && i == 24) { return @tr("CEP"); }
+        if (br && i == 30) { return @tr("State"); }
+        if (br && i == 34) { return @tr("CNPJ"); }
+        if (i == 0) { return @tr("Social name"); }
+        if (i == 1) { return @tr("Birth date"); }
+        if (i == 2) { return @tr("Nationality"); }
+        if (i == 3) { return @tr("Born in"); }
+        if (i == 4) { return @tr("Mother's name"); }
+        if (i == 5) { return @tr("Father's name"); }
+        if (i == 6) { return @tr("Tax number"); }
+        if (i == 7) { return @tr("ID number"); }
+        if (i == 8) { return @tr("Issued by"); }
+        if (i == 9) { return @tr("State"); }
+        if (i == 10) { return @tr("Issued on"); }
+        if (i == 11) { return @tr("Driving licence"); }
+        if (i == 12) { return @tr("Category"); }
+        if (i == 13) { return @tr("Valid until"); }
+        if (i == 14) { return @tr("Voter ID"); }
+        if (i == 15) { return @tr("Zone"); }
+        if (i == 16) { return @tr("Section"); }
+        if (i == 17) { return @tr("Social security number"); }
+        if (i == 18) { return @tr("Health card number"); }
+        if (i == 19) { return @tr("Passport"); }
+        if (i == 20) { return @tr("Valid until"); }
+        if (i == 21) { return @tr("Email"); }
+        if (i == 22) { return @tr("Mobile"); }
+        if (i == 23) { return @tr("Phone"); }
+        if (i == 24) { return @tr("Postal code"); }
+        if (i == 25) { return @tr("Street"); }
+        if (i == 26) { return @tr("Number"); }
+        if (i == 27) { return @tr("Complement"); }
+        if (i == 28) { return @tr("Neighbourhood"); }
+        if (i == 29) { return @tr("City"); }
+        if (i == 30) { return @tr("State or region"); }
+        if (i == 31) { return @tr("Country"); }
+        if (i == 32) { return @tr("Company"); }
+        if (i == 33) { return @tr("Job title"); }
+        if (i == 34) { return @tr("Company tax number"); }
+        return "";
+    }
+
+    // The sections of an identity's page, as its editor groups them.
+    public pure function identity-section(n: int) -> string {
+        if (n == 1) { return @tr("Person"); }
+        if (n == 2) { return @tr("Documents"); }
+        if (n == 3) { return @tr("Contact"); }
+        if (n == 4) { return @tr("Address"); }
+        if (n == 5) { return @tr("Work"); }
+        return "";
+    }
+
     public pure function kind-name(kind: int) -> string {
         if (kind == 1) { return @tr("Card"); }
         if (kind == 2) { return @tr("Secure note"); }
@@ -406,6 +468,9 @@ export global Messages {
         if (code == 141) { return @tr("That picture couldn't be read: {}", detail); }
         if (code == 180) { return @tr("There's no picture in the clipboard. Take a screenshot of the QR code first (Win+Shift+S), then paste it."); }
         if (code == 181) { return @tr("SSH_AUTH_SOCK couldn't be changed: {}", detail); }
+        if (code == 200) { return @tr("Type the CEP's eight digits first."); }
+        if (code == 201) { return @tr("No address has this CEP. Check it, or type the address yourself."); }
+        if (code == 202) { return @tr("The address service couldn't be reached: {}", detail); }
         if (code == 12) { return @tr("The clipboard isn't available right now. Try again."); }
         if (code == 19) { return @tr("That file couldn't be imported: {}", detail); }
         if (code == 20) { return @tr("That card number has a typo: check the digits (12 to 19, as printed on the card)."); }
@@ -615,6 +680,8 @@ export global Messages {
         if (code == 150) { return @tr("The SSH key “{}” signed for a program.", arg); }
         if (code == 181) { return @tr("Set up: ssh and Git opened from now on ask this app. Open a new terminal."); }
         if (code == 182) { return @tr("Undone: programs no longer look for this app's agent through SSH_AUTH_SOCK."); }
+        if (code == 200) { return @tr("Filled in from the CEP: check the address before you save."); }
+        if (code == 201) { return @tr("The code now lives in “{}”.", arg); }
         if (code == 152) { return @tr("Typed into “{}”.", arg); }
         if (code == 160) { return @tr("Text copied. The clipboard clears in {} seconds.", arg); }
         if (code == 153) { return @tr("Auto-type stopped: “{}” changed or another window took the keyboard. Nothing more was typed.", arg); }

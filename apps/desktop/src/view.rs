@@ -1,6 +1,6 @@
 //! Pure presentation rules (no UI types), so they can be unit-tested.
 
-use vault_core::{FolderId, ItemData, ItemKind, ItemSummary, card, health};
+use vault_core::{FolderId, ItemData, ItemKind, ItemSummary, card, health, identity, ssh};
 
 /// One extra field as shown on the item page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,20 +17,64 @@ pub struct FieldView {
     pub icon: &'static str,
     /// Hidden or masked on the page: offers Show.
     pub hideable: bool,
+    /// An identity's own detail: its place in `identity::FIELDS` plus one (0 for any other
+    /// field), so the page names it in the person's language.
+    pub code: i32,
+    /// The first detail of one of an identity's sections (`Messages.identity-section`): the
+    /// page heads it with the section's name (0 for none).
+    pub heading: i32,
+    /// What goes with a value on an identity's page, quieter (an RG's issuer, a CNH's
+    /// category and date): the details' own values, no words.
+    pub note: String,
+}
+
+/// The section of an identity's page a detail belongs to (1 person … 5 work), by its place in
+/// `identity::FIELDS`, as the editor groups them.
+pub fn identity_section(place: usize) -> i32 {
+    match place {
+        0..=5 => 1,
+        6..=20 => 2,
+        21..=23 => 3,
+        24..=31 => 4,
+        _ => 5,
+    }
 }
 
 /// The item's extra fields for the item page. Cards get friendly labels: the number masked with
 /// its brand ("Visa •••• 4242"), the expiry flagged when past; the stored brand is not repeated.
 pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
     let is_card = item.kind == ItemKind::Card;
+    let is_identity = item.kind == ItemKind::Identity;
+    let is_ssh = item.kind == ItemKind::SshKey;
     let named = |field: &vault_core::CustomField, name: &str| {
         is_card && field.name.eq_ignore_ascii_case(name)
+    };
+    // An identity's name (its username, above these) heads its Person section.
+    let mut last_section = if is_identity && !item.username.is_empty() {
+        1
+    } else {
+        0
     };
     item.custom_fields
         .iter()
         .enumerate()
         .filter(|(_, f)| !named(f, card::BRAND))
+        // Whose documents an identity's are is how it is labelled, not a detail; an SSH key's
+        // host and port are in its `ssh` command.
+        .filter(|(_, f)| !(is_identity && f.name.eq_ignore_ascii_case(identity::DOCUMENTS_OF)))
+        .filter(|(_, f)| !(is_ssh && (f.name == ssh::HOST_FIELD || f.name == ssh::PORT_FIELD)))
         .map(|(index, f)| {
+            let place = identity::FIELDS
+                .iter()
+                .position(|(name, _)| name.eq_ignore_ascii_case(&f.name))
+                .filter(|_| is_identity);
+            let section = place.map_or(0, identity_section);
+            let heading = if section != 0 && section != last_section {
+                last_section = section;
+                section
+            } else {
+                0
+            };
             let mut view = FieldView {
                 label: f.name.clone(),
                 value: if f.sensitive {
@@ -43,7 +87,18 @@ pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
                 warning: false,
                 icon: if f.sensitive { "shield" } else { "tag" },
                 hideable: f.sensitive,
+                code: place.map_or(0, |p| i32::try_from(p + 1).unwrap_or(0)),
+                heading,
+                note: String::new(),
             };
+            // A card's own details are on its face and in its rows (code -1).
+            if is_card
+                && card::RESERVED
+                    .iter()
+                    .any(|r| f.name.eq_ignore_ascii_case(r))
+            {
+                view.code = -1;
+            }
             if named(f, card::NUMBER) {
                 view.label = "Card number".into();
                 view.icon = "card";
@@ -1221,5 +1276,160 @@ mod tests {
             tint(ItemKind::Login, "GitHub.com")
         );
         assert_eq!(tint(ItemKind::Card, "x"), tint(ItemKind::Card, "y"));
+    }
+}
+
+/// An identity's page, in the boxes its editor groups the details in.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct IdentityPage {
+    pub person: Vec<FieldView>,
+    pub contact: Vec<FieldView>,
+    /// Document numbers, each with what goes with it (issuer, dates…) as its note.
+    pub documents: Vec<FieldView>,
+    /// The address as it is written on an envelope, one line each.
+    pub address: String,
+    /// Work, then the identity's other fields.
+    pub others: Vec<FieldView>,
+}
+
+/// How an identity's details read on its page: the person, the contact, the documents (the
+/// numbers, hidden, with their issuer and dates beside them), the address in one block, and
+/// work and other fields.
+pub fn identity_page(item: &ItemData) -> IdentityPage {
+    let all = detail_fields(item, (1, 2000));
+    let place_of = |code: i32| usize::try_from(code - 1).ok();
+    let value = |name: &str| identity::get(item, name);
+    let joined = |parts: &[String], separator: &str| {
+        parts
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(separator)
+    };
+    let mut page = IdentityPage::default();
+    for mut field in all {
+        let Some(place) = place_of(field.code) else {
+            page.others.push(field);
+            continue;
+        };
+        let name = identity::FIELDS[place].0;
+        field.heading = 0;
+        match identity_section(place) {
+            1 => {
+                // Born in: the birthplace, with the nationality after it.
+                if name == identity::NATIONALITY && !value(identity::BIRTHPLACE).is_empty() {
+                    continue;
+                }
+                if name == identity::BIRTHPLACE {
+                    field.value =
+                        joined(&[field.value.clone(), value(identity::NATIONALITY)], " · ");
+                }
+                page.person.push(field);
+            }
+            2 => {
+                let note = match name {
+                    identity::ID_NUMBER => joined(
+                        &[
+                            joined(
+                                &[
+                                    value(identity::ID_ISSUER),
+                                    value(identity::ID_ISSUER_REGION),
+                                ],
+                                "/",
+                            ),
+                            value(identity::ID_ISSUED_ON),
+                        ],
+                        " · ",
+                    ),
+                    identity::DRIVING_LICENCE => joined(
+                        &[
+                            value(identity::LICENCE_CATEGORY),
+                            value(identity::LICENCE_EXPIRES),
+                        ],
+                        " · ",
+                    ),
+                    identity::VOTER_ID => joined(
+                        &[value(identity::VOTER_ZONE), value(identity::VOTER_SECTION)],
+                        " · ",
+                    ),
+                    identity::PASSPORT => value(identity::PASSPORT_EXPIRES),
+                    // What goes with a number is beside it, not a row of its own.
+                    _ if !field.sensitive => continue,
+                    _ => String::new(),
+                };
+                field.note = note;
+                page.documents.push(field);
+            }
+            3 => page.contact.push(field),
+            4 => {}
+            _ => page.others.push(field),
+        }
+    }
+    page.address = [
+        joined(
+            &[
+                value(identity::ADDRESS),
+                value(identity::STREET_NUMBER),
+                value(identity::COMPLEMENT),
+            ],
+            ", ",
+        ),
+        joined(
+            &[
+                value(identity::NEIGHBOURHOOD),
+                joined(&[value(identity::CITY), value(identity::REGION)], " - "),
+            ],
+            ", ",
+        ),
+        joined(
+            &[value(identity::POSTAL_CODE), value(identity::COUNTRY)],
+            " · ",
+        ),
+    ]
+    .into_iter()
+    .filter(|line| !line.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
+    page
+}
+
+/// A card's page: the place of its number and its code among the item's fields, the number
+/// masked and its expiry ("08/29"), for the card's face and its rows.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CardPage {
+    pub number_index: Option<usize>,
+    pub code_index: Option<usize>,
+    /// "•••• •••• •••• 4242".
+    pub masked: String,
+    pub expiry: String,
+    pub expired: bool,
+}
+
+pub fn card_page(item: &ItemData, now: (u32, u32)) -> CardPage {
+    let find = |name: &str| {
+        item.custom_fields
+            .iter()
+            .position(|f| f.name.eq_ignore_ascii_case(name) && !f.value.trim().is_empty())
+    };
+    let number_index = find(card::NUMBER);
+    let digits = number_index
+        .map(|i| card::digits(&item.custom_fields[i].value))
+        .unwrap_or_default();
+    let masked = if digits.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "•••• •••• •••• {}",
+            &digits[digits.len().saturating_sub(4)..]
+        )
+    };
+    let expiry = find(card::EXPIRY).and_then(|i| card::parse_expiry(&item.custom_fields[i].value));
+    CardPage {
+        number_index,
+        code_index: find(card::SECURITY_CODE),
+        masked,
+        expiry: expiry.map(card::format_expiry).unwrap_or_default(),
+        expired: expiry.is_some_and(|e| card::is_expired(e, now)),
     }
 }

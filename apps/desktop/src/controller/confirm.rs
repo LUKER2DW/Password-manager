@@ -30,6 +30,9 @@ pub(super) mod kind {
     pub const UNHIDE_FIELD: i32 = 8;
     /// Restoring an earlier version of the open item (the argument: when it was replaced).
     pub const RESTORE_VERSION: i32 = 9;
+    /// Linking an authenticator to a login that has a setup key of its own (the argument:
+    /// the login's name).
+    pub const REPLACE_CODE: i32 = 10;
 }
 
 impl Controller {
@@ -75,7 +78,7 @@ impl Controller {
         };
         self.state.borrow_mut().confirm_yes = Some(what);
         match what {
-            kind::SAVE_PASSWORD => self.save_item(),
+            kind::SAVE_PASSWORD | kind::REPLACE_CODE => self.save_item(),
             kind::REMOVE_PASSKEY => self.passkey_remove(index),
             kind::CLEAR_HISTORY => self.clear_history(),
             kind::REMOVE_FILE => self.file_remove(index),

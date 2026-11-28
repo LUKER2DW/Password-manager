@@ -55,6 +55,7 @@ mod cli_link;
 mod confirm;
 mod drop_box;
 mod each_use;
+mod editor;
 mod extension;
 mod features;
 mod folders;
@@ -127,7 +128,10 @@ mod field {
     pub const CONFIRM_MASTER: usize = 20;
     /// The editor's hidden extra field being typed in (one at a time; the others show dots).
     pub const HIDDEN_FIELD: usize = 21;
-    pub const COUNT: usize = 22;
+    /// The editor's setup key for one-time codes (a login's two-step sign-in, an
+    /// authenticator's own).
+    pub const SETUP_KEY: usize = 22;
+    pub const COUNT: usize = 23;
     /// Fields whose eye also lays the characters out in boxes, as the kit prints them.
     pub const IN_BOXES: [usize; 4] = [SECRET_KEY, PART_A, PART_B, PART_C];
 }
@@ -240,6 +244,11 @@ mod error {
     pub const PICTURE: i32 = 141;
     /// Authenticator → Paste a QR picture: the clipboard holds no picture.
     pub const NO_PICTURE_PASTED: i32 = 180;
+    /// "Fill in from the CEP" without eight digits typed; a CEP no address has; the
+    /// service that didn't answer (the detail says why).
+    pub const NOT_A_CEP: i32 = 200;
+    pub const CEP_UNKNOWN: i32 = 201;
+    pub const CEP_SERVICE: i32 = 202;
     /// Settings → Security → SSH agent: SSH_AUTH_SOCK couldn't be set or taken away (detail:
     /// what Windows said).
     pub const OPENSSH_SET_UP: i32 = 181;
@@ -311,6 +320,9 @@ mod notice {
     pub const SYNC_DEVICE_REMOVED: i32 = 59;
     /// Text of a note copied through the app (out of the clipboard's history, cleared later).
     pub const TEXT_COPIED: i32 = 160;
+    /// The address filled in from the CEP; an authenticator's code moved into its login.
+    pub const CEP_FILLED: i32 = 200;
+    pub const CODE_LINKED: i32 = 201;
     pub const SYNC_MAIN_DOWN: i32 = 62;
     pub const SYNC_MAIN_BACK: i32 = 63;
     pub const SYNC_BACKUP_DOWN: i32 = 64;
@@ -485,6 +497,11 @@ enum JobResult {
     ImportParsed {
         report: vault_import::ImportReport,
     },
+    /// The address of the CEP the editor asked for.
+    CepLooked {
+        result:
+            Result<vault_platform::postal_code::Address, vault_platform::postal_code::LookupError>,
+    },
     LeaksChecked {
         result: Result<Vec<(ItemId, u64)>, String>,
     },
@@ -657,6 +674,15 @@ struct State {
     edit_fields: Vec<CustomField>,
     /// The hidden extra field typed in field::HIDDEN_FIELD now, by its place in `edit_fields`.
     hidden_active: Option<usize>,
+    /// The edited item is an identity: `edit_fields` starts with its 35 own details
+    /// (`editor::identity_layout`).
+    id_layout: bool,
+    /// How a CEP is looked up (ViaCEP; a stand-in in tests).
+    postal_lookup: editor::PostalLookup,
+    /// The login an authenticator in the editor is linked to, and the logins its search
+    /// lists.
+    link_to: Option<ItemId>,
+    link_rows: Vec<ItemId>,
     /// The editor's files and SSH private key (attachments.rs), never in a Slint string.
     editor_files: Vec<vault_core::Attachment>,
     /// The edited login's passkeys still kept (credential ids, with their rows): one removed
@@ -930,6 +956,10 @@ impl Controller {
                 recent_paths: Vec::new(),
                 edit_fields: Vec::new(),
                 hidden_active: None,
+                id_layout: false,
+                postal_lookup: vault_platform::postal_code::lookup,
+                link_to: None,
+                link_rows: Vec::new(),
                 editor_files: Vec::new(),
                 editor_passkeys: Vec::new(),
                 editor_ssh: None,
@@ -1471,6 +1501,18 @@ impl Controller {
         on!(on_start_at_sign_in_changed, |c, on| c
             .set_start_at_sign_in(on));
         on!(on_ed_url_changed, |c| c.editor_site_icon());
+        on!(on_ed_kind_changed, |c| c.editor_kind_changed());
+        on!(on_ed_qr_read, |c| c.editor_qr_read());
+        on!(on_ed_qr_paste, |c| c.code_from_clipboard());
+        on!(on_ed_qr_picture, |c| c.code_from_picture());
+        on!(on_ed_cep_fill, |c| c.cep_fill());
+        on!(on_ed_ssh_toggle_private, |c| c.ssh_toggle_private());
+        on!(on_ed_ssh_copy, |c, which| c.ssh_copy(which));
+        on!(on_ed_link_search_edited, |c, text| c.link_search(&text));
+        on!(on_ed_link_pick, |c, index| c.link_pick(index));
+        on!(on_ed_link_clear, |c| c.link_clear());
+        on!(on_copy_ssh_command, |c| c.copy_ssh_command());
+        on!(on_copy_address, |c| c.copy_identity_address());
         on!(on_open_settings_dialog, |c, kind| c
             .open_settings_dialog(kind));
         on!(on_close_settings_dialog, |c| c.close_settings_dialog());
@@ -1522,6 +1564,9 @@ impl Controller {
         }
         if index == field::HIDDEN_FIELD {
             self.hidden_field_typed();
+        }
+        if index == field::SETUP_KEY {
+            self.tick_editor_code();
         }
         self.new_password_edited(index);
         // A shown password in the editor must follow the buffer.
@@ -1994,6 +2039,7 @@ impl Controller {
             }
             JobResult::ImportParsed { report } => self.import_parsed(report),
             JobResult::LeaksChecked { result } => self.finish_leak_check(result),
+            JobResult::CepLooked { result } => self.cep_found(result),
             JobResult::ExportVerified { session } => self.export_verified(session),
             JobResult::QuickUnlockEnabled { session } => {
                 self.state.borrow_mut().session = Some(session);
@@ -3345,7 +3391,6 @@ impl Controller {
         app.set_ed_title(SharedString::new());
         app.set_ed_username(SharedString::new());
         app.set_ed_url(SharedString::new());
-        app.set_ed_totp(SharedString::new());
         app.set_ed_notes(SharedString::new());
         app.set_ed_recovery_codes(SharedString::new());
         app.set_ed_card_number(SharedString::new());
@@ -3712,20 +3757,79 @@ impl Controller {
                     .iter()
                     .any(|url| vault_browser::resources::change_page_listed(url)),
         );
-        let fields: Vec<DetailField> = view::detail_fields(&item, view::now_month_year())
-            .into_iter()
-            .filter(|f| !locked || !f.hideable)
-            .map(|f| DetailField {
-                label: SharedString::from(f.label),
-                value: SharedString::from(f.value),
-                sensitive: f.sensitive,
-                index: i32::try_from(f.index).unwrap_or(-1),
-                warning: f.warning,
-                icon: SharedString::from(f.icon),
-                hideable: f.hideable,
-            })
-            .collect();
-        app.set_detail_fields(ModelRc::from(Rc::new(VecModel::from(fields))));
+        let rows = |fields: Vec<view::FieldView>| -> ModelRc<DetailField> {
+            let rows: Vec<DetailField> = fields
+                .into_iter()
+                .filter(|f| !locked || !f.hideable)
+                .map(|f| DetailField {
+                    label: SharedString::from(f.label),
+                    value: SharedString::from(f.value),
+                    sensitive: f.sensitive,
+                    index: i32::try_from(f.index).unwrap_or(-1),
+                    warning: f.warning,
+                    icon: SharedString::from(f.icon),
+                    hideable: f.hideable,
+                    code: f.code,
+                    heading: f.heading,
+                    note: SharedString::from(f.note),
+                })
+                .collect();
+            ModelRc::from(Rc::new(VecModel::from(rows)))
+        };
+        app.set_detail_fields(rows(view::detail_fields(&item, view::now_month_year())));
+        // An identity's page in boxes; a card's face and rows.
+        let identity = match item.kind {
+            ItemKind::Identity => view::identity_page(&item),
+            // A card's other fields, under its rows.
+            ItemKind::Card => view::IdentityPage {
+                others: view::detail_fields(&item, view::now_month_year())
+                    .into_iter()
+                    .filter(|f| f.code >= 0)
+                    .collect(),
+                ..view::IdentityPage::default()
+            },
+            _ => view::IdentityPage::default(),
+        };
+        app.set_detail_id_person(rows(identity.person));
+        app.set_detail_id_contact(rows(identity.contact));
+        app.set_detail_id_documents(rows(identity.documents));
+        app.set_detail_id_others(rows(identity.others));
+        app.set_detail_id_address(SharedString::from(identity.address));
+        let card = if item.kind == ItemKind::Card {
+            view::card_page(&item, view::now_month_year())
+        } else {
+            view::CardPage::default()
+        };
+        let place = |index: Option<usize>| index.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1);
+        app.set_detail_card_number_index(place(card.number_index));
+        app.set_detail_card_code_index(if locked { -1 } else { place(card.code_index) });
+        app.set_detail_card_masked(SharedString::from(card.masked));
+        app.set_detail_card_expiry(SharedString::from(card.expiry));
+        app.set_detail_card_expired(card.expired);
+        // An SSH key's `ssh` command; whose documents an identity's are; when it last changed.
+        let field_of = |name: &str| {
+            item.custom_fields
+                .iter()
+                .find(|f| f.name == name)
+                .map(|f| f.value.clone())
+                .unwrap_or_default()
+        };
+        app.set_detail_ssh_command(SharedString::from(if item.kind == ItemKind::SshKey {
+            vault_core::ssh::command(
+                &item.username,
+                &field_of(vault_core::ssh::HOST_FIELD),
+                &field_of(vault_core::ssh::PORT_FIELD),
+            )
+        } else {
+            String::new()
+        }));
+        app.set_detail_documents_br(
+            item.kind == ItemKind::Identity
+                && vault_core::identity::get(&item, vault_core::identity::DOCUMENTS_OF) == "BR",
+        );
+        let (unit, amount) = view::ago(item.updated_at, view::now_unix());
+        app.set_detail_updated_unit(unit);
+        app.set_detail_updated_amount(amount);
         app.set_detail_folder(SharedString::from(
             item.folder
                 .and_then(|folder| self.folder_name(&folder))
@@ -3860,6 +3964,9 @@ impl Controller {
 
     fn tick_totp(&self) {
         let app = self.app();
+        if app.get_panel() == Panel::Editor {
+            self.tick_editor_code();
+        }
         match self.state.borrow().totp.as_ref().map(Totp::now) {
             Some((code, left)) => {
                 app.set_totp_code(SharedString::from(view::group_code(&code)));
@@ -4360,7 +4467,16 @@ impl Controller {
             .and_then(|i| i32::try_from(i).ok())
             .unwrap_or(-1);
         let app = self.app();
-        app.set_ed_fields(ModelRc::from(Rc::new(VecModel::from(rows))));
+        // An identity's own details have their places; its other fields follow them.
+        let own = if self.state.borrow().id_layout {
+            vault_core::identity::FIELDS.len().min(rows.len())
+        } else {
+            0
+        };
+        let mut rows = rows;
+        let extra = rows.split_off(own);
+        app.set_ed_id_fields(ModelRc::from(Rc::new(VecModel::from(rows))));
+        app.set_ed_fields(ModelRc::from(Rc::new(VecModel::from(extra))));
         app.set_ed_hidden_active(active);
     }
 
@@ -5088,7 +5204,9 @@ impl Controller {
         } else {
             SharedString::new()
         });
-        app.set_ed_totp(SharedString::from(item.totp.as_str()));
+        self.set_setup_key(&item.totp);
+        self.link_clear();
+        self.close_private_text();
         app.set_ed_notes(SharedString::from(item.notes.as_str()));
         app.set_ed_favorite(item.favorite);
         app.set_ed_reprompt(item.reprompt);
@@ -5132,7 +5250,8 @@ impl Controller {
         // Extra fields; a card's own details and an SSH key's public half have their own boxes.
         let is_card = item.kind == ItemKind::Card;
         let is_ssh = item.kind == ItemKind::SshKey;
-        self.state.borrow_mut().edit_fields = item
+        let is_identity = app.get_ed_kind() == view::EDITOR_IDENTITY;
+        let fields: Vec<CustomField> = item
             .custom_fields
             .iter()
             .filter(|f| {
@@ -5143,10 +5262,37 @@ impl Controller {
                     && (!is_ssh
                         || (f.name != vault_core::ssh::PUBLIC_KEY_FIELD
                             && f.name != vault_core::ssh::FINGERPRINT_FIELD
-                            && f.name != vault_core::ssh::KEY_TYPE_FIELD))
+                            && f.name != vault_core::ssh::KEY_TYPE_FIELD
+                            && !editor::is_connection_field(&f.name)))
             })
             .cloned()
             .collect();
+        // An identity's own details have places of their own (and whose documents they are, a
+        // choice in the header).
+        app.set_ed_documents_br(
+            vault_core::identity::get(&item, vault_core::identity::DOCUMENTS_OF) == "BR",
+        );
+        {
+            let mut state = self.state.borrow_mut();
+            state.id_layout = is_identity;
+            state.edit_fields = if is_identity {
+                let mut shaped = item.clone();
+                shaped.custom_fields = fields;
+                editor::identity_layout(&shaped)
+            } else {
+                fields
+            };
+        }
+        let named = |name: &str| {
+            item.custom_fields
+                .iter()
+                .find(|f| is_ssh && f.name == name)
+                .map(|f| SharedString::from(f.value.as_str()))
+                .unwrap_or_default()
+        };
+        app.set_ed_ssh_host(named(vault_core::ssh::HOST_FIELD));
+        app.set_ed_ssh_port(named(vault_core::ssh::PORT_FIELD));
+        app.set_ed_cep_busy(false);
         self.end_hidden_edit();
         self.show_edit_fields();
         self.editor_files_from(&item);
@@ -5167,6 +5313,16 @@ impl Controller {
         app.set_editing_item(true);
         self.editor_site_icon();
         app.set_panel(Panel::Editor);
+        // The setup key's code counts down while the editor is open.
+        self.tick_editor_code();
+        let weak = self.weak();
+        self.timers
+            .totp
+            .start(TimerMode::Repeated, Duration::from_secs(1), move || {
+                if let Some(controller) = weak.upgrade() {
+                    controller.tick_totp();
+                }
+            });
         self.set_error(error::NONE, "");
     }
 
@@ -5175,15 +5331,27 @@ impl Controller {
     fn editor_site_icon(&self) {
         let app = self.app();
         let url = app.get_ed_url();
-        let visual = self.icon_for(ItemKind::Login, &url, "", "");
+        let visual = self.icon_for(
+            ItemKind::Login,
+            &url,
+            &app.get_ed_icon_url(),
+            &app.get_ed_title(),
+        );
         app.set_ed_site_icon(visual.image);
         app.set_ed_has_site_icon(visual.has_image);
+        app.set_ed_tile_initial(visual.initial);
+        app.set_ed_tile_tint(visual.tint);
     }
 
     fn close_editor(&self) {
         self.state.borrow_mut().editing = None;
         self.state.borrow_mut().editor_start = None;
         self.clear_secret(field::ITEM_PASSWORD);
+        self.clear_secret(field::SETUP_KEY);
+        self.link_clear();
+        self.close_private_text();
+        self.state.borrow_mut().id_layout = false;
+        clear_editor_extras(&self.app());
         let app = self.app();
         app.set_editor_password_shown(SharedString::new());
         app.set_ed_recovery_codes(SharedString::new());
@@ -5232,7 +5400,7 @@ impl Controller {
 
     fn save_item(&self) {
         let app = self.app();
-        let totp = app.get_ed_totp().trim().to_owned();
+        let totp = self.setup_key();
         let mut title = app.get_ed_title().trim().to_owned();
         // An authenticator item named by nobody takes the service in its setup key, else its
         // website's name.
@@ -5270,6 +5438,22 @@ impl Controller {
         if app.get_ed_kind() == view::EDITOR_AUTHENTICATOR && totp.is_empty() {
             self.set_error(error::TOTP_REQUIRED, "");
             return;
+        }
+        // Linked to a login: the code goes into it.
+        let linked = self.state.borrow().link_to;
+        if app.get_ed_kind() == view::EDITOR_AUTHENTICATOR
+            && let Some(login) = linked
+        {
+            return self.save_linked(login, &totp);
+        }
+        // An SSH key's private key typed or pasted in its field is taken in first.
+        if app.get_ed_kind() == view::EDITOR_SSH
+            && (app.get_ed_ssh_private_open() || !app.get_ed_ssh_private_text().trim().is_empty())
+        {
+            if !self.commit_private_text() {
+                return;
+            }
+            self.close_private_text();
         }
         let start = self.state.borrow().editor_start.clone();
         let mut item = existing
@@ -5316,7 +5500,7 @@ impl Controller {
             (false, true) => item.urls.push(url),
             (false, false) => item.urls[0] = url,
         }
-        item.totp = totp;
+        item.totp = totp.to_string();
         let glyph = app.get_ed_glyph();
         item.icon_url = if glyph.is_empty() {
             view::icon_site(&app.get_ed_icon_url())
@@ -5368,6 +5552,11 @@ impl Controller {
             details.apply(&mut item);
         }
         if kind == ItemKind::Identity {
+            vault_core::identity::set(
+                &mut item,
+                vault_core::identity::DOCUMENTS_OF,
+                if app.get_ed_documents_br() { "BR" } else { "" },
+            );
             vault_core::identity::tidy(&mut item);
         }
         self.editor_files_into(&mut item);
@@ -6085,6 +6274,13 @@ impl Controller {
                 return;
             }
         };
+        if text.to_ascii_lowercase().starts_with("otpauth-migration:")
+            && app.get_panel() == Panel::Editor
+        {
+            // Many keys at once go through the import review, not into one item.
+            self.set_error(error::NO_QR_KEY, "");
+            return;
+        }
         if text.to_ascii_lowercase().starts_with("otpauth-migration:") {
             // The import review, as for an export file: its keys, to choose from. A pasted
             // picture leaves no file behind to delete.
@@ -6109,6 +6305,11 @@ impl Controller {
             self.set_error(error::NO_QR_KEY, "");
             return;
         }
+        // The editor open: the key goes into its setup key.
+        if app.get_panel() == Panel::Editor && self.state.borrow().editing.is_some() {
+            self.code_into_editor(&text);
+            return;
+        }
         let names = vault_core::totp::names(&text);
         self.open_editor(None);
         let title = if names.issuer.is_empty() {
@@ -6118,7 +6319,7 @@ impl Controller {
         };
         app.set_ed_title(SharedString::from(title));
         app.set_ed_username(SharedString::from(names.account.as_str()));
-        app.set_ed_totp(SharedString::from(text.as_str()));
+        self.set_setup_key(&text);
         self.set_error(error::NONE, "");
     }
 
@@ -7264,4 +7465,13 @@ fn verify_current(
         CoreError::KeyfileRequired => (error::KEYFILE_NEEDED, String::new()),
         other => (error::OTHER, other.to_string()),
     })
+}
+
+/// What the editor showed of the item it closes on.
+fn clear_editor_extras(app: &AppWindow) {
+    app.set_ed_code(SharedString::new());
+    app.set_ed_cep_busy(false);
+    app.set_ed_ssh_host(SharedString::new());
+    app.set_ed_ssh_port(SharedString::new());
+    app.set_ed_id_fields(ModelRc::default());
 }

@@ -6604,3 +6604,579 @@ msgstr "Igual ao atual"
 msgctxt "DetailPage"
 msgid "not what it holds now"
 msgstr "diferente do atual"
+
+msgctxt "AppWindow"
+msgid "Replace the setup key of “{}”?"
+msgstr "Substituir a chave de configuração de “{}”?"
+
+msgctxt "AppWindow"
+msgid "The login makes its one-time codes from this key from now on. Its old key is kept in its earlier versions."
+msgstr "O login passa a gerar os códigos únicos a partir desta chave. A chave antiga fica nas versões anteriores dele."
+
+msgctxt "Messages"
+msgid "CPF"
+msgstr "CPF"
+
+msgctxt "Messages"
+msgid "RG"
+msgstr "RG"
+
+msgctxt "Messages"
+msgid "CNH (driving licence)"
+msgstr "CNH (carteira de motorista)"
+
+msgctxt "Messages"
+msgid "PIS / PASEP / NIT"
+msgstr "PIS / PASEP / NIT"
+
+msgctxt "Messages"
+msgid "CNS (SUS card)"
+msgstr "CNS (cartão do SUS)"
+
+msgctxt "Messages"
+msgid "CEP"
+msgstr "CEP"
+
+msgctxt "Messages"
+msgid "State"
+msgstr "Estado"
+
+msgctxt "Messages"
+msgid "CNPJ"
+msgstr "CNPJ"
+
+msgctxt "Messages"
+msgid "Social name"
+msgstr "Nome social"
+
+msgctxt "Messages"
+msgid "Birth date"
+msgstr "Data de nascimento"
+
+msgctxt "Messages"
+msgid "Nationality"
+msgstr "Nacionalidade"
+
+msgctxt "Messages"
+msgid "Born in"
+msgstr "Naturalidade"
+
+msgctxt "Messages"
+msgid "Mother's name"
+msgstr "Nome da mãe"
+
+msgctxt "Messages"
+msgid "Father's name"
+msgstr "Nome do pai"
+
+msgctxt "Messages"
+msgid "Tax number"
+msgstr "Número fiscal"
+
+msgctxt "Messages"
+msgid "ID number"
+msgstr "Número da identidade"
+
+msgctxt "Messages"
+msgid "Issued by"
+msgstr "Órgão emissor"
+
+msgctxt "Messages"
+msgid "Issued on"
+msgstr "Data de emissão"
+
+msgctxt "Messages"
+msgid "Driving licence"
+msgstr "Carteira de motorista"
+
+msgctxt "Messages"
+msgid "Category"
+msgstr "Categoria"
+
+msgctxt "Messages"
+msgid "Valid until"
+msgstr "Validade"
+
+msgctxt "Messages"
+msgid "Voter ID"
+msgstr "Título de eleitor"
+
+msgctxt "Messages"
+msgid "Zone"
+msgstr "Zona"
+
+msgctxt "Messages"
+msgid "Section"
+msgstr "Seção"
+
+msgctxt "Messages"
+msgid "Social security number"
+msgstr "Número da previdência social"
+
+msgctxt "Messages"
+msgid "Health card number"
+msgstr "Número do cartão de saúde"
+
+msgctxt "Messages"
+msgid "Passport"
+msgstr "Passaporte"
+
+msgctxt "Messages"
+msgid "Email"
+msgstr "E-mail"
+
+msgctxt "Messages"
+msgid "Mobile"
+msgstr "Celular"
+
+msgctxt "Messages"
+msgid "Phone"
+msgstr "Telefone"
+
+msgctxt "Messages"
+msgid "Postal code"
+msgstr "Código postal"
+
+msgctxt "Messages"
+msgid "Street"
+msgstr "Rua"
+
+msgctxt "Messages"
+msgid "Number"
+msgstr "Número"
+
+msgctxt "Messages"
+msgid "Complement"
+msgstr "Complemento"
+
+msgctxt "Messages"
+msgid "Neighbourhood"
+msgstr "Bairro"
+
+msgctxt "Messages"
+msgid "City"
+msgstr "Cidade"
+
+msgctxt "Messages"
+msgid "State or region"
+msgstr "Estado ou região"
+
+msgctxt "Messages"
+msgid "Country"
+msgstr "País"
+
+msgctxt "Messages"
+msgid "Company"
+msgstr "Empresa"
+
+msgctxt "Messages"
+msgid "Job title"
+msgstr "Cargo"
+
+msgctxt "Messages"
+msgid "Company tax number"
+msgstr "Número fiscal da empresa"
+
+msgctxt "Messages"
+msgid "Person"
+msgstr "Pessoa"
+
+msgctxt "Messages"
+msgid "Documents"
+msgstr "Documentos"
+
+msgctxt "Messages"
+msgid "Contact"
+msgstr "Contato"
+
+msgctxt "Messages"
+msgid "Address"
+msgstr "Endereço"
+
+msgctxt "Messages"
+msgid "Work"
+msgstr "Trabalho"
+
+msgctxt "Messages"
+msgid "Type the CEP's eight digits first."
+msgstr "Digite primeiro os oito dígitos do CEP."
+
+msgctxt "Messages"
+msgid "No address has this CEP. Check it, or type the address yourself."
+msgstr "Nenhum endereço tem este CEP. Confira, ou digite o endereço você mesmo."
+
+msgctxt "Messages"
+msgid "The address service couldn't be reached: {}"
+msgstr "Não foi possível falar com o serviço de endereços: {}"
+
+msgctxt "Messages"
+msgid "Filled in from the CEP: check the address before you save."
+msgstr "Preenchido pelo CEP: confira o endereço antes de salvar."
+
+msgctxt "Messages"
+msgid "The code now lives in “{}”."
+msgstr "O código agora fica em “{}”."
+
+msgctxt "CardFace"
+msgid "The back of the card"
+msgstr "O verso do cartão"
+
+msgctxt "CardFace"
+msgid "The front of the card"
+msgstr "A frente do cartão"
+
+msgctxt "CardFace"
+msgid "Card holder"
+msgstr "Titular"
+
+msgctxt "CardFace"
+msgid "Valid thru"
+msgstr "Válido até"
+
+msgctxt "CardFace"
+msgid "CVV"
+msgstr "CVV"
+
+msgctxt "CardFace"
+msgid "The security code is on the back of the card."
+msgstr "O código de segurança fica no verso do cartão."
+
+msgctxt "BoxRow"
+msgid "{}: shown on screen, not read aloud"
+msgstr "{}: mostrado na tela, não lido em voz alta"
+
+msgctxt "BoxRow"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "CardRows"
+msgid "Card number"
+msgstr "Número do cartão"
+
+msgctxt "CardRows"
+msgid "Name on card"
+msgstr "Nome no cartão"
+
+msgctxt "CardRows"
+msgid "Expires"
+msgstr "Vence em"
+
+msgctxt "CardRows"
+msgid "{} (expired)"
+msgstr "{} (vencido)"
+
+msgctxt "CardRows"
+msgid "CVV"
+msgstr "CVV"
+
+msgctxt "CardRows"
+msgid "PIN"
+msgstr "PIN"
+
+msgctxt "DetailPage"
+msgid "{} · updated {}"
+msgstr "{} · atualizado {}"
+
+msgctxt "DetailPage"
+msgid "Full name"
+msgstr "Nome completo"
+
+msgctxt "DetailPage"
+msgid "User"
+msgstr "Usuário"
+
+msgctxt "DetailPage"
+msgid "Connect"
+msgstr "Conectar"
+
+msgctxt "DetailPage"
+msgid "Copy the address"
+msgstr "Copiar o endereço"
+
+msgctxt "DetailPage"
+msgid "Note"
+msgstr "Nota"
+
+msgctxt "DetailPage"
+msgid "Hidden: the eye shows it"
+msgstr "Oculta: o olho mostra"
+
+msgctxt "TitleField"
+msgid "required"
+msgstr "obrigatório"
+
+msgctxt "IconTile"
+msgid "Change the icon"
+msgstr "Mudar o ícone"
+
+msgctxt "SiteField"
+msgid "Change the icon"
+msgstr "Mudar o ícone"
+
+msgctxt "SiteField"
+msgid "Cut"
+msgstr "Recortar"
+
+msgctxt "SiteField"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "SiteField"
+msgid "Paste"
+msgstr "Colar"
+
+msgctxt "SiteField"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "ReadOnlyLine"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "EditorChecks"
+msgid "Favorite"
+msgstr "Favorito"
+
+msgctxt "EditorChecks"
+msgid "Lock secrets"
+msgstr "Trancar segredos"
+
+msgctxt "EditorChecks"
+msgid "For the accounts that matter most (bank, main email). The item still shows its name, username and website, but its password, codes and hidden fields open only after a second check: your master password, or the PIN or password chosen in Settings → Item lock. Editing and deleting need it too. Settings can also lock every item at once."
+msgstr "Para as contas mais importantes (banco, e-mail principal). O item continua mostrando o nome, o usuário e o site, mas a senha, os códigos e os campos ocultos só se abrem depois de uma segunda verificação: sua senha mestra, ou o PIN ou a senha escolhidos em Configurações → Trava de itens. Editar e apagar também exigem isso. As Configurações também podem trancar todos os itens de uma vez."
+
+msgctxt "EditorChecks"
+msgid "Not in the browser"
+msgstr "Fora do navegador"
+
+msgctxt "EditorChecks"
+msgid "The browser extension never gets this item: not listed, not filled, not compared, not in the file for filling while locked. A folder can be kept out of the browser too (its settings)."
+msgstr "A extensão do navegador nunca recebe este item: não lista, não preenche, não compara, nem o guarda no arquivo para preencher com o cofre trancado. Uma pasta também pode ficar fora do navegador (nas configurações dela)."
+
+msgctxt "EditorChecks"
+msgid "Template"
+msgstr "Modelo"
+
+msgctxt "EditorChecks"
+msgid "A template is a shape for new items: its websites, tags, folder and fields, without its secrets. Templates are listed apart and never filled."
+msgstr "Um modelo é uma forma para novos itens: seus sites, etiquetas, pasta e campos, sem os segredos. Os modelos ficam listados à parte e nunca são preenchidos."
+
+msgctxt "EditorPage"
+msgid "Title, from the linked login"
+msgstr "Título, do login vinculado"
+
+msgctxt "EditorPage"
+msgid "Home server"
+msgstr "Servidor de casa"
+
+msgctxt "EditorPage"
+msgid "Me"
+msgstr "Eu"
+
+msgctxt "EditorPage"
+msgid "Documents of"
+msgstr "Documentos de"
+
+msgctxt "EditorPage"
+msgid "Another country"
+msgstr "Outro país"
+
+msgctxt "EditorPage"
+msgid "Brazil"
+msgstr "Brasil"
+
+msgctxt "EditorPage"
+msgid "Icon"
+msgstr "Ícone"
+
+msgctxt "EditorPage"
+msgid "Sign-in"
+msgstr "Acesso"
+
+msgctxt "EditorPage"
+msgid "Linked login"
+msgstr "Login vinculado"
+
+msgctxt "EditorPage"
+msgid "Change"
+msgstr "Trocar"
+
+msgctxt "EditorPage"
+msgid "Unlink"
+msgstr "Desvincular"
+
+msgctxt "EditorPage"
+msgid "Find the login"
+msgstr "Encontrar o login"
+
+msgctxt "EditorPage"
+msgid "Its name, site or username"
+msgstr "O nome, o site ou o usuário"
+
+msgctxt "EditorPage"
+msgid "The code lives in this login and shows on its page. Unlinked, the code stands on its own with a title you type."
+msgstr "O código fica neste login e aparece na página dele. Desvinculado, o código fica sozinho, com um título que você digita."
+
+msgctxt "EditorPage"
+msgid "Link it to the login it signs in to: the code then lives in that login, which gives it its site and icon. Or leave it on its own."
+msgstr "Vincule ao login em que ele entra: o código passa a ficar nesse login, que dá o site e o ícone. Ou deixe sozinho."
+
+msgctxt "EditorPage"
+msgid "Two-step sign-in"
+msgstr "Verificação em duas etapas"
+
+msgctxt "EditorPage"
+msgid "When you turn on two-step sign-in, the site shows a QR code and a text key, often under “Can't scan it?” or “Enter a setup key”. Paste that key here, or an otpauth:// link, or read the QR code from a screenshot."
+msgstr "Quando você ativa a verificação em duas etapas, o site mostra um código QR e uma chave em texto, muitas vezes em “Não consegue escanear?” ou “Digite uma chave de configuração”. Cole essa chave aqui, ou um link otpauth://, ou leia o código QR de uma captura de tela."
+
+msgctxt "EditorPage"
+msgid "Read a QR code: the picture in the clipboard, else a picture file"
+msgstr "Ler um código QR: a imagem na área de transferência, senão um arquivo de imagem"
+
+msgctxt "EditorPage"
+msgid "The code it makes now: shown on screen, not read aloud"
+msgstr "O código que ela gera agora: na tela, não lido em voz alta"
+
+msgctxt "EditorPage"
+msgid "{} s"
+msgstr "{} s"
+
+msgctxt "EditorPage"
+msgid "The code it makes now"
+msgstr "O código que ela gera agora"
+
+msgctxt "EditorPage"
+msgid "More settings: {} digits, every {} seconds, {}"
+msgstr "Mais ajustes: {} dígitos, a cada {} segundos, {}"
+
+msgctxt "EditorPage"
+msgid "These come with the key: most sites use 6 digits every 30 seconds. A site that wants others gives an otpauth:// link that says so; paste that link as the setup key."
+msgstr "Isso vem com a chave: a maioria dos sites usa 6 dígitos a cada 30 segundos. Um site que quer outros valores dá um link otpauth:// que diz isso; cole esse link como chave de configuração."
+
+msgctxt "EditorPage"
+msgid "Screenshot the QR (Win+Shift+S), then Ctrl+V"
+msgstr "Capture o QR (Win+Shift+S) e depois Ctrl+V"
+
+msgctxt "EditorPage"
+msgid "Picture…"
+msgstr "Imagem…"
+
+msgctxt "EditorPage"
+msgid "Or paste a screenshot of the site's QR code: copy it (Win+Shift+S), then the QR button."
+msgstr "Ou use uma captura do código QR do site: copie (Win+Shift+S) e depois o botão de QR."
+
+msgctxt "EditorPage"
+msgid "CVV"
+msgstr "CVV"
+
+msgctxt "EditorPage"
+msgid "4–8 digits"
+msgstr "4 a 8 dígitos"
+
+msgctxt "EditorPage"
+msgid "Person"
+msgstr "Pessoa"
+
+msgctxt "EditorPage"
+msgid "If you use another"
+msgstr "Se você usa outro"
+
+msgctxt "EditorPage"
+msgid "DD/MM/YYYY"
+msgstr "DD/MM/AAAA"
+
+msgctxt "EditorPage"
+msgid "Documents"
+msgstr "Documentos"
+
+msgctxt "EditorPage"
+msgid "Numbers stay hidden until you show them"
+msgstr "Os números ficam ocultos até você mostrar"
+
+msgctxt "EditorPage"
+msgid "Contact"
+msgstr "Contato"
+
+msgctxt "EditorPage"
+msgid "Address"
+msgstr "Endereço"
+
+msgctxt "EditorPage"
+msgid "Looking it up…"
+msgstr "Procurando…"
+
+msgctxt "EditorPage"
+msgid "Fill in from the CEP"
+msgstr "Preencher pelo CEP"
+
+msgctxt "EditorPage"
+msgid "Only the CEP goes to ViaCEP, and only when you click. It fills the empty fields below."
+msgstr "Só o CEP vai para o ViaCEP, e só quando você clica. Ele preenche os campos vazios abaixo."
+
+msgctxt "EditorPage"
+msgid "Connection"
+msgstr "Conexão"
+
+msgctxt "EditorPage"
+msgid "User"
+msgstr "Usuário"
+
+msgctxt "EditorPage"
+msgid "Host or IP address"
+msgstr "Host ou endereço IP"
+
+msgctxt "EditorPage"
+msgid "Port"
+msgstr "Porta"
+
+msgctxt "EditorPage"
+msgid "Copy the command"
+msgstr "Copiar o comando"
+
+msgctxt "EditorPage"
+msgid "Key"
+msgstr "Chave"
+
+msgctxt "EditorPage"
+msgid "Import a key file…"
+msgstr "Importar um arquivo de chave…"
+
+msgctxt "EditorPage"
+msgid "New keys are Ed25519: short, fast, and taken by most servers. An RSA or ECDSA key you already have can be imported or pasted."
+msgstr "Chaves novas são Ed25519: curtas, rápidas e aceitas pela maioria dos servidores. Uma chave RSA ou ECDSA que você já tem pode ser importada ou colada."
+
+msgctxt "EditorPage"
+msgid "Private key: edit or paste it right here"
+msgstr "Chave privada: edite ou cole aqui mesmo"
+
+msgctxt "EditorPage"
+msgid "Public key, made from the private key"
+msgstr "Chave pública, feita a partir da chave privada"
+
+msgctxt "EditorPage"
+msgid "Fingerprint"
+msgstr "Impressão digital"
+
+msgctxt "EditorPage"
+msgid "Note"
+msgstr "Nota"
+
+msgctxt "EditorPage"
+msgid "Work and notes"
+msgstr "Trabalho e notas"
+
+msgctxt "EditorPage"
+msgid "Notes and more"
+msgstr "Notas e mais"
+
+msgctxt "EditorPage"
+msgid "The bank's phone, the limit, what it's for"
+msgstr "O telefone do banco, o limite, para que serve"
+
+msgctxt "EditorPage"
+msgid "What this server is, who else uses it"
+msgstr "O que é este servidor, quem mais usa"
+
+msgctxt "EditorPage"
+msgid "Attach a scan of a document…"
+msgstr "Anexar a digitalização de um documento…"

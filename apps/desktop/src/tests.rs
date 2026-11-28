@@ -259,12 +259,15 @@ fn whole_app_flow_headless() {
     app.set_ed_title("GitHub".into());
     app.set_ed_username("octocat".into());
     app.set_ed_url("https://github.com".into());
-    app.set_ed_totp("not a secret!".into());
+    // The setup key is a secret field of its own (22); its code shows once it is a key.
+    type_into(&app, 22, "not a secret!");
+    assert_eq!(app.get_ed_code(), "", "no code from what isn't a key");
     type_into(&app, 4, "gh-item-pass");
     app.invoke_save_item();
     yes_if_asked(&app);
     assert_eq!(app.get_error_code(), 10, "bad TOTP rejected");
-    app.set_ed_totp("JBSWY3DPEHPK3PXP".into());
+    type_into(&app, 22, "JBSWY3DPEHPK3PXP");
+    assert_eq!(app.get_ed_code().len(), 7, "the code it makes now, grouped");
     app.invoke_save_item();
     yes_if_asked(&app);
     assert_eq!(app.get_panel(), Panel::Detail);
@@ -619,9 +622,34 @@ fn whole_app_flow_headless() {
     app.invoke_new_item();
     assert_eq!(app.get_ed_kind(), 4, "the SSH keys list makes SSH keys");
     app.set_ed_title("Build server".into());
-    app.set_ed_username("deploy@test".into());
+    app.set_ed_username("deploy".into());
+    // Where it connects: kept as the item's host and port, no website.
+    app.set_ed_ssh_host("build.test".into());
+    app.set_ed_ssh_port("2222".into());
     app.invoke_ssh_generate();
     assert!(app.get_ed_ssh_has_key());
+    // The private key comes into its field only while its eye shows it; edited there into
+    // something that isn't a key, it is refused and stays shown.
+    assert!(!app.get_ed_ssh_private_open());
+    assert_eq!(app.get_ed_ssh_private_text(), "");
+    app.invoke_ed_ssh_toggle_private();
+    assert!(app.get_ed_ssh_private_open());
+    let shown_key = app.get_ed_ssh_private_text();
+    assert!(shown_key.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
+    app.set_ed_ssh_private_text("not a key".into());
+    app.invoke_ed_ssh_toggle_private();
+    assert_eq!(app.get_error_code(), 52);
+    assert!(app.get_ed_ssh_private_open());
+    app.set_ed_ssh_private_text(shown_key);
+    app.invoke_ed_ssh_toggle_private();
+    assert!(!app.get_ed_ssh_private_open());
+    assert_eq!(
+        app.get_ed_ssh_private_text(),
+        "",
+        "nothing of it left in the page"
+    );
+    app.set_ed_username("deploy@test".into());
+    app.invoke_ssh_generate();
     assert!(
         app.get_ed_ssh_public().starts_with("ssh-ed25519 ")
             && app.get_ed_ssh_public().ends_with(" deploy@test")
@@ -644,6 +672,16 @@ fn whole_app_flow_headless() {
     yes_if_asked(&app);
     assert_eq!(app.get_detail_kind(), 4);
     assert_eq!(app.get_detail_files().row_count(), 1);
+    assert_eq!(
+        app.get_detail_ssh_command(),
+        "ssh deploy@test@build.test -p 2222"
+    );
+    assert!(
+        !app.get_detail_fields()
+            .iter()
+            .any(|f| f.label == "Host" || f.label == "Port"),
+        "in the command, not repeated"
+    );
     assert!(
         app.get_detail_fields()
             .iter()
@@ -660,8 +698,10 @@ fn whole_app_flow_headless() {
     assert_eq!(
         app.get_ed_fields().row_count(),
         0,
-        "the public half has its own place"
+        "the public half, the host and the port have their own places"
     );
+    assert_eq!(app.get_ed_ssh_host(), "build.test");
+    assert_eq!(app.get_ed_ssh_port(), "2222");
     // Removing a file asks first: no keeps it, yes takes it out.
     app.invoke_file_remove(0);
     assert_eq!(app.get_confirm_kind(), 4);
@@ -674,6 +714,136 @@ fn whole_app_flow_headless() {
     yes_if_asked(&app);
     assert_eq!(app.get_detail_files().row_count(), 0);
     app.invoke_delete_item();
+    app.invoke_select_category(0);
+
+    // ---- an identity: its own details, Brazil's documents, the CEP (a stand-in here) ----
+    app.invoke_select_category(crate::view::CATEGORY_IDENTITIES);
+    app.invoke_new_item();
+    assert_eq!(app.get_ed_kind(), 5);
+    assert_eq!(app.get_ed_id_fields().row_count(), 35);
+    assert_eq!(app.get_ed_fields().row_count(), 0, "no extra field yet");
+    app.set_ed_title("Me".into());
+    app.set_ed_username("Test Person".into());
+    app.set_ed_documents_br(true);
+    app.invoke_field_edited(24, false, "01310-100".into());
+    app.invoke_field_edited(29, false, "Typed city".into());
+    controller.set_postal_lookup(|cep| {
+        assert_eq!(cep, "01310-100", "only the CEP is asked for");
+        Ok(vault_platform::postal_code::Address {
+            street: "Avenida Paulista".into(),
+            complement: String::new(),
+            neighbourhood: "Bela Vista".into(),
+            city: "Sao Paulo".into(),
+            state: "SP".into(),
+        })
+    });
+    app.invoke_ed_cep_fill();
+    assert_eq!(app.get_notice_code(), 200);
+    let details = app.get_ed_id_fields();
+    assert_eq!(details.row_data(25).unwrap().value, "Avenida Paulista");
+    assert_eq!(details.row_data(28).unwrap().value, "Bela Vista");
+    assert_eq!(
+        details.row_data(29).unwrap().value,
+        "Typed city",
+        "what was typed stays"
+    );
+    assert_eq!(details.row_data(30).unwrap().value, "SP");
+    // The CPF, typed as a secret; an extra field after the details.
+    app.invoke_field_hidden_edit(6, false);
+    type_into(&app, 21, "000.000.000-00");
+    app.invoke_field_add();
+    assert_eq!(app.get_ed_fields().row_count(), 1);
+    app.invoke_field_edited(35, true, "Library card".into());
+    app.invoke_field_edited(35, false, "L-42".into());
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(app.get_detail_kind(), 5);
+    assert!(app.get_detail_documents_br());
+    let fields: Vec<_> = app.get_detail_fields().iter().collect();
+    let cpf = fields.iter().find(|f| f.code == 7).expect("the CPF");
+    assert!(
+        cpf.sensitive && cpf.heading == 2,
+        "hidden, and heads Documents"
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.label == "Library card" && f.code == 0)
+    );
+    assert!(
+        !fields.iter().any(|f| f.label == "Documents of"),
+        "how it is labelled, not a detail"
+    );
+    app.invoke_edit_item();
+    assert!(app.get_ed_documents_br());
+    assert_eq!(app.get_ed_id_fields().row_data(6).unwrap().length, 14);
+    assert_eq!(app.get_ed_fields().row_count(), 1);
+    // A CEP no address has, and a service that doesn't answer, say so.
+    controller.set_postal_lookup(|_| Err(vault_platform::postal_code::LookupError::Unknown));
+    app.invoke_ed_cep_fill();
+    assert_eq!(app.get_error_code(), 201);
+    controller.set_postal_lookup(|_| {
+        Err(vault_platform::postal_code::LookupError::Service(
+            "no answer".into(),
+        ))
+    });
+    app.invoke_ed_cep_fill();
+    assert_eq!(app.get_error_code(), 202);
+    app.invoke_field_edited(24, false, "123".into());
+    app.invoke_ed_cep_fill();
+    assert_eq!(app.get_error_code(), 200, "not a CEP: nothing asked");
+    app.invoke_cancel_edit();
+    app.invoke_delete_item();
+    // Out of the trash too, so the export further on holds what it held before.
+    app.invoke_select_category(10);
+    let trashed = (0..app.get_items().row_count())
+        .find(|&i| app.get_items().row_data(i).unwrap().title == "Me")
+        .unwrap();
+    app.invoke_select(i32::try_from(trashed).unwrap());
+    app.invoke_delete_for_good();
+    app.invoke_select_category(0);
+
+    // ---- an authenticator linked to a login: the code lives in the login ----
+    app.invoke_new_item();
+    app.set_ed_kind(0);
+    app.set_ed_title("Linked site".into());
+    app.set_ed_url("https://linked.test".into());
+    type_into(&app, 4, "linked-site-pass");
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    let before = app.get_total_items();
+    app.invoke_new_item();
+    app.set_ed_kind(3);
+    type_into(&app, 22, "JBSWY3DPEHPK3PXP");
+    app.invoke_ed_link_search_edited("linked".into());
+    assert_eq!(app.get_ed_link_rows().row_count(), 1);
+    app.invoke_ed_link_pick(0);
+    assert!(app.get_ed_linked());
+    assert_eq!(app.get_ed_title(), "Linked site", "named after its login");
+    app.invoke_save_item();
+    assert_eq!(app.get_notice_code(), 201);
+    assert_eq!(app.get_detail_title(), "Linked site");
+    assert_eq!(app.get_totp_code().len(), 7, "the login shows the code");
+    assert_eq!(app.get_total_items(), before, "no item of its own");
+    // Another key for that login asks before it replaces the one it has.
+    app.invoke_new_item();
+    app.set_ed_kind(3);
+    type_into(&app, 22, "GEZDGNBVGY3TQOJQ");
+    app.invoke_ed_link_search_edited("linked".into());
+    app.invoke_ed_link_pick(0);
+    app.invoke_save_item();
+    assert_eq!(app.get_confirm_kind(), 10);
+    app.invoke_confirm_answered(true);
+    assert_eq!(app.get_notice_code(), 201);
+    assert_eq!(app.get_total_items(), before);
+    app.invoke_delete_item();
+    // Out of the trash too, so the export further on holds what it held before.
+    app.invoke_select_category(10);
+    let trashed = (0..app.get_items().row_count())
+        .find(|&i| app.get_items().row_data(i).unwrap().title == "Linked site")
+        .unwrap();
+    app.invoke_select(i32::try_from(trashed).unwrap());
+    app.invoke_delete_for_good();
     app.invoke_select_category(0);
 
     // ---- folders and recovery codes ----
@@ -2969,7 +3139,7 @@ fn whole_app_flow_headless() {
     );
     assert_eq!(app.get_ed_title(), "Example");
     assert_eq!(app.get_ed_username(), "me");
-    assert!(app.get_ed_totp().starts_with("otpauth://totp/"));
+    assert_eq!(length(&app, 22), 64, "the link went into the setup key");
     app.invoke_cancel_edit();
     std::fs::write(
         &picture,

@@ -91,6 +91,19 @@ impl Camera {
         self.shots.push((file, caption.to_owned()));
     }
 
+    /// A shot of a page taller than the window (a whole editor): the window grows for it.
+    fn tall_shot(&mut self, name: &str, caption: &str, height: u32) {
+        let size = self.window.size();
+        let scale = size.height as f32 / HEIGHT as f32;
+        self.window.set_size(PhysicalSize::new(
+            size.width,
+            (height as f32 * scale) as u32,
+        ));
+        self.shot(name, caption);
+        self.window.set_size(size);
+        advance(100);
+    }
+
     fn write_gallery(&self) {
         let mut html = String::from(
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
@@ -178,7 +191,7 @@ fn add_item(
     app.set_ed_title(title.into());
     app.set_ed_username(username.into());
     app.set_ed_url(url.into());
-    app.set_ed_totp(totp.into());
+    type_into(app, 22, totp);
     app.set_ed_notes(notes.into());
     app.set_ed_favorite(favorite);
     type_into(app, 4, password);
@@ -394,6 +407,22 @@ fn main() {
     app.invoke_reveal_field(0);
     camera.shot("vault-card-shown", "A card's number shown on request");
     app.invoke_conceal();
+    // With the sidebar hidden there is room for the card beside its rows; its CVV shown
+    // turns it over.
+    app.invoke_toggle_sidebar();
+    camera.shot("vault-card-wide", "With room: the card beside its rows");
+    app.invoke_reveal_field(app.get_detail_card_code_index());
+    advance(600);
+    camera.shot(
+        "vault-card-cvv",
+        "The CVV shown: the card turns over to its back",
+    );
+    app.invoke_conceal();
+    app.invoke_toggle_sidebar();
+    // The list made wider by dragging the line beside it.
+    app.set_list_width(420.0);
+    camera.shot("vault-list-wider", "The item list dragged wider");
+    app.set_list_width(320.0);
     add_item(
         &app,
         2,
@@ -575,7 +604,12 @@ fn main() {
     select_title(&app, "GitHub");
     app.invoke_edit_item();
     camera.shot("editor", "Editing an item");
-    click(&app, 1106.0, 250.0); // (?) next to "One-time code secret"
+    camera.tall_shot(
+        "editor-login-whole",
+        "The login editor: sign-in, two-step sign-in, notes and more, then one bar",
+        1180,
+    );
+    click(&app, 672.0, 493.0); // (?) next to "Setup key"
     camera.shot("editor-hint", "A (?) hint: what to type in the field");
     click(&app, 800.0, 640.0); // anywhere closes it
     app.invoke_toggle_show_password();
@@ -642,6 +676,114 @@ fn main() {
     app.invoke_select_category(7);
     app.invoke_new_item();
     camera.shot("editor-identity", "A new identity: its details as fields");
+    // Filled in, with Brazilian documents: CPF, RG, CNH; the CEP's button.
+    app.set_ed_title("Me".into());
+    app.set_ed_username("Alex Demo da Silva".into());
+    app.set_ed_documents_br(true);
+    for (index, value) in [
+        (1, "14/03/1990"),
+        (2, "Brazilian"),
+        (3, "Campinas, SP"),
+        (4, "Maria Demo"),
+        (8, "SSP"),
+        (9, "SP"),
+        (10, "02/05/2015"),
+        (12, "AB"),
+        (13, "10/02/2031"),
+        (21, "alex@example.com"),
+        (22, "(11) 90000-0000"),
+        (24, "01310-100"),
+        (25, "Avenida Paulista"),
+        (26, "1000"),
+        (27, "Apt 52"),
+        (28, "Bela Vista"),
+        (29, "Sao Paulo"),
+        (30, "SP"),
+        (31, "Brazil"),
+    ] {
+        app.invoke_field_edited(index, false, value.into());
+    }
+    for (index, value) in [
+        (6, "000.000.000-00"),
+        (7, "00.000.000-0"),
+        (11, "00000000000"),
+    ] {
+        app.invoke_field_hidden_edit(index, false);
+        type_into(&app, 21, value);
+    }
+    app.invoke_field_hidden_edit(6, false);
+    camera.tall_shot(
+        "editor-identity-br",
+        "An identity: person, documents (Brazil's), contact, address with the CEP, work",
+        1760,
+    );
+    app.invoke_save_item();
+    camera.tall_shot(
+        "vault-identity",
+        "An identity's page: grouped as its editor, document numbers hidden",
+        1180,
+    );
+    app.invoke_toggle_sidebar();
+    camera.shot(
+        "vault-identity-wide",
+        "With room: person and contact side by side, documents in two columns",
+    );
+    app.invoke_toggle_sidebar();
+    app.invoke_select_category(0);
+
+    // An SSH key: where it connects, a new Ed25519 key, the private key behind its eye.
+    app.invoke_new_item();
+    app.set_ed_kind(4);
+    app.set_ed_title("Home server".into());
+    app.set_ed_username("root".into());
+    app.set_ed_ssh_host("192.168.100.1".into());
+    app.set_ed_ssh_port("2222".into());
+    app.invoke_ssh_generate();
+    camera.tall_shot(
+        "editor-ssh",
+        "SSH key editor: user @ host : port and the ssh command; the key, its public half",
+        1000,
+    );
+    app.invoke_ed_ssh_toggle_private();
+    camera.tall_shot(
+        "editor-ssh-private",
+        "The private key shown in its field, to read, edit or paste over",
+        1000,
+    );
+    app.invoke_ed_ssh_toggle_private();
+    app.invoke_save_item();
+    camera.shot("vault-ssh", "An SSH key's page: the ssh command to copy");
+
+    // A secure note's editor: the note first.
+    select_title(&app, "Home Wi-Fi");
+    app.invoke_edit_item();
+    camera.tall_shot(
+        "editor-note",
+        "Secure note editor: the note, then fields and files",
+        900,
+    );
+    app.invoke_cancel_edit();
+
+    // An authenticator linked to a login: the code goes into that login.
+    app.invoke_new_item();
+    app.set_ed_kind(3);
+    type_into(
+        &app,
+        22,
+        "otpauth://totp/Proton:me?secret=JBSWY3DPEHPK3PXP&issuer=Proton",
+    );
+    app.invoke_ed_link_search_edited("pro".into());
+    camera.tall_shot(
+        "editor-authenticator-search",
+        "An authenticator: find the login its code goes into",
+        900,
+    );
+    app.invoke_ed_link_pick(0);
+    camera.tall_shot(
+        "editor-authenticator-linked",
+        "Linked: the title, site and icon come from the login",
+        900,
+    );
     app.invoke_cancel_edit();
     app.invoke_select_category(0);
     select_title(&app, "GitHub");

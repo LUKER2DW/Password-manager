@@ -896,6 +896,25 @@ export component AppWindow inherits Window {
     in property <string> detail-notes;
     in property <[DetailField]> detail-fields;
     in property <string> detail-folder;
+    // An SSH key's `ssh` command; an identity's Brazilian documents; when the item changed.
+    in property <string> detail-ssh-command;
+    callback copy-ssh-command();
+    in property <bool> detail-documents-br;
+    in property <int> detail-updated-unit: -1;
+    in property <int> detail-updated-amount;
+    // An identity's page in boxes (view::identity_page).
+    in property <[DetailField]> detail-id-person;
+    in property <[DetailField]> detail-id-contact;
+    in property <[DetailField]> detail-id-documents;
+    in property <[DetailField]> detail-id-others;
+    in property <string> detail-id-address;
+    callback copy-address();
+    // A card's face: the places of its number and code among its fields (-1 none).
+    in property <int> detail-card-number-index: -1;
+    in property <int> detail-card-code-index: -1;
+    in property <string> detail-card-masked;
+    in property <string> detail-card-expiry;
+    in property <bool> detail-card-expired;
     in property <int> detail-codes-total;
     in property <[FileRow]> detail-files;
     callback file-save(int);
@@ -987,6 +1006,9 @@ export component AppWindow inherits Window {
     callback copy-history(int);
     callback clear-history();
 
+    // How wide the item list is (the line beside it is dragged; a double click puts it back).
+    in-out property <length> list-width: 320px;
+
     // ---- editor ----
     in property <bool> editing-item;
     in property <bool> editor-is-new;
@@ -1000,12 +1022,47 @@ export component AppWindow inherits Window {
     in property <bool> ed-has-site-icon;
     callback ed-url-changed();
     changed ed-url => { root.ed-url-changed(); }
+    changed ed-title => { root.ed-url-changed(); }
     in-out property <string> ed-icon-url;
     // A line icon chosen for the item ("" = automatic) and its colours (IconLook).
     in-out property <string> ed-glyph;
     in-out property <int> ed-glyph-color;
     in-out property <int> ed-glyph-bg;
-    in-out property <string> ed-totp;
+    // The setup key is secret field 22; the code it makes now, once it is a key.
+    in property <string> ed-code;
+    in property <int> ed-code-left;
+    in property <int> ed-code-period: 30;
+    in property <int> ed-code-digits: 6;
+    in property <string> ed-code-algorithm;
+    callback ed-qr-read();
+    callback ed-qr-paste();
+    callback ed-qr-picture();
+    // The editor's tile: the item's letter and colour when it has no icon of its own.
+    in property <string> ed-tile-initial;
+    in property <color> ed-tile-tint: #3D4F6B;
+    callback ed-kind-changed();
+    changed ed-kind => { root.ed-kind-changed(); }
+    // An identity's own details (vault_core::identity::FIELDS) and whose documents they are.
+    in property <[EditField]> ed-id-fields;
+    in-out property <bool> ed-documents-br;
+    in property <bool> ed-cep-busy;
+    callback ed-cep-fill();
+    // An SSH key: where it connects, and its private key while shown.
+    in-out property <string> ed-ssh-host;
+    in-out property <string> ed-ssh-port;
+    in property <bool> ed-ssh-private-open;
+    in-out property <string> ed-ssh-private-text;
+    callback ed-ssh-toggle-private();
+    callback ed-ssh-copy(int);
+    // An authenticator linked to a login.
+    in property <bool> ed-linked;
+    in property <string> ed-linked-title;
+    in property <string> ed-linked-subtitle;
+    in-out property <string> ed-link-search;
+    in property <[ItemRow]> ed-link-rows;
+    callback ed-link-search-edited(string);
+    callback ed-link-pick(int);
+    callback ed-link-clear();
     in-out property <string> ed-notes;
     in-out property <bool> ed-favorite;
     in-out property <bool> ed-reprompt;
@@ -1473,7 +1530,7 @@ export component AppWindow inherits Window {
         // width next to the index; the item list belongs to browsing items only.
         if !root.sidebar-hidden: Rectangle { width: 1px; background: Theme.rule; }
         if root.panel == Panel.detail || root.panel == Panel.editor: ItemList {
-            width: 320px;
+            width: root.list-width;
             items: root.items;
             selected: root.selected;
             total: root.total-items;
@@ -1496,7 +1553,24 @@ export component AppWindow inherits Window {
             select(index) => { root.select(index); }
             new-item => { root.new-item(); }
         }
-        if root.panel == Panel.detail || root.panel == Panel.editor: Rectangle { width: 1px; background: Theme.rule; }
+        // The line between the list and the page: dragged sideways, it makes the list wider or
+        // narrower (and the page with it).
+        if root.panel == Panel.detail || root.panel == Panel.editor: Rectangle {
+            width: 1px;
+            background: divider-touch.pressed || divider-touch.has-hover ? Theme.marker : Theme.rule;
+            divider-touch := TouchArea {
+                x: -3px;
+                width: 7px;
+                mouse-cursor: MouseCursor.col-resize;
+                // The line moves with the list, so each move adds what the pointer moved since.
+                moved => {
+                    if (self.pressed) {
+                        root.list-width = Math.clamp(root.list-width + self.mouse-x - self.pressed-x, 240px, 560px);
+                    }
+                }
+                double-clicked => { root.list-width = 320px; }
+            }
+        }
         Rectangle {
             horizontal-stretch: 1;
             background: Theme.sheet;
@@ -1543,6 +1617,22 @@ export component AppWindow inherits Window {
                 notes: root.detail-notes;
                 fields: root.detail-fields;
                 folder: root.detail-folder;
+                ssh-command: root.detail-ssh-command;
+                copy-ssh-command => { root.copy-ssh-command(); }
+                documents-br: root.detail-documents-br;
+                updated-unit: root.detail-updated-unit;
+                updated-amount: root.detail-updated-amount;
+                id-person: root.detail-id-person;
+                id-contact: root.detail-id-contact;
+                id-documents: root.detail-id-documents;
+                id-others: root.detail-id-others;
+                id-address: root.detail-id-address;
+                copy-address => { root.copy-address(); }
+                card-number-index: root.detail-card-number-index;
+                card-code-index: root.detail-card-code-index;
+                card-masked: root.detail-card-masked;
+                card-expiry: root.detail-card-expiry;
+                card-expired: root.detail-card-expired;
                 codes-total: root.detail-codes-total;
                 files: root.detail-files;
                 file-save(i) => { root.file-save(i); }
@@ -1641,7 +1731,34 @@ export component AppWindow inherits Window {
                 glyph <=> root.ed-glyph;
                 glyph-color <=> root.ed-glyph-color;
                 glyph-bg <=> root.ed-glyph-bg;
-                totp <=> root.ed-totp;
+                code: root.ed-code;
+                code-left: root.ed-code-left;
+                code-period: root.ed-code-period;
+                code-digits: root.ed-code-digits;
+                code-algorithm: root.ed-code-algorithm;
+                qr-read => { root.ed-qr-read(); }
+                qr-paste => { root.ed-qr-paste(); }
+                qr-picture => { root.ed-qr-picture(); }
+                tile-initial: root.ed-tile-initial;
+                tile-tint: root.ed-tile-tint;
+                id-fields: root.ed-id-fields;
+                documents-br <=> root.ed-documents-br;
+                cep-busy: root.ed-cep-busy;
+                cep-fill => { root.ed-cep-fill(); }
+                ssh-host <=> root.ed-ssh-host;
+                ssh-port <=> root.ed-ssh-port;
+                ssh-private-open: root.ed-ssh-private-open;
+                ssh-private-text <=> root.ed-ssh-private-text;
+                ssh-toggle-private => { root.ed-ssh-toggle-private(); }
+                ssh-copy(i) => { root.ed-ssh-copy(i); }
+                linked: root.ed-linked;
+                linked-title: root.ed-linked-title;
+                linked-subtitle: root.ed-linked-subtitle;
+                link-search <=> root.ed-link-search;
+                link-rows: root.ed-link-rows;
+                link-search-edited(t) => { root.ed-link-search-edited(t); }
+                link-pick(i) => { root.ed-link-pick(i); }
+                link-clear => { root.ed-link-clear(); }
                 notes <=> root.ed-notes;
                 favorite <=> root.ed-favorite;
                 reprompt <=> root.ed-reprompt;
@@ -2127,6 +2244,7 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 6 ? @tr("Remove the hidden field “{}”?", root.confirm-arg)
             : root.confirm-kind == 8 ? @tr("Show “{}” as plain text?", root.confirm-arg)
             : root.confirm-kind == 9 ? @tr("Restore the version replaced on {}?", root.confirm-arg)
+            : root.confirm-kind == 10 ? @tr("Replace the setup key of “{}”?", root.confirm-arg)
             : @tr("Clear the history of generated passwords?");
         text: root.confirm-kind == 1 ? @tr("The new password is saved in its place. The old one stays in the item's password history, in case the site didn't take the change.")
             : root.confirm-kind == 2 ? @tr("The passkey for {} is gone once you save the item. The site still expects it until you remove it in the site's security settings too.", root.confirm-arg)
@@ -2137,8 +2255,9 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 8 ? (root.guard-hello-on ? @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Windows Hello confirms it's you first.")
                 : @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Confirm it's you first."))
             : root.confirm-kind == 9 ? @tr("The item takes that version's title, username, password, websites, notes, codes and fields. What it holds now is kept as an earlier version, so you can go back.")
+            : root.confirm-kind == 10 ? @tr("The login makes its one-time codes from this key from now on. Its old key is kept in its earlier versions.")
             : @tr("Every password the generator made and you used is deleted from this list. The logins keep theirs.");
-        action: root.confirm-kind == 1 ? @tr("Replace") : root.confirm-kind == 3 || root.confirm-kind == 7 ? @tr("Clear")
+        action: root.confirm-kind == 1 || root.confirm-kind == 10 ? @tr("Replace") : root.confirm-kind == 3 || root.confirm-kind == 7 ? @tr("Clear")
             : root.confirm-kind == 8 ? @tr("Show as plain text") : root.confirm-kind == 9 ? @tr("Restore") : @tr("Remove");
         danger: root.confirm-kind != 9;
         // Showing a hidden field asks the item lock's check here (Windows Hello, or what it

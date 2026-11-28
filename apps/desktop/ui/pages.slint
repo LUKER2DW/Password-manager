@@ -2,9 +2,9 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
-import { DetailField, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
+import { DetailField, ItemRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, IconLook, FolderLook } from "icons.slint";
-import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown } from "widgets.slint";
+import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
 import { StrengthMeter } from "strength.slint";
 import { VaultMark } from "vault.slint";
@@ -72,15 +72,38 @@ component FieldRow inherits VerticalLayout {
     in property <bool> in-clear: false;
     // A click on the value copies it (a one-time code), as its Copy button does.
     in property <bool> click-copies: false;
+    // The name of the section this row starts (an identity's Person, Documents…).
+    in property <string> heading;
     callback activated();
     callback copy-clicked();
     spacing: 0px;
+    // A hairline between rows (the card hides the one above its first row).
     HorizontalLayout {
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        Rule { }
+    }
+    // The rows below it line up with it.
+    if root.heading != "": HorizontalLayout {
+        padding-left: 12px;
+        height: 34px;
+        Text {
+            text: root.heading;
+            font-size: Theme.small;
+            font-weight: 600;
+            color: Theme.graphite;
+            vertical-alignment: bottom;
+        }
+    }
+    HorizontalLayout {
+        padding-top: 9px;
+        padding-bottom: 9px;
+        padding-left: 12px;
+        padding-right: 8px;
         spacing: 12px;
+        min-height: 54px;
         HorizontalLayout {
-            width: 186px;
+            width: 174px;
             spacing: 10px;
             alignment: start;
             VerticalLayout {
@@ -160,7 +183,27 @@ component FieldRow inherits VerticalLayout {
         }
         @children
     }
-    Rule { }
+}
+
+// The item page's facts: one card of equal rows.
+component FactCard inherits Rectangle {
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.rule;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 0px;
+        @children
+    }
+    // No line above the first row.
+    Rectangle {
+        x: 1px;
+        y: 6px;
+        width: parent.width - 2px;
+        height: 1px;
+        background: Theme.panel;
+    }
 }
 
 // Where the item lock's PIN, password or master password is typed. One right answer opens
@@ -269,6 +312,416 @@ component LockBox inherits Rectangle {
     }
 }
 
+// A card on its item page, drawn as the card itself: the chip, the contactless mark, the
+// network, the number (masked until its eye shows it), the name and the expiry; its back (the
+// stripe, the signature strip and the CVV) turns into view while the CVV is shown or copied.
+component CardFace inherits Rectangle {
+    in property <int> brand;
+    in property <string> number;
+    in property <string> name;
+    in property <string> expiry;
+    in property <bool> expired;
+    in property <string> cvv;
+    in property <bool> back;
+    // 0 the front, 1 the back; the card turns about its upright axis.
+    property <float> turn: root.back ? 1 : 0;
+    animate turn { duration: 520ms; easing: ease-in-out; }
+    property <bool> showing-back: root.turn > 0.5;
+    property <brush> face: root.brand == 1 ? @linear-gradient(135deg, #1D3F8F 0%, #2F66D0 100%)
+        : root.brand == 2 ? @linear-gradient(135deg, #2A2523 0%, #5A3B26 100%)
+        : root.brand == 3 ? @linear-gradient(135deg, #1F6C78 0%, #3FA2A8 100%)
+        : root.brand == 4 ? @linear-gradient(135deg, #1E1E22 0%, #3A3A44 100%)
+        : @linear-gradient(135deg, #243040 0%, #3A4A60 100%);
+    width: 320px;
+    height: 200px;
+    accessible-role: image;
+    accessible-label: root.showing-back ? @tr("The back of the card") : @tr("The front of the card");
+
+    Rectangle {
+        transform-scale-x: Math.max(0.02, Math.abs(Math.cos(root.turn * 180deg))) * 100%;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        border-radius: 14px;
+        background: root.face;
+        border-width: 1px;
+        border-color: #FFFFFF22;
+        clip: true;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000066;
+
+        // A soft sheen across the card.
+        Rectangle {
+            x: parent.width * 0.35;
+            y: -parent.height * 0.6;
+            width: parent.width;
+            height: parent.height * 1.4;
+            border-radius: self.height / 2;
+            background: #FFFFFF0C;
+        }
+
+        if !root.showing-back: Rectangle {
+            // The chip, with its contacts.
+            Rectangle {
+                x: 22px;
+                y: 62px;
+                width: 44px;
+                height: 34px;
+                border-radius: 6px;
+                background: @linear-gradient(135deg, #E8C76A 0%, #B98E2C 100%);
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 44;
+                    viewbox-height: 34;
+                    commands: "M0 11 H14 M0 23 H14 M30 11 H44 M30 23 H44 M14 0 V34 M30 0 V34 M14 17 H30";
+                    stroke: #7A5B16AA;
+                    stroke-width: 1px;
+                    fill: transparent;
+                }
+            }
+            // Contactless.
+            Path {
+                x: 76px;
+                y: 66px;
+                width: 22px;
+                height: 26px;
+                viewbox-width: 22;
+                viewbox-height: 26;
+                commands: "M3 8 A8 8 0 0 1 3 18 M8 5 A12 12 0 0 1 8 21 M13 2 A16 16 0 0 1 13 24";
+                stroke: #FFFFFFB0;
+                stroke-width: 1.8px;
+                fill: transparent;
+            }
+            // The network.
+            BrandMark {
+                x: parent.width - self.width - 16px;
+                y: 14px;
+                brand: root.brand;
+                size: 58px;
+            }
+            Text {
+                x: 22px;
+                y: 112px;
+                width: parent.width - 44px;
+                text: root.number;
+                font-family: Theme.mono-font;
+                font-size: 19px;
+                letter-spacing: 1px;
+                color: #FFFFFF;
+                overflow: elide;
+            }
+            Text {
+                x: 22px;
+                y: 150px;
+                text: @tr("Card holder");
+                font-size: 9px;
+                color: #FFFFFF99;
+            }
+            Text {
+                x: 22px;
+                y: 163px;
+                width: parent.width - 130px;
+                text: root.name;
+                font-size: 13px;
+                color: #FFFFFF;
+                overflow: elide;
+            }
+            Text {
+                x: parent.width - 94px;
+                y: 150px;
+                text: @tr("Valid thru");
+                font-size: 9px;
+                color: #FFFFFF99;
+            }
+            Text {
+                x: parent.width - 94px;
+                y: 163px;
+                text: root.expiry;
+                font-family: Theme.mono-font;
+                font-size: 13px;
+                color: root.expired ? #FFB0A8 : #FFFFFF;
+            }
+        }
+
+        if root.showing-back: Rectangle {
+            // The magnetic stripe.
+            Rectangle {
+                y: 22px;
+                height: 40px;
+                background: #0B0E13;
+            }
+            // The signature strip, the CVV at its end.
+            Rectangle {
+                x: 18px;
+                y: 82px;
+                width: parent.width - 36px;
+                height: 36px;
+                border-radius: 4px;
+                background: #E9EDF2;
+                Path {
+                    x: 8px;
+                    width: parent.width - 90px;
+                    height: parent.height;
+                    viewbox-width: 200;
+                    viewbox-height: 36;
+                    commands: "M0 12 H200 M0 18 H200 M0 24 H200";
+                    stroke: #C9D0D9;
+                    stroke-width: 1px;
+                    fill: transparent;
+                }
+                Rectangle {
+                    x: parent.width - self.width - 6px;
+                    y: 4px;
+                    width: 64px;
+                    height: parent.height - 8px;
+                    border-radius: 3px;
+                    background: #FFFFFF;
+                    border-width: 1px;
+                    border-color: #C9D0D9;
+                    Text {
+                        text: root.cvv != "" ? root.cvv : "•••";
+                        font-family: Theme.mono-font;
+                        font-size: 15px;
+                        color: #1A222D;
+                    }
+                }
+            }
+            Text {
+                x: parent.width - 18px - 64px;
+                y: 124px;
+                text: @tr("CVV");
+                font-size: 9px;
+                color: #FFFFFF99;
+            }
+            Text {
+                x: 18px;
+                y: 150px;
+                width: parent.width - 36px;
+                text: @tr("The security code is on the back of the card.");
+                font-size: 11px;
+                color: #FFFFFFB0;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// One line of a box on an identity's or a card's page: its label, its value (a secret's dots,
+// itself while its eye shows it), a quieter note beside it, its eye and Copy.
+component BoxRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> note;
+    in property <bool> secret;
+    in property <bool> hideable;
+    in property <bool> shown;
+    in property <bool> mono;
+    in property <length> label-width: 120px;
+    in property <bool> copyable: true;
+    callback reveal();
+    callback copy();
+    spacing: 8px;
+    min-height: 36px;
+    Text {
+        width: root.label-width;
+        text: root.label;
+        font-size: Theme.small;
+        color: Theme.graphite;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.secret && !root.shown: Text {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        text: "••••••••";
+        font-size: Theme.body;
+        color: Theme.graphite;
+        vertical-alignment: center;
+        accessible-label: @tr("{}: shown on screen, not read aloud", root.label);
+    }
+    if root.secret && root.shown: VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        accessible-role: AccessibleRole.text;
+        accessible-label: @tr("{}: shown on screen, not read aloud", root.label);
+        ShownText { text: root.value; wrap: false; }
+    }
+    if !root.secret: PlainText {
+        horizontal-stretch: 1;
+        text: root.value;
+        mono: root.mono;
+    }
+    if root.note != "": Text {
+        text: root.note;
+        font-size: Theme.small;
+        color: Theme.graphite;
+        vertical-alignment: center;
+    }
+    if root.hideable: EyeButton {
+        open: root.shown;
+        clicked => { root.reveal(); }
+    }
+    if root.copyable: VerticalLayout {
+        alignment: center;
+        IconButton {
+            width: 32px;
+            height: 32px;
+            icon: "copy";
+            label: @tr("Copy");
+            clicked => { root.copy(); }
+        }
+    }
+}
+
+// A box of an identity's page: its small heading, its rows; in two columns where it is wide.
+component IdBox inherits Rectangle {
+    in property <string> heading;
+    in property <[DetailField]> rows;
+    in property <bool> documents-br;
+    in property <bool> two-columns;
+    in property <int> revealed-field;
+    in property <string> revealed-field-value;
+    // A first row of its own (the person's name), copied with `copy-first`.
+    in property <string> first-label;
+    in property <string> first-value;
+    callback copy-first();
+    callback reveal(int);
+    callback copy(int);
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.rule;
+    background: Theme.panel;
+    pure function label-of(row: DetailField) -> string {
+        return row.code > 0 ? Messages.identity-label(row.code - 1, root.documents-br) : row.label;
+    }
+    VerticalLayout {
+        padding: 14px;
+        padding-top: 10px;
+        spacing: 2px;
+        alignment: start;
+        if root.heading != "": Text {
+            text: root.heading;
+            font-size: Theme.small;
+            font-weight: 600;
+            color: Theme.graphite;
+            height: 26px;
+            vertical-alignment: center;
+        }
+        if root.first-value != "": BoxRow {
+            label: root.first-label;
+            value: root.first-value;
+            copy => { root.copy-first(); }
+        }
+        if !root.two-columns: VerticalLayout {
+            for row in root.rows: BoxRow {
+                label: root.label-of(row);
+                value: row.index == root.revealed-field ? root.revealed-field-value : row.value;
+                note: row.note;
+                secret: row.sensitive;
+                hideable: row.hideable;
+                shown: row.index == root.revealed-field && root.revealed-field-value != "";
+                mono: row.sensitive;
+                reveal => { root.reveal(row.index); }
+                copy => { root.copy(row.index); }
+            }
+        }
+        if root.two-columns: HorizontalLayout {
+            spacing: 24px;
+            for column in 2: VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 0px;
+                for row[i] in root.rows: VerticalLayout {
+                    if Math.mod(i, 2) == column: BoxRow {
+                        label-width: 110px;
+                        label: root.label-of(row);
+                        value: row.index == root.revealed-field ? root.revealed-field-value : row.value;
+                        note: row.note;
+                        secret: row.sensitive;
+                        hideable: row.hideable;
+                        shown: row.index == root.revealed-field && root.revealed-field-value != "";
+                        mono: row.sensitive;
+                        reveal => { root.reveal(row.index); }
+                        copy => { root.copy(row.index); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+// A card's rows beside its face: the number, the name, the expiry, the CVV and the PIN.
+component CardRows inherits Rectangle {
+    in property <int> number-index;
+    in property <int> code-index;
+    in property <string> masked;
+    in property <string> username;
+    in property <string> expiry;
+    in property <bool> expired;
+    in property <bool> locked;
+    in property <bool> has-password;
+    in property <int> revealed-field;
+    in property <string> revealed-field-value;
+    in property <string> revealed-password;
+    callback reveal-field(int);
+    callback copy-field(int);
+    callback copy-username();
+    callback reveal();
+    callback conceal();
+    callback copy-password();
+    callback cvv-copied();
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.rule;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 12px;
+        alignment: start;
+        BoxRow {
+            label: @tr("Card number");
+            value: root.revealed-field == root.number-index && root.revealed-field-value != "" ? root.revealed-field-value : root.masked;
+            mono: true;
+            hideable: !root.locked;
+            shown: root.revealed-field == root.number-index && root.revealed-field-value != "";
+            reveal => { root.reveal-field(root.number-index); }
+            copy => { root.copy-field(root.number-index); }
+        }
+        BoxRow {
+            label: @tr("Name on card");
+            value: root.username;
+            copy => { root.copy-username(); }
+        }
+        BoxRow {
+            label: @tr("Expires");
+            value: root.expired ? @tr("{} (expired)", root.expiry) : root.expiry;
+            mono: true;
+            copyable: false;
+        }
+        if root.code-index >= 0: BoxRow {
+            label: @tr("CVV");
+            value: root.revealed-field-value;
+            secret: true;
+            hideable: true;
+            shown: root.revealed-field == root.code-index && root.revealed-field-value != "";
+            reveal => { root.reveal-field(root.code-index); }
+            copy => {
+                root.copy-field(root.code-index);
+                root.cvv-copied();
+            }
+        }
+        if root.has-password: BoxRow {
+            label: @tr("PIN");
+            value: root.revealed-password;
+            secret: true;
+            hideable: true;
+            shown: root.revealed-password != "";
+            reveal => { if (root.revealed-password != "") { root.conceal(); } else { root.reveal(); } }
+            copy => { root.copy-password(); }
+        }
+    }
+}
+
 export component DetailPage inherits Rectangle {
     in property <bool> has-item;
     in property <string> title;
@@ -301,6 +754,32 @@ export component DetailPage inherits Rectangle {
     // the new names).
     callback passkey-signal(int, bool);
     in property <string> folder;
+    // An SSH key's `ssh` command, to copy.
+    in property <string> ssh-command;
+    callback copy-ssh-command();
+    // An identity's documents are Brazilian: labelled RG, CPF, CNH…
+    in property <bool> documents-br;
+    // When the item last changed (Messages.ago; -1 unknown).
+    in property <int> updated-unit: -1;
+    in property <int> updated-amount;
+    // An identity's page in boxes (view::identity_page): the person, the contact, the
+    // documents, the address, and work and other fields (a card's other fields too).
+    in property <[DetailField]> id-person;
+    in property <[DetailField]> id-contact;
+    in property <[DetailField]> id-documents;
+    in property <[DetailField]> id-others;
+    in property <string> id-address;
+    callback copy-address();
+    // A card: the places of its number and code among its fields, the number masked.
+    in property <int> card-number-index: -1;
+    in property <int> card-code-index: -1;
+    in property <string> card-masked;
+    in property <string> card-expiry;
+    in property <bool> card-expired;
+    property <bool> card-face: root.kind == 1 && root.card-masked != "";
+    // The card turns over for a few seconds when its CVV is copied.
+    property <bool> cvv-copied;
+    property <bool> wide: root.width >= 820px;
     in property <int> codes-total;
     in property <int> codes-left;
     // Filled only while the codes are shown.
@@ -409,12 +888,12 @@ export component DetailPage inherits Rectangle {
             alignment: start;
 
             HorizontalLayout {
-                padding-bottom: 22px;
+                padding-bottom: 20px;
                 spacing: 16px;
                 VerticalLayout {
                     alignment: center;
                     if root.glyph != "" || root.kind != 1 || root.brand == 0: ItemIcon {
-                        size: 48px;
+                        size: 52px;
                         icon: root.icon;
                         has-icon: root.has-icon;
                         initial: root.initial;
@@ -434,10 +913,11 @@ export component DetailPage inherits Rectangle {
                     spacing: 4px;
                     alignment: center;
                     PageTitle { text: root.title; }
+                    // Where it is (its folder, else its kind) and when it last changed.
                     Text {
-                        text: root.folder != ""
-                            ? @tr("{} · in {}", Messages.kind-name(root.kind), root.folder)
-                            : Messages.kind-name(root.kind);
+                        text: root.updated-unit < 0
+                            ? (root.folder != "" ? root.folder : Messages.kind-name(root.kind))
+                            : @tr("{} · updated {}", root.folder != "" ? root.folder : Messages.kind-name(root.kind), Messages.ago(root.updated-unit, root.updated-amount));
                         font-size: Theme.small;
                         color: Theme.graphite;
                     }
@@ -476,11 +956,23 @@ export component DetailPage inherits Rectangle {
                         }
                     }
                 }
+                if !root.trashed: VerticalLayout {
+                    alignment: start;
+                    horizontal-stretch: 0;
+                    QuietButton {
+                        horizontal-stretch: 0;
+                        outlined: true;
+                        icon: "pencil";
+                        text: @tr("Edit");
+                        enabled: !root.locked;
+                        clicked => { root.edit(); }
+                    }
+                }
             }
-            Rule { }
+            if (root.kind != 5 && !root.card-face) || root.locked: FactCard {
 
-            if root.username != "": FieldRow {
-                label: root.kind == 1 ? @tr("Name on card") : root.username-is-email ? @tr("Email") : @tr("Username");
+            if root.username != "" && root.kind != 5 && !root.card-face: FieldRow {
+                label: root.kind == 1 ? @tr("Name on card") : root.kind == 5 ? @tr("Full name") : root.kind == 4 ? @tr("User") : root.username-is-email ? @tr("Email") : @tr("Username");
                 icon: root.username-is-email ? "mail" : "user";
                 value: root.username;
                 QuietButton {
@@ -506,7 +998,7 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
-            if root.has-password: FieldRow {
+            if root.has-password && !root.card-face: FieldRow {
                 label: root.kind == 1 ? @tr("PIN") : root.kind == 4 ? @tr("Private key") : @tr("Password");
                 icon: root.kind == 1 ? "pin" : root.kind == 4 ? "terminal" : "key";
                 value: root.revealed-password != "" ? root.revealed-password : "••••••••••••";
@@ -665,6 +1157,21 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
+            // An SSH key: the command that connects with it.
+            if root.ssh-command != "": FieldRow {
+                label: @tr("Connect");
+                icon: "terminal";
+                value: root.ssh-command;
+                mono: true;
+                QuietButton {
+                    text: @tr("Copy");
+                    clicked => { root.copy-ssh-command(); }
+                }
+            }
+
+            // Websites belong to logins: a card's, a note's, a key's or an identity's stay kept
+            // but aren't shown.
+            if root.kind == 0 || root.kind == 3: VerticalLayout {
             for url[index] in root.urls: FieldRow {
                 label: @tr("Website");
                 icon: "globe";
@@ -680,10 +1187,13 @@ export component DetailPage inherits Rectangle {
                     clicked => { root.copy-url(index); }
                 }
             }
+            }
 
-            for field in root.fields: field-row := FieldRow {
+            for field in root.fields: VerticalLayout {
+            if root.kind != 5 && !root.card-face: field-row := FieldRow {
                 property <bool> shown: field.index == root.revealed-field && root.revealed-field-value != "";
-                label: field.label;
+                label: field.code > 0 ? Messages.identity-label(field.code - 1, root.documents-br) : field.label;
+                heading: Messages.identity-section(field.heading);
                 icon: field.icon;
                 value: self.shown ? root.revealed-field-value : field.sensitive ? "••••••••" : field.value;
                 secret: field.sensitive;
@@ -703,6 +1213,7 @@ export component DetailPage inherits Rectangle {
                     text: @tr("Copy");
                     clicked => { root.copy-field(field.index); }
                 }
+            }
             }
 
             if root.codes-total > 0: FieldRow {
@@ -771,9 +1282,210 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
+            }
+
+            // A card: the card itself beside its rows (under them where the page is narrow).
+            if root.card-face: Rectangle { height: 4px; }
+            if root.card-face && root.wide: HorizontalLayout {
+                spacing: 20px;
+                VerticalLayout {
+                    alignment: start;
+                    CardFace {
+                            brand: root.brand;
+                            number: root.revealed-field == root.card-number-index && root.revealed-field-value != "" ? root.revealed-field-value : root.card-masked;
+                            name: root.username;
+                            expiry: root.card-expiry;
+                            expired: root.card-expired;
+                            cvv: root.revealed-field == root.card-code-index ? root.revealed-field-value : "";
+                            back: (root.card-code-index >= 0 && root.revealed-field == root.card-code-index && root.revealed-field-value != "") || root.cvv-copied;
+                        }
+                }
+                CardRows {
+                        horizontal-stretch: 1;
+                        number-index: root.card-number-index;
+                        code-index: root.card-code-index;
+                        masked: root.card-masked;
+                        username: root.username;
+                        expiry: root.card-expiry;
+                        expired: root.card-expired;
+                        locked: root.locked;
+                        has-password: root.has-password;
+                        revealed-field: root.revealed-field;
+                        revealed-field-value: root.revealed-field-value;
+                        revealed-password: root.revealed-password;
+                        reveal-field(i) => { root.reveal-field(i); }
+                        copy-field(i) => { root.copy-field(i); }
+                        copy-username => { root.copy-username(); }
+                        reveal => { root.reveal(); }
+                        conceal => { root.conceal(); }
+                        copy-password => { root.copy-password(); }
+                        cvv-copied => {
+                            root.cvv-copied = true;
+                            cvv-timer.running = true;
+                            cvv-timer.restart();
+                        }
+                    }
+            }
+            if root.card-face && !root.wide: VerticalLayout {
+                spacing: 16px;
+                HorizontalLayout {
+                    alignment: start;
+                    CardFace {
+                            brand: root.brand;
+                            number: root.revealed-field == root.card-number-index && root.revealed-field-value != "" ? root.revealed-field-value : root.card-masked;
+                            name: root.username;
+                            expiry: root.card-expiry;
+                            expired: root.card-expired;
+                            cvv: root.revealed-field == root.card-code-index ? root.revealed-field-value : "";
+                            back: (root.card-code-index >= 0 && root.revealed-field == root.card-code-index && root.revealed-field-value != "") || root.cvv-copied;
+                        }
+                }
+                CardRows {
+                        number-index: root.card-number-index;
+                        code-index: root.card-code-index;
+                        masked: root.card-masked;
+                        username: root.username;
+                        expiry: root.card-expiry;
+                        expired: root.card-expired;
+                        locked: root.locked;
+                        has-password: root.has-password;
+                        revealed-field: root.revealed-field;
+                        revealed-field-value: root.revealed-field-value;
+                        revealed-password: root.revealed-password;
+                        reveal-field(i) => { root.reveal-field(i); }
+                        copy-field(i) => { root.copy-field(i); }
+                        copy-username => { root.copy-username(); }
+                        reveal => { root.reveal(); }
+                        conceal => { root.conceal(); }
+                        copy-password => { root.copy-password(); }
+                        cvv-copied => {
+                            root.cvv-copied = true;
+                            cvv-timer.running = true;
+                            cvv-timer.restart();
+                        }
+                    }
+            }
+            cvv-timer := Timer {
+                interval: 4s;
+                running: false;
+                triggered => {
+                    root.cvv-copied = false;
+                    self.running = false;
+                }
+            }
+
+            // An identity: its details in boxes, as its editor groups them.
+            if root.kind == 5: VerticalLayout {
+                spacing: 14px;
+                if root.wide: HorizontalLayout {
+                    spacing: 14px;
+                    IdBox {
+                        horizontal-stretch: 1;
+                        heading: Messages.identity-section(1);
+                        first-label: @tr("Full name");
+                        first-value: root.username;
+                        copy-first => { root.copy-username(); }
+                        rows: root.id-person;
+                        documents-br: root.documents-br;
+                        revealed-field: root.revealed-field;
+                        revealed-field-value: root.revealed-field-value;
+                        reveal(i) => { root.reveal-field(i); }
+                        copy(i) => { root.copy-field(i); }
+                    }
+                    if root.id-contact.length > 0: IdBox {
+                        horizontal-stretch: 1;
+                        heading: Messages.identity-section(3);
+                        rows: root.id-contact;
+                        documents-br: root.documents-br;
+                        revealed-field: root.revealed-field;
+                        revealed-field-value: root.revealed-field-value;
+                        reveal(i) => { root.reveal-field(i); }
+                        copy(i) => { root.copy-field(i); }
+                    }
+                }
+                if !root.wide: IdBox {
+                    heading: Messages.identity-section(1);
+                    first-label: @tr("Full name");
+                    first-value: root.username;
+                    copy-first => { root.copy-username(); }
+                    rows: root.id-person;
+                    documents-br: root.documents-br;
+                    revealed-field: root.revealed-field;
+                    revealed-field-value: root.revealed-field-value;
+                    reveal(i) => { root.reveal-field(i); }
+                    copy(i) => { root.copy-field(i); }
+                }
+                if !root.wide && root.id-contact.length > 0: IdBox {
+                    heading: Messages.identity-section(3);
+                    rows: root.id-contact;
+                    documents-br: root.documents-br;
+                    revealed-field: root.revealed-field;
+                    revealed-field-value: root.revealed-field-value;
+                    reveal(i) => { root.reveal-field(i); }
+                    copy(i) => { root.copy-field(i); }
+                }
+                if root.id-documents.length > 0: IdBox {
+                    heading: Messages.identity-section(2);
+                    two-columns: root.wide;
+                    rows: root.id-documents;
+                    documents-br: root.documents-br;
+                    revealed-field: root.revealed-field;
+                    revealed-field-value: root.revealed-field-value;
+                    reveal(i) => { root.reveal-field(i); }
+                    copy(i) => { root.copy-field(i); }
+                }
+                if root.id-address != "": Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-top: 10px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            Text {
+                                horizontal-stretch: 1;
+                                text: Messages.identity-section(4);
+                                font-size: Theme.small;
+                                font-weight: 600;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                            }
+                            QuietButton {
+                                horizontal-stretch: 0;
+                                outlined: true;
+                                icon: "copy";
+                                text: @tr("Copy the address");
+                                clicked => { root.copy-address(); }
+                            }
+                        }
+                        Text {
+                            text: root.id-address;
+                            font-size: Theme.body;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            // Work and other fields (a card's other fields).
+            if (root.kind == 5 || root.card-face) && root.id-others.length > 0: VerticalLayout {
+                padding-top: 14px;
+                IdBox {
+                    heading: root.kind == 5 ? Messages.identity-section(5) : "";
+                    rows: root.id-others;
+                    documents-br: root.documents-br;
+                    revealed-field: root.revealed-field;
+                    revealed-field-value: root.revealed-field-value;
+                    reveal(i) => { root.reveal-field(i); }
+                    copy(i) => { root.copy-field(i); }
+                }
+            }
+
             if root.files.length > 0: VerticalLayout {
                 spacing: 6px;
-                padding-top: 6px;
+                padding-top: 16px;
                 Text { text: @tr("Files"); font-size: Theme.small; color: Theme.graphite; }
                 for file[index] in root.files: HorizontalLayout {
                     spacing: 10px;
@@ -798,7 +1510,7 @@ export component DetailPage inherits Rectangle {
             // Passkeys: the browser extension signs in to their site with them.
             if root.passkeys.length > 0: VerticalLayout {
                 spacing: 6px;
-                padding-top: 6px;
+                padding-top: 16px;
                 Text { text: @tr("Passkeys"); font-size: Theme.small; color: Theme.graphite; }
                 for passkey[index] in root.passkeys: VerticalLayout {
                   spacing: 4px;
@@ -859,32 +1571,57 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
-            // Notes read like every other fact: label on the left, the eye on the right, and
-            // the text under the row while it is shown.
-            if root.notes != "": FieldRow {
-                label: @tr("Notes");
-                icon: "note";
-                value: root.notes-shown ? "" : @tr("Hidden");
-                EyeButton {
-                    open: root.notes-shown;
-                    clicked => { root.notes-shown = !root.notes-shown; }
+            // Notes in a card of their own under their heading, hidden until the eye shows
+            // them (a note may hold secrets); copied through the app.
+            if root.notes != "": VerticalLayout {
+                padding-top: 16px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.kind == 2 ? @tr("Note") : @tr("Notes");
+                        font-size: Theme.small;
+                        color: Theme.graphite;
+                        vertical-alignment: center;
+                    }
+                    EyeButton {
+                        open: root.notes-shown;
+                        clicked => { root.notes-shown = !root.notes-shown; }
+                    }
+                    QuietButton {
+                        horizontal-stretch: 0;
+                        icon: "copy";
+                        text: @tr("Copy");
+                        clicked => { root.copy-notes(); }
+                    }
                 }
-                QuietButton {
-                    text: @tr("Copy");
-                    clicked => { root.copy-notes(); }
-                }
-            }
-            // The note as typed: its line breaks and blank lines kept, wrapped, selectable;
-            // copied through the app (out of the clipboard's history, cleared later).
-            if root.notes != "" && root.notes-shown: VerticalLayout {
-                padding-top: 6px;
-                padding-bottom: 10px;
-                NoteText {
+                // The note as typed: its line breaks and blank lines kept, wrapped, selectable.
+                if root.notes-shown: NoteText {
                     text: root.notes;
                     label: @tr("Notes: shown on screen, not read aloud");
                 }
+                if !root.notes-shown: Rectangle {
+                    height: 44px;
+                    border-radius: Theme.radius;
+                    background: Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    Text {
+                        x: 12px;
+                        text: @tr("Hidden: the eye shows it");
+                        font-size: Theme.body;
+                        color: Theme.graphite;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.notes-shown = true; }
+                    }
+                }
             }
 
+            if root.tags != "" || root.expires != "" || root.versions.length > 0: Rectangle { height: 16px; }
             if root.tags != "": FieldRow {
                 label: @tr("Tags");
                 icon: "list";
@@ -1014,12 +1751,6 @@ export component DetailPage inherits Rectangle {
                     outlined: true;
                     text: @tr("Lock");
                     clicked => { root.lock-secrets(); }
-                }
-                QuietButton {
-                    outlined: true;
-                    text: @tr("Edit");
-                    enabled: !root.locked;
-                    clicked => { root.edit(); }
                 }
                 if root.template: QuietButton {
                     outlined: true;
@@ -1225,6 +1956,320 @@ export component QuickGenerator inherits Rectangle {
     }
 }
 
+// A section of the editor: a card with a small heading and its coloured icon.
+component EditCard inherits Rectangle {
+    in property <string> heading;
+    in property <string> icon;
+    // Something on the heading's right (a short line, a hint).
+    in property <string> aside;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.rule;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Glyph { width: 16px; height: 16px; name: root.icon; tint: FieldColors.of(root.icon); }
+            }
+            Text {
+                text: root.heading;
+                font-size: Theme.body;
+                color: Theme.ink;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.aside != "": Text {
+                text: root.aside;
+                font-size: Theme.small;
+                color: Theme.graphite;
+                vertical-alignment: center;
+            }
+        }
+        @children
+    }
+}
+
+// The editor's title: a large line of text on an underline, its label above it.
+component TitleField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> required;
+    in property <bool> error;
+    in property <bool> read-only;
+    in-out property <string> text;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Text { text: root.label; font-size: Theme.small; color: Theme.graphite; }
+        if root.required: Text { text: "*"; font-size: Theme.small; font-weight: 700; color: Theme.seal; accessible-label: @tr("required"); }
+    }
+    Rectangle {
+        height: 40px;
+        input := TextInput {
+            text <=> root.text;
+            read-only: root.read-only;
+            single-line: true;
+            font-size: 26px;
+            color: root.read-only ? Theme.graphite : Theme.ink;
+            vertical-alignment: center;
+            selection-background-color: Theme.marker;
+            selection-foreground-color: Theme.on-marker;
+            accessible-label: root.label;
+        }
+        if root.text == "": Text {
+            x: 0px;
+            text: root.placeholder;
+            font-size: 26px;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            y: parent.height - self.height;
+            height: input.has-focus || root.error ? 2px : 1px;
+            background: root.error ? Theme.seal : input.has-focus ? Theme.marker : Theme.rule;
+        }
+    }
+}
+
+// The item's icon as a large tile with a pencil: a click opens the icon choices.
+component IconTile inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <string> initial;
+    in property <color> tint;
+    in property <int> kind;
+    in property <string> glyph;
+    in property <int> glyph-color;
+    in property <int> glyph-bg;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 66px;
+    height: 66px;
+    accessible-role: button;
+    accessible-label: @tr("Change the icon");
+    ItemIcon {
+        x: 0px;
+        y: 0px;
+        size: 60px;
+        icon: root.icon;
+        has-icon: root.has-icon;
+        initial: root.initial;
+        tint: root.tint;
+        kind: root.kind;
+        glyph: root.glyph;
+        glyph-color: root.glyph-color;
+        glyph-bg: root.glyph-bg;
+    }
+    if root.enabled: Rectangle {
+        x: parent.width - self.width;
+        y: parent.height - self.height;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: tile-touch.has-hover ? Theme.hover : Theme.selected;
+        border-width: 2px;
+        border-color: Theme.sheet;
+        Glyph { width: 12px; height: 12px; name: "pencil"; tint: Theme.ink; }
+    }
+    tile-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The website of a login, with the site's icon (or its letter) drawn inside at its left; a
+// click on the icon opens the icon choices.
+component SiteField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <string> initial;
+    in property <color> tint;
+    in property <string> glyph;
+    in property <int> glyph-color;
+    in property <int> glyph-bg;
+    in-out property <string> text;
+    callback icon-clicked();
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Glyph { width: 14px; height: 14px; name: "globe"; }
+        }
+        Text { text: root.label; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; }
+    }
+    Well {
+        height: Theme.control-height;
+        focused: input.has-focus;
+        ItemIcon {
+            x: 8px;
+            y: (parent.height - self.height) / 2;
+            size: 22px;
+            icon: root.icon;
+            has-icon: root.has-icon;
+            initial: root.initial;
+            tint: root.tint;
+            glyph: root.glyph;
+            glyph-color: root.glyph-color;
+            glyph-bg: root.glyph-bg;
+            accessible-label: @tr("Change the icon");
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.icon-clicked(); }
+            }
+        }
+        ContextMenuArea {
+            x: 40px;
+            width: parent.width - 52px;
+            input := TextInput {
+                text <=> root.text;
+                font-size: Theme.body;
+                color: Theme.ink;
+                single-line: true;
+                vertical-alignment: center;
+                selection-background-color: Theme.marker;
+                selection-foreground-color: Theme.on-marker;
+                accessible-label: root.label;
+            }
+            Menu {
+                MenuItem { title: @tr("Cut"); enabled: input.has-selection; activated => { input.cut(); } }
+                MenuItem { title: @tr("Copy"); enabled: input.has-selection; activated => { input.copy(); } }
+                MenuItem { title: @tr("Paste"); activated => { input.paste(); } }
+                MenuItem { title: @tr("Select all"); activated => { input.select-all(); } }
+            }
+        }
+        if root.text == "": Text {
+            x: 40px;
+            width: parent.width - 52px;
+            text: root.placeholder;
+            font-size: Theme.body;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// One of an identity's details in the editor: a plain value, or a document number typed as a
+// secret (one hidden field at a time in a SecretField, its dots otherwise).
+component IdField inherits VerticalLayout {
+    in property <EditField> field;
+    in property <int> index;
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> mono;
+    in property <int> hidden-active;
+    callback edited(int, string);
+    callback hidden-edit(int, bool);
+    spacing: 6px;
+    min-width: 60px;
+    Text { text: root.label; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
+    if !root.field.hidden: LineField {
+        placeholder: root.placeholder;
+        mono: root.mono;
+        text: root.field.value;
+        edited(text) => { root.edited(root.index, text); }
+    }
+    if root.field.hidden && root.hidden-active == root.index: SecretField {
+        field: 21;
+        eye: true;
+        placeholder: root.placeholder;
+        min-width: 60px;
+        init => { self.focus(); }
+    }
+    if root.field.hidden && root.hidden-active != root.index: HiddenValue {
+        length: root.field.length;
+        placeholder: root.placeholder;
+        min-width: 60px;
+        edit => { root.hidden-edit(root.index, false); }
+        show => { root.hidden-edit(root.index, true); }
+    }
+}
+
+// A line of text that can be copied but not typed in (an SSH key's public half, its
+// fingerprint): a quieter box than a field, its Copy at the right.
+component ReadOnlyLine inherits VerticalLayout {
+    in property <string> label;
+    in property <string> text;
+    callback copy();
+    spacing: 6px;
+    Text { text: root.label; font-size: Theme.small; color: Theme.graphite; }
+    Rectangle {
+        height: Theme.control-height;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.rule;
+        background: transparent;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 4px;
+            spacing: 6px;
+            PlainText {
+                horizontal-stretch: 1;
+                text: root.text;
+                mono: true;
+                font-size: Theme.small;
+            }
+            VerticalLayout {
+                alignment: center;
+                QuietButton { icon: "copy"; text: @tr("Copy"); enabled: root.text != ""; clicked => { root.copy(); } }
+            }
+        }
+    }
+}
+
+// The editor's check boxes that apply to the item's kind, each at its own width.
+component EditorChecks inherits HorizontalLayout {
+    in property <int> kind;
+    in-out property <bool> favorite;
+    in-out property <bool> reprompt;
+    in-out property <bool> no-browser;
+    in-out property <bool> template;
+    // 0 every box, 1 the first two, 2 the others (a narrow page puts them on two lines).
+    in property <int> part;
+    spacing: 20px;
+    alignment: start;
+    if root.part != 2: Check { text: @tr("Favorite"); checked <=> root.favorite; min-width: self.preferred-width; }
+    if root.part != 2: HorizontalLayout {
+        spacing: 6px;
+        Check { text: @tr("Lock secrets"); checked <=> root.reprompt; min-width: self.preferred-width; }
+        VerticalLayout {
+            alignment: center;
+            Hint {
+                text: @tr("For the accounts that matter most (bank, main email). The item still shows its name, username and website, but its password, codes and hidden fields open only after a second check: your master password, or the PIN or password chosen in Settings → Item lock. Editing and deleting need it too. Settings can also lock every item at once.");
+            }
+        }
+    }
+    if root.part != 1 && (root.kind == 0 || root.kind == 1 || root.kind == 5): HorizontalLayout {
+        spacing: 6px;
+        Check { text: @tr("Not in the browser"); checked <=> root.no-browser; min-width: self.preferred-width; }
+        VerticalLayout {
+            alignment: center;
+            Hint {
+                text: @tr("The browser extension never gets this item: not listed, not filled, not compared, not in the file for filling while locked. A folder can be kept out of the browser too (its settings).");
+            }
+        }
+    }
+    if root.part != 1 && root.kind != 3 && root.kind != 4: HorizontalLayout {
+        spacing: 6px;
+        Check { text: @tr("Template"); checked <=> root.template; min-width: self.preferred-width; }
+        VerticalLayout {
+            alignment: center;
+            Hint {
+                text: @tr("A template is a shape for new items: its websites, tags, folder and fields, without its secrets. Templates are listed apart and never filled.");
+            }
+        }
+    }
+}
+
 export component EditorPage inherits Rectangle {
     in property <bool> is-new;
     // Saving seals this item's secrets and the item lock is closed: its PIN or password is
@@ -1238,17 +2283,29 @@ export component EditorPage inherits Rectangle {
     in-out property <string> title;
     in-out property <string> username;
     in-out property <string> url;
-    // The site's icon for what the Website field says (when icons are on and it was found).
+    // The site's icon for what the Website field says (when icons are on and it was found),
+    // else its letter on its colour.
     in property <image> site-icon;
     in property <bool> has-site-icon;
+    in property <string> tile-initial;
+    in property <color> tile-tint: #3D4F6B;
     // A website whose icon stands for this item ("" = the item's own website).
     in-out property <string> icon-url;
-    // Or a line icon in colours of its own ("" = automatic); the choices open from a button.
+    // Or a line icon in colours of its own ("" = automatic); the choices open from the tile.
     in-out property <string> glyph;
     in-out property <int> glyph-color;
     in-out property <int> glyph-bg;
     property <bool> icons-open;
-    in-out property <string> totp;
+    // The code the setup key (secret field 22) makes now, once it is a key.
+    in property <string> code;
+    in property <int> code-left;
+    in property <int> code-period: 30;
+    in property <int> code-digits: 6;
+    in property <string> code-algorithm;
+    property <bool> code-more;
+    callback qr-read();
+    callback qr-paste();
+    callback qr-picture();
     in-out property <string> notes;
     in-out property <bool> favorite;
     in-out property <bool> reprompt;
@@ -1267,17 +2324,43 @@ export component EditorPage inherits Rectangle {
     in-out property <string> card-code;
     in property <string> card-brand;
     in property <int> card-brand-mark;
+    property <bool> card-number-shown;
+    // The item's extra fields. An identity's own details come apart (`id-fields`, the 35 of
+    // vault_core::identity::FIELDS in their order): its extra fields are numbered after them.
     in property <[EditField]> fields;
-    // An SSH key (kind 4): its private key stays in Rust; the page shows its public half.
+    in property <[EditField]> id-fields;
+    in-out property <bool> documents-br;
+    property <int> own-fields: root.id-fields.length;
+    callback cep-fill();
+    in property <bool> cep-busy;
+    // An SSH key (kind 4): its private key stays in Rust, and comes into the page only while
+    // it is shown (`ssh-private-open`) to be read or edited there.
     in property <bool> ssh-has-key;
     in property <string> ssh-public;
     in property <string> ssh-fingerprint;
     in property <string> ssh-type;
     in property <bool> ssh-waiting;
+    in property <bool> ssh-private-open;
+    in-out property <string> ssh-private-text;
+    in-out property <string> ssh-host;
+    in-out property <string> ssh-port;
     callback ssh-generate();
     callback ssh-load();
     callback ssh-paste();
     callback ssh-open();
+    callback ssh-toggle-private();
+    // 0 the public key, 1 its fingerprint, 2 the ssh command.
+    callback ssh-copy(int);
+    // An authenticator (kind 3) linked to a login: its code goes into that login.
+    in property <bool> linked;
+    in property <string> linked-title;
+    in property <string> linked-subtitle;
+    in-out property <string> link-search;
+    in property <[ItemRow]> link-rows;
+    property <bool> link-open;
+    callback link-search-edited(string);
+    callback link-pick(int);
+    callback link-clear();
     // Files attached to the item.
     in property <[FileRow]> files;
     callback file-add();
@@ -1322,76 +2405,92 @@ export component EditorPage inherits Rectangle {
     in-out property <string> gen-separator;
     in-out property <bool> gen-open;
 
+    // An identity's detail label (its place in identity::FIELDS).
+    pure function id-label(i: int) -> string {
+        return Messages.identity-label(i, root.documents-br);
+    }
+
     ScrollView {
         // No sideways scrolling: the page is as wide as the window, and what it holds wraps.
         content-width: self.visible-width;
         VerticalLayout {
-            padding: 40px;
-            padding-right: 48px;
+            padding: 32px;
+            padding-right: 40px;
             spacing: 16px;
             alignment: start;
 
-            // The title, then the kinds under it: six of them need the whole width.
-            VerticalLayout {
-                spacing: 10px;
-                PageTitle {
-                    text: root.is-new ? @tr("New item") : @tr("Edit item");
-                }
+            // A new item picks its kind first.
+            if root.is-new: Choice {
                 // 3 is a login made for its two-step codes only (no password).
-                Choice {
-                    options: [@tr("Login"), @tr("Card"), @tr("Secure note"), @tr("Authenticator"), @tr("SSH key"), @tr("Identity")];
-                    selected <=> root.kind;
-                }
+                options: [@tr("Login"), @tr("Card"), @tr("Secure note"), @tr("Authenticator"), @tr("SSH key"), @tr("Identity")];
+                selected <=> root.kind;
             }
+
+            // The icon tile, the title, the folder (and an identity's country).
             HorizontalLayout {
                 spacing: 16px;
-                LineField {
-                    horizontal-stretch: 2;
-                    label: @tr("Title");
+                VerticalLayout {
+                    alignment: center;
+                    IconTile {
+                        // A linked authenticator wears its login's icon.
+                        enabled: !(root.kind == 3 && root.linked);
+                        icon: root.site-icon;
+                        has-icon: root.glyph == "" && root.has-site-icon;
+                        initial: root.tile-initial;
+                        tint: root.tile-tint;
+                        kind: root.kind == 3 || root.kind == 5 ? 0 : root.kind;
+                        glyph: root.glyph != "" ? root.glyph : root.kind == 5 ? "user" : root.kind == 3 && root.tile-initial == "" ? "clock" : "";
+                        glyph-color: root.glyph-color;
+                        glyph-bg: root.glyph-bg;
+                        clicked => { root.icons-open = !root.icons-open; }
+                    }
+                }
+                TitleField {
+                    horizontal-stretch: 1;
+                    label: root.kind == 3 && root.linked ? @tr("Title, from the linked login") : @tr("Title");
                     // An authenticator item takes the service's name from its setup key.
                     required: root.kind != 3;
-                    icon: "tag";
-                    placeholder: root.kind == 1 ? @tr("Visa ending 4242") : root.kind == 2 ? @tr("Home Wi-Fi") : root.kind == 3 ? @tr("Taken from the setup key") : @tr("GitHub");
+                    read-only: root.kind == 3 && root.linked;
+                    placeholder: root.kind == 1 ? @tr("Visa ending 4242") : root.kind == 2 ? @tr("Home Wi-Fi") : root.kind == 3 ? @tr("Taken from the setup key") : root.kind == 4 ? @tr("Home server") : root.kind == 5 ? @tr("Me") : @tr("GitHub");
                     text <=> root.title;
                     error: root.error-code == 9;
                 }
-                Dropdown {
-                    horizontal-stretch: 1;
-                    label: @tr("Folder");
-                    icon: "folder";
-                    empty-text: @tr("No folder");
-                    options: root.folder-options;
-                    selected <=> root.folder;
+                VerticalLayout {
+                    alignment: end;
+                    Dropdown {
+                        width: root.kind == 5 ? 170px : 210px;
+                        label: @tr("Folder");
+                        icon: "folder";
+                        empty-text: @tr("No folder");
+                        options: root.folder-options;
+                        selected <=> root.folder;
+                    }
+                }
+                if root.kind == 5: VerticalLayout {
+                    alignment: end;
+                    Dropdown {
+                        width: 160px;
+                        label: @tr("Documents of");
+                        options: [@tr("Another country"), @tr("Brazil")];
+                        selected: root.documents-br ? 1 : 0;
+                        changed(index) => { root.documents-br = index == 1; }
+                    }
                 }
             }
-            // Its picture: automatic (its site's icon, else its initial), or a line icon in
-            // colours of its own, the same as on the phone.
-            VerticalLayout {
-                spacing: 10px;
+
+            // The icon choices: automatic (its site's icon, else its initial), or a line icon
+            // in colours of its own, the same as on the phone.
+            if root.icons-open: EditCard {
+                heading: @tr("Icon");
+                icon: "palette";
                 HorizontalLayout {
-                    spacing: 12px;
+                    spacing: 8px;
                     alignment: start;
-                    // Automatic: the site's icon when there is one, else a picture's sign (the
-                    // initial comes once it is saved).
-                    ItemIcon {
-                        size: 34px;
-                        icon: root.site-icon;
-                        has-icon: root.glyph == "" && root.has-site-icon;
-                        glyph: root.glyph != "" ? root.glyph : "image";
-                        glyph-color: root.glyph != "" ? root.glyph-color : 0;
-                        glyph-bg: root.glyph != "" ? root.glyph-bg : 0;
-                    }
                     Text {
                         text: root.glyph == "" ? @tr("Icon: automatic (the site's icon, or the first letter)") : @tr("Icon: a line icon");
                         font-size: Theme.body;
                         color: Theme.ink;
                         vertical-alignment: center;
-                    }
-                    QuietButton {
-                        text: root.icons-open ? @tr("Done") : @tr("Choose…");
-                        icon: root.icons-open ? "" : "palette";
-                        outlined: true;
-                        clicked => { root.icons-open = !root.icons-open; }
                     }
                     if root.glyph != "": QuietButton {
                         text: @tr("Back to automatic");
@@ -1401,303 +2500,719 @@ export component EditorPage inherits Rectangle {
                             root.glyph-bg = 0;
                         }
                     }
-                }
-                if root.icons-open: VerticalLayout {
-                    spacing: 12px;
-                    // The icons, sixteen to a row, each in its own colour.
-                    for row in 2: HorizontalLayout {
-                        spacing: 4px;
-                        alignment: start;
-                        for k in 16: Rectangle {
-                            property <string> name: FolderLook.icons[row * 16 + k];
-                            width: 36px;
-                            height: 36px;
-                            border-radius: Theme.radius;
-                            background: root.glyph == self.name ? Theme.selected : glyph-touch.has-hover ? Theme.hover : transparent;
-                            border-width: root.glyph == self.name ? 1px : 0px;
-                            border-color: Theme.marker;
-                            accessible-role: button;
-                            accessible-label: self.name;
-                            Glyph { width: 20px; height: 20px; name: parent.name; tint: IconLook.own(parent.name); }
-                            glyph-touch := TouchArea {
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => { root.glyph = parent.name; }
-                            }
-                        }
-                    }
-                    // Its colour and its tile's: its own (the ringed dot), or one of these.
-                    for which in 2: HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        Text {
-                            width: 110px;
-                            text: which == 0 ? @tr("Icon colour") : @tr("Tile colour");
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            vertical-alignment: center;
-                        }
-                        for c[i] in IconLook.colors: Rectangle {
-                            property <bool> chosen: (which == 0 ? root.glyph-color : root.glyph-bg) == i;
-                            width: 26px;
-                            height: 26px;
-                            border-radius: 13px;
-                            border-width: self.chosen ? 2px : 0px;
-                            border-color: Theme.marker;
-                            Rectangle {
-                                width: 18px;
-                                height: 18px;
-                                border-radius: 9px;
-                                border-width: 1px;
-                                border-color: Theme.rule;
-                                background: i != 0 ? c
-                                    : which == 0 ? IconLook.own(root.glyph == "" ? "folder" : root.glyph)
-                                    : IconLook.tile(root.glyph == "" ? "folder" : root.glyph, root.glyph-color, 0);
-                                if i == 0: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.sheet; }
-                            }
-                            TouchArea {
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => {
-                                    if (root.glyph == "") { root.glyph = "folder"; }
-                                    if (which == 0) { root.glyph-color = i; } else { root.glyph-bg = i; }
-                                }
-                            }
-                        }
+                    QuietButton {
+                        text: @tr("Done");
+                        outlined: true;
+                        clicked => { root.icons-open = false; }
                     }
                 }
-            }
-            if root.kind != 2: HorizontalLayout {
-                spacing: 16px;
-                LineField {
-                    horizontal-stretch: 1;
-                    label: root.kind == 1 ? @tr("Name on card") : root.kind == 3 ? @tr("Account") : root.kind == 4 ? @tr("User or comment") : root.kind == 5 ? @tr("Full name") : @tr("Username or email");
-                    icon: "user";
-                    placeholder: root.kind == 1 || root.kind == 5 ? "" : @tr("you@example.com");
-                    text <=> root.username;
-                }
-                // The item's icon comes from its website: a card's is its bank's site. Next to
-                // the address, the site's icon, to see at once which site it is.
-                LineField {
-                    horizontal-stretch: 1;
-                    label: @tr("Website");
-                    icon: "globe";
-                    placeholder: root.kind == 1 ? @tr("The bank's site, for its icon") : "https://";
-                    text <=> root.url;
-                }
-                if root.has-site-icon: VerticalLayout {
-                    alignment: end;
-                    Rectangle {
-                        width: 38px;
-                        height: 38px;
+                // The icons, sixteen to a row, each in its own colour.
+                for row in 2: HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for k in 16: Rectangle {
+                        property <string> name: FolderLook.icons[row * 16 + k];
+                        width: 36px;
+                        height: 36px;
                         border-radius: Theme.radius;
-                        background: Theme.field;
-                        border-width: 1px;
-                        border-color: Theme.rule;
-                        accessible-role: image;
-                        accessible-label: @tr("The site's icon");
-                        Image {
-                            width: 22px;
-                            height: 22px;
-                            source: root.site-icon;
-                            image-fit: contain;
+                        background: root.glyph == self.name ? Theme.selected : glyph-touch.has-hover ? Theme.hover : transparent;
+                        border-width: root.glyph == self.name ? 1px : 0px;
+                        border-color: Theme.marker;
+                        accessible-role: button;
+                        accessible-label: self.name;
+                        Glyph { width: 20px; height: 20px; name: parent.name; tint: IconLook.own(parent.name); }
+                        glyph-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.glyph = parent.name; }
                         }
                     }
                 }
-            }
-            if root.kind == 3: LineField {
-                label: @tr("Setup key");
-                icon: "clock";
-                required: true;
-                hint: @tr("When you turn on two-step sign-in, the site shows a QR code and a text key, often under “Can't scan it?” or “Enter a setup key”. Paste that key here, or an otpauth:// link. The 6-digit codes then appear on the Authenticator page.");
-                placeholder: @tr("otpauth:// link or key, e.g. JBSW Y3DP EHPK 3PXP");
-                mono: true;
-                error: root.error-code == 10 || root.error-code == 41;
-                text <=> root.totp;
-                secret: true;
-            }
-            if root.kind == 1: HorizontalLayout {
-                spacing: 16px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
+                // Its colour and its tile's: its own (the ringed dot), or one of these.
+                for which in 2: HorizontalLayout {
                     spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        LineField {
-                            horizontal-stretch: 1;
-                            label: @tr("Card number");
-                            icon: "card";
-                            placeholder: "1234 5678 9012 3456";
-                            mono: true;
-                            error: root.error-code == 20;
-                            text <=> root.card-number;
-                            secret: true;
-                            edited(text) => { root.card-number-edited(text); }
-                        }
-                        // The network, recognised from the first digits as they are typed.
-                        VerticalLayout {
-                            alignment: end;
-                            Rectangle {
-                                height: Theme.control-height;
-                                width: 56px;
-                                BrandMark {
-                                    brand: root.card-brand-mark;
-                                    size: 52px;
-                                    opacity: root.card-number == "" ? 0.35 : 1;
-                                    animate opacity { duration: Theme.quick; }
-                                }
-                            }
-                        }
-                    }
+                    alignment: start;
                     Text {
-                        text: root.card-brand;
+                        width: 110px;
+                        text: which == 0 ? @tr("Icon colour") : @tr("Tile colour");
                         font-size: Theme.small;
                         color: Theme.graphite;
-                        height: root.card-brand != "" ? self.preferred-height : 0px;
+                        vertical-alignment: center;
                     }
-                }
-                VerticalLayout {
-                    alignment: start;
-                    width: 140px;
-                    LineField {
-                        label: @tr("Expires");
-                        icon: "calendar";
-                        placeholder: @tr("MM/YY");
-                        mono: true;
-                        error: root.error-code == 21;
-                        text <=> root.card-expiry;
-                    }
-                }
-            }
-            if root.kind == 0 || root.kind == 1: HorizontalLayout {
-                spacing: 16px;
-                HorizontalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 4px;
-                    SecretField {
-                        horizontal-stretch: 1;
-                        field: 4;
-                        label: root.kind == 1 ? @tr("PIN") : @tr("Password");
-                        icon: root.kind == 1 ? "pin" : "key";
-                        placeholder: root.kind == 1 ? @tr("Digits only, as the bank gave it") : "";
-                        error: root.error-code == 23;
-                        revealed: root.password-shown;
-                    }
-                    VerticalLayout {
-                        alignment: end;
-                        EyeButton {
-                            open: root.password-shown != "";
-                            clicked => { root.toggle-show-password(); }
+                    for c[i] in IconLook.colors: Rectangle {
+                        property <bool> chosen: (which == 0 ? root.glyph-color : root.glyph-bg) == i;
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 13px;
+                        border-width: self.chosen ? 2px : 0px;
+                        border-color: Theme.marker;
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 9px;
+                            border-width: 1px;
+                            border-color: Theme.rule;
+                            background: i != 0 ? c
+                                : which == 0 ? IconLook.own(root.glyph == "" ? "folder" : root.glyph)
+                                : IconLook.tile(root.glyph == "" ? "folder" : root.glyph, root.glyph-color, 0);
+                            if i == 0: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.sheet; }
                         }
-                    }
-                    // A card's PIN comes from the bank: there is nothing to generate.
-                    if root.kind == 0: VerticalLayout {
-                        alignment: end;
-                        IconButton {
-                            icon: root.gen-open ? "refresh" : "sparkle";
-                            label: root.gen-open ? @tr("Another password") : @tr("Generate a password");
-                            tint: Theme.accent-stroke;
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
                             clicked => {
-                                root.gen-open = true;
-                                root.generate-password();
+                                if (root.glyph == "") { root.glyph = "folder"; }
+                                if (which == 0) { root.glyph-color = i; } else { root.glyph-bg = i; }
                             }
                         }
                     }
                 }
-                if root.kind == 1: LineField {
-                    width: 140px;
-                    label: @tr("Security code");
-                    icon: "shield";
-                    placeholder: "CVV";
-                    mono: true;
-                    error: root.error-code == 22;
-                    text <=> root.card-code;
-                    secret: true;
+            }
+
+            // ---- Login: the sign-in ----
+            if root.kind == 0: EditCard {
+                heading: @tr("Sign-in");
+                icon: "key";
+                SiteField {
+                    label: @tr("Website");
+                    placeholder: "https://";
+                    icon: root.site-icon;
+                    has-icon: root.glyph == "" && root.has-site-icon;
+                    initial: root.tile-initial;
+                    tint: root.tile-tint;
+                    glyph: root.glyph;
+                    glyph-color: root.glyph-color;
+                    glyph-bg: root.glyph-bg;
+                    text <=> root.url;
+                    icon-clicked => { root.icons-open = !root.icons-open; }
                 }
-                if root.kind == 0: LineField {
-                    horizontal-stretch: 1;
-                    label: @tr("One-time code secret");
-                    icon: "clock";
-                    hint: @tr("Optional. Only for sites with two-step sign-in through an authenticator app. When you turn it on, the site shows a QR code and a text key (often under “Can't scan it?”): paste that key here, or an otpauth:// link. This item will then show the 6-digit codes.");
-                    placeholder: @tr("otpauth:// link or key");
-                    mono: true;
-                    error: root.error-code == 10;
-                    text <=> root.totp;
-                    secret: true;
+                HorizontalLayout {
+                    spacing: 12px;
+                    LineField {
+                        horizontal-stretch: 1;
+                        preferred-width: 300px;
+                        label: @tr("Username or email");
+                        icon: "user";
+                        placeholder: @tr("you@example.com");
+                        text <=> root.username;
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        SecretField {
+                            horizontal-stretch: 1;
+                            preferred-width: 220px;
+                            field: 4;
+                            label: @tr("Password");
+                            icon: "key";
+                            error: root.error-code == 23;
+                            revealed: root.password-shown;
+                        }
+                        VerticalLayout {
+                            alignment: end;
+                            EyeButton {
+                                height: Theme.control-height;
+                                open: root.password-shown != "";
+                                clicked => { root.toggle-show-password(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: end;
+                            IconButton {
+                                icon: root.gen-open ? "refresh" : "sparkle";
+                                label: root.gen-open ? @tr("Another password") : @tr("Generate a password");
+                                tint: Theme.accent-stroke;
+                                clicked => {
+                                    root.gen-open = true;
+                                    root.generate-password();
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.gen-open: QuickGenerator {
+                    mode <=> root.gen-mode;
+                    length <=> root.gen-length;
+                    words <=> root.gen-words;
+                    lowercase <=> root.gen-lowercase;
+                    uppercase <=> root.gen-uppercase;
+                    digits <=> root.gen-digits;
+                    symbols <=> root.gen-symbols;
+                    avoid-ambiguous <=> root.gen-avoid-ambiguous;
+                    word-case <=> root.gen-word-case;
+                    number <=> root.gen-number;
+                    separator <=> root.gen-separator;
+                    changed => { root.generate-password(); }
+                    close => { root.gen-open = false; }
+                }
+                if root.strength-bits > 0: StrengthMeter {
+                    compact: true;
+                    bits: root.strength-bits;
+                    crack-unit: root.crack-unit;
+                    crack-amount: root.crack-amount;
+                    weakness: root.weakness;
+                }
+                // Written out rather than under an `if`, so that it wraps (AGENTS.md §5.6).
+                Text {
+                    property <bool> shows: root.reused-count > 0 || root.leak-count > 0;
+                    visible: self.shows;
+                    height: self.shows ? self.preferred-height : 0px;
+                    text: root.leak-count > 0
+                        ? @tr("This password turned up in data breaches {} times: choose another.", root.leak-count)
+                        : @tr("Same password as {n} other login: a leak of one exposes both." | "Same password as {n} other logins: a leak of one exposes them all." % root.reused-count);
+                    font-size: Theme.small;
+                    color: Theme.seal;
+                    wrap: word-wrap;
+                }
+                // The login's passkeys: one taken out here is gone when the item is saved.
+                if root.passkeys.length > 0: VerticalLayout {
+                    spacing: 8px;
+                    Text { text: @tr("Passkeys"); font-size: Theme.small; color: Theme.graphite; }
+                    for passkey[index] in root.passkeys: HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Glyph { width: 16px; height: 16px; name: "key"; tint: Theme.graphite; }
+                        }
+                        Text {
+                            text: passkey.user != "" ? passkey.user : @tr("No account name");
+                            font-size: Theme.body;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+                        Text { text: passkey.site; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; overflow: elide; }
+                        QuietButton { icon: "trash"; text: @tr("Remove"); tint: Theme.graphite; clicked => { root.passkey-remove(index); } }
+                    }
+                    Text {
+                        text: @tr("A passkey removed here is gone once you save. The site still expects it until you remove it in the site's security settings too.");
+                        font-size: Theme.small;
+                        color: Theme.graphite;
+                        wrap: word-wrap;
+                    }
                 }
             }
-            if root.kind == 0 && root.gen-open: QuickGenerator {
-                mode <=> root.gen-mode;
-                length <=> root.gen-length;
-                words <=> root.gen-words;
-                lowercase <=> root.gen-lowercase;
-                uppercase <=> root.gen-uppercase;
-                digits <=> root.gen-digits;
-                symbols <=> root.gen-symbols;
-                avoid-ambiguous <=> root.gen-avoid-ambiguous;
-                word-case <=> root.gen-word-case;
-                number <=> root.gen-number;
-                separator <=> root.gen-separator;
-                changed => { root.generate-password(); }
-                close => { root.gen-open = false; }
-            }
-            if root.kind == 0 && root.strength-bits > 0: StrengthMeter {
-                compact: true;
-                bits: root.strength-bits;
-                crack-unit: root.crack-unit;
-                crack-amount: root.crack-amount;
-                weakness: root.weakness;
-            }
-            // Written out rather than under an `if`, so that it wraps (AGENTS.md §5.6).
-            Text {
-                property <bool> shows: root.kind == 0 && (root.reused-count > 0 || root.leak-count > 0);
-                visible: self.shows;
-                height: self.shows ? self.preferred-height : 0px;
-                text: root.leak-count > 0
-                    ? @tr("This password turned up in data breaches {} times: choose another.", root.leak-count)
-                    : @tr("Same password as {n} other login: a leak of one exposes both." | "Same password as {n} other logins: a leak of one exposes them all." % root.reused-count);
-                font-size: Theme.small;
-                color: Theme.seal;
-                wrap: word-wrap;
-            }
-            // An SSH key: the key in hand (its type, fingerprint and public half; the private
-            // key stays in Rust), a passphrase asked once for a key that has one, and the ways
-            // to get a key. It is kept without a passphrase: the vault protects it.
-            if root.kind == 4: VerticalLayout {
-                spacing: 10px;
-                Rectangle {
-                    border-radius: Theme.radius;
-                    background: Theme.field;
+
+            // ---- Authenticator: the login its code goes into ----
+            if root.kind == 3: EditCard {
+                heading: @tr("Linked login");
+                icon: "swap";
+                if root.linked: Rectangle {
+                    border-radius: 8px;
                     border-width: 1px;
                     border-color: Theme.rule;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
+                    background: Theme.field;
+                    HorizontalLayout {
+                        padding: 10px;
+                        padding-left: 12px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            ItemIcon {
+                                size: 28px;
+                                icon: root.site-icon;
+                                has-icon: root.has-site-icon;
+                                initial: root.tile-initial;
+                                tint: root.tile-tint;
+                                glyph: root.glyph;
+                                glyph-color: root.glyph-color;
+                                glyph-bg: root.glyph-bg;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: root.linked-title; font-size: Theme.body; color: Theme.ink; overflow: elide; }
+                            Text { text: root.linked-subtitle; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            QuietButton {
+                                outlined: true;
+                                text: @tr("Change");
+                                clicked => {
+                                    root.link-open = true;
+                                    root.link-search-edited(root.link-search);
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            QuietButton { outlined: true; text: @tr("Unlink"); clicked => { root.link-clear(); } }
+                        }
+                    }
+                }
+                if !root.linked || root.link-open: LineField {
+                    label: @tr("Find the login");
+                    icon: "search";
+                    placeholder: @tr("Its name, site or username");
+                    text <=> root.link-search;
+                    edited(text) => {
+                        root.link-open = true;
+                        root.link-search-edited(text);
+                    }
+                }
+                if (!root.linked || root.link-open) && root.link-rows.length > 0: VerticalLayout {
+                    spacing: 2px;
+                    for row[index] in root.link-rows: Rectangle {
+                        height: 40px;
+                        border-radius: Theme.radius;
+                        background: link-touch.has-hover ? Theme.hover : transparent;
                         HorizontalLayout {
-                            spacing: 8px;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                ItemIcon {
+                                    size: 24px;
+                                    icon: row.icon;
+                                    has-icon: row.has-icon;
+                                    initial: row.initial;
+                                    tint: row.tint;
+                                    glyph: row.glyph;
+                                    glyph-color: row.glyph-color;
+                                    glyph-bg: row.glyph-bg;
+                                }
+                            }
+                            Text { text: row.title; font-size: Theme.body; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                            Text { horizontal-stretch: 1; text: row.subtitle; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; overflow: elide; }
+                        }
+                        link-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.link-open = false;
+                                root.link-pick(index);
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: root.linked
+                        ? @tr("The code lives in this login and shows on its page. Unlinked, the code stands on its own with a title you type.")
+                        : @tr("Link it to the login it signs in to: the code then lives in that login, which gives it its site and icon. Or leave it on its own.");
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    wrap: word-wrap;
+                }
+            }
+
+            // ---- The setup key: a login's two-step sign-in, or an authenticator's own ----
+            if root.kind == 0 || root.kind == 3: EditCard {
+                heading: root.kind == 0 ? @tr("Two-step sign-in") : @tr("Setup key");
+                icon: "shield";
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            SecretField {
+                                horizontal-stretch: 1;
+                                field: 22;
+                                eye: true;
+                                label: @tr("Setup key");
+                                icon: "clock";
+                                required: root.kind == 3;
+                                hint: @tr("When you turn on two-step sign-in, the site shows a QR code and a text key, often under “Can't scan it?” or “Enter a setup key”. Paste that key here, or an otpauth:// link, or read the QR code from a screenshot.");
+                                placeholder: @tr("otpauth:// link or key, e.g. JBSW Y3DP EHPK 3PXP");
+                                error: root.error-code == 10 || root.error-code == 41;
+                            }
+                            if root.kind == 0: VerticalLayout {
+                                alignment: end;
+                                IconButton {
+                                    icon: "qr";
+                                    label: @tr("Read a QR code: the picture in the clipboard, else a picture file");
+                                    clicked => { root.qr-read(); }
+                                }
+                            }
+                        }
+                        if root.code != "": HorizontalLayout {
+                            spacing: 10px;
                             alignment: start;
-                            Glyph { width: 18px; height: 18px; name: "terminal"; tint: IconLook.own("terminal"); }
                             Text {
-                                text: !root.ssh-has-key ? @tr("No key yet: make one here, or bring yours from a file or the clipboard.")
-                                    : root.ssh-type != "" ? root.ssh-type : @tr("Private key");
-                                font-size: Theme.body;
+                                text: root.code;
+                                font-family: Theme.mono-font;
+                                font-size: 22px;
                                 color: Theme.ink;
                                 vertical-alignment: center;
-                                wrap: word-wrap;
+                                accessible-label: @tr("The code it makes now: shown on screen, not read aloud");
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Countdown { size: 22px; left: root.code-left; period: root.code-period; }
+                            }
+                            Text {
+                                text: @tr("{} s", root.code-left);
+                                font-size: Theme.small;
+                                color: root.code-left <= 5 ? Theme.seal : Theme.graphite;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: @tr("The code it makes now");
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.kind == 3 && root.code != "": HorizontalLayout {
+                            alignment: start;
+                            QuietButton {
+                                icon: root.code-more ? "chevron-down" : "chevron-right";
+                                text: @tr("More settings: {} digits, every {} seconds, {}", root.code-digits, root.code-period, root.code-algorithm);
+                                tint: Theme.graphite;
+                                clicked => { root.code-more = !root.code-more; }
                             }
                         }
                         Text {
-                            text: root.ssh-fingerprint;
-                            font-family: Theme.mono-font;
+                            property <bool> shows: root.kind == 3 && root.code-more;
+                            visible: self.shows;
+                            height: self.shows ? self.preferred-height : 0px;
+                            text: @tr("These come with the key: most sites use 6 digits every 30 seconds. A site that wants others gives an otpauth:// link that says so; paste that link as the setup key.");
                             font-size: Theme.small;
                             color: Theme.graphite;
-                        }
-                        Text {
-                            text: root.ssh-has-key && root.ssh-public == "" ? @tr("Kept as it is; its public half couldn't be read.") : root.ssh-public;
-                            font-family: Theme.mono-font;
-                            font-size: Theme.small;
-                            color: Theme.ink;
-                            wrap: char-wrap;
+                            wrap: word-wrap;
                         }
                     }
+                }
+                // An authenticator: a screenshot of the QR code pasted here.
+                if root.kind == 3: Rectangle {
+                    border-radius: 10px;
+                    border-width: 1.5px;
+                    border-color: Theme.rule;
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Glyph { width: 22px; height: 22px; name: "qr"; tint: FieldColors.of("qr"); }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: @tr("Screenshot the QR (Win+Shift+S), then Ctrl+V");
+                            font-size: Theme.small;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        VerticalLayout { alignment: center; QuietButton { outlined: true; text: @tr("Paste"); clicked => { root.qr-paste(); } } }
+                        VerticalLayout { alignment: center; QuietButton { outlined: true; text: @tr("Picture…"); clicked => { root.qr-picture(); } } }
+                    }
+                }
+                if root.kind == 0: Text {
+                    text: @tr("Or paste a screenshot of the site's QR code: copy it (Win+Shift+S), then the QR button.");
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    wrap: word-wrap;
+                }
+                if root.kind == 0: NotesField {
+                    label: @tr("Recovery codes");
+                    icon: "list";
+                    hint: @tr("The single-use backup codes a site gives you when you turn on two-step sign-in (also called backup codes). They get you in if you lose your phone. Paste them all, one per line; numbering is removed. On the item page you can copy one and mark it as used.");
+                    placeholder: @tr("One per line, as the site shows them");
+                    mono: true;
+                    field-height: 84px;
+                    text <=> root.recovery-codes;
+                    secret: true;
+                }
+            }
+
+            // ---- Card ----
+            if root.kind == 1: EditCard {
+                heading: @tr("Card");
+                icon: "card";
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            if root.card-number-shown || root.card-number == "": LineField {
+                                horizontal-stretch: 1;
+                                label: @tr("Card number");
+                                icon: "card";
+                                placeholder: "1234 5678 9012 3456";
+                                mono: true;
+                                error: root.error-code == 20;
+                                text <=> root.card-number;
+                                secret: true;
+                                edited(text) => { root.card-number-edited(text); }
+                            }
+                            if !root.card-number-shown && root.card-number != "": VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    VerticalLayout { alignment: center; Glyph { width: 14px; height: 14px; name: "card"; } }
+                                    Text { text: @tr("Card number"); font-size: Theme.small; color: Theme.graphite; }
+                                }
+                                HiddenValue {
+                                    length: root.card-number.character-count;
+                                    edit => { root.card-number-shown = true; }
+                                    show => { root.card-number-shown = true; }
+                                }
+                            }
+                            // The network, recognised from the first digits as they are typed.
+                            VerticalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    height: Theme.control-height;
+                                    width: 56px;
+                                    BrandMark {
+                                        brand: root.card-brand-mark;
+                                        size: 52px;
+                                        opacity: root.card-number == "" ? 0.35 : 1;
+                                        animate opacity { duration: Theme.quick; }
+                                    }
+                                }
+                            }
+                            if root.card-number-shown: VerticalLayout {
+                                alignment: end;
+                                EyeButton {
+                                    height: Theme.control-height;
+                                    open: true;
+                                    clicked => { root.card-number-shown = false; }
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.card-brand;
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            height: root.card-brand != "" ? self.preferred-height : 0px;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        LineField {
+                            width: 96px;
+                            label: @tr("Expires");
+                            placeholder: @tr("MM/YY");
+                            mono: true;
+                            error: root.error-code == 21;
+                            text <=> root.card-expiry;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    LineField {
+                        horizontal-stretch: 1;
+                        label: @tr("Name on card");
+                        icon: "user";
+                        text <=> root.username;
+                    }
+                    LineField {
+                        width: 96px;
+                        label: @tr("CVV");
+                        placeholder: "123";
+                        mono: true;
+                        error: root.error-code == 22;
+                        text <=> root.card-code;
+                        secret: true;
+                    }
+                    SecretField {
+                        width: 124px;
+                        horizontal-stretch: 0;
+                        field: 4;
+                        eye: true;
+                        label: @tr("PIN");
+                        placeholder: @tr("4–8 digits");
+                        error: root.error-code == 23;
+                    }
+                }
+            }
+
+            // ---- Identity ----
+            if root.kind == 5 && root.id-fields.length >= 35: EditCard {
+                heading: @tr("Person");
+                icon: "user";
+                HorizontalLayout {
+                    spacing: 12px;
+                    LineField {
+                        horizontal-stretch: 2;
+                        label: @tr("Full name");
+                        text <=> root.username;
+                    }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[0]; index: 0; label: root.id-label(0); placeholder: @tr("If you use another"); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { width: 140px; field: root.id-fields[1]; index: 1; label: root.id-label(1); placeholder: @tr("DD/MM/YYYY"); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[2]; index: 2; label: root.id-label(2); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[3]; index: 3; label: root.id-label(3); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[4]; index: 4; label: root.id-label(4); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[5]; index: 5; label: root.id-label(5); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+            }
+            if root.kind == 5 && root.id-fields.length >= 35: EditCard {
+                heading: @tr("Documents");
+                icon: "shield";
+                aside: @tr("Numbers stay hidden until you show them");
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[6]; index: 6; label: root.id-label(6); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[7]; index: 7; label: root.id-label(7); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { width: 140px; field: root.id-fields[8]; index: 8; label: root.id-label(8); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 70px; field: root.id-fields[9]; index: 9; label: root.id-label(9); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 130px; field: root.id-fields[10]; index: 10; label: root.id-label(10); placeholder: @tr("DD/MM/YYYY"); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[11]; index: 11; label: root.id-label(11); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 90px; field: root.id-fields[12]; index: 12; label: root.id-label(12); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 130px; field: root.id-fields[13]; index: 13; label: root.id-label(13); placeholder: @tr("DD/MM/YYYY"); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[14]; index: 14; label: root.id-label(14); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 80px; field: root.id-fields[15]; index: 15; label: root.id-label(15); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 90px; field: root.id-fields[16]; index: 16; label: root.id-label(16); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[17]; index: 17; label: root.id-label(17); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[18]; index: 18; label: root.id-label(18); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[19]; index: 19; label: root.id-label(19); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 130px; field: root.id-fields[20]; index: 20; label: root.id-label(20); placeholder: @tr("DD/MM/YYYY"); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+            }
+            if root.kind == 5 && root.id-fields.length >= 35: EditCard {
+                heading: @tr("Contact");
+                icon: "phone";
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 2; field: root.id-fields[21]; index: 21; label: root.id-label(21); placeholder: @tr("you@example.com"); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 180px; field: root.id-fields[22]; index: 22; label: root.id-label(22); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 170px; field: root.id-fields[23]; index: 23; label: root.id-label(23); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+            }
+            if root.kind == 5 && root.id-fields.length >= 35: EditCard {
+                heading: @tr("Address");
+                icon: "home";
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { width: 140px; field: root.id-fields[24]; index: 24; label: root.id-label(24); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    if root.documents-br: VerticalLayout {
+                        alignment: end;
+                        QuietButton {
+                            outlined: true;
+                            height: Theme.control-height;
+                            text: root.cep-busy ? @tr("Looking it up…") : @tr("Fill in from the CEP");
+                            enabled: !root.cep-busy && root.id-fields[24].value != "";
+                            clicked => { root.cep-fill(); }
+                        }
+                    }
+                    if root.documents-br: VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: end;
+                        padding-bottom: 10px;
+                        Text {
+                            text: @tr("Only the CEP goes to ViaCEP, and only when you click. It fills the empty fields below.");
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if !root.documents-br: Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 3; field: root.id-fields[25]; index: 25; label: root.id-label(25); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 100px; field: root.id-fields[26]; index: 26; label: root.id-label(26); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[27]; index: 27; label: root.id-label(27); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[28]; index: 28; label: root.id-label(28); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[29]; index: 29; label: root.id-label(29); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 70px; field: root.id-fields[30]; index: 30; label: root.id-label(30); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 140px; field: root.id-fields[31]; index: 31; label: root.id-label(31); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+            }
+
+            // ---- SSH key: where it connects, then the key ----
+            if root.kind == 4: EditCard {
+                heading: @tr("Connection");
+                icon: "server";
+                HorizontalLayout {
+                    spacing: 10px;
+                    LineField {
+                        width: 170px;
+                        label: @tr("User");
+                        mono: true;
+                        placeholder: "root";
+                        text <=> root.username;
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        Text { height: Theme.control-height; text: "@"; font-size: Theme.body; color: Theme.graphite; vertical-alignment: center; }
+                    }
+                    LineField {
+                        horizontal-stretch: 1;
+                        label: @tr("Host or IP address");
+                        mono: true;
+                        placeholder: "192.168.0.10";
+                        text <=> root.ssh-host;
+                    }
+                    LineField {
+                        width: 86px;
+                        label: @tr("Port");
+                        mono: true;
+                        placeholder: "22";
+                        text <=> root.ssh-port;
+                    }
+                }
+                if root.ssh-host != "": VerticalLayout {
+                    spacing: 10px;
+                    Rule { }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        PlainText {
+                            horizontal-stretch: 1;
+                            mono: true;
+                            tint: Theme.ink;
+                            text: "ssh " + (root.username != "" ? root.username + "@" : "") + root.ssh-host
+                                + (root.ssh-port != "" && root.ssh-port != "22" ? " -p " + root.ssh-port : "");
+                        }
+                        QuietButton { outlined: true; icon: "copy"; text: @tr("Copy the command"); clicked => { root.ssh-copy(2); } }
+                    }
+                }
+            }
+            if root.kind == 4: EditCard {
+                heading: @tr("Key");
+                icon: "key";
+                aside: root.ssh-type;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    QuietButton {
+                        icon: "sparkle";
+                        outlined: true;
+                        text: root.ssh-has-key ? @tr("Make a new key") : @tr("Make a key (Ed25519)");
+                        clicked => { root.ssh-generate(); }
+                    }
+                    QuietButton { icon: "folder"; outlined: true; text: @tr("Import a key file…"); clicked => { root.ssh-load(); } }
+                    QuietButton { icon: "copy"; text: @tr("Paste"); clicked => { root.ssh-paste(); } }
+                }
+                Text {
+                    text: @tr("New keys are Ed25519: short, fast, and taken by most servers. An RSA or ECDSA key you already have can be imported or pasted.");
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    wrap: word-wrap;
                 }
                 if root.ssh-waiting: HorizontalLayout {
                     spacing: 8px;
@@ -1716,38 +3231,132 @@ export component EditorPage inherits Rectangle {
                         Button { text: @tr("Open the key"); clicked => { root.ssh-open(); } }
                     }
                 }
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 8px;
-                    QuietButton {
-                        icon: "sparkle";
-                        outlined: true;
-                        text: root.ssh-has-key ? @tr("Make a new key") : @tr("Make a key (Ed25519)");
-                        clicked => { root.ssh-generate(); }
+                // The private key: hidden (nothing of it in the page) until its eye shows it,
+                // then read, edited or pasted over right there.
+                VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: @tr("Private key: edit or paste it right here");
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            vertical-alignment: center;
+                        }
+                        if root.ssh-has-key: EyeButton {
+                            open: root.ssh-private-open;
+                            clicked => { root.ssh-toggle-private(); }
+                        }
                     }
-                    QuietButton { icon: "folder"; text: @tr("Load from a file…"); clicked => { root.ssh-load(); } }
-                    QuietButton { icon: "copy"; text: @tr("Paste"); clicked => { root.ssh-paste(); } }
+                    if root.ssh-private-open || !root.ssh-has-key: NotesField {
+                        label: "";
+                        placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----";
+                        mono: true;
+                        secret: true;
+                        field-height: 120px;
+                        text <=> root.ssh-private-text;
+                    }
+                    if !root.ssh-private-open && root.ssh-has-key: Rectangle {
+                        height: Theme.control-height;
+                        border-radius: Theme.radius;
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: Theme.rule;
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: "-----BEGIN OPENSSH PRIVATE KEY----- ••••••••••••";
+                            font-family: Theme.mono-font;
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.ssh-toggle-private(); }
+                        }
+                    }
+                }
+                if root.ssh-has-key: ReadOnlyLine {
+                    label: @tr("Public key, made from the private key");
+                    text: root.ssh-public != "" ? root.ssh-public : @tr("Kept as it is; its public half couldn't be read.");
+                    copy => { root.ssh-copy(0); }
+                }
+                if root.ssh-has-key: ReadOnlyLine {
+                    label: @tr("Fingerprint");
+                    text: root.ssh-fingerprint;
+                    copy => { root.ssh-copy(1); }
                 }
             }
-            if root.kind == 0: NotesField {
-                label: @tr("Recovery codes");
-                icon: "list";
-                hint: @tr("The single-use backup codes a site gives you when you turn on two-step sign-in (also called backup codes). They get you in if you lose your phone. Paste them all, one per line; numbering is removed. On the item page you can copy one and mark it as used.");
-                placeholder: @tr("One per line, as the site shows them");
-                mono: true;
-                field-height: 96px;
-                text <=> root.recovery-codes;
-                secret: true;
-            }
-            NotesField {
-                label: @tr("Notes");
-                icon: "note";
-                text <=> root.notes;
-            }
-            // Files kept with the item: encrypted with it, and locked with it.
-            VerticalLayout {
-                spacing: 8px;
-                if root.files.length > 0: Text { text: @tr("Files"); font-size: Theme.small; color: Theme.graphite; }
+
+            // ---- Notes, extra fields, files, tags and expiry ----
+            EditCard {
+                heading: root.kind == 2 ? @tr("Note") : root.kind == 5 ? @tr("Work and notes") : @tr("Notes and more");
+                icon: root.kind == 5 ? "briefcase" : "note";
+                if root.kind == 5 && root.id-fields.length >= 35: HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[32]; index: 32; label: root.id-label(32); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; field: root.id-fields[33]; index: 33; label: root.id-label(33); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 200px; field: root.id-fields[34]; index: 34; label: root.id-label(34); mono: true; placeholder: root.documents-br ? "00.000.000/0000-00" : ""; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                NotesField {
+                    label: root.kind == 2 ? "" : @tr("Notes");
+                    placeholder: root.kind == 1 ? @tr("The bank's phone, the limit, what it's for") : root.kind == 4 ? @tr("What this server is, who else uses it") : "";
+                    field-height: root.kind == 2 ? 260px : 84px;
+                    text <=> root.notes;
+                }
+                // Extra fields: anything the item needs that has no box of its own.
+                for field[index] in root.fields: extra-row := HorizontalLayout {
+                    property <int> at: index + root.own-fields;
+                    spacing: 10px;
+                    LineField {
+                        width: 180px;
+                        placeholder: @tr("Name, e.g. Customer no.");
+                        text: field.name;
+                        edited(text) => { root.field-edited(extra-row.at, true, text); }
+                    }
+                    // A hidden field's value is a secret: typed in a SecretField (one at a time),
+                    // its dots otherwise.
+                    if !field.hidden: LineField {
+                        horizontal-stretch: 1;
+                        placeholder: @tr("Value");
+                        text: field.value;
+                        edited(text) => { root.field-edited(extra-row.at, false, text); }
+                    }
+                    if field.hidden && root.hidden-active == extra-row.at: SecretField {
+                        horizontal-stretch: 1;
+                        field: 21;
+                        eye: true;
+                        placeholder: @tr("Value");
+                        init => { self.focus(); }
+                    }
+                    if field.hidden && root.hidden-active != extra-row.at: HiddenValue {
+                        horizontal-stretch: 1;
+                        length: field.length;
+                        placeholder: @tr("Value");
+                        edit => { root.field-hidden-edit(extra-row.at, false); }
+                        show => { root.field-hidden-edit(extra-row.at, true); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Check {
+                            text: @tr("Hidden");
+                            checked: field.hidden;
+                            toggled(on) => { root.field-hidden(extra-row.at, on); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        QuietButton {
+                            text: @tr("Remove");
+                            tint: Theme.graphite;
+                            clicked => { root.field-remove(extra-row.at); }
+                        }
+                    }
+                }
+                // Files kept with the item: encrypted with it, and locked with it.
                 for file[index] in root.files: HorizontalLayout {
                     spacing: 10px;
                     VerticalLayout {
@@ -1766,161 +3375,42 @@ export component EditorPage inherits Rectangle {
                     Text { text: file.size; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; }
                     QuietButton { icon: "trash"; text: @tr("Remove"); tint: Theme.graphite; clicked => { root.file-remove(index); } }
                 }
-                if root.passkeys.length > 0: Text { text: @tr("Passkeys"); font-size: Theme.small; color: Theme.graphite; }
-                for passkey[index] in root.passkeys: HorizontalLayout {
-                    spacing: 10px;
-                    VerticalLayout {
-                        alignment: center;
-                        Glyph { width: 16px; height: 16px; name: "key"; tint: Theme.graphite; }
-                    }
-                    Text {
-                        text: passkey.user != "" ? passkey.user : @tr("No account name");
-                        font-size: Theme.body;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                    }
-                    Text { text: passkey.site; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; overflow: elide; }
-                    QuietButton { icon: "trash"; text: @tr("Remove"); tint: Theme.graphite; clicked => { root.passkey-remove(index); } }
-                }
-                if root.passkeys.length > 0: Text {
-                    text: @tr("A passkey removed here is gone once you save. The site still expects it until you remove it in the site's security settings too.");
-                    font-size: Theme.small;
-                    color: Theme.graphite;
-                    wrap: word-wrap;
-                }
                 HorizontalLayout {
                     alignment: start;
-                    spacing: 8px;
-                    QuietButton { icon: "paperclip"; text: @tr("Attach a file…"); clicked => { root.file-add(); } }
+                    spacing: 12px;
+                    QuietButton { text: @tr("+ Add a field"); tint: Theme.graphite; clicked => { root.field-add(); } }
+                    QuietButton {
+                        icon: "paperclip";
+                        text: root.kind == 5 ? @tr("Attach a scan of a document…") : @tr("Attach a file…");
+                        tint: Theme.graphite;
+                        clicked => { root.file-add(); }
+                    }
                     VerticalLayout {
                         alignment: center;
                         Hint { text: @tr("Up to 10 files of 5 MB each. They are encrypted with the item and go wherever the vault goes, so large files make every save and sync slower."); }
                     }
                 }
-            }
-            // Extra fields: anything the item needs that has no box of its own.
-            VerticalLayout {
-                spacing: 8px;
-                if root.fields.length > 0: Text {
-                    text: @tr("More fields");
-                    font-size: Theme.small;
-                    color: Theme.graphite;
-                }
-                for field[index] in root.fields: HorizontalLayout {
-                    spacing: 10px;
+                // Tags, and an expiry date (a card's own expiry already says when it ends; an
+                // authenticator's code doesn't expire).
+                if root.kind != 3: HorizontalLayout {
+                    spacing: 12px;
                     LineField {
-                        width: 180px;
-                        placeholder: @tr("Name, e.g. Customer no.");
-                        text: field.name;
-                        edited(text) => { root.field-edited(index, true, text); }
+                        horizontal-stretch: 3;
+                        label: @tr("Tags");
+                        icon: "tag";
+                        placeholder: @tr("work, bank");
+                        text <=> root.tags;
                     }
-                    // A hidden field's value is a secret: typed in a SecretField (one at a time),
-                    // its dots otherwise.
-                    if !field.hidden: LineField {
-                        horizontal-stretch: 1;
-                        placeholder: @tr("Value");
-                        text: field.value;
-                        edited(text) => { root.field-edited(index, false, text); }
-                    }
-                    if field.hidden && root.hidden-active == index: SecretField {
-                        horizontal-stretch: 1;
-                        field: 21;
-                        eye: true;
-                        placeholder: @tr("Value");
-                        init => { self.focus(); }
-                    }
-                    if field.hidden && root.hidden-active != index: HiddenValue {
-                        horizontal-stretch: 1;
-                        length: field.length;
-                        placeholder: @tr("Value");
-                        edit => { root.field-hidden-edit(index, false); }
-                        show => { root.field-hidden-edit(index, true); }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Check {
-                            text: @tr("Hidden");
-                            checked: field.hidden;
-                            toggled(on) => { root.field-hidden(index, on); }
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        QuietButton {
-                            text: @tr("Remove");
-                            tint: Theme.graphite;
-                            clicked => { root.field-remove(index); }
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    QuietButton {
-                        text: @tr("+ Add a field");
-                        tint: Theme.graphite;
-                        clicked => { root.field-add(); }
+                    if root.kind != 1: LineField {
+                        width: 150px;
+                        label: @tr("Expires");
+                        icon: "calendar";
+                        placeholder: @tr("YYYY-MM-DD");
+                        text <=> root.expires;
                     }
                 }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                Check {
-                    text: @tr("Lock this item's secrets");
-                    checked <=> root.reprompt;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Hint {
-                        text: @tr("For the accounts that matter most (bank, main email). The item still shows its name, username and website, but its password, codes and hidden fields open only after a second check: your master password, or the PIN or password chosen in Settings → Item lock. Editing and deleting need it too. Settings can also lock every item at once.");
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 16px;
-                LineField {
-                    horizontal-stretch: 2;
-                    label: @tr("Tags");
-                    icon: "tag";
-                    placeholder: @tr("work, bank");
-                    text <=> root.tags;
-                }
-                LineField {
-                    horizontal-stretch: 1;
-                    label: @tr("Expires");
-                    icon: "calendar";
-                    placeholder: @tr("YYYY-MM-DD");
-                    text <=> root.expires;
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                Check {
-                    text: @tr("Keep out of the browser");
-                    checked <=> root.no-browser;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Hint {
-                        text: @tr("The browser extension never gets this item: not listed, not filled, not compared, not in the file for filling while locked. A folder can be kept out of the browser too (its settings).");
-                    }
-                }
-                Rectangle { width: 16px; }
-                Check {
-                    text: @tr("Use as a template");
-                    checked <=> root.template;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Hint {
-                        text: @tr("A template is a shape for new items: its websites, tags, folder and fields, without its secrets. Templates are listed apart and never filled.");
-                    }
-                }
-            }
+
             if root.needs-check: SecretField {
                 field: 11;
                 eye: true;
@@ -1932,23 +3422,45 @@ export component EditorPage inherits Rectangle {
                 code: root.error-code;
                 detail: root.error-detail;
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Check {
-                    text: @tr("Favorite");
-                    checked <=> root.favorite;
-                    horizontal-stretch: 1;
-                }
+
+            // The check boxes that apply to this kind, then Cancel and Save: one row where the
+            // page is wide, the buttons under the boxes where it isn't.
+            Rectangle {
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.rule;
+                background: Theme.panel;
                 VerticalLayout {
-                    alignment: center;
-                    QuietButton {
-                        text: @tr("Cancel");
-                        clicked => { root.cancel(); }
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+                    if root.width < 1000px: EditorChecks {
+                        part: 1;
+                        kind: root.kind;
+                        favorite <=> root.favorite;
+                        reprompt <=> root.reprompt;
+                        no-browser <=> root.no-browser;
+                        template <=> root.template;
                     }
-                }
-                Button {
-                    text: @tr("Save");
-                    clicked => { root.save(); }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        EditorChecks {
+                            part: root.width < 1000px ? 2 : 0;
+                            kind: root.kind;
+                            favorite <=> root.favorite;
+                            reprompt <=> root.reprompt;
+                            no-browser <=> root.no-browser;
+                            template <=> root.template;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout {
+                            alignment: center;
+                            QuietButton { text: @tr("Cancel"); clicked => { root.cancel(); } }
+                        }
+                        Button { text: @tr("Save"); clicked => { root.save(); } }
+                    }
                 }
             }
         }
