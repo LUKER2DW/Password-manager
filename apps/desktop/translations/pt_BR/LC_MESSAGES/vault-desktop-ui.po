@@ -6485,3 +6485,31 @@ msgstr "Colar imagem do QR"
 msgctxt "AuthenticatorPage"
 msgid "Every two-step sign-in code in your vault, always current. Click a code to copy it, then paste it where the site asks. To add one, take a screenshot of the site's QR code (Win+Shift+S) and press Ctrl+V here."
 msgstr "Todos os códigos de verificação em duas etapas do seu cofre, sempre atualizados. Clique num código para copiá-lo e cole onde o site pedir. Para adicionar um, tire um print do QR code do site (Win+Shift+S) e aperte Ctrl+V aqui."
+
+msgctxt "Messages"
+msgid "SSH_AUTH_SOCK couldn't be changed: {}"
+msgstr "Não foi possível mudar o SSH_AUTH_SOCK: {}"
+
+msgctxt "Messages"
+msgid "Set up: ssh and Git opened from now on ask this app. Open a new terminal."
+msgstr "Configurado: o ssh e o Git abertos a partir de agora pedem a este app. Abra um terminal novo."
+
+msgctxt "Messages"
+msgid "Undone: programs no longer look for this app's agent through SSH_AUTH_SOCK."
+msgstr "Desfeito: os programas não procuram mais o agente deste app pelo SSH_AUTH_SOCK."
+
+msgctxt "SettingsPage"
+msgid "Set it up for me"
+msgstr "Configurar para mim"
+
+msgctxt "SettingsPage"
+msgid "Sets SSH_AUTH_SOCK in your Windows account's environment, so ssh, scp and Git (with Windows' OpenSSH) started from now on ask this app. Terminals already open keep what they had: open a new one. Undo takes it away again."
+msgstr "Define o SSH_AUTH_SOCK no ambiente da sua conta do Windows, para que o ssh, o scp e o Git (com o OpenSSH do Windows) abertos a partir de agora peçam a este app. Terminais já abertos continuam como estavam: abra um novo. Desfazer tira de novo."
+
+msgctxt "SettingsPage"
+msgid "Set up: new terminals use this app's agent."
+msgstr "Configurado: terminais novos usam o agente deste app."
+
+msgctxt "SettingsPage"
+msgid "Undo"
+msgstr "Desfazer"

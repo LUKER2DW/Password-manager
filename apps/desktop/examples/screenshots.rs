@@ -725,7 +725,7 @@ fn main() {
     // The SSH agent on, Windows' own agent holding the usual pipe: the line to copy.
     camera
         .window
-        .set_size(PhysicalSize::new(normal.width, normal.height * 3));
+        .set_size(PhysicalSize::new(normal.width, normal.height * 4));
     app.set_ssh_agent(true);
     app.set_ssh_agent_listening(2);
     app.set_ssh_agent_pipe(r"\\.\pipe\vault-ssh-agent-S-1-5-21-0-0-0-1001".into());
@@ -733,6 +733,12 @@ fn main() {
         "settings-ssh-agent",
         "Settings → Security, whole: the SSH agent on, on a pipe of its own (SSH_AUTH_SOCK)",
     );
+    app.set_ssh_agent_set_up(true);
+    camera.shot(
+        "settings-ssh-agent-set-up",
+        "The SSH agent on a pipe of its own, OpenSSH set up to use it",
+    );
+    app.set_ssh_agent_set_up(false);
     app.set_ssh_agent(false);
     app.set_ssh_agent_listening(0);
     camera

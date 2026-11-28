@@ -215,4 +215,12 @@ fn the_ssh_agent_asks_before_every_signature() {
     assert!(app.get_agent_asking(), "approvals end with the lock");
     assert!(reply.try_recv().is_err());
     app.invoke_agent_decided(false, false);
+
+    // Settings → Set it up for me, for the agent's own pipe: SSH_AUTH_SOCK set, then undone
+    // (a stand-in for the person's environment, which tests never touch).
+    app.set_ssh_agent_pipe(r"\.\pipeault-ssh-agent-test".into());
+    app.invoke_set_up_openssh();
+    assert!(app.get_ssh_agent_set_up());
+    app.invoke_undo_openssh();
+    assert!(!app.get_ssh_agent_set_up());
 }

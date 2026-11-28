@@ -4281,3 +4281,15 @@ msgstr "Texto copiado. A área de transferência será limpa em {} segundos."
 msgctxt "Messages"
 msgid "There's no picture in the clipboard. Take a screenshot of the QR code first (Win+Shift+S), then paste it."
 msgstr "Não há imagem na área de transferência. Tire primeiro um print do QR code (Win+Shift+S) e depois cole."
+
+msgctxt "Messages"
+msgid "SSH_AUTH_SOCK couldn't be changed: {}"
+msgstr "Não foi possível mudar o SSH_AUTH_SOCK: {}"
+
+msgctxt "Messages"
+msgid "Set up: ssh and Git opened from now on ask this app. Open a new terminal."
+msgstr "Configurado: o ssh e o Git abertos a partir de agora pedem a este app. Abra um terminal novo."
+
+msgctxt "Messages"
+msgid "Undone: programs no longer look for this app's agent through SSH_AUTH_SOCK."
+msgstr "Desfeito: os programas não procuram mais o agente deste app pelo SSH_AUTH_SOCK."

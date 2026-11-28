@@ -697,6 +697,9 @@ export component AppWindow inherits Window {
     in property <int> ssh-agent-listening;
     in property <string> ssh-agent-pipe;
     callback copy-agent-pipe();
+    in property <bool> ssh-agent-set-up;
+    callback set-up-openssh();
+    callback undo-openssh();
     in property <bool> agent-asking;
     in property <string> agent-key-title;
     in property <string> agent-key-fingerprint;
@@ -1791,6 +1794,9 @@ export component AppWindow inherits Window {
                 ssh-agent-listening: root.ssh-agent-listening;
                 ssh-agent-pipe: root.ssh-agent-pipe;
                 copy-agent-pipe => { root.copy-agent-pipe(); }
+                ssh-agent-set-up: root.ssh-agent-set-up;
+                set-up-openssh => { root.set-up-openssh(); }
+                undo-openssh => { root.undo-openssh(); }
                 browser-paired <=> root.browser-paired;
                 sync-folder: root.sync-folder;
                 sync-state: root.sync-state;

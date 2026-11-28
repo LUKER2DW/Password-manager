@@ -246,7 +246,7 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `src/controller/syncing.rs` | Sync through a folder, the server or WebDAV: Settings → Sync (join, add a device with a QR code, remove one), rounds at unlock, after saves, every 5 minutes, on the server's news and on demand (the target read and written off the UI thread) |
 | `src/controller/locked_fill.rs` | Filling from the browser while the vault is locked |
 | `src/controller/attachments.rs` | Files attached to items and SSH key items in the editor and on the item page |
-| `src/controller/ssh_agent.rs` | The SSH agent: Settings → Security, its pipe, every signature approved in a dialog ("don't ask again" 5 minutes for one key and program), the item lock respected |
+| `src/controller/ssh_agent.rs` | The SSH agent: Settings → Security, its pipe (and Set it up for me: `SSH_AUTH_SOCK` for its own pipe, undone on request), every signature approved in a dialog ("don't ask again" 5 minutes for one key and program), the item lock respected |
 | `src/controller/autotype.rs` | Auto-type: the window behind the app, its title and a 3-second countdown, then username, Tab, password, Enter while that window has the keyboard |
 | `src/controller/cli_link.rs` | The `vault` command's requests (`run`, `inject`, `git-credential`): heard while Settings allows it, each shown and answered only once allowed |
 | `src/controller/health_ignored.rs` | Password health's ignored warnings, kept per vault on this computer in a file sealed with the vault key |

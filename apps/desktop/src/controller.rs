@@ -236,6 +236,9 @@ mod error {
     pub const PICTURE: i32 = 141;
     /// Authenticator → Paste a QR picture: the clipboard holds no picture.
     pub const NO_PICTURE_PASTED: i32 = 180;
+    /// Settings → Security → SSH agent: SSH_AUTH_SOCK couldn't be set or taken away (detail:
+    /// what Windows said).
+    pub const OPENSSH_SET_UP: i32 = 181;
     /// Settings → Site rules: what was typed isn't a site (or the list is full).
     pub const SITE_RULE_ADDRESS: i32 = 150;
     /// Auto-type found no window behind the app to type into.
@@ -406,6 +409,9 @@ mod notice {
     pub const AUTOTYPE_CHANGED: i32 = 153;
     pub const AUTOTYPE_KEYS_HELD: i32 = 154;
     pub const AUTOTYPE_NOT_SENT: i32 = 155;
+    /// Settings → Security: OpenSSH now asks the app's agent (SSH_AUTH_SOCK set), or no more.
+    pub const OPENSSH_SET_UP: i32 = 181;
+    pub const OPENSSH_UNDONE: i32 = 182;
 }
 
 const MIN_MASTER_PASSWORD_CHARS: usize = 12;
@@ -1289,6 +1295,8 @@ impl Controller {
         on!(on_agent_decided, |c, approve, for_a_while| c
             .agent_decided(approve, for_a_while));
         on!(on_copy_agent_pipe, |c| c.copy_agent_pipe());
+        on!(on_set_up_openssh, |c| c.set_up_openssh());
+        on!(on_undo_openssh, |c| c.undo_openssh());
         on!(on_auto_type, |c| c.auto_type());
         on!(on_autotype_cancel, |c| c.autotype_cancel());
         on!(on_sync_choose, |c| c.sync_choose());

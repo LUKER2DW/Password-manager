@@ -1174,9 +1174,10 @@ password's row; every editor in sections under a large icon tile).
   passport expiry, mobile, street number, complement, neighbourhood, job title, CNPJ) and the
   address filled in from the CEP on a click (ViaCEP, the eight digits only) are done; the
   editor comes with U18.
-- 🚧 U15. Set OpenSSH to use the vault's agent in one click (`SSH_AUTH_SOCK` for this user,
-  undone only while it still names the app's pipe): done in the platform; the Settings button
-  is left.
+- ✅ U15. Set OpenSSH to use the vault's agent in one click: when Windows' own agent holds
+  OpenSSH's pipe, Settings → Security → SSH agent → Set it up for me sets this user's
+  `SSH_AUTH_SOCK` to the app's pipe (new terminals use it), and Undo takes it away only while
+  it still names that pipe.
 - 🚧 U16. Every use asks Windows Hello or the PIN (one answer for each time / 1 / 5 minutes),
   with a growing wait after wrong answers; nothing secret shown when the secure desktop hands
   back; a setting that allows screenshots except while a secret is shown; auto-type without

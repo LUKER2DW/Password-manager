@@ -371,6 +371,7 @@ export global Messages {
         if (code == 140) { return @tr("No QR code with a one-time code key was found in that picture. Use a sharp screenshot of the whole code, or paste the setup key instead."); }
         if (code == 141) { return @tr("That picture couldn't be read: {}", detail); }
         if (code == 180) { return @tr("There's no picture in the clipboard. Take a screenshot of the QR code first (Win+Shift+S), then paste it."); }
+        if (code == 181) { return @tr("SSH_AUTH_SOCK couldn't be changed: {}", detail); }
         if (code == 12) { return @tr("The clipboard isn't available right now. Try again."); }
         if (code == 19) { return @tr("That file couldn't be imported: {}", detail); }
         if (code == 20) { return @tr("That card number has a typo: check the digits (12 to 19, as printed on the card)."); }
@@ -578,6 +579,8 @@ export global Messages {
         if (code == 132) { return arg != "" ? @tr("{} syncs with a newer version of Vault, so its copy can't be used here. Update this app: Settings → About → Check for updates.", arg) : @tr("A device syncs with a newer version of Vault, so its copy can't be used here. Update this app: Settings → About → Check for updates."); }
         if (code == 133) { return arg != "" ? @tr("{} still runs an older version of Vault, so its copy can't be used here. Update Vault on that device; it syncs again once it is updated.", arg) : @tr("A device still runs an older version of Vault, so its copy can't be used here. Update Vault on that device; it syncs again once it is updated."); }
         if (code == 150) { return @tr("The SSH key “{}” signed for a program.", arg); }
+        if (code == 181) { return @tr("Set up: ssh and Git opened from now on ask this app. Open a new terminal."); }
+        if (code == 182) { return @tr("Undone: programs no longer look for this app's agent through SSH_AUTH_SOCK."); }
         if (code == 152) { return @tr("Typed into “{}”.", arg); }
         if (code == 160) { return @tr("Text copied. The clipboard clears in {} seconds.", arg); }
         if (code == 153) { return @tr("Auto-type stopped: “{}” changed or another window took the keyboard. Nothing more was typed.", arg); }

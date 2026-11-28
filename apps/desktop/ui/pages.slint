@@ -2738,6 +2738,10 @@ export component SettingsPage inherits Rectangle {
     in property <int> ssh-agent-listening;
     in property <string> ssh-agent-pipe;
     callback copy-agent-pipe();
+    // This user's SSH_AUTH_SOCK names the agent's own pipe (set here, or by hand).
+    in property <bool> ssh-agent-set-up;
+    callback set-up-openssh();
+    callback undo-openssh();
     in property <bool> quick-unlock-available;
     in-out property <bool> quick-unlock-on;
     in property <string> app-version;
@@ -3352,6 +3356,37 @@ export component SettingsPage inherits Rectangle {
                                     outlined: true;
                                     text: @tr("Copy");
                                     clicked => { root.copy-agent-pipe(); }
+                                }
+                            }
+                            if !root.ssh-agent-set-up: HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Button {
+                                    icon: "terminal";
+                                    text: @tr("Set it up for me");
+                                    clicked => { root.set-up-openssh(); }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Hint {
+                                        text: @tr("Sets SSH_AUTH_SOCK in your Windows account's environment, so ssh, scp and Git (with Windows' OpenSSH) started from now on ask this app. Terminals already open keep what they had: open a new one. Undo takes it away again.");
+                                    }
+                                }
+                            }
+                            if root.ssh-agent-set-up: HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: @tr("Set up: new terminals use this app's agent.");
+                                    font-size: Theme.small;
+                                    color: Theme.good;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                QuietButton {
+                                    outlined: true;
+                                    text: @tr("Undo");
+                                    clicked => { root.undo-openssh(); }
                                 }
                             }
                         }

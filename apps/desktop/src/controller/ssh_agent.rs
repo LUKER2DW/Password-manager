@@ -230,6 +230,7 @@ impl Controller {
             }
             Some(pipe) => {
                 app.set_ssh_agent_listening(listening::OWN_PIPE);
+                app.set_ssh_agent_set_up(openssh_points_at(&pipe));
                 app.set_ssh_agent_pipe(SharedString::from(pipe));
             }
             None => app.set_ssh_agent_listening(listening::FAILED),
@@ -247,6 +248,37 @@ impl Controller {
             return;
         }
         self.notify(notice::SSH_AGENT_PIPE_COPIED, "");
+    }
+
+    /// Settings → Security → Set it up for me: this user's `SSH_AUTH_SOCK` names the agent's
+    /// own pipe, so ssh and Git started from now on ask this app.
+    pub(super) fn set_up_openssh(&self) {
+        let app = self.app();
+        let pipe = app.get_ssh_agent_pipe();
+        if pipe.is_empty() || pipe.as_str() == ssh_agent::OPENSSH_PIPE {
+            return;
+        }
+        match point_openssh_at(&pipe) {
+            Ok(()) => {
+                app.set_ssh_agent_set_up(true);
+                self.notify(notice::OPENSSH_SET_UP, "");
+            }
+            Err(err) => self.set_error(error::OPENSSH_SET_UP, &format!("{err:#}")),
+        }
+    }
+
+    /// Settings → Security → Undo: `SSH_AUTH_SOCK` taken away, only while it still names the
+    /// agent's pipe (a value the person changed since is left as it is).
+    pub(super) fn undo_openssh(&self) {
+        let app = self.app();
+        let pipe = app.get_ssh_agent_pipe();
+        match undo_openssh_at(&pipe) {
+            Ok(_) => {
+                app.set_ssh_agent_set_up(openssh_points_at(&pipe));
+                self.notify(notice::OPENSSH_UNDONE, "");
+            }
+            Err(err) => self.set_error(error::OPENSSH_SET_UP, &format!("{err:#}")),
+        }
     }
 
     /// The vault's SSH key items with their public halves, while the vault is open (the
@@ -495,4 +527,42 @@ impl Controller {
         }
         self.app().set_agent_asking(false);
     }
+}
+
+// The person's environment is never touched by the tests: they stand in for it.
+#[cfg(all(windows, not(test)))]
+fn openssh_points_at(pipe: &str) -> bool {
+    ssh_agent::openssh_setup::points_at(pipe)
+}
+#[cfg(all(windows, not(test)))]
+fn point_openssh_at(pipe: &str) -> anyhow::Result<()> {
+    ssh_agent::openssh_setup::point_at(pipe)
+}
+#[cfg(all(windows, not(test)))]
+fn undo_openssh_at(pipe: &str) -> anyhow::Result<bool> {
+    ssh_agent::openssh_setup::undo(pipe)
+}
+
+#[cfg(any(not(windows), test))]
+thread_local! {
+    static TEST_SSH_AUTH_SOCK: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+#[cfg(any(not(windows), test))]
+fn openssh_points_at(pipe: &str) -> bool {
+    TEST_SSH_AUTH_SOCK.with(|v| !pipe.is_empty() && *v.borrow() == pipe)
+}
+#[cfg(any(not(windows), test))]
+fn point_openssh_at(pipe: &str) -> anyhow::Result<()> {
+    TEST_SSH_AUTH_SOCK.with(|v| *v.borrow_mut() = pipe.to_owned());
+    Ok(())
+}
+#[cfg(any(not(windows), test))]
+fn undo_openssh_at(pipe: &str) -> anyhow::Result<bool> {
+    Ok(TEST_SSH_AUTH_SOCK.with(|v| {
+        let ours = *v.borrow() == pipe;
+        if ours {
+            v.borrow_mut().clear();
+        }
+        ours
+    }))
 }
