@@ -17,29 +17,87 @@ pub const ID_NUMBER: &str = "ID number";
 pub const TAX_NUMBER: &str = "Tax number";
 pub const PASSPORT: &str = "Passport number";
 pub const DRIVING_LICENCE: &str = "Driving licence";
+// Added after format v11's first identities; plain custom fields, so no format change. Most
+// are what Brazilian forms ask for (the apps label them so when the identity's documents are
+// Brazilian: `ID_NUMBER` is the RG, `TAX_NUMBER` the CPF, `DRIVING_LICENCE` the CNH).
+pub const SOCIAL_NAME: &str = "Social name";
+pub const NATIONALITY: &str = "Nationality";
+pub const BIRTHPLACE: &str = "Birthplace";
+pub const MOTHER_NAME: &str = "Mother's name";
+pub const FATHER_NAME: &str = "Father's name";
+pub const ID_ISSUER: &str = "ID issued by";
+pub const ID_ISSUER_REGION: &str = "ID issuing state";
+pub const ID_ISSUED_ON: &str = "ID issued on";
+pub const LICENCE_CATEGORY: &str = "Driving licence category";
+pub const LICENCE_EXPIRES: &str = "Driving licence valid until";
+pub const VOTER_ID: &str = "Voter ID";
+pub const VOTER_ZONE: &str = "Voter zone";
+pub const VOTER_SECTION: &str = "Voter section";
+pub const SOCIAL_SECURITY: &str = "Social security number";
+pub const HEALTH_CARD: &str = "Health card number";
+pub const PASSPORT_EXPIRES: &str = "Passport valid until";
+pub const MOBILE: &str = "Mobile";
+pub const STREET_NUMBER: &str = "Street number";
+pub const COMPLEMENT: &str = "Address complement";
+pub const NEIGHBOURHOOD: &str = "Neighbourhood";
+pub const JOB_TITLE: &str = "Job title";
+pub const COMPANY_TAX_NUMBER: &str = "Company tax number";
+/// Whose documents these are ("BR" for Brazil; none for no country in particular): how the
+/// apps label and lay out the details. One of the identity's own fields, but not a detail
+/// offered in [`FIELDS`].
+pub const DOCUMENTS_OF: &str = "Documents of";
 
-/// The details an identity offers, in the order shown, and whether each is hidden.
-pub const FIELDS: [(&str, bool); 13] = [
+/// The details an identity offers, in the order shown, and whether each is hidden. Document
+/// numbers are hidden, so the item lock covers them.
+pub const FIELDS: [(&str, bool); 35] = [
+    // The person (the name itself is the item's `username`).
+    (SOCIAL_NAME, false),
+    (BIRTH_DATE, false),
+    (NATIONALITY, false),
+    (BIRTHPLACE, false),
+    (MOTHER_NAME, false),
+    (FATHER_NAME, false),
+    // Documents.
+    (TAX_NUMBER, true),
+    (ID_NUMBER, true),
+    (ID_ISSUER, false),
+    (ID_ISSUER_REGION, false),
+    (ID_ISSUED_ON, false),
+    (DRIVING_LICENCE, true),
+    (LICENCE_CATEGORY, false),
+    (LICENCE_EXPIRES, false),
+    (VOTER_ID, true),
+    (VOTER_ZONE, false),
+    (VOTER_SECTION, false),
+    (SOCIAL_SECURITY, true),
+    (HEALTH_CARD, true),
+    (PASSPORT, true),
+    (PASSPORT_EXPIRES, false),
+    // Contact.
     (EMAIL, false),
+    (MOBILE, false),
     (PHONE, false),
+    // Address.
+    (POSTAL_CODE, false),
     (ADDRESS, false),
+    (STREET_NUMBER, false),
+    (COMPLEMENT, false),
+    (NEIGHBOURHOOD, false),
     (CITY, false),
     (REGION, false),
-    (POSTAL_CODE, false),
     (COUNTRY, false),
-    (BIRTH_DATE, false),
+    // Work.
     (COMPANY, false),
-    (ID_NUMBER, true),
-    (TAX_NUMBER, true),
-    (PASSPORT, true),
-    (DRIVING_LICENCE, true),
+    (JOB_TITLE, false),
+    (COMPANY_TAX_NUMBER, false),
 ];
 
 /// Whether `name` is one of an identity's own fields (ignoring case).
 pub fn is_reserved(name: &str) -> bool {
-    FIELDS
-        .iter()
-        .any(|(field, _)| field.eq_ignore_ascii_case(name))
+    name.eq_ignore_ascii_case(DOCUMENTS_OF)
+        || FIELDS
+            .iter()
+            .any(|(field, _)| field.eq_ignore_ascii_case(name))
 }
 
 /// A new identity named `title`, with every detail offered and empty.
@@ -146,9 +204,15 @@ mod tests {
         });
         set(&mut item, PASSPORT, " X1234567 ");
         set(&mut item, EMAIL, "test@example.invalid");
+        set(&mut item, VOTER_ID, "0000 0000 0000");
+        set(&mut item, NEIGHBOURHOOD, "Test Quarter");
         let names: Vec<&str> = item.custom_fields.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, [EMAIL, PASSPORT, "Nickname"]);
-        assert!(item.custom_fields[1].sensitive);
+        assert_eq!(
+            names,
+            [VOTER_ID, PASSPORT, EMAIL, NEIGHBOURHOOD, "Nickname"]
+        );
+        assert!(item.custom_fields[0].sensitive && item.custom_fields[1].sensitive);
+        assert!(!item.custom_fields[2].sensitive && !item.custom_fields[3].sensitive);
         assert_eq!(get(&item, "passport NUMBER"), "X1234567");
         assert_eq!(summary(&item), "test@example.invalid");
         set(&mut item, EMAIL, "");
