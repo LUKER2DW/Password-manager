@@ -1187,8 +1187,10 @@ password's row; every editor in sections under a large icon tile).
   Versions: each contents kept once, restoring the current contents does nothing, a version's
   values shown with what differs, restoring asks first. Change password only for sites in the
   bundled change-page list.
-- 🚧 U17. The vault's icon and its colours kept in the vault, so they sync (format v12); each
-  vault's icon in the switcher; the phone shows and changes it.
+- ✅ U17. The vault's icon and its colours kept in the vault (format v12), so they sync; each
+  vault's icon in the title bar's menu and the unlock screen's chooser (the icon last seen, for
+  a vault not open); an icon kept per computer before moves into the vault at the first unlock;
+  the phone shows and changes it the same way.
 - ✅ U18. The chosen layouts: the login page in one card, the strength as a short bar in the
   password's row; every editor in section cards under a large icon tile, the check boxes and
   Save in one bar at the end; the website only on logins (its icon inside the field, a click
