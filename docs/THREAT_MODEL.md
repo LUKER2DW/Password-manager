@@ -212,6 +212,21 @@ On top of that:
   so saving a login stays one click: the new item is sealed under the item lock's key the
   next time the lock is opened, and until then a program reading the unlocked vault's memory
   could read that one item.
+- **Every use asks** (Settings → Security → Item lock → "One right answer lasts", kept per
+  computer; one use for vaults made from this version on, 5 minutes for older ones, 1 minute
+  in between): with one use, a right answer (Windows Hello where it is set up, else the PIN,
+  the item password or the master password) opens the locked items for one look, one copy or
+  one auto-type, and they close again right after it (a shown secret when it is hidden, at
+  the latest 30 seconds after the answer). Someone who sits down at an unlocked, unattended
+  computer then gets names and usernames, never a locked secret. With one use, what the app
+  opened is not open for the browser extension, which asks for each use on its own side.
+  Wrong answers wait: from the third in a row 30 s, doubling up to 15 min, counted in the
+  device state (no secret: a count and two clocks, as for unlocks) so that neither locking
+  the vault nor restarting the app clears it, and enforced by the app, not only on screen;
+  5 wrong answers in a row still lock the whole vault. Each right and each wrong answer is
+  written to the security log. Residual risk: what is open is open; a program reading the
+  app's memory during that one use reads that secret, and the item lock with the master
+  password as its check is a rule of the app, not encryption.
 - The browser extension stores no secrets; it asks the native app for each credential. The
   app decides whether the page's origin is the login's, and announces every fill. Logins are
   picked in the extension's own window or in a small frame under a sign-in field.
@@ -660,7 +675,8 @@ On top of that:
   shortens the wait, though not the count, which the owner is told; on a computer, whoever
   copies the vault file and the Secret Key (malware, A7/A8) tries passwords offline and never
   meets this counter: the wait is for someone at the keyboard, and what holds against the
-  copy is the master password and Argon2id. The item lock keeps its own 5 tries (`guard.rs`).
+  copy is the master password and Argon2id. The item lock keeps its own 5 tries (`guard.rs`),
+  and its wrong answers wait from the third (`attempts::item_wait_after`, "Every use asks").
   On the phone, a vault that syncs may also choose (Settings, Security, off by default, the
   master password asked) that the 10th failure in a row removes the phone's copy: the vault
   file, its fingerprint unlock and the Keystore key behind it, the Secret Key kept there and
