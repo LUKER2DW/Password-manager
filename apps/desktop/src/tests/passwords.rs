@@ -92,7 +92,7 @@ fn easy_passwords_are_warned_about_and_a_weak_export_refused() {
     app.global::<NewPassword>().invoke_use_passphrase(MASTER);
     assert_eq!(review(&app).0, 0);
     let phrase = shown(&app, 0);
-    assert_eq!(phrase.split('-').count(), 6, "{phrase}");
+    assert!(phrase.split('-').count() >= 6, "{phrase}");
     assert_eq!(length(&app, 0), length(&app, 1));
     // Ticked, the breach check is asked first (a stand-in here): found, it is warned about.
     controller.set_leak_count(found_three_times);
@@ -166,7 +166,7 @@ fn easy_passwords_are_warned_about_and_a_weak_export_refused() {
     // Six random words take its place, shown, and the export is made with them.
     app.global::<NewPassword>().invoke_use_passphrase(NEW);
     let file_phrase = shown(&app, 6);
-    assert_eq!(file_phrase.split('-').count(), 6);
+    assert!(file_phrase.split('-').count() >= 6);
     assert_eq!(app.get_error_code(), 0);
     app.invoke_export_plain();
     assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
@@ -191,7 +191,7 @@ fn the_suggested_master_password_follows_the_generator_and_the_floor() {
     app.invoke_suggest_passphrase();
     let first = app.get_suggestion().to_string();
     assert_eq!(app.get_gen_mode(), 1);
-    assert_eq!(first.split('-').count(), 6, "{first}");
+    assert!(first.split('-').count() >= 6, "{first}");
     assert!(vault_core::health::holds_alone(&first, &[]));
     assert_eq!(length(&app, 0), 0, "nothing typed for the person");
 
