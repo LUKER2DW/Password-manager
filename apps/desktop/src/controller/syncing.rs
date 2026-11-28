@@ -814,6 +814,8 @@ impl Controller {
             }
             self.refresh_list();
             self.show_detail();
+            // The vault's name and icon, which another device may have changed.
+            self.show_vault_name();
         }
         let guard_changed = round.reports.iter().any(|report| report.guard_changed);
         if guard_changed {

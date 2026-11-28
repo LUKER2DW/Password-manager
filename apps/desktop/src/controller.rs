@@ -1429,7 +1429,8 @@ impl Controller {
         on!(on_restart_now, |c| c.restart_now());
         on!(on_toggle_sidebar, |c| c.toggle_sidebar());
         on!(on_search_now, |c| c.search_now());
-        on!(on_vault_icon_chosen, |c, icon| c.vault_icon_chosen(&icon));
+        on!(on_vault_icon_chosen, |c, icon, color, background| c
+            .vault_icon_chosen(&icon, color, background));
         on!(on_choose_vault_icon, |c| c.choose_vault_icon());
         on!(on_open_alert, |c, kind| c.open_alert(kind));
         on!(on_alerts_read, |c| c.mark_alerts_read());
@@ -2947,6 +2948,7 @@ impl Controller {
         app.set_category(0);
         app.set_panel(Panel::Detail);
         self.remember_file();
+        self.adopt_device_icon();
         self.show_vault_name();
         if let Ok(mut device_state) = DeviceState::load() {
             device_state.remember_vault(&self.state.borrow().path);
@@ -4589,9 +4591,30 @@ impl Controller {
         if !paths.iter().any(|p| same_path(p, &current)) {
             paths.insert(0, current.clone());
         }
+        // Each vault's icon: the open one's own, the others' as last seen here (a locked vault
+        // can't be read; `DeviceState::seen_vault_icon` is a cache of icons, nothing secret).
+        let device_state = DeviceState::load().unwrap_or_default();
+        let open_look = {
+            let state = self.state.borrow();
+            state
+                .session
+                .as_ref()
+                .filter(|_| state.vault_open)
+                .map(|session| view::IconLook::of_vault(session.vault.settings()))
+        };
+        let look = |path: &PathBuf| {
+            match open_look.as_ref().filter(|_| same_path(path, &current)) {
+                Some(open) => open.clone(),
+                None => view::IconLook::parse(&device_state.seen_vault_icon(path)),
+            }
+            .unwrap_or_default()
+        };
         let rows: Vec<RecentVault> = paths
             .iter()
             .map(|path| RecentVault {
+                icon: SharedString::from(look(path).name.as_str()),
+                icon_color: look(path).color,
+                icon_bg: look(path).background,
                 name: SharedString::from(
                     path.file_stem()
                         .map(|s| s.to_string_lossy().into_owned())

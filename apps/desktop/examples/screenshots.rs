@@ -32,7 +32,9 @@ use slint::{
 use vault_desktop::{
     apply_sketches,
     controller::{Controller, Runner},
-    ui::{AppWindow, ExtensionBrowser, ItemLock, NewPassword, PasskeyRow, Secrets, Theme},
+    ui::{
+        AppWindow, ExtensionBrowser, ItemLock, NewPassword, PasskeyRow, RecentVault, Secrets, Theme,
+    },
 };
 
 const WIDTH: u32 = 1180;
@@ -1132,21 +1134,41 @@ fn main() {
     app.set_update_panel(false);
     app.set_install_step(0);
     app.set_update_state(0);
-    // The vault's icon on this computer, and the vault menu from the title bar.
+    // The vault's icon and its colours (kept in the vault), and the vault menu from the title
+    // bar: each vault with its icon as last seen on this computer.
     app.set_settings_section(1);
-    app.invoke_vault_icon_chosen("briefcase".into());
+    app.invoke_vault_icon_chosen("briefcase".into(), 0, 1);
     camera.shot(
         "settings-vault-icon",
-        "Settings → This vault: its icon on this computer",
+        "Settings → This vault: its icon and colours, kept in the vault",
     );
+    use slint::Model as _;
+    let recent = app.get_recent_vaults();
+    let mut rows: Vec<RecentVault> = recent.iter().collect();
+    for (name, icon, color, background) in [
+        ("Family", "home", 0, 0),
+        ("Work", "code", 9, 3),
+        ("Old laptop", "", 0, 0),
+    ] {
+        rows.push(RecentVault {
+            name: name.into(),
+            location: "D:\\Vaults".into(),
+            icon: icon.into(),
+            icon_color: color,
+            icon_bg: background,
+            ..RecentVault::default()
+        });
+    }
+    app.set_recent_vaults(slint::ModelRc::new(slint::VecModel::from(rows)));
     app.set_vault_menu_x(6.0);
     app.set_vault_menu(true);
     camera.shot(
         "toolbar-vault-menu",
-        "Title bar: the vault menu (switch, open, new, its icon)",
+        "Title bar: the vault menu (each vault with its icon, open, new, its icon)",
     );
     app.set_vault_menu(false);
-    app.invoke_vault_icon_chosen("".into());
+    app.set_recent_vaults(recent);
+    app.invoke_vault_icon_chosen("".into(), 0, 0);
     app.invoke_toggle_sidebar();
     camera.shot(
         "toolbar-sidebar-hidden",

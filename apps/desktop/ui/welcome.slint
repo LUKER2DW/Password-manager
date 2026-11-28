@@ -8,6 +8,7 @@ import { Messages, RecentVault } from "model.slint";
 import { Button, QuietButton, SecretField, Check, Choice, MarkStroke, Hint, Rule, Logo } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
 import { Glyph } from "icons.slint";
+import { VaultMark } from "vault.slint";
 import { PasswordReview, LeakCheckBox } from "review.slint";
 import { QuickGenerator } from "pages.slint";
 import { StrengthMeter } from "strength.slint";
@@ -342,17 +343,29 @@ component VaultChooser inherits VerticalLayout {
                 padding-left: 12px;
                 padding-right: 6px;
                 spacing: 10px;
+                // The vault's icon as last seen here, else the padlock.
                 VerticalLayout {
                     alignment: center;
-                    Path {
-                        width: 16px;
-                        height: 18px;
-                        viewbox-width: 64;
-                        viewbox-height: 72;
-                        commands: Sketch.padlock;
-                        stroke: vault.missing ? Theme.faint : Theme.accent-stroke;
-                        stroke-width: 1.3px;
-                        fill: transparent;
+                    if vault.icon != "" && !vault.missing: VaultMark {
+                        width: 24px;
+                        height: 24px;
+                        icon: vault.icon;
+                        icon-color: vault.icon-color;
+                        icon-bg: vault.icon-bg;
+                    }
+                    if vault.icon == "" || vault.missing: HorizontalLayout {
+                        width: 24px;
+                        alignment: center;
+                        Path {
+                            width: 16px;
+                            height: 18px;
+                            viewbox-width: 64;
+                            viewbox-height: 72;
+                            commands: Sketch.padlock;
+                            stroke: vault.missing ? Theme.faint : Theme.accent-stroke;
+                            stroke-width: 1.3px;
+                            fill: transparent;
+                        }
                     }
                 }
                 VerticalLayout {

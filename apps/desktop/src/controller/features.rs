@@ -1516,17 +1516,22 @@ impl Controller {
 
     pub(super) fn vault_settings_changed(&self) {
         let app = self.app();
-        let settings = VaultSettings {
-            name: app.get_vault_name_edit().to_string(),
-            history_limit: u16::try_from(app.get_history_limit().clamp(0, 100)).unwrap_or(10),
-        };
-        let unchanged = self
+        // The rest of the settings (the vault's icon) as they are.
+        let Some(current) = self
             .state
             .borrow()
             .session
             .as_ref()
-            .is_none_or(|s| *s.vault.settings() == settings);
-        if unchanged {
+            .map(|s| s.vault.settings().clone())
+        else {
+            return;
+        };
+        let settings = VaultSettings {
+            name: app.get_vault_name_edit().to_string(),
+            history_limit: u16::try_from(app.get_history_limit().clamp(0, 100)).unwrap_or(10),
+            ..current.clone()
+        };
+        if current == settings {
             return;
         }
         let applied = self

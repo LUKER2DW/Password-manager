@@ -1,7 +1,8 @@
 //! The title bar's toolbar (app.slint, `TitleBar`): the sidebar shown or hidden (kept on this
 //! computer), the search focused from anywhere, and the vault's mark: its name (the file's
-//! while locked, since the vault's own is inside the encrypted body) and the icon chosen for it
-//! on this computer (device state, never the vault file), or the name's initial.
+//! while locked, since the vault's own is inside the encrypted body) and its icon with its
+//! colours (kept in the vault since format v12, so it follows it to every device; while the
+//! vault is locked, the icon last seen here), or the name's initial.
 
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use vault_platform::{
 };
 
 use super::{Controller, Panel, Screen, error};
+use crate::view::IconLook;
 
 /// The alerts' kinds, as app.slint's `alert-read` orders them.
 const ALERT_KINDS: [&str; 7] = [
@@ -28,14 +30,20 @@ pub(super) fn initial(name: &str) -> String {
 }
 
 impl Controller {
-    /// The vault's mark in the title bar: the file's name, the icon chosen here, the initial
-    /// of the name shown (the vault's own once it is open).
+    /// The open vault's icon (`None`: its initial; also while no vault is open).
+    fn open_vault_look(&self) -> Option<IconLook> {
+        let state = self.state.borrow();
+        let session = state.session.as_ref().filter(|_| state.vault_open)?;
+        IconLook::of_vault(session.vault.settings())
+    }
+
+    /// The vault's mark in the title bar: the file's name, the vault's icon (the open vault's
+    /// own, else the one last seen for this file here), the initial of the name shown (the
+    /// vault's own once it is open).
     pub(super) fn show_vault_mark(&self) {
         let app = self.app();
-        let stem = self
-            .state
-            .borrow()
-            .path
+        let path = self.state.borrow().path.clone();
+        let stem = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -47,34 +55,94 @@ impl Controller {
             stem
         };
         app.set_vault_initial(SharedString::from(initial(&shown)));
-        let id = app.get_vault_id();
-        let icon = if id.is_empty() {
-            String::new()
+        let look = if self.state.borrow().vault_open {
+            let look = self.open_vault_look();
+            self.note_seen_icon(&path, look.as_ref());
+            look
         } else {
             DeviceState::load()
-                .map(|state| state.vault_icon(&id))
-                .unwrap_or_default()
+                .ok()
+                .and_then(|state| IconLook::parse(&state.seen_vault_icon(&path)))
         };
-        app.set_vault_icon(SharedString::from(icon));
+        let look = look.unwrap_or_default();
+        app.set_vault_icon(SharedString::from(look.name.as_str()));
+        app.set_vault_icon_color(look.color);
+        app.set_vault_icon_bg(look.background);
     }
 
-    /// Settings → This vault, or the vault menu: the icon of this vault on this computer ("" for
-    /// its initial).
-    pub(super) fn vault_icon_chosen(&self, icon: &str) {
-        let id = self.app().get_vault_id();
+    /// Keeps the open vault's icon as the one last seen for its file on this computer, for the
+    /// vault menu and the lock screen (only the icon's look: nothing secret).
+    fn note_seen_icon(&self, path: &std::path::Path, look: Option<&IconLook>) {
+        let spec = look.map(IconLook::spec).unwrap_or_default();
+        let Ok(mut device_state) = DeviceState::load() else {
+            return;
+        };
+        if device_state.seen_vault_icon(path) != spec {
+            device_state.set_seen_vault_icon(path, &spec);
+            let _ = device_state.save();
+            self.refresh_recents();
+        }
+    }
+
+    /// At the first unlock after the update to format v12: the icon an earlier version chose
+    /// for this vault on this computer moves into the vault (unless the vault has one already,
+    /// from another device), and is dropped from this computer's state once the vault is saved.
+    pub(super) fn adopt_device_icon(&self) {
+        let id = self.app().get_vault_id().to_string();
         if id.is_empty() {
             return;
         }
-        let mut device_state = DeviceState::load().unwrap_or_default();
-        device_state.set_vault_icon(&id, icon);
-        if let Err(err) = device_state.save() {
-            self.set_error(error::FILE, &err.to_string());
+        // Only looked at here: the state is written once the vault is saved.
+        let Ok(mut peek) = DeviceState::load() else {
             return;
+        };
+        let icon = peek.take_vault_icon(&id);
+        if icon.is_empty() {
+            return;
+        }
+        let has_one = self.open_vault_look().is_some();
+        if !has_one {
+            let look = IconLook::new(&icon, 0, 0);
+            let applied = self.state.borrow_mut().session.as_mut().map(|session| {
+                let settings = IconLook::into_vault(Some(&look), session.vault.settings());
+                session.vault.set_settings(settings)
+            });
+            if !matches!(applied, Some(Ok(()))) || !self.save_vault() {
+                return; // kept here, to be moved at the next unlock
+            }
+        }
+        // Read again: the save recorded the vault's new revision in the device state.
+        if let Ok(mut device_state) = DeviceState::load() {
+            device_state.take_vault_icon(&id);
+            let _ = device_state.save();
+        }
+    }
+
+    /// Settings → This vault → Icon: the vault's icon and its colours ("" for its initial),
+    /// kept in the vault and saved, so it reaches the vault's other devices with sync.
+    pub(super) fn vault_icon_chosen(&self, name: &str, color: i32, background: i32) {
+        let look = (!name.is_empty()).then(|| IconLook::new(name, color, background));
+        let applied = {
+            let mut state = self.state.borrow_mut();
+            let Some(session) = state.session.as_mut() else {
+                return;
+            };
+            let settings = IconLook::into_vault(look.as_ref(), session.vault.settings());
+            if settings == *session.vault.settings() {
+                return;
+            }
+            session.vault.set_settings(settings)
+        };
+        if applied.is_err() {
+            return;
+        }
+        if self.save_vault() {
+            self.set_error(error::NONE, "");
         }
         self.show_vault_mark();
     }
 
-    /// The vault menu's "Icon on this computer…": Settings → This vault, where the icons are.
+    /// The vault menu's "Vault icon…": Settings → This vault, where the icons are.
     pub(super) fn choose_vault_icon(&self) {
         if self.app().get_screen() != Screen::Vault {
             return;

@@ -32,106 +32,106 @@ msgctxt "WindowButton"
 msgid "Close"
 msgstr ""
 
-#: ui/app.slint:287
+#: ui/app.slint:289
 msgctxt "TitleBar"
 msgid "Vault"
 msgstr ""
 
-#: ui/app.slint:301
+#: ui/app.slint:303
 msgctxt "TitleBar"
 msgid "Vault: {}. Switch vault"
 msgstr ""
 
-#: ui/app.slint:343
+#: ui/app.slint:347
 msgctxt "TitleBar"
 msgid "Hide the sidebar (Ctrl+B)"
 msgstr ""
 
-#: ui/app.slint:343
+#: ui/app.slint:347
 msgctxt "TitleBar"
 msgid "Show the sidebar (Ctrl+B)"
 msgstr ""
 
-#: ui/app.slint:351
+#: ui/app.slint:355
 msgctxt "TitleBar"
 msgid "Back (Alt+Left)"
 msgstr ""
 
-#: ui/app.slint:361
+#: ui/app.slint:365
 msgctxt "TitleBar"
 msgid "Forward (Alt+Right)"
 msgstr ""
 
-#: ui/app.slint:373
+#: ui/app.slint:377
 msgctxt "TitleBar"
 msgid "Search (Ctrl+F)"
 msgstr ""
 
-#: ui/app.slint:382
+#: ui/app.slint:386
 msgctxt "TitleBar"
 msgid "New item (Ctrl+N)"
 msgstr ""
 
-#: ui/app.slint:392
+#: ui/app.slint:396
 msgctxt "TitleBar"
 msgid "{n} alert"
 msgid_plural "{n} alerts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: ui/app.slint:417
+#: ui/app.slint:421
 msgctxt "TitleBar"
 msgid "Syncing…"
 msgstr ""
 
-#: ui/app.slint:417
+#: ui/app.slint:421
 msgctxt "TitleBar"
 msgid "Sync failed: sync now"
 msgstr ""
 
-#: ui/app.slint:417
+#: ui/app.slint:421
 msgctxt "TitleBar"
 msgid "Sync now"
 msgstr ""
 
-#: ui/app.slint:428
+#: ui/app.slint:432
 msgctxt "TitleBar"
 msgid "Update installed: restart to use it"
 msgstr ""
 
-#: ui/app.slint:429
+#: ui/app.slint:433
 msgctxt "TitleBar"
 msgid "The update failed"
 msgstr ""
 
-#: ui/app.slint:430
+#: ui/app.slint:434
 msgctxt "TitleBar"
 msgid "Updating…"
 msgstr ""
 
-#: ui/app.slint:431
+#: ui/app.slint:435
 msgctxt "TitleBar"
 msgid "An update is out"
 msgstr ""
 
-#: ui/app.slint:466
+#: ui/app.slint:470
 msgctxt "TitleBar"
 msgid "Lock now (Ctrl+L)"
 msgstr ""
 
-#: ui/app.slint:522
+#: ui/app.slint:526
 msgctxt "LockWarning"
 msgid "The vault locks in {n} second"
 msgid_plural "The vault locks in {n} seconds"
 msgstr[0] ""
 msgstr[1] ""
 
-#: ui/app.slint:535
+#: ui/app.slint:539
 msgctxt "LockWarning"
 msgid "Stay unlocked"
 msgstr ""
 
-#: ui/app.slint:550
+#: ui/app.slint:554
 msgctxt "AppWindow"
 msgid "Vault"
 msgstr ""
@@ -672,7 +672,7 @@ msgstr ""
 
 #: ui/app.slint:2735
 msgctxt "AppWindow"
-msgid "Icon on this computer…"
+msgid "Vault icon…"
 msgstr ""
 
 #: ui/app.slint:2765
@@ -6780,14 +6780,14 @@ msgstr ""
 
 #: ui/pages.slint:5067
 msgctxt "SettingsPage"
-msgid "Icon on this computer"
+msgid "Vault icon"
 msgstr ""
 
 #: ui/pages.slint:5068
 msgctxt "SettingsPage"
 msgid ""
-"Shown with the vault's name in the title bar, on this computer only: each "
-"computer picks its own, and nothing of it goes into the vault."
+"Shown with the vault's name in the title bar and the vault menu. It is kept "
+"in the vault, so your other devices show it too."
 msgstr ""
 
 #: ui/pages.slint:5113
@@ -8697,146 +8697,146 @@ msgctxt "IndexTab"
 msgid "Edit folder"
 msgstr ""
 
-#: ui/vault.slint:331
+#: ui/vault.slint:333
 msgctxt "VaultIndex"
 msgid "All items"
 msgstr ""
 
-#: ui/vault.slint:332
+#: ui/vault.slint:334
 msgctxt "VaultIndex"
 msgid "Favorites"
 msgstr ""
 
-#: ui/vault.slint:333
+#: ui/vault.slint:335
 msgctxt "VaultIndex"
 msgid "Logins"
 msgstr ""
 
-#: ui/vault.slint:334
+#: ui/vault.slint:336
 msgctxt "VaultIndex"
 msgid "Cards"
 msgstr ""
 
-#: ui/vault.slint:335
+#: ui/vault.slint:337
 msgctxt "VaultIndex"
 msgid "Secure notes"
 msgstr ""
 
-#: ui/vault.slint:336
+#: ui/vault.slint:338
 msgctxt "VaultIndex"
 msgid "SSH keys"
 msgstr ""
 
-#: ui/vault.slint:337
+#: ui/vault.slint:339
 msgctxt "VaultIndex"
 msgid "Passkeys"
 msgstr ""
 
-#: ui/vault.slint:338
+#: ui/vault.slint:340
 msgctxt "VaultIndex"
 msgid "Identities"
 msgstr ""
 
-#: ui/vault.slint:339
+#: ui/vault.slint:341
 msgctxt "VaultIndex"
 msgid "Templates"
 msgstr ""
 
-#: ui/vault.slint:340
+#: ui/vault.slint:342
 msgctxt "VaultIndex"
 msgid "Archive"
 msgstr ""
 
-#: ui/vault.slint:341
+#: ui/vault.slint:343
 msgctxt "VaultIndex"
 msgid "Trash"
 msgstr ""
 
-#: ui/vault.slint:342
+#: ui/vault.slint:344
 msgctxt "VaultIndex"
 msgid "Authenticator"
 msgstr ""
 
-#: ui/vault.slint:350
+#: ui/vault.slint:352
 msgctxt "VaultIndex"
 msgid "Folders"
 msgstr ""
 
-#: ui/vault.slint:363
+#: ui/vault.slint:365
 msgctxt "VaultIndex"
 msgid "New folder"
 msgstr ""
 
-#: ui/vault.slint:407
+#: ui/vault.slint:409
 msgctxt "VaultIndex"
 msgid "Group items, e.g. all your Google accounts. Click + to add one."
 msgstr ""
 
-#: ui/vault.slint:416
+#: ui/vault.slint:418
 msgctxt "VaultIndex"
 msgid "Password health"
 msgstr ""
 
-#: ui/vault.slint:417
+#: ui/vault.slint:419
 msgctxt "VaultIndex"
 msgid "Password generator"
 msgstr ""
 
-#: ui/vault.slint:418
+#: ui/vault.slint:420
 msgctxt "VaultIndex"
 msgid "Emergency kit"
 msgstr ""
 
-#: ui/vault.slint:419
+#: ui/vault.slint:421
 msgctxt "VaultIndex"
 msgid "Import & export"
 msgstr ""
 
-#: ui/vault.slint:420
+#: ui/vault.slint:422
 msgctxt "VaultIndex"
 msgid "Settings"
 msgstr ""
 
-#: ui/vault.slint:463
+#: ui/vault.slint:465
 msgctxt "ItemList"
 msgid "Search"
 msgstr ""
 
-#: ui/vault.slint:468
+#: ui/vault.slint:470
 msgctxt "ItemList"
 msgid "New item"
 msgstr ""
 
-#: ui/vault.slint:503
+#: ui/vault.slint:505
 msgctxt "ItemList"
 msgid "Edit"
 msgstr ""
 
-#: ui/vault.slint:508
+#: ui/vault.slint:510
 msgctxt "ItemList"
 msgid "Delete"
 msgstr ""
 
-#: ui/vault.slint:520
+#: ui/vault.slint:522
 msgctxt "ItemList"
 msgid ""
 "Nothing here yet. Add your first login with New item, or bring everything "
 "over from another password manager in Import & export."
 msgstr ""
 
-#: ui/vault.slint:521
+#: ui/vault.slint:523
 msgctxt "ItemList"
 msgid "Nothing matches “{}”."
 msgstr ""
 
-#: ui/vault.slint:522
+#: ui/vault.slint:524
 msgctxt "ItemList"
 msgid ""
 "This folder is empty. Choose it in an item's Folder box to file the item "
 "here."
 msgstr ""
 
-#: ui/vault.slint:523
+#: ui/vault.slint:525
 msgctxt "ItemList"
 msgid "Nothing here yet."
 msgstr ""

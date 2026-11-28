@@ -4965,8 +4965,8 @@ msgid "New vault…"
 msgstr "Novo cofre…"
 
 msgctxt "AppWindow"
-msgid "Icon on this computer…"
-msgstr "Ícone neste computador…"
+msgid "Vault icon…"
+msgstr "Ícone do cofre…"
 
 msgctxt "ConfirmDialog"
 msgid "Cancel"
@@ -5065,14 +5065,22 @@ msgid "Open the release page"
 msgstr "Abrir a página da versão"
 
 msgctxt "SettingsPage"
-msgid "Icon on this computer"
-msgstr "Ícone neste computador"
+msgid "Vault icon"
+msgstr "Ícone do cofre"
 
 msgctxt "SettingsPage"
-msgid "Shown with the vault's name in the title bar, on this computer only: each computer picks its own, and nothing of it goes into the vault."
-msgstr "Mostrado com o nome do cofre na barra de título, só neste computador: cada computador escolhe o seu, e nada disso vai para o cofre."
+msgid "Shown with the vault's name in the title bar and the vault menu. It is kept in the vault, so your other devices show it too."
+msgstr "Mostrado com o nome do cofre na barra de título e no menu do cofre. Ele fica guardado no cofre, então seus outros dispositivos também o mostram."
 
-msgctxt "SettingsPage"
+msgctxt "VaultIconChooser"
+msgid "Icon colour"
+msgstr "Cor do ícone"
+
+msgctxt "VaultIconChooser"
+msgid "Tile colour"
+msgstr "Cor do fundo"
+
+msgctxt "VaultIconChooser"
 msgid "Use its initial"
 msgstr "Usar a inicial"
 

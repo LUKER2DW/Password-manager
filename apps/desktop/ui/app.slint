@@ -220,6 +220,8 @@ component TitleBar inherits Rectangle {
     // The vault: the file's name while locked, the vault's own once open.
     in property <string> vault-label;
     in property <string> vault-icon;
+    in property <int> vault-icon-color;
+    in property <int> vault-icon-bg;
     in property <string> vault-initial;
     in property <bool> vault-menu-open;
     in property <bool> sync-on;
@@ -307,6 +309,8 @@ component TitleBar inherits Rectangle {
                         alignment: center;
                         VaultMark {
                             icon: root.vault-icon;
+                            icon-color: root.vault-icon-color;
+                            icon-bg: root.vault-icon-bg;
                             initial: root.vault-initial;
                         }
                     }
@@ -1215,9 +1219,11 @@ export component AppWindow inherits Window {
     in-out property <bool> vault-menu;
     in-out property <length> vault-menu-x;
     in property <string> vault-icon;
+    in property <int> vault-icon-color;
+    in property <int> vault-icon-bg;
     in property <string> vault-initial;
     in property <string> vault-stem;
-    callback vault-icon-chosen(string);
+    callback vault-icon-chosen(string, int, int);
     callback choose-vault-icon();
     in property <int> focus-search;
     callback search-now();
@@ -1879,8 +1885,10 @@ export component AppWindow inherits Window {
                 install-update => { root.install-update(); }
                 restart-now => { root.restart-asking = true; }
                 vault-icon: root.vault-icon;
+                vault-icon-color: root.vault-icon-color;
+                vault-icon-bg: root.vault-icon-bg;
                 vault-initial: root.vault-initial;
-                vault-icon-chosen(icon) => { root.vault-icon-chosen(icon); }
+                vault-icon-chosen(icon, color, background) => { root.vault-icon-chosen(icon, color, background); }
                 extension-browsers: root.extension-browsers;
                 extension-browser <=> root.extension-browser;
                 add-extension(index) => { root.add-extension(index); }
@@ -2582,6 +2590,8 @@ export component AppWindow inherits Window {
         can-go-forward: root.can-go-forward;
         vault-label: root.screen == Screen.vault && root.vault-name != "" ? root.vault-name : root.vault-stem;
         vault-icon: root.vault-icon;
+        vault-icon-color: root.vault-icon-color;
+        vault-icon-bg: root.vault-icon-bg;
         vault-initial: root.vault-initial;
         vault-menu-open: root.vault-menu;
         sync-on: root.sync-folder != "";
@@ -2622,8 +2632,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    // The vault menu, under the vault's name in the title bar: the vaults this computer opened,
-    // another file, a new vault, and this vault's icon here.
+    // The vault menu, under the vault's name in the title bar: the vaults this computer opened
+    // (each with its icon, as last seen here), another file, a new vault, and this vault's icon.
     if root.vault-menu: TouchArea {
         y: root.title-height;
         width: root.width;
@@ -2662,12 +2672,20 @@ export component AppWindow inherits Window {
                     spacing: 10px;
                     VerticalLayout {
                         alignment: center;
-                        width: 16px;
-                        Glyph {
-                            width: 15px;
-                            height: 15px;
-                            name: "vault";
-                            tint: vault.missing ? Theme.faint : Theme.graphite;
+                        width: 22px;
+                        if vault.icon != "" && !vault.missing: VaultMark {
+                            icon: vault.icon;
+                            icon-color: vault.icon-color;
+                            icon-bg: vault.icon-bg;
+                        }
+                        if vault.icon == "" || vault.missing: HorizontalLayout {
+                            alignment: center;
+                            Glyph {
+                                width: 15px;
+                                height: 15px;
+                                name: "vault";
+                                tint: vault.missing ? Theme.faint : Theme.graphite;
+                            }
                         }
                     }
                     VerticalLayout {
@@ -2732,7 +2750,7 @@ export component AppWindow inherits Window {
             }
             if root.screen == Screen.vault: MenuRule { }
             if root.screen == Screen.vault: MenuEntry {
-                text: @tr("Icon on this computer…");
+                text: @tr("Vault icon…");
                 icon: "palette";
                 clicked => {
                     root.vault-menu = false;

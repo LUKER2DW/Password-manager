@@ -9,6 +9,92 @@ import { KitSlip, PdfPassword } from "kit.slint";
 import { StrengthMeter } from "strength.slint";
 import { VaultMark } from "vault.slint";
 
+// The vault's icon and its colours (Settings → This vault): the icons, eight to a row, each in
+// its own colour, then the icon's colour and its tile's (IconLook), and back to the initial.
+component VaultIconChooser inherits VerticalLayout {
+    in property <string> icon;
+    in property <int> icon-color;
+    in property <int> icon-bg;
+    callback chosen(string, int, int);
+    spacing: 4px;
+    for row in 4: HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        for k in 8: Rectangle {
+            property <string> glyph: FolderLook.icons[row * 8 + k];
+            property <bool> picked: root.icon == self.glyph;
+            width: 34px;
+            height: 34px;
+            border-radius: Theme.radius;
+            background: self.picked ? Theme.selected : vault-icon-touch.has-hover ? Theme.hover : transparent;
+            border-width: self.picked ? 1px : 0px;
+            border-color: Theme.marker;
+            accessible-role: button;
+            accessible-label: self.glyph;
+            Glyph {
+                width: 17px;
+                height: 17px;
+                name: parent.glyph;
+                tint: IconLook.own(parent.glyph);
+            }
+            vault-icon-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.chosen(parent.glyph, root.icon-color, root.icon-bg); }
+            }
+        }
+    }
+    // Its colour and its tile's: its own (the ringed dot), or one of these.
+    for which in 2: HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        padding-top: which == 0 ? 8px : 0px;
+        Text {
+            width: 90px;
+            text: which == 0 ? @tr("Icon colour") : @tr("Tile colour");
+            font-size: Theme.small;
+            color: Theme.graphite;
+            vertical-alignment: center;
+        }
+        for c[i] in IconLook.colors: Rectangle {
+            property <bool> picked: (which == 0 ? root.icon-color : root.icon-bg) == i;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            border-width: self.picked ? 2px : 0px;
+            border-color: Theme.marker;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.rule;
+                background: i != 0 ? c
+                    : which == 0 ? IconLook.own(root.icon == "" ? "vault" : root.icon)
+                    : IconLook.tile(root.icon == "" ? "vault" : root.icon, root.icon-color, 0);
+                if i == 0: Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.sheet; }
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.chosen(
+                        root.icon == "" ? "vault" : root.icon,
+                        which == 0 ? i : root.icon-color,
+                        which == 1 ? i : root.icon-bg);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        padding-top: 6px;
+        QuietButton {
+            text: @tr("Use its initial");
+            outlined: true;
+            clicked => { root.chosen("", 0, 0); }
+        }
+    }
+}
+
 component PageTitle inherits Text {
     font-size: Theme.headline;
     font-weight: 300;
@@ -4338,8 +4424,10 @@ export component SettingsPage inherits Rectangle {
     callback restart-now();
     // This vault's icon on this computer ("" its initial), and the initial.
     in property <string> vault-icon;
+    in property <int> vault-icon-color;
+    in property <int> vault-icon-bg;
     in property <string> vault-initial;
-    callback vault-icon-chosen(string);
+    callback vault-icon-chosen(string, int, int);
     callback open-release();
     callback quick-unlock-toggled(bool);
     callback settings-changed();
@@ -5064,8 +5152,8 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingsCard {
                         icon: "palette";
-                        title: @tr("Icon on this computer");
-                        summary: @tr("Shown with the vault's name in the title bar, on this computer only: each computer picks its own, and nothing of it goes into the vault.");
+                        title: @tr("Vault icon");
+                        summary: @tr("Shown with the vault's name in the title bar and the vault menu. It is kept in the vault, so your other devices show it too.");
                         HorizontalLayout {
                             spacing: 16px;
                             alignment: start;
@@ -5075,46 +5163,16 @@ export component SettingsPage inherits Rectangle {
                                     width: 44px;
                                     height: 44px;
                                     icon: root.vault-icon;
+                                    icon-color: root.vault-icon-color;
+                                    icon-bg: root.vault-icon-bg;
                                     initial: root.vault-initial;
                                 }
                             }
-                            VerticalLayout {
-                                spacing: 4px;
-                                for row in 4: HorizontalLayout {
-                                    spacing: 4px;
-                                    alignment: start;
-                                    for k in 8: Rectangle {
-                                        property <string> glyph: FolderLook.icons[row * 8 + k];
-                                        property <bool> chosen: root.vault-icon == self.glyph;
-                                        width: 34px;
-                                        height: 34px;
-                                        border-radius: Theme.radius;
-                                        background: self.chosen ? Theme.selected : vault-icon-touch.has-hover ? Theme.hover : transparent;
-                                        border-width: self.chosen ? 1px : 0px;
-                                        border-color: Theme.marker;
-                                        accessible-role: button;
-                                        accessible-label: self.glyph;
-                                        Glyph {
-                                            width: 17px;
-                                            height: 17px;
-                                            name: parent.glyph;
-                                            tint: FolderLook.tint(parent.glyph, 0);
-                                        }
-                                        vault-icon-touch := TouchArea {
-                                            mouse-cursor: MouseCursor.pointer;
-                                            clicked => { root.vault-icon-chosen(parent.glyph); }
-                                        }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    alignment: start;
-                                    padding-top: 6px;
-                                    QuietButton {
-                                        text: @tr("Use its initial");
-                                        outlined: true;
-                                        clicked => { root.vault-icon-chosen(""); }
-                                    }
-                                }
+                            VaultIconChooser {
+                                icon: root.vault-icon;
+                                icon-color: root.vault-icon-color;
+                                icon-bg: root.vault-icon-bg;
+                                chosen(icon, color, background) => { root.vault-icon-chosen(icon, color, background); }
                             }
                         }
                     }

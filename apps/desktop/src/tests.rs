@@ -3986,8 +3986,9 @@ fn an_update_installs_itself_and_asks_to_restart() {
     assert!(controller.restarted());
 }
 
-/// The title bar's toolbar: the vault's name and mark (the file's while locked), its icon on
-/// this computer, the sidebar, the search, and Restart after an update locking the vault.
+/// The title bar's toolbar: the vault's name and mark (the file's while locked), its icon (in
+/// the vault, last seen here while locked), the sidebar, the search, and Restart after an
+/// update locking the vault.
 #[test]
 fn the_toolbar_shows_the_vault_and_keeps_its_choices_here() {
     use vault_sync_wire::releases::{
@@ -4020,20 +4021,53 @@ fn the_toolbar_shows_the_vault_and_keeps_its_choices_here() {
     assert_eq!(app.get_vault_name(), "Home");
     assert_eq!(app.get_vault_initial(), "H");
 
-    // An icon chosen on this computer: kept in device state, not in the vault file.
-    let before = std::fs::read(&path).unwrap();
-    app.invoke_vault_icon_chosen("briefcase".into());
+    // The vault's icon and its colours: kept in the vault (so sync takes it to the other
+    // devices), and on this computer only as the icon last seen for the file.
+    app.invoke_vault_icon_chosen("briefcase".into(), 2, 9);
     assert_eq!(app.get_vault_icon(), "briefcase");
-    let id = app.get_vault_id().to_string();
     assert_eq!(
-        vault_platform::DeviceState::load().unwrap().vault_icon(&id),
-        "briefcase"
+        (app.get_vault_icon_color(), app.get_vault_icon_bg()),
+        (2, 9)
     );
+    let settings = |path: &Path| {
+        let bytes = std::fs::read(path).unwrap();
+        let secret_key = secret_store::load(&vault_core::Vault::inspect(&bytes).unwrap().id_hex)
+            .unwrap()
+            .unwrap();
+        vault_core::Vault::open(
+            &bytes,
+            vault_core::Unlock::Password {
+                password: PASSWORD,
+                secret_key: &secret_key,
+            },
+        )
+        .unwrap()
+        .settings()
+        .clone()
+    };
+    let kept = settings(&path);
     assert_eq!(
-        std::fs::read(&path).unwrap(),
-        before,
-        "the vault file unchanged"
+        (kept.icon.as_str(), kept.icon_color, kept.icon_background),
+        ("briefcase", 2, 9),
+        "saved in the vault"
     );
+    assert_eq!(kept.name, "Home", "the rest of the settings kept");
+    assert_eq!(
+        vault_platform::DeviceState::load()
+            .unwrap()
+            .seen_vault_icon(&path),
+        "briefcase:2:9"
+    );
+    // The vault menu lists it with its icon.
+    let row = app.get_recent_vaults().row_data(0).unwrap();
+    assert_eq!(
+        (row.icon.as_str(), row.icon_color, row.icon_bg),
+        ("briefcase", 2, 9)
+    );
+    // Renaming the vault keeps its icon.
+    app.set_vault_name_edit("Home vault".into());
+    app.invoke_vault_settings_changed();
+    assert_eq!(settings(&path).icon, "briefcase");
     // From the vault menu: Settings → This vault.
     app.invoke_choose_vault_icon();
     assert_eq!(app.get_panel(), Panel::Settings);
@@ -4106,9 +4140,48 @@ fn the_toolbar_shows_the_vault_and_keeps_its_choices_here() {
         "",
         "nothing of the vault shown while locked"
     );
-    // Locked: the file's name, and the icon still (it is this computer's, not the vault's).
+    // Locked: the file's name, and the icon last seen here (the vault itself can't be read).
     assert_eq!(app.get_vault_initial(), "F");
     assert_eq!(app.get_vault_icon(), "briefcase");
+    assert_eq!(
+        (app.get_vault_icon_color(), app.get_vault_icon_bg()),
+        (2, 9)
+    );
+    let row = app.get_recent_vaults().row_data(0).unwrap();
+    assert_eq!(row.icon.as_str(), "briefcase");
+
+    // Back to its initial, then an icon an earlier version chose on this computer (in device
+    // state): the next unlock moves it into the vault, and drops it from device state.
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    app.invoke_vault_icon_chosen("".into(), 4, 4);
+    assert_eq!(app.get_vault_icon(), "");
+    assert_eq!(settings(&path).icon_color, 0, "no colours for no icon");
+    let id = app.get_vault_id().to_string();
+    app.invoke_lock();
+    let state_file = vault_platform::paths::app_dir().unwrap().join("state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    state["vaults"][id.as_str()]["icon"] = serde_json::Value::from("home");
+    std::fs::write(&state_file, serde_json::to_vec(&state).unwrap()).unwrap();
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    assert_eq!(app.get_vault_icon(), "home");
+    assert_eq!(settings(&path).icon, "home", "moved into the vault");
+    let after: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    assert!(
+        after["vaults"][id.as_str()].get("icon").is_none(),
+        "dropped from device state"
+    );
+    // Once moved, it is the vault's: chosen again elsewhere (here, cleared), it stays so.
+    app.invoke_vault_icon_chosen("".into(), 0, 0);
+    app.invoke_lock();
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_vault_icon(), "", "not moved a second time");
 }
 
 /// Answers yes to the question a step may now ask (controller/confirm.rs), as the person would.

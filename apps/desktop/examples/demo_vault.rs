@@ -49,6 +49,8 @@ fn main() -> anyhow::Result<()> {
     vault.set_settings(VaultSettings {
         name: "Demo vault".into(),
         history_limit: 10,
+        icon: "vault".into(),
+        ..VaultSettings::default()
     })?;
 
     // Folders with their own look.

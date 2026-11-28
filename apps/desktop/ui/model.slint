@@ -210,6 +210,9 @@ export struct RecentVault {
     location: string,  // folder
     current: bool,     // the one selected now
     missing: bool,     // the file isn't there anymore
+    icon: string,      // the vault's icon as last seen on this computer ("" = none), and its
+    icon-color: int,   // colours (IconLook): a locked vault can't be read, so this is the
+    icon-bg: int,      // icon it had when it was last open here
 }
 
 // One entry on the Authenticator page.

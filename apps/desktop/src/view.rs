@@ -233,6 +233,40 @@ impl IconLook {
         Some(Self::new(name, color, background))
     }
 
+    /// The vault's own icon (its settings, format v12), if it has one.
+    pub fn of_vault(settings: &vault_core::VaultSettings) -> Option<Self> {
+        (!settings.icon.is_empty()).then(|| {
+            Self::new(
+                &settings.icon,
+                i32::from(settings.icon_color),
+                i32::from(settings.icon_background),
+            )
+        })
+    }
+
+    /// `settings` with this icon in them (`None`: the vault's initial). Names that aren't a
+    /// line icon's are left to `Vault::set_settings` to refuse.
+    pub fn into_vault(
+        look: Option<&Self>,
+        settings: &vault_core::VaultSettings,
+    ) -> vault_core::VaultSettings {
+        let colour = |index: i32| u8::try_from(index).unwrap_or(0);
+        let mut settings = settings.clone();
+        match look.filter(|look| !look.name.is_empty()) {
+            Some(look) => {
+                settings.icon.clone_from(&look.name);
+                settings.icon_color = colour(look.color);
+                settings.icon_background = colour(look.background);
+            }
+            None => {
+                settings.icon.clear();
+                settings.icon_color = 0;
+                settings.icon_background = 0;
+            }
+        }
+        settings
+    }
+
     /// The line icon an item's `icon_url` chose, if it chose one.
     pub fn of_icon_url(icon_url: &str) -> Option<Self> {
         Self::parse(icon_url.trim().strip_prefix(GLYPH)?)
@@ -1113,6 +1147,26 @@ mod tests {
         assert!(IconLook::parse("").is_none());
         assert!(IconLook::of_icon_url("https://example.com").is_none());
         assert!(IconLook::of_icon_url("glyph:").is_none());
+    }
+
+    #[test]
+    fn a_vaults_icon_in_its_settings() {
+        let plain = vault_core::VaultSettings::default();
+        assert!(IconLook::of_vault(&plain).is_none(), "its initial");
+        let look = IconLook::new("briefcase", 2, 9);
+        let dressed = IconLook::into_vault(Some(&look), &plain);
+        assert_eq!(
+            (
+                dressed.icon.as_str(),
+                dressed.icon_color,
+                dressed.icon_background
+            ),
+            ("briefcase", 2, 9)
+        );
+        assert_eq!(dressed.history_limit, plain.history_limit, "the rest kept");
+        assert_eq!(IconLook::of_vault(&dressed), Some(look));
+        let back = IconLook::into_vault(None, &dressed);
+        assert_eq!(back, plain);
     }
 
     #[test]

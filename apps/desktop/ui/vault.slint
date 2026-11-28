@@ -4,7 +4,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
 import { ItemRow, FolderRow, Panel, Messages } from "model.slint";
 import { Button, QuietButton, LineField, MarkStroke, ItemIcon, Backdrop } from "widgets.slint";
-import { BrandMark, Glyph, FolderLook, FieldColors } from "icons.slint";
+import { BrandMark, Glyph, FolderLook, FieldColors, IconLook } from "icons.slint";
 
 // The index's own colours: every entry a colour of its own, none shared with another entry
 // (the fields keep FieldColors). Folders without a colour of their own take `folder`.
@@ -169,22 +169,24 @@ component IndexTab inherits Rectangle {
     }
 }
 
-// The vault's mark (the title bar, its menu, Settings → This vault): the icon chosen for it on
-// this computer, or its name's initial, on a small rounded tile.
+// The vault's mark (the title bar, its menu, Settings → This vault): the vault's icon in its
+// colours on its tile (IconLook), or its name's initial, on a small rounded tile.
 export component VaultMark inherits Rectangle {
     in property <string> icon;
+    in property <int> icon-color;
+    in property <int> icon-bg;
     in property <string> initial;
     width: 22px;
     height: 22px;
     border-radius: Math.round(self.height / 4px) * 1px;
-    background: Theme.selected;
+    background: root.icon != "" ? IconLook.tile(root.icon, root.icon-color, root.icon-bg) : Theme.selected;
     border-width: 1px;
     border-color: Theme.rule;
     if root.icon != "": Glyph {
         width: root.width * 0.62;
         height: root.height * 0.62;
         name: root.icon;
-        tint: FolderLook.tint(root.icon, 0);
+        tint: IconLook.ink(root.icon, root.icon-color, root.icon-bg);
     }
     if root.icon == "": Text {
         text: root.initial != "" ? root.initial : "V";
