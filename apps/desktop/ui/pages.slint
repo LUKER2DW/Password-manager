@@ -4,7 +4,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
 import { DetailField, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, IconLook, FolderLook } from "icons.slint";
-import { Button, QuietButton, EyeButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown } from "widgets.slint";
+import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
 import { StrengthMeter } from "strength.slint";
 import { VaultMark } from "vault.slint";
@@ -70,7 +70,10 @@ component FieldRow inherits VerticalLayout {
     in property <bool> secret: false;
     // The secret is shown: drawn one character to a cell, coloured by kind (`ShownText`).
     in property <bool> in-clear: false;
+    // A click on the value copies it (a one-time code), as its Copy button does.
+    in property <bool> click-copies: false;
     callback activated();
+    callback copy-clicked();
     spacing: 0px;
     HorizontalLayout {
         padding-top: 10px;
@@ -105,6 +108,10 @@ component FieldRow inherits VerticalLayout {
             color: root.warning ? Theme.seal : Theme.ink;
             vertical-alignment: center;
             overflow: elide;
+            if root.click-copies: TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.copy-clicked(); }
+            }
         }
         if !root.link && root.secret && root.in-clear: VerticalLayout {
             horizontal-stretch: 1;
@@ -637,6 +644,8 @@ export component DetailPage inherits Rectangle {
                 secret: true;
                 mono: true;
                 large: true;
+                click-copies: true;
+                copy-clicked => { root.copy-totp(); }
                 VerticalLayout {
                     alignment: center;
                     Countdown { size: 20px; left: root.totp-left; period: root.totp-period; }
@@ -1027,56 +1036,17 @@ export component DetailPage inherits Rectangle {
     }
 }
 
-// What goes between the words of a passphrase: the usual ones as buttons, and a small box
-// for anything else, on one line (the one chosen is outlined).
+// What goes between the words: one small field, "-" at first; empty puts nothing between
+// them. It sits beside "Add a digit to one word".
 component SeparatorPicker inherits VerticalLayout {
     in-out property <string> separator;
     callback changed();
-    property <bool> preset: root.separator == "-" || root.separator == "." || root.separator == "_" || root.separator == "/" || root.separator == " " || root.separator == "";
-    // What is typed in the box (kept apart so a button can empty it).
-    property <string> custom;
-    init => {
-        if (!root.preset) {
-            root.custom = root.separator;
-        }
-    }
-    // Set from elsewhere (the other generator, saved options): the box follows.
-    changed separator => {
-        if (!root.preset && root.custom != root.separator) {
-            root.custom = root.separator;
-        }
-    }
-    spacing: 6px;
-    Text {
-        text: @tr("Between the words");
-        font-size: Theme.small;
-        color: Theme.graphite;
-    }
-    HorizontalLayout {
-        spacing: 6px;
-        alignment: start;
-        for choice in [{ shown: "-", value: "-" }, { shown: ".", value: "." }, { shown: "_", value: "_" }, { shown: "/", value: "/" }, { shown: @tr("space"), value: " " }, { shown: @tr("nothing"), value: "" }]: VerticalLayout {
-            alignment: center;
-            QuietButton {
-                text: choice.shown;
-                outlined: root.separator == choice.value;
-                clicked => {
-                    root.separator = choice.value;
-                    root.custom = "";
-                    root.changed();
-                }
-            }
-        }
-        LineField {
-            width: 120px;
-            placeholder: @tr("Other…");
-            mono: true;
-            text <=> root.custom;
-            edited(text) => {
-                root.separator = text;
-                root.changed();
-            }
-        }
+    LineField {
+        label: @tr("Separator");
+        placeholder: @tr("none");
+        mono: true;
+        text <=> root.separator;
+        edited => { root.changed(); }
     }
 }
 
@@ -1134,14 +1104,14 @@ export component QuickGenerator inherits Rectangle {
             if root.mode == 0: Slider {
                 label: @tr("Length");
                 minimum: 8;
-                maximum: 64;
+                maximum: 128;
                 value <=> root.length;
                 changed => { root.changed(); }
             }
             if root.mode == 1: Slider {
                 label: @tr("Words");
                 minimum: 3;
-                maximum: 12;
+                maximum: 20;
                 value <=> root.words;
                 changed => { root.changed(); }
             }
@@ -1164,27 +1134,25 @@ export component QuickGenerator inherits Rectangle {
             Check { text: @tr("!@#$ symbols"); checked <=> root.symbols; toggled => { root.changed(); } }
             Check { text: @tr("No look-alikes"); checked <=> root.avoid-ambiguous; toggled => { root.changed(); } }
         }
-        if root.mode == 1: VerticalLayout {
-            spacing: 12px;
-            HorizontalLayout {
-                spacing: 16px;
-                Dropdown {
-                    horizontal-stretch: 1;
-                    label: @tr("Word case");
-                    options: [@tr("lower case"), @tr("UPPER CASE"), @tr("Title Case"), @tr("MIXED case")];
-                    selected <=> root.word-case;
-                    changed => { root.changed(); }
-                }
-                VerticalLayout {
-                    alignment: end;
-                    horizontal-stretch: 1;
-                    HorizontalLayout {
-                        height: Theme.control-height;
-                        Check { text: @tr("Add a digit to one word"); checked <=> root.number; toggled => { root.changed(); } }
-                    }
+        if root.mode == 1: HorizontalLayout {
+            spacing: 16px;
+            Dropdown {
+                horizontal-stretch: 1;
+                min-width: 130px;
+                label: @tr("Word case");
+                options: [@tr("lower case"), @tr("UPPER CASE"), @tr("Title Case"), @tr("MIXED case")];
+                selected <=> root.word-case;
+                changed => { root.changed(); }
+            }
+            VerticalLayout {
+                alignment: end;
+                HorizontalLayout {
+                    height: Theme.control-height;
+                    Check { text: @tr("Add a digit to one word"); checked <=> root.number; toggled => { root.changed(); } }
                 }
             }
             SeparatorPicker {
+                width: 84px;
                 separator <=> root.separator;
                 changed => { root.changed(); }
             }
@@ -1564,9 +1532,10 @@ export component EditorPage inherits Rectangle {
                     // A card's PIN comes from the bank: there is nothing to generate.
                     if root.kind == 0: VerticalLayout {
                         alignment: end;
-                        QuietButton {
+                        IconButton {
                             icon: root.gen-open ? "refresh" : "sparkle";
-                            text: root.gen-open ? @tr("Another") : @tr("Generate");
+                            label: root.gen-open ? @tr("Another password") : @tr("Generate a password");
+                            tint: Theme.accent-stroke;
                             clicked => {
                                 root.gen-open = true;
                                 root.generate-password();
@@ -2177,16 +2146,16 @@ export component GeneratorPage inherits Rectangle {
                     }
                     VerticalLayout {
                         alignment: end;
-                        horizontal-stretch: 1;
                         HorizontalLayout {
                             height: Theme.control-height;
                             Check { text: @tr("Add a digit to one word"); checked <=> root.number; toggled => { root.regenerate(); } }
                         }
                     }
-                }
-                SeparatorPicker {
-                    separator <=> root.separator;
-                    changed => { root.regenerate(); }
+                    SeparatorPicker {
+                        width: 96px;
+                        separator <=> root.separator;
+                        changed => { root.regenerate(); }
+                    }
                 }
                 HorizontalLayout {
                     spacing: 12px;
@@ -4426,6 +4395,11 @@ export component AuthenticatorPage inherits Rectangle {
                         font-size: Theme.title;
                         color: row.locked ? Theme.faint : row.left <= 5 ? Theme.seal : Theme.ink;
                         vertical-alignment: center;
+                        // A click on the code copies it, as Copy does.
+                        if !row.locked: TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.copy-code(index); }
+                        }
                     }
                     if !row.locked: VerticalLayout {
                         alignment: center;
@@ -5517,20 +5491,35 @@ export component KitPage inherits Rectangle {
     // Part C was saved in a picture: the printed kit leaves it out unless asked otherwise.
     in property <bool> part-c-pictured;
     in-out property <bool> leave-c-out;
-    // The keys are drawn as dots until "Show" is pressed, then for 15 seconds.
+    // The keys are drawn as dots until "Show" is pressed, then for 15 seconds, counted down
+    // on screen.
     in-out property <bool> keys-shown: false;
-    // Runs while they are shown (starting afresh each time), and hides them.
+    property <int> keys-left: 15;
+    changed keys-shown => {
+        if (root.keys-shown) { root.keys-left = 15; }
+    }
+    // Ticks while they are shown (starting afresh each time), and hides them at 0.
     Timer {
-        interval: 15s;
+        interval: 1s;
         running: root.keys-shown;
-        triggered => { root.keys-shown = false; }
+        triggered => {
+            root.keys-left -= 1;
+            if (root.keys-left <= 0) { root.keys-shown = false; }
+        }
     }
     // The saved files' password: dots too, shown on its own request for 15 seconds.
     in-out property <bool> pdf-password-shown: false;
+    property <int> pdf-password-left: 15;
+    changed pdf-password-shown => {
+        if (root.pdf-password-shown) { root.pdf-password-left = 15; }
+    }
     Timer {
-        interval: 15s;
+        interval: 1s;
         running: root.pdf-password-shown;
-        triggered => { root.pdf-password-shown = false; }
+        triggered => {
+            root.pdf-password-left -= 1;
+            if (root.pdf-password-left <= 0) { root.pdf-password-shown = false; }
+        }
     }
     changed kit-secret-key => {
         if (root.kit-secret-key != "") { root.asking-kit = false; }
@@ -5593,6 +5582,19 @@ export component KitPage inherits Rectangle {
                         icon: root.keys-shown ? "eye-off" : "eye";
                         text: root.keys-shown ? @tr("Hide the keys") : @tr("Show the keys for 15 seconds");
                         clicked => { root.keys-shown = !root.keys-shown; }
+                    }
+                    if root.keys-shown: HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Countdown { size: 20px; left: root.keys-left; period: 15; }
+                        }
+                        Text {
+                            text: @tr("Hidden again in {} s", root.keys-left);
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            vertical-alignment: center;
+                        }
                     }
                     if !root.keys-shown: VerticalLayout {
                         alignment: center;
@@ -5664,6 +5666,7 @@ export component KitPage inherits Rectangle {
                         PdfPassword {
                             password: root.kit-pdf-password;
                             masked: !root.pdf-password-shown || root.keys-locked;
+                            left: root.pdf-password-left;
                             can-show: !root.keys-locked;
                             can-copy: !root.keys-locked;
                             toggle => { root.pdf-password-shown = !root.pdf-password-shown; }

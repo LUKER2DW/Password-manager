@@ -1835,3 +1835,49 @@ export component Countdown inherits Rectangle {
                 + (12 - 9 * Math.cos(root.share * 360deg)) + " Z";
     }
 }
+
+// A button that is only an icon, as tall as a field (the editor's Generate beside the password).
+// `label` says what it does, for screen readers.
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.ink;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    forward-focus: focus;
+    width: Theme.control-height;
+    height: Theme.control-height;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.rule;
+    background: root.enabled && (touch.has-hover || focus.has-focus) ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+
+    Glyph {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        name: root.icon;
+        tint: root.enabled ? root.tint : Theme.faint;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        focus-on-click: false;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}

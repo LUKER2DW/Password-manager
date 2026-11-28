@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Hint, QuietButton, Rule } from "widgets.slint";
+import { Hint, QuietButton, Rule, Countdown } from "widgets.slint";
 
 component KitLine inherits VerticalLayout {
     in property <string> label;
@@ -173,6 +173,8 @@ export component PdfPassword inherits VerticalLayout {
     in property <string> password;
     // Drawn as dots until the person asks to see it.
     in property <bool> masked: false;
+    // Seconds until it is hidden again, counted down beside it while shown (0: no countdown).
+    in property <int> left;
     // A button that shows and hides it (`toggle`), and one that copies it (`copy`).
     in property <bool> can-show: false;
     in property <bool> can-copy: false;
@@ -210,6 +212,10 @@ export component PdfPassword inherits VerticalLayout {
             icon: root.masked ? "eye" : "eye-off";
             text: root.masked ? @tr("Show for 15 seconds") : @tr("Hide");
             clicked => { root.toggle(); }
+        }
+        if root.can-show && !root.masked && root.left > 0: VerticalLayout {
+            alignment: center;
+            Countdown { size: 20px; left: root.left; period: 15; }
         }
         if root.can-copy: QuietButton {
             outlined: true;

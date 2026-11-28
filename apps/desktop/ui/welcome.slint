@@ -10,6 +10,7 @@ import { KitSlip, PdfPassword } from "kit.slint";
 import { Glyph } from "icons.slint";
 import { PasswordReview, LeakCheckBox } from "review.slint";
 import { QuickGenerator } from "pages.slint";
+import { StrengthMeter } from "strength.slint";
 
 component StepMark inherits HorizontalLayout {
     in property <int> number;
@@ -255,7 +256,16 @@ component FormArea inherits Rectangle {
         image-fit: cover;
         opacity: 0.55;
     }
-    HorizontalLayout {
+    // A form taller than the window scrolls with the page, so the card keeps its whole height
+    // and reads from top to bottom.
+    page := Flickable {
+        width: root.width;
+        height: root.height;
+        viewport-height: Math.max(root.height, column.preferred-height);
+        interactive: column.preferred-height > root.height;
+    column := HorizontalLayout {
+        width: root.width;
+        height: page.viewport-height;
         padding: 48px;
         alignment: center;
         VerticalLayout {
@@ -288,6 +298,7 @@ component FormArea inherits Rectangle {
                 }
             }
         }
+    }
     }
 }
 
@@ -445,6 +456,11 @@ export component OnboardingScreen inherits Rectangle {
     in-out property <bool> gen-number;
     in-out property <string> gen-separator;
     in-out property <bool> gen-open: false;
+    // The suggestion's strength, from the generator (controller.rs `set_strength`).
+    in property <int> gen-bits;
+    in property <int> gen-crack-unit;
+    in property <int> gen-crack-amount;
+    in property <int> gen-crack-comparison;
     in-out property <bool> guard-all: true;
     in-out property <bool> guard-hello: true;
     in property <bool> quick-available;
@@ -550,7 +566,7 @@ export component OnboardingScreen inherits Rectangle {
 
         if root.step == 1: FormArea {
             scene: Theme.lock-backdrop == 1 || Theme.lock-backdrop == 3;
-            form-width: 460px;
+            form-width: 480px;
             if root.choosing: VaultChooser {
                 vaults: root.vaults;
                 busy: root.busy;
@@ -560,14 +576,8 @@ export component OnboardingScreen inherits Rectangle {
                 new-file => { root.new-vault-file(); }
                 back => { root.choosing = false; }
             }
-            // Taller than the window (the generator's options open): it scrolls.
-            if !root.choosing: Flickable {
-                min-height: 240px;
-                preferred-height: step-one.preferred-height;
-                content-height: step-one.preferred-height;
-                interactive: self.content-height > self.height;
-                step-one := VerticalLayout {
-                    width: parent.width;
+            // Taller than the window (the generator's options open): the page scrolls.
+            if !root.choosing: VerticalLayout {
                     spacing: 18px;
 
                     Heading { text: @tr("Choose a master password"); }
@@ -591,14 +601,12 @@ export component OnboardingScreen inherits Rectangle {
                         error: root.error-code == 4;
                         accepted => { root.create(); }
                     }
-                    LeakCheckBox { }
-                    PasswordReview { place: 1; field: 0; }
-                    HorizontalLayout {
+                    if root.suggestion == "": HorizontalLayout {
                         spacing: 10px;
                         alignment: start;
                         QuietButton {
-                            icon: root.suggestion == "" ? "sparkle" : "refresh";
-                            text: root.suggestion == "" ? @tr("Suggest a passphrase") : @tr("Suggest another");
+                            icon: "sparkle";
+                            text: @tr("Suggest a passphrase");
                             clicked => { root.suggest(); }
                         }
                         VerticalLayout {
@@ -612,9 +620,11 @@ export component OnboardingScreen inherits Rectangle {
                         height: suggestion-layout.preferred-height;
                         border-radius: Theme.radius;
                         background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.rule;
                         suggestion-layout := VerticalLayout {
                             padding: 14px;
-                            spacing: 8px;
+                            spacing: 10px;
                             Text {
                                 text: root.suggestion;
                                 font-family: Theme.mono-font;
@@ -622,44 +632,55 @@ export component OnboardingScreen inherits Rectangle {
                                 color: Theme.ink;
                                 wrap: word-wrap;
                             }
+                            StrengthMeter {
+                                compact: true;
+                                bits: root.gen-bits;
+                                crack-unit: root.gen-crack-unit;
+                                crack-amount: root.gen-crack-amount;
+                                crack-comparison: root.gen-crack-comparison;
+                            }
                             HorizontalLayout {
                                 alignment: start;
-                                spacing: 12px;
+                                spacing: 8px;
                                 QuietButton {
                                     text: @tr("Use this one");
+                                    outlined: true;
                                     clicked => { root.use-suggestion(); }
                                 }
-                                Prose {
-                                    text: @tr("Learn it by heart before you continue.");
-                                    font-size: Theme.small;
-                                    vertical-alignment: center;
+                                QuietButton {
+                                    icon: "refresh";
+                                    text: @tr("Another");
+                                    clicked => { root.suggest(); }
                                 }
+                                if !root.gen-open: QuietButton {
+                                    text: @tr("Show the options");
+                                    tint: Theme.graphite;
+                                    clicked => { root.gen-open = true; }
+                                }
+                            }
+                            Prose {
+                                text: @tr("Learn it by heart before you continue.");
+                                font-size: Theme.small;
+                            }
+                            if root.gen-open: QuickGenerator {
+                                mode <=> root.gen-mode;
+                                length <=> root.gen-length;
+                                words <=> root.gen-words;
+                                lowercase <=> root.gen-lowercase;
+                                uppercase <=> root.gen-uppercase;
+                                digits <=> root.gen-digits;
+                                symbols <=> root.gen-symbols;
+                                avoid-ambiguous <=> root.gen-avoid-ambiguous;
+                                word-case <=> root.gen-word-case;
+                                number <=> root.gen-number;
+                                separator <=> root.gen-separator;
+                                changed => { root.suggest(); }
+                                close => { root.gen-open = false; }
                             }
                         }
                     }
-                    if root.suggestion != "" && root.gen-open: QuickGenerator {
-                        mode <=> root.gen-mode;
-                        length <=> root.gen-length;
-                        words <=> root.gen-words;
-                        lowercase <=> root.gen-lowercase;
-                        uppercase <=> root.gen-uppercase;
-                        digits <=> root.gen-digits;
-                        symbols <=> root.gen-symbols;
-                        avoid-ambiguous <=> root.gen-avoid-ambiguous;
-                        word-case <=> root.gen-word-case;
-                        number <=> root.gen-number;
-                        separator <=> root.gen-separator;
-                        changed => { root.suggest(); }
-                        close => { root.gen-open = false; }
-                    }
-                    if root.suggestion != "" && !root.gen-open: HorizontalLayout {
-                        alignment: start;
-                        QuietButton {
-                            text: @tr("Show the options");
-                            tint: Theme.graphite;
-                            clicked => { root.gen-open = true; }
-                        }
-                    }
+                    LeakCheckBox { }
+                    PasswordReview { place: 1; field: 0; }
                     ErrorLine {
                         code: root.error-code;
                         detail: root.error-detail;
@@ -676,7 +697,6 @@ export component OnboardingScreen inherits Rectangle {
                             clicked => { root.choosing = true; }
                         }
                     }
-                }
             }
         }
 
@@ -1068,7 +1088,7 @@ export component UnlockScreen inherits Rectangle {
                 if root.hello-first: VerticalLayout {
                     spacing: 18px;
                     Button {
-                        icon: "windows";
+                        icon: "hello";
                         text: @tr("Unlock with Windows Hello");
                         busy-text: @tr("Waiting for Windows Hello…");
                         busy: root.quick-waiting;
@@ -1222,11 +1242,16 @@ export component UnlockScreen inherits Rectangle {
                     wrap: word-wrap;
                 }
                 // One yellow button per screen: with Windows Hello on, it is the Hello one. The
-                // secure desktop, when offered, sits beside it.
-                HorizontalLayout {
-                    spacing: 8px;
+                // secure desktop, when offered, sits beside the password's button, the two exactly
+                // the same size (placed by hand: a layout would size each by its words).
+                Rectangle {
+                    height: Theme.control-height;
+                    property <length> half: root.secure-desktop ? (self.width - 8px) / 2 : self.width;
                     if !root.hello-first: Button {
-                        horizontal-stretch: 1;
+                        x: 0;
+                        y: 0;
+                        width: parent.half;
+                        height: parent.height;
                         icon: "key";
                         text: root.unlock-wait > 0 ? @tr("Try again in {}", root.wait-text) : @tr("Unlock");
                         busy-text: @tr("Unlocking…");
@@ -1235,7 +1260,10 @@ export component UnlockScreen inherits Rectangle {
                         clicked => { root.unlock(); }
                     }
                     if root.hello-first: QuietButton {
-                        horizontal-stretch: 1;
+                        x: 0;
+                        y: 0;
+                        width: parent.half;
+                        height: parent.height;
                         icon: "key";
                         text: root.busy && !root.quick-waiting ? @tr("Unlocking…")
                             : root.unlock-wait > 0 ? @tr("Try again in {}", root.wait-text)
@@ -1245,6 +1273,10 @@ export component UnlockScreen inherits Rectangle {
                         clicked => { root.unlock(); }
                     }
                     if root.secure-desktop: QuietButton {
+                        x: parent.width - parent.half;
+                        y: 0;
+                        width: parent.half;
+                        height: parent.height;
                         icon: "shield";
                         text: @tr("On a secure desktop");
                         outlined: true;

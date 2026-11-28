@@ -1358,6 +1358,10 @@ export component AppWindow inherits Window {
         gen-word-case <=> root.gen-word-case;
         gen-number <=> root.gen-number;
         gen-separator <=> root.gen-separator;
+        gen-bits: root.gen-bits;
+        gen-crack-unit: root.gen-crack-unit;
+        gen-crack-amount: root.gen-crack-amount;
+        gen-crack-comparison: root.gen-crack-comparison;
         use-suggestion => { root.use-suggestion(); }
         finish => { root.finish-onboarding(); }
         import => { root.finish-onboarding-import(); }

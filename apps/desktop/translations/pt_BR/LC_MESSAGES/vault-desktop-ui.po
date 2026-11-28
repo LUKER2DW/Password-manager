@@ -5718,7 +5718,7 @@ msgstr "A cópia dele não pôde ser lida (visto em {}): {}"
 
 msgctxt "UnlockScreen"
 msgid "On a secure desktop"
-msgstr "Numa área de trabalho segura"
+msgstr "Na tela segura"
 
 msgctxt "Messages"
 msgid "No QR code with a one-time code key was found in that picture. Use a sharp screenshot of the whole code, or paste the setup key instead."
@@ -6449,3 +6449,27 @@ msgstr "Selecionar tudo"
 msgctxt "SecretField"
 msgid "Clear"
 msgstr "Limpar"
+
+msgctxt "SeparatorPicker"
+msgid "Separator"
+msgstr "Separador"
+
+msgctxt "SeparatorPicker"
+msgid "none"
+msgstr "nada"
+
+msgctxt "EditorPage"
+msgid "Another password"
+msgstr "Outra senha"
+
+msgctxt "EditorPage"
+msgid "Generate a password"
+msgstr "Gerar uma senha"
+
+msgctxt "KitPage"
+msgid "Hidden again in {} s"
+msgstr "Some de novo em {} s"
+
+msgctxt "OnboardingScreen"
+msgid "Another"
+msgstr "Outra"
