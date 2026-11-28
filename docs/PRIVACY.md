@@ -16,6 +16,7 @@ off. Anything not listed here is not sent.
 | The leak check: the first 5 characters (hex) of each password's SHA-1 fingerprint, never a password; the answers are padded so their size says nothing | Have I Been Pwned (`api.pwnedpasswords.com`) | When you press **Check** on Password health; once a day with the leak watch on | Off until you ask; the leak watch is off by default |
 | Website icons: a request for each saved website's icon | Each website itself, at its own address over HTTPS (never a third-party icon service) | While website icons are on | Off by default (**Settings → Privacy**) |
 | An icon or picture link you choose for an item or folder | That address | When you choose it | Only when you do |
+| A Brazilian postal code (CEP): its eight digits, nothing else | ViaCEP (`viacep.com.br`) | When you press **Fill in from the CEP** on an identity | Only when you do |
 | Your vault, sealed (the same encrypted file, never your keys) | Your own folder, WebDAV host or sync server | When the vault opens, after each save, every 5 minutes and when you press **Sync now** | Off until you set sync up (**Settings → Sync**) |
 
 The browser extension's link to the app is a local pipe on your computer, off by default.
@@ -52,12 +53,12 @@ downloads its manifest and the new phone app when there is one.
 
 It syncs when you ask it to (`vault sync`), to the place you set up, and sends nothing else.
 
-## What GitHub and Have I Been Pwned see
+## What GitHub, Have I Been Pwned and ViaCEP see
 
 Each request shows them the address it comes from and its time, as any website sees. An update
 check carries nothing about you, your vault or your device: a general program name and no
-version, cookie or identifier. The leak check carries the five characters above. Their own
-privacy policies apply to what they keep.
+version, cookie or identifier. The leak check carries the five characters above, an address
+lookup the CEP you typed. Their own privacy policies apply to what they keep.
 
 ## Questions
 

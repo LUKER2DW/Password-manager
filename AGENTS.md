@@ -95,8 +95,9 @@ filesystem policy** beyond atomic writes.
 | `sync.rs` | What sync needs from the vault: writers, tombstones, devices, revisions |
 | `item.rs` | `ItemData`, `ItemSummary`, folders, recovery codes, password history, attachments |
 | `card.rs` | Payment cards: Luhn, brand detection, expiry, masking |
+| `identity.rs` | Identities: a person's details as named fields (the Brazilian documents and address among them; `DOCUMENTS_OF` says whose documents), document numbers hidden |
 | `ssh.rs` | SSH keys: a new Ed25519 key, a key brought in read in any common form (OpenSSH's, a passphrase asked once; PKCS#8, PKCS#1, SEC1) and kept in OpenSSH's without a passphrase, its public half, fingerprint and type (RustCrypto `ssh-key`); the SSH agent's signatures (`agent_sign`: Ed25519, ECDSA P-256/P-384, RSA with SHA-2) and the key blob it lists |
-| `generator.rs` | Passwords, passphrases (uniform sampling, word lists) and usernames (two words, an email tagged after a `+`, a name at a catch-all domain) |
+| `generator.rs` | Passwords and passphrases (uniform sampling, word lists) |
 | `health.rs` | Strength (zxcvbn), reuse, age, what a login's site offers that it doesn't use (`Advice`), the k-anonymous breach query, and the one-factor floor (`holds_alone`, CRYPTO.md §3.3.1) |
 | `site_lists.rs` | The sites that offer one-time codes and those that take passkeys, lists bundled in `data/` (2FA Directory, Passkeys Directory) and compared offline; websites saved without HTTPS |
 | `attempts.rs` | Unlock attempts on one device: the count, the growing wait, its two clocks (THREAT_MODEL.md) |
@@ -124,7 +125,8 @@ opened each vault here and unlock attempts (`device.rs`), clipboard that stays o
 screen-capture blocking (`screen.rs`), typed secrets (`secure_buffer.rs`) kept in one area
 locked in RAM, and the Windows key shield (`secure_memory.rs`), the global allocator that wipes
 every block it frees (`wiping_alloc.rs`),
-the leak check and the leak watch's sealed memory (`leak_check.rs`),
+the leak check and the leak watch's sealed memory (`leak_check.rs`), a Brazilian address
+found from its CEP on a click (`postal_code.rs`, ViaCEP),
 Windows Hello quick unlock (`quick_unlock.rs`), the master password typed on a secure desktop
 of its own (`secure_desktop.rs`), the security log of each vault on this device
 (`security_log.rs`, sealed to a key only the open vault reads), DPAPI (`dpapi.rs`), keyfiles on disk
@@ -456,7 +458,8 @@ The APK and the browser build have their own scripts, `apps/mobile-android/build
 5. **No network in `core`.** Network use anywhere is opt-in and per action: website icons
    (setting, off by default), the leak check (button; k-anonymous, 5 hex chars of SHA-1,
    padded) and the leak watch (the same check once a day; setting, off by default), an icon
-   site or picture link chosen for an item or folder, sync to a place the person set up
+   site or picture link chosen for an item or folder, a Brazilian CEP looked up on a click
+   (`vault_platform::postal_code`, the eight digits only), sync to a place the person set up
    (sealed copies only), the apps' updates (GitHub's release list, one anonymous request:
    looked at by the desktop and the phone every hour while they run and on the **Check for
    updates** button, a setting on by default so a fix reaches everyone, told on each app's
