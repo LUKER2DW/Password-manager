@@ -1137,6 +1137,64 @@ F2, F7, F8, F21, F22 and S18 are format v11. A copy of another format version is
 on the desktop (which device, and whether this app or that one needs updating); the phone still
 says nothing about refused copies (S14's leftover).
 
+### M11 — The maintainer's second test round 🚧
+
+What the maintainer found using the desktop app and the APK (November 2026), and the item page
+and editor layouts chosen from mock-ups (login page in one card with the strength inside the
+password's row; every editor in sections under a large icon tile).
+
+- ✅ U1. Unlock screen: Unlock (or Unlock with password) and On a secure desktop exactly the
+  same size, side by side; Windows Hello's button with a face in a frame.
+- ✅ U2. New vault's master password: the page scrolls, not the card; Suggest a passphrase
+  under the fields, the suggestion's card with its time to crack, Another and the options;
+  the quick options go to 128 characters and 20 words; one Separator field beside "Add a
+  digit to one word" in every generator.
+- ✅ U3. The editor's Generate is an icon beside the eye.
+- ✅ U4. A click on a one-time code copies it (item page, Authenticator).
+- ✅ U5. The kit's keys and PDF password shown for 15 seconds count down beside them.
+- ✅ U6. A Secret Key or recovery part shown with the eye: one square per character, centred
+  under its field (one line on a computer, two groups to a line on a phone).
+- ✅ U7. Real text fields: selection by drag, Shift+arrows and double click, the caret where
+  the character is, a long value scrolled by dragging to an edge; a generated password can be
+  selected and deleted.
+- ✅ U8. Secrets are never copied by selecting them, only by the app's buttons; ordinary text
+  copies, and a note's copy goes through the app's clipboard (out of history, cleared).
+- ✅ U9. Large type removed: every secret shown in clear is drawn with digits and symbols in
+  colours of their own (`ShownText`, both apps).
+- ✅ U10. Hidden extra fields are secrets in the editor too; un-hiding one asks first, then
+  the item lock's check.
+- ✅ U11. Notes on the item page as typed (line breaks, blank lines), selectable, with Copy;
+  the phone's notes are plain text again (Markdown joined their lines).
+- ✅ U12. The phone's scrolling bounces back at once at the ends (needs a device to judge).
+- ✅ U13. Authenticator → Paste a QR picture, or Ctrl+V on the page: a screenshot of the
+  site's QR code in the clipboard becomes a code (a transfer code goes to the import review);
+  Ctrl+V takes only a picture with no text, so pasting text into a field is untouched.
+- 🚧 U14. Identities with Brazil's documents and address: the details (CPF, RG with issuer,
+  state and date, CNH with category and expiry, voter ID with zone and section, PIS/NIT, CNS,
+  passport expiry, mobile, street number, complement, neighbourhood, job title, CNPJ) and the
+  address filled in from the CEP on a click (ViaCEP, the eight digits only) are done; the
+  editor comes with U18.
+- 🚧 U15. Set OpenSSH to use the vault's agent in one click (`SSH_AUTH_SOCK` for this user,
+  undone only while it still names the app's pipe): done in the platform; the Settings button
+  is left.
+- 🚧 U16. Every use asks Windows Hello or the PIN (one answer for each time / 1 / 5 minutes),
+  with a growing wait after wrong answers; nothing secret shown when the secure desktop hands
+  back; a setting that allows screenshots except while a secret is shown; auto-type without
+  Enter; restoring a version (no more endless restores, a question and the item check first,
+  each version's values shown); Change password only for sites known to have a change page.
+- 🚧 U17. The vault's icon and its colours kept in the vault, so they sync (format v12); each
+  vault's icon in the switcher; the phone shows and changes it.
+- ⬜ U18. The chosen layouts: the login page in one card, the strength as a short bar in the
+  password's row; every editor in section cards under a large icon tile, the check boxes and
+  Save in one bar at the end; the website only on logins (its icon inside the field, a click
+  opens the icon choices); a card's CVV and PIN small, side by side; SSH keys with user, host
+  or IP and port (the `ssh` command to copy), the key type, the private key edited in its field
+  and the public key and fingerprint read only; an authenticator linked to a login (the code
+  lives in the login, which gives its site and icon); one name, Setup key, masked, with a QR
+  button, in both places.
+- ✅ U19. The generator's extended ASCII was already off by default (a computer that turned it
+  on keeps it).
+
 ## Engineering practices
 
 - Tests: unit + known-answer vectors + property tests (`proptest`) + fuzzing (`cargo-fuzz`).
