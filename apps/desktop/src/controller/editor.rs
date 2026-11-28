@@ -239,6 +239,15 @@ impl Controller {
             }
             return;
         }
+        // A key already saved is shown only after the check, as on the item page; one being
+        // made or pasted in a new item isn't yet anyone's secret.
+        let saved_key = matches!(self.state.borrow().editing, Some(Some(_)));
+        if self.state.borrow().editor_ssh.is_some()
+            && saved_key
+            && !self.private_key_may(super::key_use::EDIT)
+        {
+            return;
+        }
         let text = self
             .state
             .borrow()

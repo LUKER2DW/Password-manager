@@ -22,6 +22,8 @@ use crate::{
 /// Field numbers (controller.rs `field`) and the notice (`notice`).
 const MASTER: i32 = 0;
 const REPROMPT: i32 = 11;
+/// confirm::kind::PRIVATE_KEY
+const PRIVATE_KEY: i32 = 11;
 const SSH_KEY_USED: i32 = 150;
 
 const DATA: &[u8] = b"a session id and a userauth request";
@@ -218,9 +220,36 @@ fn the_ssh_agent_asks_before_every_signature() {
 
     // Settings → Set it up for me, for the agent's own pipe: SSH_AUTH_SOCK set, then undone
     // (a stand-in for the person's environment, which tests never touch).
-    app.set_ssh_agent_pipe(r"\.\pipeault-ssh-agent-test".into());
+    app.set_ssh_agent_pipe(r"\\.\pipe\vault-ssh-agent-test".into());
     app.invoke_set_up_openssh();
     assert!(app.get_ssh_agent_set_up());
     app.invoke_undo_openssh();
     assert!(!app.get_ssh_agent_set_up());
+
+    // A private key is shown only after the item lock's check, every time, even for a key
+    // that isn't locked.
+    app.invoke_select_category(0);
+    let index = (0..slint::Model::row_count(&app.get_items()))
+        .find(|&i| {
+            slint::Model::row_data(&app.get_items(), i)
+                .is_some_and(|row| row.title == "Build server")
+        })
+        .unwrap();
+    app.invoke_select(i32::try_from(index).unwrap());
+    app.invoke_reveal();
+    assert_eq!(app.get_confirm_kind(), PRIVATE_KEY);
+    assert!(app.get_revealed_password().is_empty());
+    type_into(&app, REPROMPT, "2468");
+    app.invoke_confirm_answered(true);
+    assert_eq!(app.get_confirm_kind(), 0, "{}", app.get_error_detail());
+    assert!(
+        app.get_revealed_password()
+            .contains("BEGIN OPENSSH PRIVATE KEY")
+    );
+    app.invoke_conceal();
+    // The next time asks again.
+    app.invoke_reveal();
+    assert_eq!(app.get_confirm_kind(), PRIVATE_KEY);
+    app.invoke_confirm_answered(false);
+    assert!(app.get_revealed_password().is_empty());
 }

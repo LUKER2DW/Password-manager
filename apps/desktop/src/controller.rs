@@ -730,6 +730,8 @@ struct State {
     passkey_notes: Vec<vault_browser::service::PasskeyNote>,
     /// A question waiting for its answer (`confirm.rs`): what, and about which index.
     confirm_pending: Option<(i32, i32)>,
+    /// An SSH key's private key may be used once for this (`key_use`): its check just passed.
+    private_key_pass: Option<i32>,
     /// The question just answered yes: the action that asked runs once without asking.
     confirm_yes: Option<i32>,
     /// A password made for changing one login's password on its site (`change.rs`).
@@ -986,6 +988,7 @@ impl Controller {
                 leak_ranges: HashMap::new(),
                 passkey_notes: Vec::new(),
                 confirm_pending: None,
+                private_key_pass: None,
                 confirm_yes: None,
                 change_pending: None,
                 release_page: None,
@@ -1978,6 +1981,7 @@ impl Controller {
                     }
                     AfterUnlock::CliAllow(choice) => self.cli_allowed(choice),
                     AfterUnlock::Unhide(index) => self.unhide_field(index),
+                    AfterUnlock::PrivateKey(what) => self.private_key_passed(what),
                 }
                 // Last: the round may take a newer item lock, which closes this one again.
                 self.sync_after_unlocking_items();
@@ -3983,6 +3987,9 @@ impl Controller {
     fn reveal(&self) {
         // Hidden first: with one use, what was shown before closes the lock (and this asks).
         self.conceal();
+        if !self.private_key_may(key_use::SHOW) {
+            return;
+        }
         let Some((_, item)) = self.selected_item() else {
             return;
         };
@@ -4097,6 +4104,9 @@ impl Controller {
     }
 
     fn copy_from_selected(&self, what: CopyWhat) {
+        if matches!(what, CopyWhat::Password) && !self.private_key_may(key_use::COPY) {
+            return;
+        }
         let Some((_, item)) = self.selected_item_raw() else {
             return;
         };
@@ -4564,6 +4574,52 @@ impl Controller {
         } else {
             self.unlock_secrets(AfterUnlock::Unhide(index));
         }
+    }
+
+    /// Whether the selected item's private key may be used for `what` now. An SSH key's may,
+    /// once, right after its check passed (`private_key_passed`); otherwise the question and
+    /// the check start and this answers no. Anything else than an SSH key may.
+    pub(super) fn private_key_may(&self, what: i32) -> bool {
+        let is_key = self
+            .selected_item_raw()
+            .is_some_and(|(_, item)| item.kind == ItemKind::SshKey);
+        if !is_key || self.state.borrow_mut().private_key_pass.take() == Some(what) {
+            return true;
+        }
+        let title = self
+            .selected_item_raw()
+            .map(|(_, item)| item.title.clone())
+            .unwrap_or_default();
+        self.clear_secret(field::REPROMPT);
+        self.ask_confirm(confirm::kind::PRIVATE_KEY, what, &title);
+        false
+    }
+
+    /// The question about the private key was answered yes: the item lock's check runs
+    /// (Windows Hello where it is set up, else what was typed in the question).
+    pub(super) fn private_key_check(&self, what: i32) {
+        if self.app().get_guard_hello_on() {
+            self.unlock_secrets_hello(AfterUnlock::PrivateKey(what));
+        } else if self.state.borrow().secrets[field::REPROMPT].is_empty() {
+            self.set_error(error::SECRETS_LOCKED, "");
+        } else {
+            self.unlock_secrets(AfterUnlock::PrivateKey(what));
+        }
+    }
+
+    /// The check passed: the private key is shown, copied or opened in the editor, once.
+    fn private_key_passed(&self, what: i32) {
+        self.clear_secret(field::REPROMPT);
+        self.state.borrow_mut().confirm_pending = None;
+        self.app().set_confirm_kind(confirm::kind::NONE);
+        self.state.borrow_mut().private_key_pass = Some(what);
+        match what {
+            key_use::SHOW => self.reveal(),
+            key_use::COPY => self.copy_from_selected(CopyWhat::Password),
+            _ => self.ssh_toggle_private(),
+        }
+        // Not used (the item changed meanwhile): it doesn't wait for the next time.
+        self.state.borrow_mut().private_key_pass = None;
     }
 
     /// The check passed: the field is no longer hidden.
@@ -7373,6 +7429,15 @@ enum AfterUnlock {
     CliAllow(i32),
     /// Show the editor's hidden extra field at this place in clear (its "Hidden" unticked).
     Unhide(i32),
+    /// Do with an SSH key's private key what was asked (`KeyUse`), the check passed.
+    PrivateKey(i32),
+}
+
+/// What is done with an SSH key's private key once its check passes.
+pub(super) mod key_use {
+    pub const SHOW: i32 = 0;
+    pub const COPY: i32 = 1;
+    pub const EDIT: i32 = 2;
 }
 
 #[derive(Debug, Clone, Copy)]

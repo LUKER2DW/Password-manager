@@ -7188,3 +7188,19 @@ msgstr "O que é este servidor, quem mais usa"
 msgctxt "EditorPage"
 msgid "Attach a scan of a document…"
 msgstr "Anexar a digitalização de um documento…"
+
+msgctxt "AppWindow"
+msgid "The private key of “{}”"
+msgstr "A chave privada de “{}”"
+
+msgctxt "AppWindow"
+msgid "Anyone with this key can sign in to its servers. Windows Hello confirms it's you each time before it is shown or copied."
+msgstr "Quem tiver esta chave entra nos servidores dela. O Windows Hello confirma que é você toda vez, antes de ela ser mostrada ou copiada."
+
+msgctxt "AppWindow"
+msgid "Anyone with this key can sign in to its servers. It is shown or copied only after you confirm it's you, each time."
+msgstr "Quem tiver esta chave entra nos servidores dela. Ela só é mostrada ou copiada depois que você confirma que é você, toda vez."
+
+msgctxt "AppWindow"
+msgid "Continue"
+msgstr "Continuar"

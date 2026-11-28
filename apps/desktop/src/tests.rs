@@ -687,7 +687,11 @@ fn whole_app_flow_headless() {
             .iter()
             .any(|f| f.label == "Public key")
     );
+    // The private key asks the item lock's check first, every time.
     app.invoke_reveal();
+    assert_eq!(app.get_confirm_kind(), 11);
+    type_into(&app, 11, PASSWORD);
+    app.invoke_confirm_answered(true);
     assert!(
         app.get_revealed_password()
             .starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")

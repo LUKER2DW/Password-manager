@@ -33,6 +33,10 @@ pub(super) mod kind {
     /// Linking an authenticator to a login that has a setup key of its own (the argument:
     /// the login's name).
     pub const REPLACE_CODE: i32 = 10;
+    /// Showing or copying an SSH key's private key (the argument: the item's name; the index:
+    /// what is done with it, `KeyUse`); the item lock's check follows the yes, in the same
+    /// question, every time.
+    pub const PRIVATE_KEY: i32 = 11;
 }
 
 impl Controller {
@@ -59,13 +63,17 @@ impl Controller {
     pub(super) fn confirm_answered(&self, yes: bool) {
         // A hidden field shown in clear needs the item lock's check too: the question stays
         // open until it passes (`Controller::unhide_field`).
-        let unhide = match self.state.borrow().confirm_pending {
-            Some((kind::UNHIDE_FIELD, index)) => Some(index),
+        let checked = match self.state.borrow().confirm_pending {
+            Some((kind @ (kind::UNHIDE_FIELD | kind::PRIVATE_KEY), index)) => Some((kind, index)),
             _ => None,
         };
-        if let Some(index) = unhide {
+        if let Some((what, index)) = checked {
             if yes {
-                self.unhide_check(index);
+                if what == kind::UNHIDE_FIELD {
+                    self.unhide_check(index);
+                } else {
+                    self.private_key_check(index);
+                }
                 return;
             }
             self.clear_secret(super::field::REPROMPT);
