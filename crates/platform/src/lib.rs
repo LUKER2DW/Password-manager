@@ -29,6 +29,7 @@ pub mod locale;
 pub mod os_notice;
 pub mod part_picture;
 pub mod paths;
+pub mod postal_code;
 pub mod process;
 pub mod quick_unlock;
 #[cfg(windows)]
