@@ -1846,7 +1846,11 @@ impl Vault {
         let secrets = outer.take_secrets();
         let encoded = format::encode_secret(&secrets)?;
         let padded = padding::pad(&encoded, padding::item_bucket)?;
-        let ciphertext = aead::seal(&key, &padded, &secrets_aad(&self.header.vault_id, &id))?;
+        let ciphertext = aead::seal(&key, &padded, &secrets_aad(&self.header.vault_id, &id));
+        drop(key);
+        // As in `open_item`: the guard key's traces below this frame go at once.
+        crate::memory::clear_stack();
+        let ciphertext = ciphertext?;
         outer.sealed = Some(SealedSecrets {
             ciphertext,
             has_password: summary.has_password,
@@ -1884,8 +1888,12 @@ impl Vault {
                 &key.open(),
                 &sealed.ciphertext,
                 &secrets_aad(&self.header.vault_id, &record.id),
-            )?;
-            let secrets = ItemSecrets::decode(padding::unpad(&padded)?)?;
+            );
+            // The guard key in clear, and the cipher's state made from it, were on the stack
+            // below this frame (often the UI thread's, showing an item): wiped now, not left
+            // for the next calls to maybe overwrite.
+            crate::memory::clear_stack();
+            let secrets = ItemSecrets::decode(padding::unpad(&padded?)?)?;
             item.sealed = None;
             item.put_secrets(secrets)?;
         }
