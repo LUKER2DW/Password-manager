@@ -270,9 +270,9 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `ui/Cargo.toml`, `ui/lib.rs`, `ui/build.rs` | `vault-desktop-ui`: the generated Slint code as a crate of its own, so controller changes don't recompile it (re-exported as `vault_desktop::ui`) |
 | `ui/theme.slint` | Design tokens, `Secrets` bridge for secure fields |
 | `ui/model.slint` | Structs shared with Rust and **every user-facing message** |
-| `ui/widgets.slint` | Buttons, fields, secure field, dropdown, slider… |
+| `ui/widgets.slint` | Buttons, fields (`LineField`, `NotesField`, the secure `SecretField`), a secret shown in clear (`ShownText`), a note or a plain value on the item page (`NoteText`, `PlainText`), dropdown, slider… |
 | `ui/icons.slint` | Field icons (Lucide), card network marks, import source icons |
-| `ui/dialogs.slint` | Dialogs over the whole window (`Modal`, `FolderDialog`, `PartsUsedDialog`, `LargeTypeDialog`) |
+| `ui/dialogs.slint` | Dialogs over the whole window (`Modal`, `FolderDialog`, `PartsUsedDialog`, `ConfirmDialog`) |
 | `ui/strength.slint` | The strength meter (shared with the phone) |
 | `ui/tray.slint` | The notification area's menu window |
 | `ui/welcome.slint`, `vault.slint`, `pages.slint`, `kit.slint`, `app.slint` | Screens; right-click menus live in `app.slint` |

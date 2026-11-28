@@ -3,7 +3,7 @@
 // Tokens, widgets and icons are the desktop app's (apps/desktop/ui), with `Theme.touch` on:
 // the two apps share one design. What is here is the phone's own layout (see docs/MOBILE.md).
 
-import { Theme, Sketch, Secrets, Gesture } from "../../desktop/ui/theme.slint";
+import { Theme, Sketch, Secrets, Gesture, Clip, ShownChar } from "../../desktop/ui/theme.slint";
 // The monospace font, built in (see Theme.mono-font): a phone has none of its own.
 import "../../desktop/ui/fonts/JetBrainsMono-Regular.ttf";
 import "../../desktop/ui/fonts/JetBrainsMono-SemiBold.ttf";
@@ -12,7 +12,7 @@ import { Glyph, FolderLook, FieldColors, BrandMark, IconLook } from "../../deskt
 import { StrengthMeter } from "../../desktop/ui/strength.slint";
 import { ExportCounts, Messages, SecurityLine } from "../../desktop/ui/model.slint";
 
-export { Theme, Sketch, Secrets, SecurityLine }
+export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine }
 
 // The phone opens a vault made on the computer; it never makes one.
 export enum Screen { start, unlock, vault, recover }
@@ -322,6 +322,7 @@ export global Words {
     }
     pure public function notice(code: int, arg: string) -> string {
         if (code == 1) { return @tr("Password copied. The clipboard is cleared in {} seconds.", arg); }
+        if (code == 160) { return @tr("Text copied. The clipboard is cleared in {} seconds.", arg); }
         if (code == 2) { return @tr("Username copied."); }
         if (code == 3) { return @tr("Saved."); }
         if (code == 4) { return @tr("“{}” deleted.", arg); }

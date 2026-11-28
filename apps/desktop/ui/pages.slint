@@ -4,7 +4,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
 import { DetailField, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, IconLook, FolderLook } from "icons.slint";
-import { Button, QuietButton, EyeButton, LineField, NotesField, SecretField, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown } from "widgets.slint";
+import { Button, QuietButton, EyeButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
 import { StrengthMeter } from "strength.slint";
 import { VaultMark } from "vault.slint";
@@ -68,6 +68,8 @@ component FieldRow inherits VerticalLayout {
     // A secret (a password, a code, a sensitive field): drawn, but kept out of the
     // accessibility tree, which any program of this user can read through UI Automation.
     in property <bool> secret: false;
+    // The secret is shown: drawn one character to a cell, coloured by kind (`ShownText`).
+    in property <bool> in-clear: false;
     callback activated();
     spacing: 0px;
     HorizontalLayout {
@@ -93,15 +95,34 @@ component FieldRow inherits VerticalLayout {
                 Hint { text: root.hint; }
             }
         }
-        if !root.link: Text {
+        // A secret: its dots, or itself in cells while shown; neither can be selected.
+        if !root.link && root.secret && !root.in-clear: Text {
             horizontal-stretch: 1;
             text: root.value;
-            accessible-label: root.secret ? @tr("{}: shown on screen, not read aloud", root.label) : root.value;
+            accessible-label: @tr("{}: shown on screen, not read aloud", root.label);
             font-family: root.mono ? Theme.mono-font : Theme.ui-font;
             font-size: root.large ? Theme.title : Theme.body;
             color: root.warning ? Theme.seal : Theme.ink;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if !root.link && root.secret && root.in-clear: VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            accessible-role: AccessibleRole.text;
+            accessible-label: @tr("{}: shown on screen, not read aloud", root.label);
+            ShownText {
+                text: root.value;
+                font-size: root.large ? Theme.title : Theme.body;
+            }
+        }
+        // Plain text: it can be selected and copied like any text.
+        if !root.link && !root.secret: PlainText {
+            horizontal-stretch: 1;
+            text: root.value;
+            mono: root.mono;
+            font-size: root.large ? Theme.title : Theme.body;
+            tint: root.warning ? Theme.seal : Theme.ink;
         }
         if root.link: Rectangle {
             horizontal-stretch: 1;
@@ -259,6 +280,8 @@ export component DetailPage inherits Rectangle {
     // Filled only while the codes are shown.
     in property <[CodeRow]> codes;
     in-out property <bool> notes-shown;
+    // The whole note copied, through the app's clipboard path.
+    callback copy-notes();
     in-out property <bool> confirming-delete;
     in property <int> brand;
     in property <bool> username-is-email;
@@ -299,8 +322,6 @@ export component DetailPage inherits Rectangle {
     callback restore-version(int);
     callback reveal();
     callback conceal();
-    // The password in large type (LargeTypeDialog).
-    callback show-large();
     callback copy-username();
     callback copy-password();
     callback auto-type();
@@ -458,7 +479,7 @@ export component DetailPage inherits Rectangle {
                 icon: root.kind == 1 ? "pin" : root.kind == 4 ? "terminal" : "key";
                 value: root.revealed-password != "" ? root.revealed-password : "••••••••••••";
                 secret: true;
-                mono: root.revealed-password != "";
+                in-clear: root.revealed-password != "";
                 if root.revealed-password != "": Text {
                     text: @tr("hides in {} s", root.reveal-left);
                     font-size: Theme.small;
@@ -558,7 +579,7 @@ export component DetailPage inherits Rectangle {
                 padding-bottom: 10px;
                 spacing: 2px;
                 for entry[index] in root.history: Rectangle {
-                    height: 36px;
+                    min-height: 36px;
                     border-radius: Theme.radius;
                     background: entry-touch.has-hover ? Theme.hover : transparent;
                     entry-touch := TouchArea { }
@@ -573,14 +594,18 @@ export component DetailPage inherits Rectangle {
                             color: Theme.graphite;
                             vertical-alignment: center;
                         }
-                        Text {
+                        if entry.password == "": Text {
                             horizontal-stretch: 1;
-                            text: entry.password != "" ? entry.password : "••••••••••••";
-                            font-family: entry.password != "" ? Theme.mono-font : Theme.ui-font;
+                            text: "••••••••••••";
                             font-size: Theme.body;
                             color: Theme.ink;
                             vertical-alignment: center;
                             overflow: elide;
+                        }
+                        if entry.password != "": VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            ShownText { text: entry.password; }
                         }
                         EyeButton {
                             open: entry.password != "";
@@ -650,7 +675,7 @@ export component DetailPage inherits Rectangle {
                 icon: field.icon;
                 value: self.shown ? root.revealed-field-value : field.sensitive ? "••••••••" : field.value;
                 secret: field.sensitive;
-                mono: self.shown;
+                in-clear: self.shown;
                 warning: field.warning;
                 if field-row.shown: Text {
                     text: @tr("hides in {} s", root.reveal-left);
@@ -832,16 +857,19 @@ export component DetailPage inherits Rectangle {
                     open: root.notes-shown;
                     clicked => { root.notes-shown = !root.notes-shown; }
                 }
+                QuietButton {
+                    text: @tr("Copy");
+                    clicked => { root.copy-notes(); }
+                }
             }
+            // The note as typed: its line breaks and blank lines kept, wrapped, selectable;
+            // copied through the app (out of the clipboard's history, cleared later).
             if root.notes != "" && root.notes-shown: VerticalLayout {
                 padding-top: 6px;
                 padding-bottom: 10px;
-                Text {
+                NoteText {
                     text: root.notes;
-                    accessible-label: @tr("Notes: shown on screen, not read aloud");
-                    font-size: Theme.body;
-                    color: Theme.ink;
-                    wrap: word-wrap;
+                    label: @tr("Notes: shown on screen, not read aloud");
                 }
             }
 
@@ -940,11 +968,6 @@ export component DetailPage inherits Rectangle {
                     outlined: true;
                     text: @tr("Change password");
                     clicked => { root.start-password-change(); }
-                }
-                if root.has-password && root.kind != 4 && !root.locked: QuietButton {
-                    outlined: true;
-                    text: @tr("Enlarge password");
-                    clicked => { root.show-large(); }
                 }
                 QuietButton {
                     outlined: true;
@@ -1247,6 +1270,10 @@ export component EditorPage inherits Rectangle {
     callback card-number-edited(string);
     callback field-edited(int, bool, string);  // index, true = name / false = value, text
     callback field-hidden(int, bool);
+    // The hidden extra field typed in now (a SecretField, field 21; -1 none), and the one to
+    // type in next (`true`: shown there).
+    in property <int> hidden-active: -1;
+    callback field-hidden-edit(int, bool);
     callback field-remove(int);
     callback field-add();
     callback save();
@@ -1458,6 +1485,7 @@ export component EditorPage inherits Rectangle {
                 mono: true;
                 error: root.error-code == 10 || root.error-code == 41;
                 text <=> root.totp;
+                secret: true;
             }
             if root.kind == 1: HorizontalLayout {
                 spacing: 16px;
@@ -1474,6 +1502,7 @@ export component EditorPage inherits Rectangle {
                             mono: true;
                             error: root.error-code == 20;
                             text <=> root.card-number;
+                            secret: true;
                             edited(text) => { root.card-number-edited(text); }
                         }
                         // The network, recognised from the first digits as they are typed.
@@ -1553,6 +1582,7 @@ export component EditorPage inherits Rectangle {
                     mono: true;
                     error: root.error-code == 22;
                     text <=> root.card-code;
+                    secret: true;
                 }
                 if root.kind == 0: LineField {
                     horizontal-stretch: 1;
@@ -1563,6 +1593,7 @@ export component EditorPage inherits Rectangle {
                     mono: true;
                     error: root.error-code == 10;
                     text <=> root.totp;
+                    secret: true;
                 }
             }
             if root.kind == 0 && root.gen-open: QuickGenerator {
@@ -1678,6 +1709,7 @@ export component EditorPage inherits Rectangle {
                 mono: true;
                 field-height: 96px;
                 text <=> root.recovery-codes;
+                secret: true;
             }
             NotesField {
                 label: @tr("Notes");
@@ -1757,12 +1789,27 @@ export component EditorPage inherits Rectangle {
                         text: field.name;
                         edited(text) => { root.field-edited(index, true, text); }
                     }
-                    LineField {
+                    // A hidden field's value is a secret: typed in a SecretField (one at a time),
+                    // its dots otherwise.
+                    if !field.hidden: LineField {
                         horizontal-stretch: 1;
                         placeholder: @tr("Value");
-                        mono: field.hidden;
                         text: field.value;
                         edited(text) => { root.field-edited(index, false, text); }
+                    }
+                    if field.hidden && root.hidden-active == index: SecretField {
+                        horizontal-stretch: 1;
+                        field: 21;
+                        eye: true;
+                        placeholder: @tr("Value");
+                        init => { self.focus(); }
+                    }
+                    if field.hidden && root.hidden-active != index: HiddenValue {
+                        horizontal-stretch: 1;
+                        length: field.length;
+                        placeholder: @tr("Value");
+                        edit => { root.field-hidden-edit(index, false); }
+                        show => { root.field-hidden-edit(index, true); }
                     }
                     VerticalLayout {
                         alignment: center;
@@ -1942,21 +1989,25 @@ export component GeneratorPage inherits Rectangle {
             PageTitle { text: @tr("Password generator"); }
 
             Rectangle {
-                height: output.preferred-height + 20px;
+                height: output.min-height + 20px;
                 border-radius: Theme.radius;
                 background: Theme.field;
                 border-width: 1px;
                 border-color: Theme.rule;
-                output := Text {
+                // Drawn one character to a cell, coloured by kind, kept out of the
+                // accessibility tree.
+                output := VerticalLayout {
                     x: 16px;
+                    y: 10px;
                     width: parent.width - 32px;
-                    text: root.result;
+                    height: parent.height - 20px;
+                    alignment: center;
+                    accessible-role: AccessibleRole.text;
                     accessible-label: @tr("Generated password: shown on screen, not read aloud");
-                    font-family: Theme.mono-font;
-                    font-size: Theme.lead + 2px;
-                    color: Theme.ink;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
+                    ShownText {
+                        text: root.result;
+                        font-size: Theme.lead + 2px;
+                    }
                 }
             }
             StrengthMeter {
@@ -2203,7 +2254,7 @@ export component GeneratorPage inherits Rectangle {
             if !root.history-locked && root.history.length > 0: VerticalLayout {
                 spacing: 2px;
                 for entry[index] in root.history: Rectangle {
-                    height: 36px;
+                    min-height: 36px;
                     border-radius: Theme.radius;
                     background: entry-touch.has-hover ? Theme.hover : transparent;
                     entry-touch := TouchArea { }
@@ -2227,14 +2278,18 @@ export component GeneratorPage inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        Text {
+                        if entry.password == "": Text {
                             horizontal-stretch: 1;
-                            text: entry.password != "" ? entry.password : "••••••••••••";
-                            font-family: entry.password != "" ? Theme.mono-font : Theme.ui-font;
+                            text: "••••••••••••";
                             font-size: Theme.body;
                             color: Theme.ink;
                             vertical-alignment: center;
                             overflow: elide;
+                        }
+                        if entry.password != "": VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            ShownText { text: entry.password; }
                         }
                         EyeButton {
                             open: entry.password != "";

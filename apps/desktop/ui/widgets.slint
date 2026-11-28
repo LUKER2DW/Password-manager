@@ -1,5 +1,5 @@
-import { Theme, Sketch, Secrets, Gesture } from "theme.slint";
-import { Glyph, IconLook } from "icons.slint";
+import { Theme, Sketch, Secrets, Gesture, Clip, ShownChar } from "theme.slint";
+import { Glyph, IconLook, FieldColors } from "icons.slint";
 
 // The app's logo: a safe with a dial (the SVGs in brand/). `small` is the version
 // redrawn for 16–48 px (thicker rim, bigger knob, no rivets); the full one reads from about 64 px.
@@ -375,6 +375,18 @@ component FieldLabel inherits HorizontalLayout {
     }
 }
 
+// The keys that copy or cut a selection (Ctrl+C, Ctrl+X, Ctrl+Insert, Shift+Delete).
+global TextKeys {
+    public pure function copies(event: KeyEvent) -> bool {
+        return event.modifiers.control && !event.modifiers.alt
+            && (event.text == "c" || event.text == "C" || event.text == Key.Insert);
+    }
+    public pure function cuts(event: KeyEvent) -> bool {
+        return (event.modifiers.control && !event.modifiers.alt && (event.text == "x" || event.text == "X"))
+            || (event.modifiers.shift && !event.modifiers.control && event.text == Key.Delete);
+    }
+}
+
 export component LineField inherits VerticalLayout {
     in property <string> label;
     in property <string> icon;
@@ -384,6 +396,10 @@ export component LineField inherits VerticalLayout {
     in-out property <string> text;
     in property <bool> mono: false;
     in property <bool> error: false;
+    // A secret the item keeps as text (a card's number or security code, a one-time code's
+    // secret): it can be selected, typed over and pasted into, never copied, cut or dragged
+    // out. The item page's copy buttons are the way out for it.
+    in property <bool> secret: false;
     callback edited(string);
     callback accepted();
 
@@ -395,21 +411,49 @@ export component LineField inherits VerticalLayout {
         height: Theme.control-height;
         focused: input.has-focus;
         error: root.error;
-        input := TextInput {
-            x: 12px;
-            width: parent.width - 24px;
-            height: parent.height;
-            text <=> root.text;
-            font-size: Theme.body;
-            font-family: root.mono ? Theme.mono-font : Theme.ui-font;
-            color: Theme.ink;
-            single-line: true;
-            vertical-alignment: center;
-            selection-background-color: Theme.marker;
-            selection-foreground-color: Theme.on-marker;
-            accessible-label: root.label != "" ? root.label : root.placeholder;
-            edited => { root.edited(self.text); }
-            accepted => { root.accepted(); }
+        ContextMenuArea {
+            input := TextInput {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                text <=> root.text;
+                font-size: Theme.body;
+                font-family: root.mono ? Theme.mono-font : Theme.ui-font;
+                color: Theme.ink;
+                single-line: true;
+                vertical-alignment: center;
+                selection-background-color: Theme.marker;
+                selection-foreground-color: Theme.on-marker;
+                accessible-label: root.label != "" ? root.label : root.placeholder;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+                key-pressed(event) => {
+                    if (root.secret && (TextKeys.copies(event) || TextKeys.cuts(event))) {
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            Menu {
+                MenuItem {
+                    title: @tr("Cut");
+                    enabled: !root.secret && input.has-selection;
+                    activated => { input.cut(); }
+                }
+                MenuItem {
+                    title: @tr("Copy");
+                    enabled: !root.secret && input.has-selection;
+                    activated => { input.copy(); }
+                }
+                MenuItem {
+                    title: @tr("Paste");
+                    activated => { input.paste(); }
+                }
+                MenuItem {
+                    title: @tr("Select all");
+                    activated => { input.select-all(); }
+                }
+            }
         }
         if root.text == "": Text {
             x: 12px;
@@ -551,6 +595,42 @@ export component Dropdown inherits VerticalLayout {
     }
 }
 
+// A note's text, typed (NotesField) or shown (NoteText). Copying it goes through the app
+// (`Clip`): out of the clipboard's history, cleared after the usual time.
+component NoteInput inherits TextInput {
+    in property <bool> secret: false;
+    public function copy-selection() {
+        if (self.has-selection && !self.secret) {
+            Clip.copy(self.text, self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+        }
+    }
+    public function cut-selection() {
+        if (!self.has-selection || self.read-only || self.secret) { return; }
+        let from = Math.min(self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+        Clip.copy(self.text, self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+        self.text = Clip.without(self.text, self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+        self.set-selection-offsets(from, from);
+        self.edited();
+    }
+    single-line: false;
+    wrap: word-wrap;
+    color: Theme.ink;
+    font-size: Theme.body;
+    selection-background-color: Theme.marker;
+    selection-foreground-color: Theme.on-marker;
+    key-pressed(event) => {
+        if (TextKeys.copies(event)) {
+            self.copy-selection();
+            return accept;
+        }
+        if (TextKeys.cuts(event)) {
+            self.cut-selection();
+            return accept;
+        }
+        reject
+    }
+}
+
 export component NotesField inherits VerticalLayout {
     in property <string> label;
     in property <string> icon;
@@ -560,6 +640,8 @@ export component NotesField inherits VerticalLayout {
     in property <length> field-height: 84px;
     in property <bool> mono: false;
     in-out property <string> text;
+    // Secrets kept as text (recovery codes): selected and typed over, never copied or cut.
+    in property <bool> secret: false;
     spacing: 6px;
     FieldLabel { text: root.label; hint: root.hint; icon: root.icon; required: root.required; }
     Well {
@@ -575,26 +657,126 @@ export component NotesField inherits VerticalLayout {
             color: Theme.faint;
             wrap: word-wrap;
         }
-        input := TextInput {
-            x: 12px;
-            y: 9px;
-            width: parent.width - 24px;
-            height: parent.height - 18px;
-            text <=> root.text;
-            font-size: Theme.body;
-            font-family: root.mono ? Theme.mono-font : Theme.ui-font;
-            color: Theme.ink;
-            single-line: false;
-            wrap: word-wrap;
-            selection-background-color: Theme.marker;
-            selection-foreground-color: Theme.on-marker;
-            accessible-label: root.label;
+        ContextMenuArea {
+            input := NoteInput {
+                x: 12px;
+                y: 9px;
+                width: parent.width - 24px;
+                height: parent.height - 18px;
+                text <=> root.text;
+                secret: root.secret;
+                font-family: root.mono ? Theme.mono-font : Theme.ui-font;
+                accessible-label: root.label;
+            }
+            Menu {
+                MenuItem {
+                    title: @tr("Cut");
+                    enabled: input.has-selection && !root.secret;
+                    activated => { input.cut-selection(); }
+                }
+                MenuItem {
+                    title: @tr("Copy");
+                    enabled: input.has-selection && !root.secret;
+                    activated => { input.copy-selection(); }
+                }
+                MenuItem {
+                    title: @tr("Paste");
+                    activated => { input.paste(); }
+                }
+                MenuItem {
+                    title: @tr("Select all");
+                    activated => { input.select-all(); }
+                }
+            }
         }
     }
 }
 
-// Secret entry. Keystrokes are forwarded to Rust and never stored in the UI; the field draws
-// one dot per character. Paste and other shortcuts are ignored on purpose (AltGr still works).
+// A note on the item page: its text exactly as typed (line breaks and blank lines kept),
+// wrapped, in a card of its own; it can be selected and copied (through the app). The page
+// puts a Copy button for the whole note next to it.
+export component NoteText inherits Rectangle {
+    in property <string> text;
+    in property <bool> mono: false;
+    // What a screen reader says instead of the text (a note may hold secrets).
+    in property <string> label;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.label;
+    border-radius: Theme.radius;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: Theme.rule;
+    ContextMenuArea {
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            note := NoteInput {
+                text: root.text;
+                read-only: true;
+                font-family: root.mono ? Theme.mono-font : Theme.ui-font;
+                accessible-role: none;
+            }
+        }
+        Menu {
+            MenuItem {
+                title: @tr("Copy");
+                enabled: note.has-selection;
+                activated => { note.copy-selection(); }
+            }
+            MenuItem {
+                title: @tr("Select all");
+                activated => { note.select-all(); }
+            }
+        }
+    }
+}
+
+// A plain value on the item page (a username, a website, a plain field): it can be selected
+// and copied like any text. Never for a secret.
+export component PlainText inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: Theme.body;
+    in property <bool> mono: false;
+    in property <color> tint: Theme.ink;
+    in property <int> font-weight: 400;
+    // One line; a value longer than the row scrolls inside it while it is selected.
+    min-width: 0px;
+    preferred-width: input.preferred-width;
+    min-height: input.preferred-height;
+    preferred-height: input.preferred-height;
+    clip: true;
+    ContextMenuArea {
+        input := TextInput {
+            width: root.width;
+            height: root.height;
+            text: root.text;
+            read-only: true;
+            single-line: true;
+            font-size: root.font-size;
+            font-family: root.mono ? Theme.mono-font : Theme.ui-font;
+            font-weight: root.font-weight;
+            color: root.tint;
+            selection-background-color: Theme.marker;
+            selection-foreground-color: Theme.on-marker;
+            vertical-alignment: center;
+            accessible-role: AccessibleRole.text;
+        }
+        Menu {
+            MenuItem {
+                title: @tr("Copy");
+                enabled: input.has-selection;
+                activated => { input.copy(); }
+            }
+            MenuItem {
+                title: @tr("Select all");
+                activated => { input.select-all(); }
+            }
+        }
+    }
+}
+
 // A key as the emergency kit prints it: one character per box, a dash between groups. `cells`
 // are the characters ("" for a box still empty, "-" for a dash): the two-character prefix, then
 // groups of `group-len`, each after its dash. On a computer it is one line; on a phone two
@@ -645,6 +827,60 @@ export component KeyCells inherits Rectangle {
     }
 }
 
+// A password or another secret shown in clear: one character to a cell of the mono font
+// (exactly as it lays them out), letters in ink, digits and symbols each in a colour of their
+// own, a space as ␣, so a 0 is told from an O and an l from a 1. Used wherever the apps show
+// a secret in clear (the item page, a shown field, the generator, histories). It wraps onto
+// more lines when `wrap`; else it is one line moved left by `shift` (its parent clips it).
+// Kept out of the accessibility tree: the row around it says what it is.
+export component ShownText inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: Theme.body;
+    in property <bool> wrap: true;
+    in property <length> shift: 0px;
+    // Characters `select-from` to `select-to` drawn on the marker (a field's selection).
+    in property <int> select-from: 0;
+    in property <int> select-to: 0;
+    // The width of one character, where a cursor between two of them goes.
+    out property <length> cell: root.font-size * 0.6;
+    out property <int> count: root.chars.length;
+    property <[ShownChar]> chars: Secrets.split(root.text);
+    property <length> line: Math.round(root.font-size * 1.45 / 1px) * 1px;
+    property <int> per-line: root.wrap ? Math.max(1, Math.floor(root.width / root.cell)) : Math.max(1, root.chars.length);
+    preferred-width: root.chars.length * root.cell;
+    min-width: root.wrap ? Math.min(root.chars.length, 12) * root.cell : 0px;
+    min-height: Math.max(1, Math.ceil(root.chars.length / root.per-line)) * root.line;
+    max-height: self.min-height;
+    accessible-role: none;
+    for c[i] in root.chars: Rectangle {
+        property <bool> picked: i >= root.select-from && i < root.select-to;
+        x: Math.mod(i, root.per-line) * root.cell - root.shift;
+        y: root.wrap ? Math.floor(i / root.per-line) * root.line : (root.height - root.line) / 2;
+        width: root.cell;
+        height: root.line;
+        background: self.picked ? Theme.marker : transparent;
+        Text {
+            text: c.kind == 3 ? "␣" : c.text;
+            font-family: Theme.mono-font;
+            font-size: root.font-size;
+            color: parent.picked ? Theme.on-marker
+                : c.kind == 1 ? FieldColors.of("user")
+                : c.kind == 2 ? FieldColors.of("card")
+                : c.kind == 3 ? Theme.faint : Theme.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+// Secret entry. Keystrokes are forwarded to Rust and never stored in the UI; the field draws
+// one dot per character, or the text in cells while the person asked to see it. It behaves
+// like a text field: a click places the cursor, a drag, Shift with the arrows, Home or End
+// selects, a double click or Ctrl+A selects all of it, and typing, Backspace or Delete replace
+// the selection; a drag towards an edge scrolls a long text. What it holds is never copied,
+// cut or dragged out from here (the app's copy buttons are the way out). Paste is Ctrl+V,
+// Shift+Insert or the right-click menu (a long press on a phone).
 export component SecretField inherits VerticalLayout {
     in property <int> field;
     in property <string> label;
@@ -665,21 +901,23 @@ export component SecretField inherits VerticalLayout {
     property <int> length: Secrets.lengths[root.field];
     // Where typing goes, in characters (Rust keeps it: `Secrets.carets`).
     property <int> caret: Math.clamp(Secrets.carets[root.field], 0, root.length);
-    // A shown text, one character to a cell, so the cursor and a tap find their place in it.
-    property <[string]> chars: Secrets.shown-chars[root.field];
-    property <bool> by-cell: root.revealed != "" && root.length > 0 && root.chars.length == root.length;
-    // Ctrl+A or a double click selects everything; the next key replaces or deletes it.
-    property <bool> all-selected: false;
+    // The other end of the selection (-1: nothing selected).
+    property <int> anchor: -1;
+    property <bool> has-selection: root.anchor >= 0 && root.anchor != root.caret && root.length > 0;
+    property <int> select-from: root.has-selection ? Math.min(root.anchor, root.caret) : 0;
+    property <int> select-to: root.has-selection ? Math.min(root.length, Math.max(root.anchor, root.caret)) : 0;
+    // A shown text is drawn one character to a cell; it must match what the field holds.
+    property <bool> by-cell: root.revealed != "" && root.length > 0 && shown.count == root.length;
     // The keys come to the focus scope, or on a phone to the system keyboard's input.
     property <bool> has-focus: scope.has-focus || system.has-focus;
-    // On a phone the keyboard's input draws itself (its dots and its cursor) while the text
-    // is hidden; everywhere else the field draws one cell per character.
-    property <bool> native: Secrets.system-keyboard && root.revealed == "";
-    property <length> cell: root.revealed != "" ? Math.ceil(Theme.body * 0.62 / 1px) * 1px : 11px;
+    property <length> cell: root.by-cell ? shown.cell : (Theme.touch ? 12px : 11px);
     property <length> pad-right: root.eye ? (Theme.touch ? 48px : 40px) : 12px;
-    // How far the cells are moved left so the cursor stays in sight in a long text.
+    // How far the text is scrolled left (kept so the cursor stays in sight in a long text).
     property <length> room: well.width - 12px - root.pad-right;
-    property <length> shift: root.has-focus ? Math.max(0px, (root.caret + 1) * root.cell + 2px - root.room) : 0px;
+    property <length> scroll: 0px;
+    property <length> shift: root.has-focus ? root.scroll : 0px;
+    // The cursor blinks from the last time it moved, so it shows while typing.
+    property <duration> blink-from: 0ms;
     // Done on the phone's own keyboard.
     property <int> done-count: Secrets.done-count;
     changed done-count => {
@@ -688,14 +926,82 @@ export component SecretField inherits VerticalLayout {
     // The system keyboard's input holds a stand-in for each character the field holds; when
     // the field changes some other way (cleared, generated, pasted with a shortcut) it gets
     // them again, so a tap never finds it out of step.
-    changed length => { root.sync-system(); }
+    changed length => {
+        root.sync-system();
+        root.keep-in-sight();
+    }
+    changed caret => { root.keep-in-sight(); }
+    changed cell => { root.keep-in-sight(); }
     function sync-system() {
         if (Secrets.system-keyboard && system.text.character-count != root.length) {
             system.text = Secrets.placeholders(root.field);
-            if (system.has-focus) { system.set-selection-offsets(2147483647, 2147483647); }
+        }
+        root.place-system();
+    }
+    // On a phone the keyboard's input follows the field's cursor and selection, so what the
+    // keyboard types or deletes lands where the field shows it.
+    function place-system() {
+        if (Secrets.system-keyboard && system.has-focus) {
+            let to = Secrets.byte-at(system.text, root.caret);
+            let from = root.has-selection ? Secrets.byte-at(system.text, root.anchor) : to;
+            system.set-selection-offsets(from, to);
         }
     }
-    // The cell a tap at `x` (in the well) falls next to.
+    // Scrolls just enough for the cursor to be in sight, and restarts its blink.
+    function keep-in-sight() {
+        let at = root.caret * root.cell;
+        if (at < root.scroll) {
+            root.scroll = at;
+        } else if (at + 2px > root.scroll + root.room) {
+            root.scroll = at + 2px - root.room;
+        }
+        root.scroll = Math.clamp(root.scroll, 0px, Math.max(0px, root.length * root.cell + 2px - root.room));
+        root.blink-from = animation-tick();
+    }
+    // Moves the cursor to `to`; with `extend` the selection grows or shrinks with it,
+    // otherwise it goes.
+    function move-to(to: int, extend: bool) {
+        if (extend) {
+            if (root.anchor < 0) { root.anchor = root.caret; }
+        } else {
+            root.anchor = -1;
+        }
+        Secrets.move-caret(root.field, Math.clamp(to, 0, root.length));
+        root.keep-in-sight();
+        root.place-system();
+    }
+    function select-all() {
+        if (root.length == 0) { return; }
+        root.anchor = 0;
+        Secrets.move-caret(root.field, root.length);
+        root.keep-in-sight();
+        root.place-system();
+    }
+    // Takes the selection out (before typing, deleting or pasting over it). Returns whether
+    // there was one.
+    function take-selection() -> bool {
+        if (!root.has-selection) {
+            root.anchor = -1;
+            return false;
+        }
+        Secrets.remove-range(root.field, root.select-from, root.select-to);
+        root.anchor = -1;
+        return true;
+    }
+    function paste() {
+        let replace = root.has-selection && root.select-from == 0 && root.select-to == root.length;
+        if (!replace) { root.take-selection(); }
+        Secrets.paste(root.field, replace);
+        root.anchor = -1;
+        root.keep-in-sight();
+    }
+    function take-focus() {
+        if (!root.has-focus) {
+            scope.focus();
+        }
+        Secrets.focused = root.field;
+    }
+    // The character boundary a pointer at `x` (in the well) falls next to.
     pure function index-at(x: length) -> int {
         return Math.clamp(Math.round((x - 12px + root.shift) / root.cell), 0, root.length);
     }
@@ -715,47 +1021,30 @@ export component SecretField inherits VerticalLayout {
         accessible-role: text-input;
         accessible-label: root.label;
 
-        TouchArea {
-            mouse-cursor: MouseCursor.text;
-            clicked => {
-                root.all-selected = false;
-                scope.focus();
-                Secrets.focused = root.field;
-                Secrets.move-caret(root.field, root.index-at(self.mouse-x));
-            }
-            double-clicked => {
-                scope.focus();
-                Secrets.focused = root.field;
-                root.all-selected = root.length > 0;
-            }
-        }
         // The system keyboard on a phone (Secrets.system-keyboard): asked for a password, so it
         // keeps nothing; what it types comes back through Secrets.typed and the input is set
         // back to stand-ins at once, laid out like what came in so its cursor stays put. It is
-        // the field's dots and cursor while the text is hidden: a tap places the cursor, a long
-        // press opens the system's menu with Paste.
+        // never drawn (the field draws its dots, text and cursor itself, in the same cells
+        // everywhere), and the field's own touch area places its cursor.
         // Its stand-ins say nothing to a screen reader: the well around it is the text input.
         system := TextInput {
             accessible-role: none;
-            x: Secrets.system-keyboard ? 12px : 0px;
+            x: 0px;
             y: 0px;
-            width: Secrets.system-keyboard ? root.room : 1px;
-            height: Secrets.system-keyboard ? parent.height : 1px;
-            opacity: root.native ? 1 : 0;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
             enabled: Secrets.system-keyboard;
             input-type: InputType.password;
             single-line: true;
             font-size: Theme.body;
-            color: Theme.ink;
-            selection-background-color: Theme.marker;
-            selection-foreground-color: Theme.on-marker;
-            vertical-alignment: center;
             init => {
                 if (Secrets.system-keyboard) { self.text = Secrets.placeholders(root.field); }
             }
             edited => {
                 let cursor = self.cursor-position-byte-offset;
                 self.text = Secrets.typed(root.field, self.text, cursor);
+                root.anchor = -1;
                 // Placing the cursor also tells the keyboard what the input holds now, so
                 // something pasted from the menu doesn't stay there.
                 self.set-selection-offsets(cursor, cursor);
@@ -767,7 +1056,10 @@ export component SecretField inherits VerticalLayout {
                 if (self.text == "" && root.length > 0) {
                     Secrets.clear(root.field);
                 }
-                Secrets.move-caret(root.field, Secrets.char-at(self.text, self.cursor-position-byte-offset));
+                let at = Secrets.char-at(self.text, self.cursor-position-byte-offset);
+                let from = Secrets.char-at(self.text, self.anchor-position-byte-offset);
+                root.anchor = from != at ? from : -1;
+                Secrets.move-caret(root.field, at);
             }
             accepted => { root.accepted(); }
             changed has-focus => {
@@ -775,7 +1067,8 @@ export component SecretField inherits VerticalLayout {
                     Secrets.focused = root.field;
                 } else if (Secrets.focused == root.field && !scope.has-focus) {
                     Secrets.focused = -1;
-                    root.all-selected = false;
+                    root.anchor = -1;
+                    root.scroll = 0px;
                 }
             }
         }
@@ -786,14 +1079,17 @@ export component SecretField inherits VerticalLayout {
                     // Hand the keys to the system keyboard's input.
                     system.text = Secrets.placeholders(root.field);
                     system.focus();
-                    system.set-selection-offsets(2147483647, 2147483647);
+                    root.place-system();
                     return;
                 }
                 if (self.has-focus) {
                     Secrets.focused = root.field;
                 } else {
-                    root.all-selected = false;
-                    if (Secrets.focused == root.field) { Secrets.focused = -1; }
+                    if (!system.has-focus) {
+                        root.anchor = -1;
+                        root.scroll = 0px;
+                    }
+                    if (Secrets.focused == root.field && !system.has-focus) { Secrets.focused = -1; }
                 }
             }
             key-pressed(event) => {
@@ -804,74 +1100,97 @@ export component SecretField inherits VerticalLayout {
                 if (event.text == Key.Tab) {
                     return reject;
                 }
-                // Shortcuts. Copying and cutting are left out on purpose: the field's secret
+                let moving = event.text == Key.LeftArrow || event.text == Key.RightArrow
+                    || event.text == Key.Home || event.text == Key.End;
+                // Shortcuts. Copying and cutting do nothing on purpose: the field's secret
                 // never goes to the clipboard from here.
                 if (event.modifiers.control && !event.modifiers.alt) {
                     if (event.text == "a" || event.text == "A") {
-                        root.all-selected = root.length > 0;
+                        root.select-all();
                         return accept;
                     }
                     if (event.text == "v" || event.text == "V") {
-                        Secrets.paste(root.field, root.all-selected);
-                        root.all-selected = false;
+                        root.paste();
                         return accept;
                     }
                     if (event.text == Key.Backspace || event.text == Key.Delete) {
-                        Secrets.clear(root.field);
-                        root.all-selected = false;
+                        // A word is the whole secret: Ctrl+Backspace takes what is before the
+                        // cursor, Ctrl+Delete what is after it.
+                        if (!root.take-selection()) {
+                            if (event.text == Key.Backspace) {
+                                Secrets.remove-range(root.field, 0, root.caret);
+                            } else {
+                                Secrets.remove-range(root.field, root.caret, root.length);
+                            }
+                        }
+                        root.keep-in-sight();
+                        return accept;
+                    }
+                    // A word to either side is the whole secret too.
+                    if (moving) {
+                        root.move-to(event.text == Key.LeftArrow || event.text == Key.Home ? 0 : root.length, event.modifiers.shift);
                         return accept;
                     }
                     return accept;
                 }
                 if (event.modifiers.shift && event.text == Key.Insert) {
-                    Secrets.paste(root.field, root.all-selected);
-                    root.all-selected = false;
+                    root.paste();
                     return accept;
                 }
                 if (event.text == Key.Backspace || event.text == Key.Delete) {
-                    if (root.all-selected) {
-                        Secrets.clear(root.field);
-                        root.all-selected = false;
-                    } else if (event.text == Key.Backspace) {
-                        Secrets.backspace(root.field);
-                    } else {
-                        Secrets.delete(root.field);
+                    if (event.modifiers.shift && event.text == Key.Delete) {
+                        // Cut: nothing leaves the field.
+                        return accept;
                     }
+                    if (!root.take-selection()) {
+                        if (event.text == Key.Backspace) {
+                            Secrets.backspace(root.field);
+                        } else {
+                            Secrets.delete(root.field);
+                        }
+                    }
+                    root.keep-in-sight();
                     return accept;
                 }
                 if (event.text == Key.Escape) {
-                    if (root.all-selected) {
-                        root.all-selected = false;
+                    if (root.has-selection) {
+                        root.anchor = -1;
                     } else {
                         Secrets.clear(root.field);
                     }
                     return accept;
                 }
-                // The cursor: a character either way, or to either end.
-                if (event.text == Key.LeftArrow || event.text == Key.RightArrow
-                    || event.text == Key.Home || event.text == Key.End) {
-                    let to = event.text == Key.Home ? 0
-                        : event.text == Key.End ? root.length
-                        : root.all-selected ? (event.text == Key.LeftArrow ? 0 : root.length)
-                        : root.caret + (event.text == Key.LeftArrow ? -1 : 1);
-                    root.all-selected = false;
-                    Secrets.move-caret(root.field, Math.clamp(to, 0, root.length));
+                if (moving) {
+                    if (event.modifiers.shift) {
+                        root.move-to(event.text == Key.Home ? 0 : event.text == Key.End ? root.length
+                            : root.caret + (event.text == Key.LeftArrow ? -1 : 1), true);
+                    } else if (root.has-selection && (event.text == Key.LeftArrow || event.text == Key.RightArrow)) {
+                        // An arrow ends the selection at its side.
+                        root.move-to(event.text == Key.LeftArrow ? root.select-from : root.select-to, false);
+                    } else {
+                        root.move-to(event.text == Key.Home ? 0 : event.text == Key.End ? root.length
+                            : root.caret + (event.text == Key.LeftArrow ? -1 : 1), false);
+                    }
                     return accept;
                 }
                 if (event.modifiers.meta || event.modifiers.alt) {
                     return accept;
                 }
-                if (root.all-selected) {
-                    Secrets.clear(root.field);
-                    root.all-selected = false;
+                // Other keys without text (function keys, Page Up…) change nothing.
+                if (event.text == "" || event.text == Key.UpArrow || event.text == Key.DownArrow
+                    || event.text == Key.PageUp || event.text == Key.PageDown || event.text == Key.Insert) {
+                    return accept;
                 }
+                root.take-selection();
                 Secrets.insert(root.field, event.text);
+                root.keep-in-sight();
                 accept
             }
         }
 
-        // What the field draws itself: the cells, moved along to keep the cursor in sight.
-        if !root.native: Rectangle {
+        // What the field draws itself: the dots or the cells, moved along to keep the cursor
+        // in sight, the selection on the marker and the cursor between two cells.
+        Rectangle {
             x: 12px;
             width: root.room;
             height: parent.height;
@@ -884,22 +1203,12 @@ export component SecretField inherits VerticalLayout {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            // A shown text that isn't one cell to a character (shown by the page itself).
-            if root.revealed != "" && !root.by-cell: Text {
-                width: parent.width;
-                text: root.revealed;
-                font-family: Theme.mono-font;
-                font-size: Theme.body;
-                color: Theme.ink;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            // The selection: the dots on a marker band.
-            if root.all-selected && root.revealed == "": Rectangle {
-                x: -root.shift - 2px;
-                y: (parent.height - 16px) / 2;
-                width: root.length * root.cell + 4px;
-                height: 16px;
+            // The selection behind the dots.
+            if root.has-selection && !root.by-cell: Rectangle {
+                x: root.select-from * root.cell - root.shift;
+                y: (parent.height - 18px) / 2;
+                width: (root.select-to - root.select-from) * root.cell;
+                height: 18px;
                 border-radius: 3px;
                 background: Theme.marker;
             }
@@ -910,43 +1219,106 @@ export component SecretField inherits VerticalLayout {
                     width: 6px;
                     height: 6px;
                     border-radius: 3px;
-                    background: root.all-selected ? Theme.on-marker : Theme.ink;
+                    background: index >= root.select-from && index < root.select-to ? Theme.on-marker : Theme.ink;
                 }
             }
-            if root.by-cell: Rectangle {
-                for ch[index] in root.chars: Text {
-                    x: index * root.cell - root.shift;
-                    width: root.cell;
-                    height: parent.height;
-                    text: ch;
-                    font-family: Theme.mono-font;
-                    font-size: Theme.body;
-                    color: Theme.ink;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+            shown := ShownText {
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                visible: root.revealed != "";
+                text: root.revealed;
+                wrap: false;
+                shift: root.shift;
+                select-from: root.select-from;
+                select-to: root.select-to;
             }
-            if root.has-focus && !root.all-selected && (root.revealed == "" || root.by-cell): Rectangle {
+            if root.has-focus && !root.has-selection && (root.revealed == "" || root.by-cell): Rectangle {
                 x: root.caret * root.cell - root.shift - 1px;
                 y: (parent.height - self.height) / 2;
                 width: 2px;
-                height: 20px;
+                height: Theme.touch ? 22px : 20px;
                 border-radius: 1px;
                 background: Theme.marker;
-                opacity: Math.mod(animation-tick() / 1ms, 1060) < 530 ? 1 : 0;
+                opacity: Math.mod((animation-tick() - root.blink-from) / 1ms, 1060) < 530 ? 1 : 0;
             }
         }
-        // A shown text on a phone: a tap places the keyboard's cursor next to the character
-        // under the finger (the input under it lays out dots, not these characters).
-        if Secrets.system-keyboard && root.by-cell: TouchArea {
-            x: 0px;
+        // A click places the cursor and a drag selects (towards an edge, it scrolls); a double
+        // click selects everything; Shift with a click selects up to it. On a phone a tap also
+        // opens the keyboard. Right-click (a long press on a phone) opens the menu with Paste.
+        menu := ContextMenuArea {
             width: parent.width - root.pad-right;
-            clicked => {
-                let index = root.index-at(self.mouse-x);
-                if (!system.has-focus) { system.focus(); }
-                let at = Secrets.byte-at(system.text, index);
-                system.set-selection-offsets(at, at);
-                Secrets.move-caret(root.field, index);
+            area := TouchArea {
+                mouse-cursor: MouseCursor.text;
+                changed pressed => {
+                    if (!self.pressed && Theme.touch) { Gesture.holding = false; }
+                }
+                pointer-event(event) => {
+                    if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                        let extend = event.modifiers.shift;
+                        root.take-focus();
+                        root.move-to(root.index-at(self.mouse-x), extend);
+                        if (!extend) { root.anchor = root.caret; }
+                    }
+                    if (event.button == PointerEventButton.left && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
+                        if (root.anchor == root.caret) { root.anchor = -1; }
+                        root.place-system();
+                        Gesture.holding = false;
+                    }
+                }
+                moved => {
+                    // On a phone a sideways drag selects: the page around keeps still (no
+                    // swipe to the next page, no scroll) until the finger lets go.
+                    if (Theme.touch && self.pressed && !Gesture.holding
+                        && Math.abs(self.mouse-x - self.pressed-x) > 6px
+                        && Math.abs(self.mouse-x - self.pressed-x) > Math.abs(self.mouse-y - self.pressed-y)) {
+                        Gesture.holding = true;
+                    }
+                    if (self.pressed && root.anchor >= 0) {
+                        Secrets.move-caret(root.field, root.index-at(self.mouse-x));
+                        root.keep-in-sight();
+                    }
+                }
+                double-clicked => {
+                    root.take-focus();
+                    root.select-all();
+                }
+            }
+            Menu {
+                MenuItem {
+                    title: @tr("Paste");
+                    activated => {
+                        root.take-focus();
+                        root.paste();
+                    }
+                }
+                MenuItem {
+                    title: @tr("Select all");
+                    enabled: root.length > 0;
+                    activated => {
+                        root.take-focus();
+                        root.select-all();
+                    }
+                }
+                MenuItem {
+                    title: @tr("Clear");
+                    enabled: root.length > 0;
+                    activated => {
+                        root.take-focus();
+                        root.anchor = -1;
+                        Secrets.clear(root.field);
+                    }
+                }
+            }
+        }
+        // A drag held past an edge keeps scrolling, a character at a time.
+        Timer {
+            interval: 40ms;
+            running: area.pressed && root.anchor >= 0
+                && (area.mouse-x < 12px || area.mouse-x > 12px + root.room);
+            triggered => {
+                Secrets.move-caret(root.field, Math.clamp(root.caret + (area.mouse-x < 12px ? -1 : 1), 0, root.length));
+                root.keep-in-sight();
             }
         }
         if root.eye: EyeButton {
@@ -957,6 +1329,53 @@ export component SecretField inherits VerticalLayout {
         }
     }
     if root.cells && root.showing: KeyCells { cells: Secrets.shown-cells[root.field]; }
+}
+
+// A hidden value not being typed in (the editor's hidden extra fields): its dots and an eye,
+// never the value. A click starts typing in it (`edit`, as a SecretField), the eye shows it
+// there (`show`).
+export component HiddenValue inherits Well {
+    in property <int> length;
+    in property <string> placeholder;
+    callback edit();
+    callback show();
+    height: Theme.control-height;
+    min-width: 120px;
+    accessible-role: text-input;
+    accessible-label: root.placeholder;
+    accessible-action-default => { root.edit(); }
+    Rectangle {
+        x: 12px;
+        width: parent.width - 12px - (Theme.touch ? 48px : 40px);
+        clip: true;
+        if root.length == 0: Text {
+            width: parent.width;
+            text: root.placeholder;
+            font-size: Theme.body;
+            color: Theme.faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        for index in root.length: Rectangle {
+            x: index * 11px + 2.5px;
+            y: (parent.height - 6px) / 2;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.ink;
+        }
+    }
+    TouchArea {
+        width: parent.width - (Theme.touch ? 48px : 40px);
+        mouse-cursor: MouseCursor.text;
+        clicked => { root.edit(); }
+    }
+    EyeButton {
+        x: parent.width - self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        open: false;
+        clicked => { root.show(); }
+    }
 }
 
 export component Check inherits Rectangle {

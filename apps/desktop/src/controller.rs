@@ -34,12 +34,12 @@ use vault_platform::{
     secret_store::{self, Kept, Loaded},
     security_log,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     ui::{
-        AppWindow, AuthRow, CodeRow, DetailField, EditField, ExportCounts, FolderRow, ItemLock,
-        ItemRow, LargeChar, Panel, RecentVault, Screen, Secrets, Theme, VersionRow,
+        AppWindow, AuthRow, Clip, CodeRow, DetailField, EditField, ExportCounts, FolderRow,
+        ItemLock, ItemRow, Panel, RecentVault, Screen, Secrets, ShownChar, Theme, VersionRow,
     },
     view,
 };
@@ -121,7 +121,9 @@ mod field {
     pub const SSH_PASSPHRASE: usize = 19;
     /// The master password a Settings dialog asks for before a sensitive change.
     pub const CONFIRM_MASTER: usize = 20;
-    pub const COUNT: usize = 21;
+    /// The editor's hidden extra field being typed in (one at a time; the others show dots).
+    pub const HIDDEN_FIELD: usize = 21;
+    pub const COUNT: usize = 22;
     /// Fields whose eye also lays the characters out in boxes, as the kit prints them.
     pub const IN_BOXES: [usize; 4] = [SECRET_KEY, PART_A, PART_B, PART_C];
 }
@@ -298,6 +300,8 @@ mod notice {
     pub const SYNC_REMOVED: i32 = 57;
     pub const SYNC_JOINED: i32 = 58;
     pub const SYNC_DEVICE_REMOVED: i32 = 59;
+    /// Text of a note copied through the app (out of the clipboard's history, cleared later).
+    pub const TEXT_COPIED: i32 = 160;
     pub const SYNC_MAIN_DOWN: i32 = 62;
     pub const SYNC_MAIN_BACK: i32 = 63;
     pub const SYNC_BACKUP_DOWN: i32 = 64;
@@ -639,6 +643,8 @@ struct State {
     file_hash: Option<[u8; 32]>,
     /// Extra fields while an item is being edited (card details excluded).
     edit_fields: Vec<CustomField>,
+    /// The hidden extra field typed in field::HIDDEN_FIELD now, by its place in `edit_fields`.
+    hidden_active: Option<usize>,
     /// The editor's files and SSH private key (attachments.rs), never in a Slint string.
     editor_files: Vec<vault_core::Attachment>,
     /// The edited login's passkeys still kept (credential ids, with their rows): one removed
@@ -815,12 +821,10 @@ pub struct Controller {
     lengths: Rc<VecModel<i32>>,
     /// Where each secret field's cursor is, in characters (`Secrets.carets`).
     carets: Rc<VecModel<i32>>,
-    /// The eye on secret fields (`Secrets.showing`, `shown`, `shown-cells`, `shown-chars`),
-    /// by field.
+    /// The eye on secret fields (`Secrets.showing`, `shown`, `shown-cells`), by field.
     showing: Rc<VecModel<bool>>,
     shown: Rc<VecModel<SharedString>>,
     shown_cells: Rc<VecModel<ModelRc<SharedString>>>,
-    shown_chars: Rc<VecModel<ModelRc<SharedString>>>,
     items: Rc<VecModel<ItemRow>>,
     this: RefCell<Weak<Controller>>,
     /// When the auto-lock will lock the vault (while it is open).
@@ -902,6 +906,7 @@ impl Controller {
                 file_hash: None,
                 recent_paths: Vec::new(),
                 edit_fields: Vec::new(),
+                hidden_active: None,
                 editor_files: Vec::new(),
                 editor_passkeys: Vec::new(),
                 editor_ssh: None,
@@ -979,7 +984,6 @@ impl Controller {
             showing: Rc::new(VecModel::from(vec![false; field::COUNT])),
             shown: Rc::new(VecModel::from(vec![SharedString::new(); field::COUNT])),
             shown_cells: Rc::new(VecModel::from(vec![ModelRc::default(); field::COUNT])),
-            shown_chars: Rc::new(VecModel::from(vec![ModelRc::default(); field::COUNT])),
             items: Rc::new(VecModel::default()),
             this: RefCell::new(Weak::new()),
             lock_deadline: std::cell::Cell::new(None),
@@ -1001,7 +1005,6 @@ impl Controller {
         secrets.set_showing(ModelRc::from(controller.showing.clone()));
         secrets.set_shown(ModelRc::from(controller.shown.clone()));
         secrets.set_shown_cells(ModelRc::from(controller.shown_cells.clone()));
-        secrets.set_shown_chars(ModelRc::from(controller.shown_chars.clone()));
         app.set_items(ModelRc::from(controller.items.clone()));
         app.global::<Theme>()
             .set_dark(controller.state.borrow().settings.dark_theme);
@@ -1117,6 +1120,46 @@ impl Controller {
                 if let Some(c) = weak.upgrade() {
                     c.edit_secret(field, SecretBuffer::clear);
                 }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            secrets.on_remove_range(move |field, from, to| {
+                if let Some(c) = weak.upgrade() {
+                    let start = usize::try_from(from.min(to)).unwrap_or(0);
+                    let end = usize::try_from(from.max(to)).unwrap_or(0);
+                    c.edit_secret_at(field, |buffer, caret| {
+                        buffer.remove(start, end.saturating_sub(start));
+                        *caret = start.min(buffer.char_count());
+                    });
+                }
+            });
+        }
+        // Each character of a text shown in clear, with what it is (its colour).
+        secrets.on_split(|text| {
+            let chars: Vec<ShownChar> = view::shown_chars(&text)
+                .map(|(ch, kind)| ShownChar {
+                    text: SharedString::from(ch.encode_utf8(&mut [0; 4]) as &str),
+                    kind,
+                })
+                .collect();
+            ModelRc::new(VecModel::from(chars))
+        });
+        // A note's text copied (all of it or a selection): through the app's clipboard path.
+        {
+            let clip = app.global::<Clip>();
+            let weak = Rc::downgrade(self);
+            clip.on_copy(move |text, from, to| {
+                if let Some(c) = weak.upgrade()
+                    && let Some(part) = view::byte_slice(&text, from, to)
+                    && !part.is_empty()
+                {
+                    c.touch_activity();
+                    c.copy(Zeroizing::new(part.to_owned()), true, notice::TEXT_COPIED);
+                }
+            });
+            clip.on_without(|text, from, to| {
+                SharedString::from(view::without_slice(&text, from, to).as_str())
             });
         }
         {
@@ -1285,12 +1328,12 @@ impl Controller {
         on!(on_new_from_template, |c| c.new_from_template());
         on!(on_restore_version, |c, index| c.restore_version(index));
         on!(on_reveal, |c| c.reveal());
-        on!(on_show_large, |c| c.show_large());
         on!(on_conceal, |c| c.conceal());
         on!(on_copy_username, |c| c
             .copy_from_selected(CopyWhat::Username));
         on!(on_copy_password, |c| c
             .copy_from_selected(CopyWhat::Password));
+        on!(on_copy_notes, |c| c.copy_from_selected(CopyWhat::Notes));
         on!(on_copy_totp, |c| c.copy_from_selected(CopyWhat::Totp));
         on!(on_copy_field, |c, index| c
             .copy_from_selected(CopyWhat::Field(index)));
@@ -1354,10 +1397,9 @@ impl Controller {
                 }
             }
         ));
-        on!(on_field_hidden, |c, index, on| {
-            c.edit_field(index, |f| f.sensitive = on);
-            c.show_edit_fields();
-        });
+        on!(on_field_hidden, |c, index, on| c.field_hidden(index, on));
+        on!(on_field_hidden_edit, |c, index, show| c
+            .field_hidden_edit(index, show));
         on!(on_field_remove, |c, index| c.field_remove(index));
         on!(on_confirm_answered, |c, yes| c.confirm_answered(yes));
         on!(on_field_add, |c| {
@@ -1441,6 +1483,9 @@ impl Controller {
         if index == field::ITEM_PASSWORD {
             self.update_editor_strength();
         }
+        if index == field::HIDDEN_FIELD {
+            self.hidden_field_typed();
+        }
         self.new_password_edited(index);
         // A shown password in the editor must follow the buffer.
         if index == field::ITEM_PASSWORD && !self.app().get_editor_password_shown().is_empty() {
@@ -1495,12 +1540,6 @@ impl Controller {
         };
         self.shown_cells
             .set_row_data(index, ModelRc::new(VecModel::from(cells)));
-        let chars: Vec<SharedString> = text
-            .chars()
-            .map(|c| SharedString::from(&*c.encode_utf8(&mut [0; 4])))
-            .collect();
-        self.shown_chars
-            .set_row_data(index, ModelRc::new(VecModel::from(chars)));
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1841,6 +1880,7 @@ impl Controller {
                         self.save_item();
                     }
                     AfterUnlock::CliAllow(choice) => self.cli_allowed(choice),
+                    AfterUnlock::Unhide(index) => self.unhide_field(index),
                 }
                 // Last: the round may take a newer item lock, which closes this one again.
                 self.sync_after_unlocking_items();
@@ -3589,10 +3629,11 @@ impl Controller {
         app.set_detail_has_password(!locked && !item.password.is_empty());
         // A secure note's text is its secret.
         let notes_hidden = locked && item.kind == ItemKind::SecureNote;
+        // Line breaks as typed, whatever the file or the import wrote them as.
         app.set_detail_notes(SharedString::from(if notes_hidden {
-            ""
+            String::new()
         } else {
-            item.notes.as_str()
+            view::plain_line_breaks(&item.notes)
         }));
         let urls: Vec<SharedString> = item
             .urls
@@ -3721,30 +3762,6 @@ impl Controller {
         self.start_reveal_countdown();
     }
 
-    /// Shows the selected item's password in large type, one character in a box of its own
-    /// (F24), for reading it out or typing it on another device. It goes with the reveal's
-    /// countdown, like the password shown in its row.
-    fn show_large(&self) {
-        let Some((_, item)) = self.selected_item() else {
-            return;
-        };
-        self.conceal();
-        let chars: Vec<LargeChar> = item
-            .password
-            .chars()
-            .map(|ch| LargeChar {
-                text: SharedString::from(ch.encode_utf8(&mut [0; 4]) as &str),
-                kind: large_kind(ch),
-            })
-            .collect();
-        if chars.is_empty() {
-            return;
-        }
-        self.app()
-            .set_large_chars(ModelRc::new(VecModel::from(chars)));
-        self.start_reveal_countdown();
-    }
-
     /// Shows one hidden extra field (a hidden custom field, a card's number or security code),
     /// or hides it again when it is the one on screen. Only one secret is visible at a time.
     fn reveal_field(&self, index: i32) {
@@ -3799,7 +3816,6 @@ impl Controller {
         app.set_revealed_password(SharedString::new());
         app.set_revealed_field(-1);
         app.set_revealed_field_value(SharedString::new());
-        app.set_large_chars(ModelRc::default());
         app.set_reveal_left(0);
     }
 
@@ -3841,6 +3857,8 @@ impl Controller {
         // What a locked item still shows can be copied; its secrets cannot.
         let visible = match what {
             CopyWhat::Username => true,
+            // A secure note's text is its secret; other notes show while locked.
+            CopyWhat::Notes => item.kind != ItemKind::SecureNote,
             CopyWhat::Field(index) => view::detail_fields(&item, view::now_month_year())
                 .iter()
                 .any(|f| i32::try_from(f.index) == Ok(index) && !f.hideable),
@@ -3859,6 +3877,11 @@ impl Controller {
                 Zeroizing::new(item.password.clone()),
                 true,
                 notice::PASSWORD_COPIED,
+            ),
+            CopyWhat::Notes => (
+                Zeroizing::new(item.notes.clone()),
+                true,
+                notice::TEXT_COPIED,
             ),
             CopyWhat::Totp => match self.state.borrow().totp.as_ref() {
                 Some(totp) => (totp.now().0, true, notice::CODE_COPIED),
@@ -4152,12 +4175,125 @@ impl Controller {
             .iter()
             .map(|f| EditField {
                 name: SharedString::from(f.name.as_str()),
-                value: SharedString::from(f.value.as_str()),
+                // A hidden field's value never goes into the UI's model.
+                value: if f.sensitive {
+                    SharedString::new()
+                } else {
+                    SharedString::from(f.value.as_str())
+                },
                 hidden: f.sensitive,
+                length: if f.sensitive {
+                    i32::try_from(f.value.chars().count()).unwrap_or(i32::MAX)
+                } else {
+                    0
+                },
             })
             .collect();
-        self.app()
-            .set_ed_fields(ModelRc::from(Rc::new(VecModel::from(rows))));
+        let active = self
+            .state
+            .borrow()
+            .hidden_active
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or(-1);
+        let app = self.app();
+        app.set_ed_fields(ModelRc::from(Rc::new(VecModel::from(rows))));
+        app.set_ed_hidden_active(active);
+    }
+
+    /// Starts typing in a hidden extra field: its value goes into the secret field
+    /// (field::HIDDEN_FIELD), shown there when `show`; the one typed in before shows its dots.
+    fn field_hidden_edit(&self, index: i32, show: bool) {
+        let Some(i) = usize::try_from(index).ok().filter(|&i| {
+            self.state
+                .borrow()
+                .edit_fields
+                .get(i)
+                .is_some_and(|f| f.sensitive)
+        }) else {
+            return;
+        };
+        let value = Zeroizing::new(self.state.borrow().edit_fields[i].value.clone());
+        // Not yet the active one: what is typed lands in the field it belongs to.
+        self.state.borrow_mut().hidden_active = None;
+        self.edit_secret(field::HIDDEN_FIELD as i32, |buffer| {
+            buffer.set(&value);
+        });
+        self.state.borrow_mut().hidden_active = Some(i);
+        self.showing.set_row_data(field::HIDDEN_FIELD, show);
+        self.refresh_shown(field::HIDDEN_FIELD);
+        self.show_edit_fields();
+    }
+
+    /// What was typed in the hidden field goes into the edited item's field at once.
+    fn hidden_field_typed(&self) {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        if let Some(field) = state
+            .hidden_active
+            .and_then(|i| state.edit_fields.get_mut(i))
+        {
+            field.value.zeroize();
+            field.value = state.secrets[field::HIDDEN_FIELD].as_str().to_owned();
+        }
+    }
+
+    /// Stops typing in a hidden extra field (the rows changed, or the editor closed).
+    fn end_hidden_edit(&self) {
+        self.state.borrow_mut().hidden_active = None;
+        self.clear_secret(field::HIDDEN_FIELD);
+        self.app().set_ed_hidden_active(-1);
+    }
+
+    /// The "Hidden" tick of an extra field. Unticking it on a field with a value shows a
+    /// secret in clear: it asks first, with the item lock's check (`unhide_field` once passed).
+    fn field_hidden(&self, index: i32, on: bool) {
+        let Some(i) = usize::try_from(index).ok() else {
+            return;
+        };
+        let asks = {
+            let state = self.state.borrow();
+            let Some(field) = state.edit_fields.get(i) else {
+                return;
+            };
+            (!on && field.sensitive && !field.value.is_empty()).then(|| field.name.clone())
+        };
+        if let Some(name) = asks {
+            self.clear_secret(field::REPROMPT);
+            self.ask_confirm(confirm::kind::UNHIDE_FIELD, index, &name);
+            // The tick stays on until the check passes.
+            self.show_edit_fields();
+            return;
+        }
+        if self.state.borrow().hidden_active == Some(i) {
+            self.end_hidden_edit();
+        }
+        self.edit_field(index, |f| f.sensitive = on);
+        self.show_edit_fields();
+    }
+
+    /// The question to show a hidden field in clear was answered yes: the item lock's check
+    /// (Windows Hello where it is set up, else what was typed in the question) runs, and
+    /// `unhide_field` follows once it passes. The question stays open meanwhile.
+    pub(super) fn unhide_check(&self, index: i32) {
+        if self.app().get_guard_hello_on() {
+            self.unlock_secrets_hello(AfterUnlock::Unhide(index));
+        } else if self.state.borrow().secrets[field::REPROMPT].is_empty() {
+            self.set_error(error::SECRETS_LOCKED, "");
+        } else {
+            self.unlock_secrets(AfterUnlock::Unhide(index));
+        }
+    }
+
+    /// The check passed: the field is no longer hidden.
+    fn unhide_field(&self, index: i32) {
+        self.clear_secret(field::REPROMPT);
+        self.state.borrow_mut().confirm_pending = None;
+        self.app().set_confirm_kind(confirm::kind::NONE);
+        if usize::try_from(index).ok() == self.state.borrow().hidden_active {
+            self.end_hidden_edit();
+        }
+        self.edit_field(index, |f| f.sensitive = false);
+        self.show_edit_fields();
     }
 
     // -----------------------------------------------------------------------------------------
@@ -4840,6 +4976,7 @@ impl Controller {
             })
             .cloned()
             .collect();
+        self.end_hidden_edit();
         self.show_edit_fields();
         self.editor_files_from(&item);
         let details = CardDetails::from_item(&item);
@@ -4883,6 +5020,7 @@ impl Controller {
         app.set_ed_card_expiry(SharedString::new());
         app.set_ed_card_code(SharedString::new());
         app.set_ed_fields(ModelRc::default());
+        self.end_hidden_edit();
         self.state.borrow_mut().edit_fields.clear();
         self.clear_editor_files();
         app.set_editing_item(false);
@@ -4907,6 +5045,10 @@ impl Controller {
         {
             self.ask_confirm(confirm::kind::REMOVE_FIELD, index, &name);
             return;
+        }
+        // The places after it move: no hidden field is typed in any more.
+        if self.state.borrow().hidden_active.is_some() {
+            self.end_hidden_edit();
         }
         {
             let mut state = self.state.borrow_mut();
@@ -6793,6 +6935,8 @@ enum CopyWhat {
     Totp,
     Field(i32),
     RecoveryCode(i32),
+    /// The item's notes, all of them (through the app's clipboard path, like a secret).
+    Notes,
 }
 
 /// What follows a passed item lock check.
@@ -6805,6 +6949,8 @@ enum AfterUnlock {
     /// Answer the vault command's question as allowed (1 once, 2 for 10 minutes): the
     /// person was checked for it.
     CliAllow(i32),
+    /// Show the editor's hidden extra field at this place in clear (its "Hidden" unticked).
+    Unhide(i32),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -6920,18 +7066,4 @@ fn verify_current(
         CoreError::KeyfileRequired => (error::KEYFILE_NEEDED, String::new()),
         other => (error::OTHER, other.to_string()),
     })
-}
-
-/// What a password's character is, for its colour in large type: 0 a letter, 1 a digit,
-/// 2 a symbol, 3 a space.
-fn large_kind(ch: char) -> i32 {
-    if ch.is_alphabetic() {
-        0
-    } else if ch.is_numeric() {
-        1
-    } else if ch.is_whitespace() {
-        3
-    } else {
-        2
-    }
 }

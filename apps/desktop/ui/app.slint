@@ -1,19 +1,19 @@
-import { Theme, Sketch, Secrets } from "theme.slint";
+import { Theme, Sketch, Secrets, Clip, ShownChar } from "theme.slint";
 // The monospace font, built in (see Theme.mono-font).
 import "fonts/JetBrainsMono-Regular.ttf";
 import "fonts/JetBrainsMono-SemiBold.ttf";
-import { FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, LargeChar, ReviewRow } from "model.slint";
+import { FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { OnboardingScreen, UnlockScreen, RecoverScreen } from "welcome.slint";
 import { VaultIndex, ItemList, VaultMark } from "vault.slint";
 import { DetailPage, EditorPage, GeneratorPage, SettingsPage, KitPage, TransferPage, AuthenticatorPage, HealthPage, UpdateCard } from "pages.slint";
-import { FolderDialog, PairingDialog, SshAskDialog, AutoTypeDialog, PartsUsedDialog, ConfirmDialog, MasterPasswordDialog, TakeKeyDialog, ItemLockDialog, ServerJoinDialog, ServerAddressDialog, ExportDialog, WebDavDialog, BackupServerDialog, InviteDialog, ExtensionStepsDialog, LargeTypeDialog, CliAskDialog } from "dialogs.slint";
+import { FolderDialog, PairingDialog, SshAskDialog, AutoTypeDialog, PartsUsedDialog, ConfirmDialog, MasterPasswordDialog, TakeKeyDialog, ItemLockDialog, ServerJoinDialog, ServerAddressDialog, ExportDialog, WebDavDialog, BackupServerDialog, InviteDialog, ExtensionStepsDialog, CliAskDialog } from "dialogs.slint";
 import { MenuCard, MenuEntry, MenuRule, Backdrop } from "widgets.slint";
 import { Glyph, FieldColors } from "icons.slint";
 import { NewPassword } from "review.slint";
 // A second window: the notification area icon's menu (src/tray.rs).
 export { TrayMenu } from "tray.slint";
 
-export { Theme, Sketch, Secrets, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, Messages, ItemLock, NewPassword, SecurityLine }
+export { Theme, Sketch, Secrets, Clip, ShownChar, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, Messages, ItemLock, NewPassword, SecurityLine }
 
 // Confirmation messages ("Copied", "Saved"): bottom-right, out of the way of page content.
 component Notice inherits Rectangle {
@@ -884,8 +884,6 @@ export component AppWindow inherits Window {
     in property <bool> detail-has-password;
     in property <string> revealed-password;
     in property <int> reveal-left;
-    // The password in large type, one character each (empty: the dialog is closed).
-    in property <[LargeChar]> large-chars;
     in property <string> totp-code;
     in property <int> totp-left;
     in property <int> totp-period: 30;
@@ -941,8 +939,8 @@ export component AppWindow inherits Window {
     callback restore-version(int);
     callback reveal();
     callback conceal();
-    callback show-large();
     callback copy-username();
+    callback copy-notes();
     callback copy-password();
     callback copy-totp();
     callback copy-field(int);
@@ -1023,6 +1021,8 @@ export component AppWindow inherits Window {
     callback card-number-edited(string);
     callback field-edited(int, bool, string);
     callback field-hidden(int, bool);
+    in property <int> ed-hidden-active: -1;
+    callback field-hidden-edit(int, bool);
     callback field-remove(int);
     callback field-add();
     callback save-item();
@@ -1554,8 +1554,8 @@ export component AppWindow inherits Window {
                 restore-version(i) => { root.restore-version(i); }
                 reveal => { root.reveal(); }
                 conceal => { root.conceal(); }
-                show-large => { root.show-large(); }
                 copy-username => { root.copy-username(); }
+                copy-notes => { root.copy-notes(); }
                 copy-password => { root.copy-password(); }
                 auto-type => { root.auto-type(); }
                 copy-totp => { root.copy-totp(); }
@@ -1643,6 +1643,8 @@ export component AppWindow inherits Window {
                 fields: root.ed-fields;
                 field-edited(i, is-name, text) => { root.field-edited(i, is-name, text); }
                 field-hidden(i, on) => { root.field-hidden(i, on); }
+                hidden-active: root.ed-hidden-active;
+                field-hidden-edit(i, show) => { root.field-hidden-edit(i, show); }
                 field-remove(i) => { root.field-remove(i); }
                 field-add => { root.field-add(); }
                 save => { root.save-item(); }
@@ -2056,13 +2058,6 @@ export component AppWindow inherits Window {
         error-detail: root.error-detail;
         decide(choice) => { root.cli-decide(choice); }
     }
-    if root.screen == Screen.vault && root.large-chars.length > 0: LargeTypeDialog {
-        width: root.width;
-        height: root.height;
-        chars: root.large-chars;
-        seconds-left: root.reveal-left;
-        closed => { root.conceal(); }
-    }
     if root.screen == Screen.vault && root.panel == Panel.kit && root.kit-asking: ConfirmDialog {
         width: root.width;
         height: root.height;
@@ -2100,6 +2095,7 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 3 ? @tr("Clear the password history?")
             : root.confirm-kind == 4 ? @tr("Remove “{}”?", root.confirm-arg)
             : root.confirm-kind == 6 ? @tr("Remove the hidden field “{}”?", root.confirm-arg)
+            : root.confirm-kind == 8 ? @tr("Show “{}” as plain text?", root.confirm-arg)
             : @tr("Clear the history of generated passwords?");
         text: root.confirm-kind == 1 ? @tr("The new password is saved in its place. The old one stays in the item's password history, in case the site didn't take the change.")
             : root.confirm-kind == 2 ? @tr("The passkey for {} is gone once you save the item. The site still expects it until you remove it in the site's security settings too.", root.confirm-arg)
@@ -2107,10 +2103,20 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 3 ? @tr("Every earlier password of this item is deleted. You can't get them back.")
             : root.confirm-kind == 4 ? @tr("The file is gone once you save the item.")
             : root.confirm-kind == 6 ? @tr("Its value is gone once you save the item.")
+            : root.confirm-kind == 8 ? (root.guard-hello-on ? @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Windows Hello confirms it's you first.")
+                : @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Confirm it's you first."))
             : @tr("Every password the generator made and you used is deleted from this list. The logins keep theirs.");
-        action: root.confirm-kind == 1 ? @tr("Replace") : root.confirm-kind == 3 || root.confirm-kind == 7 ? @tr("Clear") : @tr("Remove");
+        action: root.confirm-kind == 1 ? @tr("Replace") : root.confirm-kind == 3 || root.confirm-kind == 7 ? @tr("Clear")
+            : root.confirm-kind == 8 ? @tr("Show as plain text") : @tr("Remove");
         danger: true;
-        asks-master: false;
+        // Showing a hidden field asks the item lock's check here (Windows Hello, or what it
+        // takes typed: field 11).
+        asks-master: root.confirm-kind == 8 && !root.guard-hello-on;
+        field: 11;
+        master-label: root.detail-check == 1 ? @tr("PIN") : root.detail-check == 2 ? @tr("Item password") : @tr("Master password");
+        busy: root.confirm-kind == 8 && root.busy;
+        error-code: root.confirm-kind == 8 ? root.error-code : 0;
+        error-detail: root.confirm-kind == 8 ? root.error-detail : "";
         confirmed => { root.confirm-answered(true); }
         cancelled => { root.confirm-answered(false); }
     }

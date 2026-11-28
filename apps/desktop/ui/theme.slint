@@ -72,6 +72,22 @@ export global Sketch {
     in property <string> star;         // view box 24 × 24
 }
 
+// One character of a text shown in clear, and what it is: 0 a letter, 1 a digit, 2 a symbol,
+// 3 a space (drawn as ␣).
+export struct ShownChar {
+    text: string,
+    kind: int,
+}
+
+// Plain text copied from a note (a selection or all of it): it goes through the app's own
+// clipboard path, kept out of the clipboard's history and cleared after the usual time.
+// `from` and `to` are byte offsets in `text` (as a TextInput gives them); `without` gives
+// the text with that part taken out (a cut).
+export global Clip {
+    callback copy(string, int, int);
+    pure callback without(string, int, int) -> string;
+}
+
 // Bridge for secure text entry: keystrokes go straight to Rust (locked, zeroized buffers);
 // the UI only ever learns how many characters each field holds.
 export global Secrets {
@@ -88,6 +104,8 @@ export global Secrets {
     callback delete(int);
     callback move-caret(int, int);
     callback clear(int);
+    // Takes characters `from` to `to` (a selection) out of a field; its cursor goes to `from`.
+    callback remove-range(int, int, int);
     // Pastes the clipboard's first line; `replace` drops what the field held first.
     callback paste(int, bool);
     // The secret field that has the keyboard (-1 none), for the phone's own keyboard, and
@@ -113,9 +131,9 @@ export global Secrets {
     in property <[bool]> showing;
     in property <[string]> shown;
     in property <[[string]]> shown-cells;
-    // The shown text again, one character each, drawn one to a cell so the cursor and a tap
-    // find their place in it.
-    in property <[[string]]> shown-chars;
+    // A text shown in clear, one character each with what it is (`ShownChar`): a shown field
+    // and every password on screen is drawn one character to a cell, coloured by kind.
+    pure callback split(string) -> [ShownChar];
     callback toggle-shown(int);
 }
 

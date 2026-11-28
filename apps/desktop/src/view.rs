@@ -328,6 +328,48 @@ pub fn authenticator_title(setup_key: &str, website: &str) -> String {
     }
 }
 
+/// Each character of a text shown in clear with what it is, for its colour: 0 a letter, 1 a
+/// digit, 2 a symbol, 3 a space.
+pub fn shown_chars(text: &str) -> impl Iterator<Item = (char, i32)> + '_ {
+    text.chars().map(|ch| {
+        let kind = if ch.is_alphabetic() {
+            0
+        } else if ch.is_numeric() {
+            1
+        } else if ch.is_whitespace() {
+            3
+        } else {
+            2
+        };
+        (ch, kind)
+    })
+}
+
+/// `text` with each line break as `\n` (a file or an import may hold `\r\n` or a lone `\r`,
+/// which a text on screen doesn't break at).
+pub fn plain_line_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The part of `text` between two byte offsets (in either order), as a text input gives a
+/// selection; `None` when an offset is past the end or inside a character.
+pub fn byte_slice(text: &str, from: i32, to: i32) -> Option<&str> {
+    let start = usize::try_from(from.min(to)).ok()?;
+    let end = usize::try_from(from.max(to)).ok()?;
+    text.get(start..end)
+}
+
+/// `text` without the part between two byte offsets (a cut); unchanged when they don't fall
+/// on characters.
+pub fn without_slice(text: &str, from: i32, to: i32) -> String {
+    let start = usize::try_from(from.min(to)).unwrap_or(0);
+    let end = usize::try_from(from.max(to)).unwrap_or(0);
+    match (text.get(..start), text.get(end..)) {
+        (Some(before), Some(after)) => [before, after].concat(),
+        _ => text.to_owned(),
+    }
+}
+
 /// A key as the emergency kit prints it, one character per box: its two-character prefix, then
 /// `groups` groups of `group_len`, with a `-` between them; "" for a box still empty. What was
 /// typed counts only for its letters and digits (dashes and spaces don't matter), in capitals;
@@ -676,6 +718,26 @@ pub fn group_code(code: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shown_chars_by_kind() {
+        let kinds: Vec<i32> = super::shown_chars("aZ9 #é").map(|(_, k)| k).collect();
+        assert_eq!(kinds, [0, 0, 1, 3, 2, 0]);
+    }
+
+    #[test]
+    fn line_breaks_as_typed() {
+        assert_eq!(super::plain_line_breaks("a\r\n\r\nb\rc\n"), "a\n\nb\nc\n");
+    }
+
+    #[test]
+    fn selections_by_byte_offsets() {
+        assert_eq!(super::byte_slice("añb", 3, 1), Some("ñ"));
+        assert_eq!(super::byte_slice("añb", 2, 3), None);
+        assert_eq!(super::byte_slice("ab", 0, 9), None);
+        assert_eq!(super::without_slice("a\nbc", 1, 3), "ac");
+        assert_eq!(super::without_slice("añb", 0, 2), "añb");
+    }
+
     use super::*;
     use vault_core::{ItemData, KdfParams, RecoveryKey, SecretKey, Vault};
 

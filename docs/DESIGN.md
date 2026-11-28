@@ -33,7 +33,7 @@ because it is the one screen meant to be copied onto paper.
 Type: **Bahnschrift** for the interface (Light 300 for page titles) and **Ink Free** only for
 the note on the kit, both shipped with Windows 10+; **JetBrains Mono** only for secrets shown as
 data, built into both apps (`apps/desktop/ui/fonts/`, SIL OFL 1.1): a shown password is drawn
-one character to a box, which needs a font whose characters are all as wide.
+one character to a cell, which needs a font whose characters are all as wide.
 Scale 12 / 14 / 16 / 21 / 28 / 44 px. Radius 6 px. Controls 38 px tall.
 
 ## Components
@@ -67,6 +67,18 @@ Scale 12 / 14 / 16 / 21 / 28 / 44 px. Radius 6 px. Controls 38 px tall.
 - **Right-click menu** — a small card at the pointer: an icon and a few words per entry, rules
   between groups, the destructive entry last in red. Items get copy, open, edit, favourite and
   delete; folders get open, settings, move up/down and delete.
+- **A secret shown in clear** (`ShownText`) — wherever a password or another secret shows
+  (the item page, a field's eye, the generator, histories, both apps): one character to a cell
+  of the mono font, letters in ink, digits in blue, symbols in violet, a space as a faint ␣, so
+  0 and O, l and 1 are told apart. It can't be selected; the copy buttons are the way out.
+- **Text fields** — behave like any text field: click, drag, Shift with the arrows or Home/End
+  select, a double click selects a word (all of a secret), typing replaces the selection, a drag
+  towards an edge scrolls a long value; right-click (a long press on a phone) offers Cut, Copy,
+  Paste, Select all. A secret field (and a field holding a secret, such as a card number) never
+  copies or cuts; a note's text is copied through the app (out of the clipboard's history,
+  cleared after the usual time).
+- **Notes on the item page** — in a card of their own, exactly as typed (line breaks and blank
+  lines kept), wrapped and selectable, with Copy for the whole note.
 - **Links** — a website on the item page reads as text with a hairline underline that turns
   yellow on hover; clicking it (or Open) opens the browser.
 - **Back and forward** — two small chevrons next to the vault name, faint when there is nowhere

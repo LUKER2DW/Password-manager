@@ -6102,42 +6102,6 @@ msgctxt "Messages"
 msgid "Auto-type typed a login into “{}”"
 msgstr "A digitação automática digitou um login em “{}”"
 
-msgctxt "LargeTypeDialog"
-msgid "Password in large type"
-msgstr "Senha em letras grandes"
-
-msgctxt "LargeTypeDialog"
-msgid "hides in {} s"
-msgstr "oculta em {} s"
-
-msgctxt "LargeTypeDialog"
-msgid "Character {}"
-msgstr "Caractere {}"
-
-msgctxt "LargeTypeDialog"
-msgid "letters"
-msgstr "letras"
-
-msgctxt "LargeTypeDialog"
-msgid "digits"
-msgstr "algarismos"
-
-msgctxt "LargeTypeDialog"
-msgid "symbols"
-msgstr "símbolos"
-
-msgctxt "LargeTypeDialog"
-msgid "space"
-msgstr "espaço"
-
-msgctxt "LargeTypeDialog"
-msgid "Close"
-msgstr "Fechar"
-
-msgctxt "DetailPage"
-msgid "Large type"
-msgstr "Letras grandes"
-
 msgctxt "Messages"
 msgid "Type your master password: it's asked once each time the app starts. Windows Hello works after that."
 msgstr "Digite sua senha mestra: ela é pedida uma vez sempre que o app inicia. Depois disso, o Windows Hello funciona."
@@ -6390,10 +6354,98 @@ msgctxt "CliAskDialog"
 msgid "To allow it, confirm it's you:"
 msgstr "Para permitir, confirme que é você:"
 
-msgctxt "DetailPage"
-msgid "Enlarge password"
-msgstr "Ampliar senha"
-
 msgctxt "SettingsPage"
 msgid "Remove"
 msgstr "Remover"
+
+msgctxt "AppWindow"
+msgid "Show “{}” as plain text?"
+msgstr "Mostrar “{}” como texto comum?"
+
+msgctxt "AppWindow"
+msgid "Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Windows Hello confirms it's you first."
+msgstr "O valor passa a aparecer no editor e na página do item para quem vir a tela, e pode ser copiado como qualquer texto. O Windows Hello confirma que é você antes."
+
+msgctxt "AppWindow"
+msgid "Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Confirm it's you first."
+msgstr "O valor passa a aparecer no editor e na página do item para quem vir a tela, e pode ser copiado como qualquer texto. Confirme que é você antes."
+
+msgctxt "AppWindow"
+msgid "Show as plain text"
+msgstr "Mostrar como texto comum"
+
+msgctxt "AppWindow"
+msgid "PIN"
+msgstr "PIN"
+
+msgctxt "AppWindow"
+msgid "Item password"
+msgstr "Senha do item"
+
+msgctxt "AppWindow"
+msgid "Master password"
+msgstr "Senha mestra"
+
+msgctxt "Messages"
+msgid "Text copied. The clipboard clears in {} seconds."
+msgstr "Texto copiado. A área de transferência será limpa em {} segundos."
+
+msgctxt "LineField"
+msgid "Cut"
+msgstr "Recortar"
+
+msgctxt "LineField"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "LineField"
+msgid "Paste"
+msgstr "Colar"
+
+msgctxt "LineField"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "NotesField"
+msgid "Cut"
+msgstr "Recortar"
+
+msgctxt "NotesField"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "NotesField"
+msgid "Paste"
+msgstr "Colar"
+
+msgctxt "NotesField"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "NoteText"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "NoteText"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "PlainText"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "PlainText"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "SecretField"
+msgid "Paste"
+msgstr "Colar"
+
+msgctxt "SecretField"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "SecretField"
+msgid "Clear"
+msgstr "Limpar"

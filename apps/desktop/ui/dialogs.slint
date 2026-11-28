@@ -1,7 +1,7 @@
 // Dialogs that open over the whole window.
 
 import { Theme, Secrets } from "theme.slint";
-import { ExportCounts, Messages, LargeChar } from "model.slint";
+import { ExportCounts, Messages } from "model.slint";
 import { Button, QuietButton, LineField, Hint, SecretField, Choice, Check } from "widgets.slint";
 import { Glyph, FolderLook, FieldColors } from "icons.slint";
 import { NewPassword, PasswordReview, LeakCheckBox } from "review.slint";
@@ -594,101 +594,6 @@ component DialogButtons inherits HorizontalLayout {
 // Asks before a sensitive change in Settings, with the master password where it matters
 // (`field`: the secure field it is typed in). The dialog stays open while the check runs and
 // shows what went wrong; the app closes it once the change is made.
-// A password in large type: each character in a box of its own, numbered, digits and symbols
-// coloured apart from letters, for reading it out or typing it on another device. It closes
-// with the password's own countdown, Escape or Close. The characters are drawn but kept out of
-// the accessibility tree, as the password row keeps the password.
-export component LargeTypeDialog inherits Modal {
-    in property <[LargeChar]> chars;
-    in property <int> seconds-left;
-    callback closed();
-    property <int> per-row: 12;
-    property <length> cell-w: 54px;
-    property <length> cell-h: 78px;
-    card-width: Math.min(root.width - 48px, root.per-row * root.cell-w + 48px);
-    dismissed => { root.closed(); }
-    HorizontalLayout {
-        spacing: 12px;
-        Text {
-            horizontal-stretch: 1;
-            text: @tr("Password in large type");
-            font-size: Theme.title;
-            color: Theme.ink;
-            overflow: elide;
-        }
-        Text {
-            text: @tr("hides in {} s", root.seconds-left);
-            font-size: Theme.small;
-            color: Theme.faint;
-            vertical-alignment: center;
-        }
-    }
-    Rectangle {
-        height: Math.ceil(root.chars.length / root.per-row) * root.cell-h;
-        for c[i] in root.chars: Rectangle {
-            x: Math.mod(i, root.per-row) * root.cell-w;
-            y: Math.floor(i / root.per-row) * root.cell-h;
-            width: root.cell-w - 4px;
-            height: root.cell-h - 6px;
-            border-radius: Theme.radius;
-            background: Math.mod(i, 2) == 0 ? Theme.field : Theme.panel;
-            Text {
-                y: 4px;
-                width: parent.width;
-                height: parent.height - 24px;
-                text: c.kind == 3 ? "␣" : c.text;
-                accessible-label: @tr("Character {}", i + 1);
-                font-family: Theme.mono-font;
-                font-size: 34px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                color: c.kind == 1 ? FieldColors.of("user") : c.kind == 2 ? FieldColors.of("card") : c.kind == 3 ? Theme.faint : Theme.ink;
-            }
-            Text {
-                y: parent.height - 20px;
-                width: parent.width;
-                height: 16px;
-                text: i + 1;
-                font-size: Theme.small;
-                color: Theme.faint;
-                horizontal-alignment: center;
-            }
-        }
-    }
-    HorizontalLayout {
-        spacing: 16px;
-        alignment: start;
-        HorizontalLayout {
-            spacing: 6px;
-            Text { text: "Aa"; font-family: Theme.mono-font; font-size: Theme.body; color: Theme.ink; }
-            Text { text: @tr("letters"); font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { text: "12"; font-family: Theme.mono-font; font-size: Theme.body; color: FieldColors.of("user"); }
-            Text { text: @tr("digits"); font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { text: "#%"; font-family: Theme.mono-font; font-size: Theme.body; color: FieldColors.of("card"); }
-            Text { text: @tr("symbols"); font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { text: "␣"; font-family: Theme.mono-font; font-size: Theme.body; color: Theme.faint; }
-            Text { text: @tr("space"); font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; }
-        }
-    }
-    HorizontalLayout {
-        alignment: end;
-        QuietButton {
-            text: @tr("Close");
-            outlined: true;
-            clicked => { root.closed(); }
-        }
-    }
-}
-
 // The vault command asks for secrets (`vault run`, `vault inject`, git's credential helper):
 // which program, what for and which items' fields, answered by the person.
 export component CliAskDialog inherits Modal {
@@ -790,6 +695,8 @@ export component ConfirmDialog inherits Modal {
     in property <bool> danger;
     in property <bool> asks-master;
     in property <int> field: 20;
+    // The field's label (the item lock's PIN or password, say).
+    in property <string> master-label: @tr("Master password");
     in property <bool> busy;
     in property <int> error-code;
     in property <string> error-detail;
@@ -813,7 +720,7 @@ export component ConfirmDialog inherits Modal {
     if root.asks-master: SecretField {
         field: root.field;
         eye: true;
-        label: @tr("Master password");
+        label: root.master-label;
         icon: "key";
         required: true;
         error: root.error-code == 11 || root.error-code == 34;

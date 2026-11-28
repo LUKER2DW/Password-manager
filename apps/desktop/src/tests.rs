@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 use crate::{
     apply_sketches,
     controller::{Controller, Runner},
-    ui::{AppWindow, ExportCounts, Messages, Panel, Screen, Secrets},
+    ui::{AppWindow, Clip, ExportCounts, Messages, Panel, Screen, Secrets},
 };
 
 const PASSWORD: &str = "desktop test passphrase one";
@@ -279,6 +279,14 @@ fn whole_app_flow_headless() {
     );
     app.invoke_conceal();
     assert_eq!(app.get_revealed_password(), "");
+    // A note's text copied (a selection, or all of it with the button) goes through the app's
+    // clipboard path; a cut gives the text without the part.
+    app.global::<Clip>().invoke_copy("one".into(), 0, 3);
+    assert_eq!(app.get_notice_code(), 160);
+    assert_eq!(
+        app.global::<Clip>().invoke_without("abcd".into(), 3, 1),
+        "ad"
+    );
 
     // ---- a note, search, categories, favorites ----
     app.invoke_new_item();
@@ -446,20 +454,8 @@ fn whole_app_flow_headless() {
     app.invoke_reveal();
     assert_eq!(app.get_revealed_password(), "gh-item-pass");
 
-    // F24: the password in large type, one character a box; one secret on screen at a time,
-    // the characters kept out of the accessibility tree, and gone with the reveal.
-    app.invoke_show_large();
-    let large: Vec<_> = app.get_large_chars().iter().collect();
-    assert_eq!(
-        large.iter().map(|c| c.text.as_str()).collect::<String>(),
-        "gh-item-pass"
-    );
-    assert_eq!(
-        large.iter().map(|c| c.kind).collect::<Vec<_>>(),
-        [0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0]
-    );
-    assert_eq!(app.get_revealed_password(), "");
-    assert!(app.get_reveal_left() > 0);
+    // A shown password is drawn one character to a cell, coloured by kind, and kept out of
+    // the accessibility tree (the row says what it is).
     let exposed = accessible_texts(&app);
     assert!(
         exposed
@@ -468,7 +464,7 @@ fn whole_app_flow_headless() {
         "{exposed:?}"
     );
     app.invoke_conceal();
-    assert_eq!(app.get_large_chars().row_count(), 0);
+    assert_eq!(app.get_revealed_password(), "");
 
     // F17: another window taking the focus hides what is shown (Settings → Security, on by
     // default).
@@ -1288,7 +1284,39 @@ fn whole_app_flow_headless() {
         "one secret on screen at a time"
     );
     app.invoke_edit_item();
-    assert_eq!(app.get_ed_fields().row_data(0).unwrap().value, "C-42");
+    // In the editor a hidden field is a secret too: its value stays in Rust (dots by length),
+    // typed in a secret field of its own once clicked.
+    let row = app.get_ed_fields().row_data(0).unwrap();
+    assert_eq!((row.value.as_str(), row.length), ("", 4));
+    app.invoke_field_hidden_edit(0, false);
+    assert_eq!(app.get_ed_hidden_active(), 0);
+    assert_eq!(length(&app, 21), 4);
+    let secrets = app.global::<Secrets>();
+    secrets.invoke_insert(21, "7".into());
+    // A selection typed over: "C-427" with "-42" selected becomes "Cx7".
+    secrets.invoke_remove_range(21, 4, 1);
+    secrets.invoke_insert(21, "x".into());
+    assert_eq!(length(&app, 21), 3);
+    assert!(app.get_ed_fields().iter().all(|f| f.value.is_empty()));
+    // Unticking "Hidden" asks, then the item lock's check (here the master password).
+    app.invoke_field_hidden(0, false);
+    assert_eq!(app.get_confirm_kind(), 8);
+    assert!(
+        app.get_ed_fields().row_data(0).unwrap().hidden,
+        "hidden until checked"
+    );
+    type_into(&app, 11, "not the password");
+    app.invoke_confirm_answered(true);
+    assert!(app.get_ed_fields().row_data(0).unwrap().hidden);
+    type_into(&app, 11, PASSWORD);
+    app.invoke_confirm_answered(true);
+    assert_eq!(app.get_confirm_kind(), 0);
+    let row = app.get_ed_fields().row_data(0).unwrap();
+    assert!(!row.hidden);
+    assert_eq!(row.value, "Cx7");
+    assert_eq!(app.get_ed_hidden_active(), -1);
+    assert_eq!(length(&app, 21), 0);
+    app.invoke_field_hidden(0, true);
     app.invoke_field_remove(0);
     yes_if_asked(&app);
     app.invoke_save_item();

@@ -25,6 +25,9 @@ pub(super) mod kind {
     pub const REMOVE_FIELD: i32 = 6;
     /// Clearing the history of generated passwords.
     pub const CLEAR_GENERATED: i32 = 7;
+    /// Showing a hidden extra field of the edited item in clear (the argument: its name);
+    /// the item lock's check follows the yes, asked in the same question.
+    pub const UNHIDE_FIELD: i32 = 8;
 }
 
 impl Controller {
@@ -49,6 +52,20 @@ impl Controller {
     }
 
     pub(super) fn confirm_answered(&self, yes: bool) {
+        // A hidden field shown in clear needs the item lock's check too: the question stays
+        // open until it passes (`Controller::unhide_field`).
+        let unhide = match self.state.borrow().confirm_pending {
+            Some((kind::UNHIDE_FIELD, index)) => Some(index),
+            _ => None,
+        };
+        if let Some(index) = unhide {
+            if yes {
+                self.unhide_check(index);
+                return;
+            }
+            self.clear_secret(super::field::REPROMPT);
+            self.set_error(super::error::NONE, "");
+        }
         let pending = self.state.borrow_mut().confirm_pending.take();
         self.app().set_confirm_kind(kind::NONE);
         let Some((what, index)) = pending.filter(|_| yes) else {

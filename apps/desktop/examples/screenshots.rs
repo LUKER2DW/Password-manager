@@ -322,7 +322,7 @@ fn main() {
         "https://github.com/login",
         "Gh-demo-7Kq!vR2#pL9w",
         "JBSWY3DPEHPK3PXP",
-        "Recovery codes are in the safe.",
+        "Recovery codes are in the safe.\n\nWork account:\n- org: acme\n- sign-in through the company's SSO",
         true,
         0,
     );
@@ -426,12 +426,6 @@ fn main() {
     );
     app.invoke_reveal();
     camera.shot("vault-revealed", "Password shown for 15 seconds");
-    app.invoke_conceal();
-    app.invoke_show_large();
-    camera.shot(
-        "vault-large-type",
-        "The password in large type, a box for each character",
-    );
     app.invoke_conceal();
     app.set_cli_program(r"C:\Tools\vault.exe".into());
     app.set_cli_purpose("run deploy.ps1 --prod".into());
@@ -589,9 +583,35 @@ fn main() {
     type_into(&app, 4, "summer2024");
     app.invoke_toggle_show_password();
     camera.shot("editor-weak", "Typing a weak password: strength and why");
+    // Hidden extra fields: dots, each typed in a secret field of its own with its eye.
+    app.invoke_field_add();
+    app.invoke_field_edited(0, true, "Recovery PIN".into());
+    app.invoke_field_edited(0, false, "4096-2211".into());
+    app.invoke_field_hidden(0, true);
+    app.invoke_field_add();
+    app.invoke_field_edited(1, true, "Backup word".into());
+    app.invoke_field_edited(1, false, "lantern".into());
+    app.invoke_field_hidden(1, true);
+    app.invoke_field_hidden_edit(0, true);
+    camera.shot(
+        "editor-hidden-fields",
+        "Hidden extra fields: dots, the one typed in shown with its eye",
+    );
+    app.invoke_field_hidden(1, false);
+    camera.shot(
+        "editor-unhide-asks",
+        "Unticking Hidden asks first, with the item lock's check",
+    );
+    app.invoke_confirm_answered(false);
+    app.invoke_field_remove(1);
+    app.invoke_confirm_answered(true);
+    app.invoke_field_remove(0);
+    app.invoke_confirm_answered(true);
     // A new password: the old one goes to the history.
     type_into(&app, 4, "Gh-new-9!xQ2#rTz8wLm");
     app.invoke_save_item();
+    // Replacing a saved password asks first.
+    app.invoke_confirm_answered(true);
     app.invoke_show_history();
     app.invoke_reveal_history(0);
     camera.shot("vault-history", "Password history, one entry shown");

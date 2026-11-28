@@ -37,7 +37,9 @@ use crate::{
     prefs::{self, Prefs},
     sketch,
     system::{NoSystem, System},
-    ui::{CodeRow, ItemRow, Page, PhoneWindow, Place, Screen, Secrets, Sketch, Theme},
+    ui::{
+        Clip, CodeRow, ItemRow, Page, PhoneWindow, Place, Screen, Secrets, ShownChar, Sketch, Theme,
+    },
     view,
 };
 
@@ -280,6 +282,8 @@ mod notice {
     pub const SYNC_REFUSED: i32 = 32;
     /// Another device's copy couldn't be read (arg: its name, empty when not in the list).
     pub const SYNC_UNREADABLE: i32 = 33;
+    /// Text of a note copied through the app (the argument: seconds until it is cleared).
+    pub const TEXT_COPIED: i32 = 160;
 }
 
 /// How long a copied secret may stay on the clipboard (Settings), in seconds.
@@ -1034,6 +1038,41 @@ impl Controller {
             }
         });
         let weak = Rc::downgrade(self);
+        secrets.on_remove_range(move |id, from, to| {
+            if let Some(c) = weak.upgrade() {
+                let start = usize::try_from(from.min(to)).unwrap_or(0);
+                let end = usize::try_from(from.max(to)).unwrap_or(0);
+                c.with_secret_at(id, |buffer, caret| {
+                    buffer.remove(start, end.saturating_sub(start));
+                    *caret = start;
+                });
+            }
+        });
+        // Each character of a text shown in clear, with what it is (its colour).
+        secrets.on_split(|text| {
+            let chars: Vec<ShownChar> = view::shown_chars(&text)
+                .map(|(ch, kind)| ShownChar {
+                    text: SharedString::from(ch.encode_utf8(&mut [0; 4]) as &str),
+                    kind,
+                })
+                .collect();
+            ModelRc::new(VecModel::from(chars))
+        });
+        // A note's text copied (all of it or a selection): through the app's clipboard path.
+        let clip = app.global::<Clip>();
+        let weak = Rc::downgrade(self);
+        clip.on_copy(move |text, from, to| {
+            if let Some(c) = weak.upgrade()
+                && let Some(part) = view::byte_slice(&text, from, to)
+                && !part.is_empty()
+            {
+                c.copy_secret(part, notice::TEXT_COPIED);
+            }
+        });
+        clip.on_without(|text, from, to| {
+            SharedString::from(view::without_slice(&text, from, to).as_str())
+        });
+        let weak = Rc::downgrade(self);
         secrets.on_move_caret(move |id, to| {
             if let Some(c) = weak.upgrade() {
                 c.with_secret_at(id, |buffer, caret| {
@@ -1183,8 +1222,6 @@ impl Controller {
         // of a field whose eye the person opened.
         let mut lengths = vec![0i32; 15];
         let mut carets = vec![0i32; 15];
-        // The editor's password shows through its own eye (`ed-password`).
-        let editor_shown = !self.app().get_ed_password().is_empty();
         let state = self.state.borrow();
         for (slot, buffer) in lengths.iter_mut().zip(&state.secrets) {
             *slot = i32::try_from(buffer.char_count()).unwrap_or(i32::MAX);
@@ -1192,20 +1229,6 @@ impl Controller {
         for (slot, caret) in carets.iter_mut().zip(&state.carets) {
             *slot = i32::try_from(*caret).unwrap_or(i32::MAX);
         }
-        let chars: Vec<ModelRc<SharedString>> = (0..field::COUNT)
-            .map(|index| {
-                if state.showing[index] || (index == field::ITEM_PASSWORD && editor_shown) {
-                    let chars: Vec<SharedString> = state.secrets[index]
-                        .as_str()
-                        .chars()
-                        .map(|c| SharedString::from(&*c.encode_utf8(&mut [0; 4])))
-                        .collect();
-                    ModelRc::new(VecModel::from(chars))
-                } else {
-                    ModelRc::default()
-                }
-            })
-            .collect();
         let shown: Vec<SharedString> = state
             .secrets
             .iter()
@@ -1242,7 +1265,6 @@ impl Controller {
         secrets.set_showing(ModelRc::new(VecModel::from(showing)));
         secrets.set_shown(ModelRc::new(VecModel::from(shown)));
         secrets.set_shown_cells(ModelRc::new(VecModel::from(cells)));
-        secrets.set_shown_chars(ModelRc::new(VecModel::from(chars)));
     }
 
     fn clear_secrets(&self) {

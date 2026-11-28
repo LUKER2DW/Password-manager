@@ -188,8 +188,9 @@ export struct FolderRow {
 // An extra field in the editor.
 export struct EditField {
     name: string,
-    value: string,
+    value: string,     // empty for a hidden field: its value stays in Rust
     hidden: bool,
+    length: int,       // a hidden field's length, for its dots
 }
 
 // A vault file this computer has opened (lock screen chooser).
@@ -222,13 +223,6 @@ export struct AuthRow {
 export struct CodeRow {
     code: string,
     used: bool,
-}
-
-// One character of a password shown in large type, and what it is: 0 a letter, 1 a digit,
-// 2 a symbol, 3 a space.
-export struct LargeChar {
-    text: string,
-    kind: int,
 }
 
 export struct DetailField {
@@ -584,6 +578,7 @@ export global Messages {
         if (code == 133) { return arg != "" ? @tr("{} still runs an older version of Vault, so its copy can't be used here. Update Vault on that device; it syncs again once it is updated.", arg) : @tr("A device still runs an older version of Vault, so its copy can't be used here. Update Vault on that device; it syncs again once it is updated."); }
         if (code == 150) { return @tr("The SSH key “{}” signed for a program.", arg); }
         if (code == 152) { return @tr("Typed into “{}”.", arg); }
+        if (code == 160) { return @tr("Text copied. The clipboard clears in {} seconds.", arg); }
         if (code == 153) { return @tr("Auto-type stopped: “{}” changed or another window took the keyboard. Nothing more was typed.", arg); }
         if (code == 154) { return @tr("Auto-type stopped: Ctrl, Alt, Shift or the Windows key was held. Let go and try again."); }
         if (code == 155) { return @tr("Windows refused the typed keys for “{}”.", arg); }
