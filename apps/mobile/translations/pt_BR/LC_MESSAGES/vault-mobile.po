@@ -4277,3 +4277,7 @@ msgstr "Limpar"
 msgctxt "Messages"
 msgid "Text copied. The clipboard clears in {} seconds."
 msgstr "Texto copiado. A área de transferência será limpa em {} segundos."
+
+msgctxt "Messages"
+msgid "There's no picture in the clipboard. Take a screenshot of the QR code first (Win+Shift+S), then paste it."
+msgstr "Não há imagem na área de transferência. Tire primeiro um print do QR code (Win+Shift+S) e depois cole."
