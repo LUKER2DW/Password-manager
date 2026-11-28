@@ -400,6 +400,8 @@ export component LineField inherits VerticalLayout {
     // secret): it can be selected, typed over and pasted into, never copied, cut or dragged
     // out. The item page's copy buttons are the way out for it.
     in property <bool> secret: false;
+    // Digits only (a postal code, a card number, a port): a phone opens its number keyboard.
+    in property <bool> digits: false;
     callback edited(string);
     callback accepted();
 
@@ -421,6 +423,7 @@ export component LineField inherits VerticalLayout {
                 font-family: root.mono ? Theme.mono-font : Theme.ui-font;
                 color: Theme.ink;
                 single-line: true;
+                input-type: root.digits ? InputType.number : InputType.text;
                 vertical-alignment: center;
                 selection-background-color: Theme.marker;
                 selection-foreground-color: Theme.on-marker;
