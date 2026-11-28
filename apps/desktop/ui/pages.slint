@@ -4254,6 +4254,8 @@ export component AuthenticatorPage inherits Rectangle {
     // A QR code read from a picture file: one key opens the editor with it, a transfer code
     // of another authenticator app goes to the import review.
     callback code-from-picture();
+    // The same from a picture in the clipboard (a screenshot; Ctrl+V does it too).
+    callback code-from-clipboard();
 
     ScrollView {
         // No sideways scrolling: the page is as wide as the window, and what it holds wraps.
@@ -4283,6 +4285,15 @@ export component AuthenticatorPage inherits Rectangle {
                     alignment: center;
                     horizontal-stretch: 0;
                     QuietButton {
+                        icon: "copy";
+                        text: @tr("Paste a QR picture");
+                        clicked => { root.code-from-clipboard(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    QuietButton {
                         outlined: true;
                         icon: "clock";
                         text: @tr("Add a code");
@@ -4291,7 +4302,7 @@ export component AuthenticatorPage inherits Rectangle {
                 }
             }
             Prose {
-                text: @tr("Every two-step sign-in code in your vault, always current. Click Copy, then paste the code where the site asks for it.");
+                text: @tr("Every two-step sign-in code in your vault, always current. Click a code to copy it, then paste it where the site asks. To add one, take a screenshot of the site's QR code (Win+Shift+S) and press Ctrl+V here.");
             }
             if root.locked: LockBox {
                 check: root.check;

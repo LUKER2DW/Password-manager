@@ -1,5 +1,6 @@
-//! QR codes read from a picture file (Authenticator → From a QR picture…): a screenshot of a
-//! site's two-step sign-in code, or another authenticator app's transfer code.
+//! QR codes read from a picture file (Authenticator → From a QR picture…) or a picture pasted
+//! from the clipboard (Paste a QR picture, Ctrl+V): a screenshot of a site's two-step sign-in
+//! code, or another authenticator app's transfer code.
 //!
 //! The picture is decoded by the `image` crate within limits (a picture that claims to be
 //! huge is refused before its pixels are read) and its codes found by `rqrr`.
@@ -36,7 +37,39 @@ pub fn key_in_picture(bytes: &[u8]) -> Result<Zeroizing<String>, Problem> {
     let picture = reader
         .decode()
         .map_err(|err| Problem::Unreadable(err.to_string()))?;
-    let grey = picture.to_luma8();
+    key_in_grey(&picture.to_luma8())
+}
+
+/// [`key_in_picture`] for a picture already in pixels: `rgba` holds 4 bytes per pixel, row by
+/// row (what the clipboard gives).
+pub fn key_in_pixels(
+    width: usize,
+    height: usize,
+    rgba: &[u8],
+) -> Result<Zeroizing<String>, Problem> {
+    let side = |n: usize| u32::try_from(n).ok().filter(|&n| n > 0 && n <= MAX_SIDE);
+    let (Some(w), Some(h)) = (side(width), side(height)) else {
+        return Err(Problem::Unreadable(
+            "the picture is larger than 8000 pixels".into(),
+        ));
+    };
+    if rgba.len() != width * height * 4 {
+        return Err(Problem::Unreadable(
+            "the picture's pixels don't add up".into(),
+        ));
+    }
+    let grey = image::GrayImage::from_fn(w, h, |x, y| {
+        let at = (y as usize * width + x as usize) * 4;
+        let [r, g, b] = [rgba[at], rgba[at + 1], rgba[at + 2]].map(u32::from);
+        // Luma as the image crate weighs it (Rec. 601), on a white background for transparency.
+        let alpha = u32::from(rgba[at + 3]);
+        let luma = (299 * r + 587 * g + 114 * b) / 1000;
+        image::Luma([((luma * alpha + 255 * (255 - alpha)) / 255) as u8])
+    });
+    key_in_grey(&grey)
+}
+
+fn key_in_grey(grey: &image::GrayImage) -> Result<Zeroizing<String>, Problem> {
     let (width, height) = grey.dimensions();
     let mut prepared =
         rqrr::PreparedImage::prepare_from_greyscale(width as usize, height as usize, |x, y| {
@@ -98,6 +131,31 @@ pub(crate) mod tests {
             key_in_picture(&picture_of(transfer)).unwrap().as_str(),
             transfer
         );
+    }
+
+    #[test]
+    fn a_pasted_picture_is_read_from_its_pixels() {
+        let link = "otpauth://totp/Example:me@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example";
+        let picture = image::load_from_memory(&picture_of(link))
+            .unwrap()
+            .to_rgba8();
+        let (width, height) = picture.dimensions();
+        let pixels = picture.into_raw();
+        assert_eq!(
+            key_in_pixels(width as usize, height as usize, &pixels)
+                .unwrap()
+                .as_str(),
+            link
+        );
+        // Pixels that don't match the size, or a picture past the limit, are refused.
+        assert!(matches!(
+            key_in_pixels(width as usize + 1, height as usize, &pixels),
+            Err(Problem::Unreadable(_))
+        ));
+        assert!(matches!(
+            key_in_pixels(9000, 1, &vec![0; 9000 * 4]),
+            Err(Problem::Unreadable(_))
+        ));
     }
 
     #[test]

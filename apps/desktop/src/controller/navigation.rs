@@ -39,6 +39,8 @@ enum Command {
     NewItem,
     Search,
     Sidebar,
+    // Ctrl+V on the Authenticator page with a picture (and no text) in the clipboard.
+    PastePicture,
 }
 
 impl Controller {
@@ -237,6 +239,7 @@ impl Controller {
                 self.note_place();
             }
             Command::Sidebar => self.toggle_sidebar(),
+            Command::PastePicture => self.code_from_clipboard(),
         }
         self.touch_activity();
     }
@@ -366,6 +369,15 @@ impl Controller {
                             "n" | "N" => Some(Command::NewItem),
                             "f" | "F" => Some(Command::Search),
                             "b" | "B" => Some(Command::Sidebar),
+                            // A text paste stays the field's: only a picture alone is taken.
+                            "v" | "V"
+                                if weak.upgrade().is_some_and(|c| {
+                                    c.app().get_screen() == Screen::Vault
+                                        && c.app().get_panel() == Panel::Authenticator
+                                }) && vault_platform::clipboard::holds_picture_only() =>
+                            {
+                                Some(Command::PastePicture)
+                            }
                             _ => None,
                         },
                         _ => None,

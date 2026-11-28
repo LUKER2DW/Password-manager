@@ -1291,6 +1291,7 @@ export component AppWindow inherits Window {
     callback export-clear-keyfile();
     // Authenticator → From a QR picture…
     callback code-from-picture();
+    callback code-from-clipboard();
     // What the export being asked for leaves out and writes as plain text, and whether that
     // was counted again after it was confirmed (ExportDialog).
     in property <ExportCounts> export-counts;
@@ -1867,6 +1868,7 @@ export component AppWindow inherits Window {
                 lock-secrets => { root.lock-secrets(); }
                 add-code => { root.new-item(); }
                 code-from-picture => { root.code-from-picture(); }
+                code-from-clipboard => { root.code-from-clipboard(); }
             }
             if root.panel == Panel.transfer: TransferPage {
                 error-code: root.error-code;

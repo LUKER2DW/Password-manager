@@ -234,6 +234,8 @@ mod error {
     /// picture couldn't be read (the detail says why).
     pub const NO_QR_KEY: i32 = 140;
     pub const PICTURE: i32 = 141;
+    /// Authenticator → Paste a QR picture: the clipboard holds no picture.
+    pub const NO_PICTURE_PASTED: i32 = 180;
     /// Settings → Site rules: what was typed isn't a site (or the list is full).
     pub const SITE_RULE_ADDRESS: i32 = 150;
     /// Auto-type found no window behind the app to type into.
@@ -1253,6 +1255,7 @@ impl Controller {
         on!(on_export_choose_keyfile, |c| c.choose_export_keyfile());
         on!(on_export_clear_keyfile, |c| c.use_export_keyfile(None));
         on!(on_code_from_picture, |c| c.code_from_picture());
+        on!(on_code_from_clipboard, |c| c.code_from_clipboard());
         on!(on_lock, |c| c.lock());
 
         on!(on_edit_item, |c| {
@@ -5871,11 +5874,20 @@ impl Controller {
         }
     }
 
+    /// Authenticator → Paste a QR picture, or Ctrl+V there: the clipboard's picture (a
+    /// screenshot of the site's QR code) read as a picture file is. Nothing of it is kept.
+    pub fn code_from_clipboard(&self) {
+        let Some((width, height, pixels)) = vault_platform::clipboard::paste_picture(8000) else {
+            self.set_error(error::NO_PICTURE_PASTED, "");
+            return;
+        };
+        self.use_code_found(crate::qr::key_in_pixels(width, height, &pixels), None);
+    }
+
     /// The QR code in the picture at `path`: a site's key opens the editor of a new code item
     /// with it; another authenticator app's transfer code goes to the import review, its keys
     /// one item each.
     pub fn read_code_picture(&self, path: PathBuf) {
-        let app = self.app();
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => Zeroizing::new(bytes),
             Err(err) => {
@@ -5883,7 +5895,17 @@ impl Controller {
                 return;
             }
         };
-        let text = match crate::qr::key_in_picture(&bytes) {
+        self.use_code_found(crate::qr::key_in_picture(&bytes), Some(path));
+    }
+
+    /// What a QR picture held (from the file at `path`, or pasted when `None`).
+    fn use_code_found(
+        &self,
+        found: Result<Zeroizing<String>, crate::qr::Problem>,
+        path: Option<PathBuf>,
+    ) {
+        let app = self.app();
+        let text = match found {
             Ok(text) => text,
             Err(crate::qr::Problem::Unreadable(detail)) => {
                 self.set_error(error::PICTURE, &detail);
@@ -5895,16 +5917,18 @@ impl Controller {
             }
         };
         if text.to_ascii_lowercase().starts_with("otpauth-migration:") {
-            // The import review, as for an export file: its keys, to choose from.
+            // The import review, as for an export file: its keys, to choose from. A pasted
+            // picture leaves no file behind to delete.
             self.open_transfer();
             let name = path
-                .file_name()
+                .as_ref()
+                .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             app.set_import_file(SharedString::from(name));
-            app.set_import_plaintext(true);
+            app.set_import_plaintext(path.is_some());
             self.state.borrow_mut().pending_import = Some(PendingImport {
-                path,
+                path: path.unwrap_or_default(),
                 bytes: Zeroizing::new(text.as_bytes().to_vec()),
                 format: vault_import::Format::OtpLinks,
                 report: None,

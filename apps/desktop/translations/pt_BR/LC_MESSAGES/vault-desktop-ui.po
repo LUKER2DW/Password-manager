@@ -6473,3 +6473,15 @@ msgstr "Some de novo em {} s"
 msgctxt "OnboardingScreen"
 msgid "Another"
 msgstr "Outra"
+
+msgctxt "Messages"
+msgid "There's no picture in the clipboard. Take a screenshot of the QR code first (Win+Shift+S), then paste it."
+msgstr "Não há imagem na área de transferência. Tire primeiro um print do QR code (Win+Shift+S) e depois cole."
+
+msgctxt "AuthenticatorPage"
+msgid "Paste a QR picture"
+msgstr "Colar imagem do QR"
+
+msgctxt "AuthenticatorPage"
+msgid "Every two-step sign-in code in your vault, always current. Click a code to copy it, then paste it where the site asks. To add one, take a screenshot of the site's QR code (Win+Shift+S) and press Ctrl+V here."
+msgstr "Todos os códigos de verificação em duas etapas do seu cofre, sempre atualizados. Clique num código para copiá-lo e cole onde o site pedir. Para adicionar um, tire um print do QR code do site (Win+Shift+S) e aperte Ctrl+V aqui."

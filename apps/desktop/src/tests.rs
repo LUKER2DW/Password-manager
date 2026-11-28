@@ -2933,6 +2933,10 @@ fn whole_app_flow_headless() {
     controller.read_code_picture(picture.clone());
     assert_eq!(app.get_error_code(), 140);
     std::fs::remove_file(picture).unwrap();
+    // Paste a QR picture with text in the clipboard, not a picture: it says so.
+    vault_platform::clipboard::copy_plain("not a picture").unwrap();
+    controller.code_from_clipboard();
+    assert_eq!(app.get_error_code(), 180);
 
     // ---- a second vault, and back to the first ----
     let second = dir.path().join("second.vault");
