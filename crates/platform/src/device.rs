@@ -27,6 +27,13 @@ pub struct DeviceState {
     /// This device's id for sync (hex), made the first time a vault is synced here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_id: Option<String>,
+    /// The icon each recent vault file had when it was last open here, by path (lowercase),
+    /// written `name` or `name:colour:tile` (the apps' `IconLook`). The vault keeps its icon in
+    /// its encrypted settings (format v12), which a locked vault can't show: this is only a
+    /// cache for the vault switcher and the lock screen, and holds nothing secret, only an
+    /// icon's name and two colour numbers.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    seen_icons: BTreeMap<String, String>,
 }
 
 /// One right answer to the item lock is good for one use only (`item_lock_open_for`): the
@@ -101,8 +108,9 @@ struct VaultState {
     /// seconds: 0 for one use only. None (vaults from before this setting): 5 minutes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     item_lock_open_for: Option<u32>,
-    /// The icon chosen for this vault on this computer (a line icon's name, as a folder's);
-    /// none shows the vault name's initial. Not in the vault: each device picks its own.
+    /// The icon chosen for this vault on this computer by versions before format v12 (a line
+    /// icon's name). Read only to move it into the vault at its next unlock
+    /// ([`DeviceState::take_vault_icon`]); the vault keeps its own icon now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icon: Option<String>,
     /// The title bar's alerts marked as read, by kind: how many there were then, and when.
@@ -493,6 +501,9 @@ impl DeviceState {
             .retain(|p| !p.eq_ignore_ascii_case(&path));
         self.recent_vaults.insert(0, path);
         self.recent_vaults.truncate(MAX_RECENT_VAULTS);
+        let recent = &self.recent_vaults;
+        self.seen_icons
+            .retain(|seen, _| recent.iter().any(|p| p.eq_ignore_ascii_case(seen)));
     }
 
     /// Removes path from the recent list (the file itself is untouched).
@@ -500,6 +511,7 @@ impl DeviceState {
         let path = path.to_string_lossy();
         self.recent_vaults
             .retain(|p| !p.eq_ignore_ascii_case(&path));
+        self.seen_icons.remove(&path.to_lowercase());
     }
 
     pub fn load() -> Result<Self> {
@@ -706,26 +718,39 @@ impl DeviceState {
         changed
     }
 
-    /// The icon chosen for vault `vault_id` on this device ("" for its initial).
-    pub fn vault_icon(&self, vault_id: &str) -> String {
+    /// Takes the icon an earlier version chose for vault `vault_id` on this device (a line
+    /// icon's name, "" for none), leaving none: the vault keeps its icon itself since format
+    /// v12, and the first unlock after the update moves this one into it.
+    pub fn take_vault_icon(&mut self, vault_id: &str) -> String {
         self.vaults
-            .get(vault_id)
-            .and_then(|v| v.icon.clone())
+            .get_mut(vault_id)
+            .and_then(|v| v.icon.take())
+            .filter(|icon| vault_core::VaultSettings::is_icon_name(icon))
             .unwrap_or_default()
     }
 
-    /// Chooses the icon of vault `vault_id` on this device ("" for its initial). Only a line
-    /// icon's name is kept: letters, digits and dashes, short.
-    pub fn set_vault_icon(&mut self, vault_id: &str, icon: &str) {
-        let fits = icon.len() <= 32
-            && icon
+    /// The icon vault file `path` had when it was last open here (`name` or
+    /// `name:colour:tile`, "" for its initial). Only a cache: see `seen_icons`.
+    pub fn seen_vault_icon(&self, path: &std::path::Path) -> String {
+        self.seen_icons
+            .get(&path.to_string_lossy().to_lowercase())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Notes the icon vault file `path` has now that it is open ("" for its initial). Only an
+    /// icon's look is kept: lowercase letters, digits, dashes and colons, short.
+    pub fn set_seen_vault_icon(&mut self, path: &std::path::Path, look: &str) {
+        let key = path.to_string_lossy().to_lowercase();
+        let fits = look.len() <= 48
+            && look
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        let icon = (fits && !icon.is_empty()).then(|| icon.to_owned());
-        if icon.is_none() && !self.vaults.contains_key(vault_id) {
-            return;
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b':');
+        if fits && !look.is_empty() {
+            self.seen_icons.insert(key, look.to_owned());
+        } else {
+            self.seen_icons.remove(&key);
         }
-        self.vaults.entry(vault_id.to_owned()).or_default().icon = icon;
     }
 
     /// Where this device last found the vault's keyfile.
@@ -1179,29 +1204,50 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_icon_is_kept_per_vault() {
-        let mut state = DeviceState::default();
-        assert_eq!(state.vault_icon("aa"), "");
-        state.set_vault_icon("aa", "briefcase");
-        assert_eq!(state.vault_icon("aa"), "briefcase");
-        assert_eq!(
-            state.vault_icon("bb"),
-            "",
-            "another vault keeps its initial"
-        );
-        state.set_vault_icon("aa", "../not an icon");
-        assert_eq!(state.vault_icon("aa"), "", "only a line icon's name");
-        state.set_vault_icon("cc", "");
-        assert!(!state.vaults.contains_key("cc"), "nothing kept for nothing");
+    fn an_icon_chosen_on_this_device_is_taken_once() {
+        let mut state: DeviceState = serde_json::from_str(
+            r#"{"vaults": {"aa": {"highest_revision": 3, "icon": "briefcase"},
+                           "bb": {"highest_revision": 1, "icon": "../not an icon"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(state.take_vault_icon("aa"), "briefcase");
+        assert_eq!(state.take_vault_icon("aa"), "", "taken once");
+        assert_eq!(state.take_vault_icon("bb"), "", "only a line icon's name");
+        assert_eq!(state.take_vault_icon("cc"), "");
+        assert_eq!(state.vaults["aa"].highest_revision, 3, "the rest kept");
         let json = serde_json::to_string(&state).unwrap();
-        assert!(
-            !json.contains("\"icon\""),
-            "no icon written when there is none"
+        assert!(!json.contains("\"icon\""), "nothing left behind");
+    }
+
+    #[test]
+    fn the_icon_last_seen_is_kept_per_recent_file() {
+        let mut state = DeviceState::default();
+        let home = std::path::Path::new("C:/Vaults/Home.vault");
+        let work = std::path::Path::new("C:/Vaults/work.vault");
+        state.remember_vault(home);
+        state.remember_vault(work);
+        assert_eq!(state.seen_vault_icon(home), "");
+        state.set_seen_vault_icon(home, "briefcase:2:9");
+        state.set_seen_vault_icon(work, "../no");
+        assert_eq!(
+            state.seen_vault_icon(std::path::Path::new("c:/vaults/home.vault")),
+            "briefcase:2:9",
+            "the same file in another case"
         );
-        state.set_vault_icon("aa", "home");
+        assert_eq!(state.seen_vault_icon(work), "", "only an icon's look");
         let back: DeviceState =
             serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
-        assert_eq!(back.vault_icon("aa"), "home");
+        assert_eq!(back.seen_vault_icon(home), "briefcase:2:9");
+        state.set_seen_vault_icon(home, "");
+        assert_eq!(state.seen_vault_icon(home), "", "back to the initial");
+        state.set_seen_vault_icon(home, "home");
+        state.forget_vault(home);
+        assert_eq!(state.seen_vault_icon(home), "", "forgotten with the file");
+        state.set_seen_vault_icon(work, "home");
+        for i in 0..MAX_RECENT_VAULTS {
+            state.remember_vault(std::path::Path::new(&format!("C:/v{i}.vault")));
+        }
+        assert!(state.seen_icons.is_empty(), "dropped with the recent list");
     }
 
     #[test]
