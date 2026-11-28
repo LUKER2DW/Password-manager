@@ -29,6 +29,14 @@ pub struct DeviceState {
     device_id: Option<String>,
 }
 
+/// One right answer to the item lock is good for one use only (`item_lock_open_for`): the
+/// default for vaults made from this version on.
+pub const ITEM_LOCK_EACH_USE: u32 = 0;
+/// What one right answer lasted before the setting existed, and still lasts for those vaults.
+pub const ITEM_LOCK_OPEN_BEFORE: u32 = 5 * 60;
+/// The lengths one can choose: one use, a minute, five minutes.
+pub const ITEM_LOCK_OPEN_CHOICES: [u32; 3] = [ITEM_LOCK_EACH_USE, 60, ITEM_LOCK_OPEN_BEFORE];
+
 /// How many vault files the device remembers.
 pub const MAX_RECENT_VAULTS: usize = 8;
 
@@ -85,6 +93,14 @@ struct VaultState {
     /// nothing secret), so that a restart doesn't clear the wait they impose.
     #[serde(default, skip_serializing_if = "UnlockAttempts::is_clear")]
     unlock_attempts: UnlockAttempts,
+    /// The item lock's wrong answers here since its last right one (a count and when), so
+    /// that neither locking the vault nor a restart clears the wait they impose.
+    #[serde(default, skip_serializing_if = "UnlockAttempts::is_clear")]
+    item_lock_attempts: UnlockAttempts,
+    /// How long one right answer to the item lock keeps the locked items open here, in
+    /// seconds: 0 for one use only. None (vaults from before this setting): 5 minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    item_lock_open_for: Option<u32>,
     /// The icon chosen for this vault on this computer (a line icon's name, as a folder's);
     /// none shows the vault name's initial. Not in the vault: each device picks its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -607,6 +623,37 @@ impl DeviceState {
             .unwrap_or_default()
     }
 
+    /// The item lock's wrong answers for vault `vault_id` here since its last right one.
+    pub fn item_lock_attempts(&self, vault_id: &str) -> UnlockAttempts {
+        self.vaults
+            .get(vault_id)
+            .map(|v| v.item_lock_attempts)
+            .unwrap_or_default()
+    }
+
+    /// How long one right answer to the item lock of vault `vault_id` keeps its locked items
+    /// open on this device, in seconds; 0 is one use only ([`ITEM_LOCK_EACH_USE`]).
+    pub fn item_lock_open_for(&self, vault_id: &str) -> u32 {
+        self.vaults
+            .get(vault_id)
+            .and_then(|v| v.item_lock_open_for)
+            .unwrap_or(ITEM_LOCK_OPEN_BEFORE)
+    }
+
+    /// Sets how long one right answer keeps the locked items of vault `vault_id` open here:
+    /// one use, a minute or five (anything else is taken as one use).
+    pub fn set_item_lock_open_for(&mut self, vault_id: &str, seconds: u32) {
+        let seconds = if ITEM_LOCK_OPEN_CHOICES.contains(&seconds) {
+            seconds
+        } else {
+            ITEM_LOCK_EACH_USE
+        };
+        self.vaults
+            .entry(vault_id.to_owned())
+            .or_default()
+            .item_lock_open_for = Some(seconds);
+    }
+
     /// The alerts of vault `vault_id` marked as read here, by kind.
     pub fn alerts_read(&self, vault_id: &str) -> BTreeMap<String, AlertRead> {
         self.vaults
@@ -914,6 +961,62 @@ pub fn uptime_seconds() -> Option<i64> {
     }
 }
 
+/// The item lock's wrong answers through the state file, as [`unlock_attempts`] for unlocks:
+/// counted here so that locking the vault or restarting the app doesn't clear the wait.
+pub mod item_lock_attempts {
+    use vault_core::attempts::UnlockAttempts;
+
+    use super::{Clock, DeviceState, StateFile};
+
+    fn with_state<T>(change: impl FnOnce(&mut DeviceState) -> (T, bool)) -> T {
+        let (mut state, file) = DeviceState::load_or_set_aside();
+        let (out, changed) = change(&mut state);
+        if changed && file != StateFile::Unreadable {
+            let _ = state.save();
+        }
+        out
+    }
+
+    /// One more wrong answer for vault `vault_id`; returns the count as it is now.
+    pub fn failed(vault_id: &str, clock: Clock) -> UnlockAttempts {
+        with_state(|state| {
+            let entry = state.vaults.entry(vault_id.to_owned()).or_default();
+            entry
+                .item_lock_attempts
+                .record_failure(clock.now, clock.uptime);
+            (entry.item_lock_attempts, true)
+        })
+    }
+
+    /// Seconds before the next answer for vault `vault_id` may be tried (0: now).
+    pub fn wait(vault_id: &str, clock: Clock) -> i64 {
+        with_state(|state| {
+            let Some(entry) = state.vaults.get_mut(vault_id) else {
+                return (0, false);
+            };
+            let changed = entry.item_lock_attempts.settle_clock(clock.now);
+            (
+                entry
+                    .item_lock_attempts
+                    .item_wait_left(clock.now, clock.uptime),
+                changed,
+            )
+        })
+    }
+
+    /// A right answer for vault `vault_id`: the wrong ones before it are forgotten.
+    pub fn succeeded(vault_id: &str) -> UnlockAttempts {
+        with_state(|state| {
+            let taken = state
+                .vaults
+                .get_mut(vault_id)
+                .map(|v| std::mem::take(&mut v.item_lock_attempts))
+                .unwrap_or_default();
+            (taken, !taken.is_clear())
+        })
+    }
+}
+
 /// Unlock attempts through the state file, for the apps: each call reads it, changes it and
 /// writes it back (unless it can't be read: nothing is written over it then).
 pub mod unlock_attempts {
@@ -1154,6 +1257,24 @@ mod tests {
         assert!(read.take_unlock_attempts("v").is_clear());
         let json = String::from_utf8(serde_json::to_vec(&read).unwrap()).unwrap();
         assert!(!json.contains("unlock_attempts"), "nothing kept once clear");
+
+        // The item lock's wrong answers and how long its answers last, apart.
+        read.vaults
+            .entry("v".to_owned())
+            .or_default()
+            .item_lock_attempts
+            .record_failure(2_000, None);
+        assert_eq!(read.item_lock_attempts("v").failed, 1);
+        assert!(read.unlock_attempts("v").is_clear());
+        assert_eq!(read.item_lock_open_for("v"), ITEM_LOCK_OPEN_BEFORE);
+        read.set_item_lock_open_for("v", 60);
+        assert_eq!(read.item_lock_open_for("v"), 60);
+        read.set_item_lock_open_for("v", 7);
+        assert_eq!(read.item_lock_open_for("v"), ITEM_LOCK_EACH_USE);
+        fs::write(&path, serde_json::to_vec(&read).unwrap()).unwrap();
+        let (read, _) = DeviceState::load_or_set_aside_at(&path);
+        assert_eq!(read.item_lock_open_for("v"), ITEM_LOCK_EACH_USE);
+        assert_eq!(read.item_lock_attempts("v").failed, 1);
         assert!(uptime_seconds().is_none_or(|up| up > 0));
     }
 

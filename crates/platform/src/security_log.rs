@@ -77,6 +77,24 @@ pub mod kind {
     pub const SSH_SIGNED: u16 = 18;
     /// Auto-type typed a login into a window (title; detail: the window's title).
     pub const AUTOTYPED: u16 = 19;
+    /// The item lock was answered right and opened (title: the item shown then, if any;
+    /// detail: how, see [`super::item_lock`]).
+    pub const ITEM_LOCK_OPENED: u16 = 20;
+    /// A wrong answer to the item lock (detail: where, see [`super::item_lock`]; "locked"
+    /// when it was the last one and the vault locked).
+    pub const ITEM_LOCK_FAILED: u16 = 21;
+}
+
+/// How the item lock was answered or tried (an entry's detail).
+pub mod item_lock {
+    /// Its PIN, password or the master password, typed in the app.
+    pub const TYPED: &str = "typed";
+    /// Windows Hello.
+    pub const DEVICE: &str = "device";
+    /// Typed in the browser extension's window.
+    pub const EXTENSION: &str = "extension";
+    /// The wrong answer that locked the whole vault.
+    pub const LOCKED: &str = "locked";
 }
 
 /// How an unlock was made or tried (an entry's detail).
