@@ -80,9 +80,12 @@ impl Controller {
         let Some((id, item)) = self.selected_item_raw() else {
             return;
         };
+        // The first website whose change-password page the bundled lists know (the button
+        // shows only for those).
         let Some(site) = item
             .urls
-            .first()
+            .iter()
+            .find(|url| vault_browser::resources::change_page_listed(url))
             .cloned()
             .filter(|_| item.kind == ItemKind::Login)
         else {

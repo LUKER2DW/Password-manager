@@ -3675,8 +3675,15 @@ impl Controller {
             .collect();
         app.set_detail_urls(ModelRc::from(Rc::new(VecModel::from(urls))));
         // Not for a template: it is never filled or changed on a site.
+        // Only where the bundled lists know the site's change-password page: a guess at its
+        // `/.well-known/change-password` leads nowhere on most sites.
         app.set_detail_can_change(
-            item.kind == ItemKind::Login && !item.template && !item.urls.is_empty(),
+            item.kind == ItemKind::Login
+                && !item.template
+                && item
+                    .urls
+                    .iter()
+                    .any(|url| vault_browser::resources::change_page_listed(url)),
         );
         let fields: Vec<DetailField> = view::detail_fields(&item, view::now_month_year())
             .into_iter()

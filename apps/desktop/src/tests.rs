@@ -267,6 +267,11 @@ fn whole_app_flow_headless() {
     assert_eq!(app.get_total_items(), 1);
     assert_eq!(app.get_detail_title(), "GitHub");
     assert!(app.get_detail_has_password());
+    // "Change password" only for sites whose change page the bundled lists know.
+    assert!(
+        !app.get_detail_can_change(),
+        "github.com is not in the list"
+    );
     assert_eq!(app.get_totp_code().len(), 7, "grouped 6-digit code");
     assert_eq!(app.get_notice_code(), 5);
 
