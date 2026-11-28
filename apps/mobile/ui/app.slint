@@ -7,7 +7,7 @@ import { Theme, Sketch, Secrets, Gesture, Clip, ShownChar } from "../../desktop/
 // The monospace font, built in (see Theme.mono-font): a phone has none of its own.
 import "../../desktop/ui/fonts/JetBrainsMono-Regular.ttf";
 import "../../desktop/ui/fonts/JetBrainsMono-SemiBold.ttf";
-import { Button, QuietButton, EyeButton, LineField, NotesField, SecretField, Check, Slider, Choice, ItemIcon, MarkStroke, Logo, Rule, Backdrop, Countdown } from "../../desktop/ui/widgets.slint";
+import { Button, QuietButton, EyeButton, LineField, NotesField, NoteText, ShownText, SecretField, Check, Slider, Choice, ItemIcon, MarkStroke, Logo, Rule, Backdrop, Countdown } from "../../desktop/ui/widgets.slint";
 import { Glyph, FolderLook, FieldColors, BrandMark, IconLook } from "../../desktop/ui/icons.slint";
 import { StrengthMeter } from "../../desktop/ui/strength.slint";
 import { ExportCounts, Messages, SecurityLine } from "../../desktop/ui/model.slint";
@@ -448,9 +448,14 @@ component Stroke inherits Path {
 // A page that scrolls. It never asks for more height than the screen gives it (a bare
 // Flickable takes its content's height, and on a phone the page then squeezes instead of
 // scrolling). While it moves, a thin bar on the right shows where you are.
-// Past either end the page overscrolls like a rubber band: a pull moves it less and less the
-// further it goes, and it springs back to the end as soon as the finger lets go; a fling that
-// runs into an end goes a little past it and springs back the same way.
+// Scrolling and flinging are the Flickable's own (Android's physics). Past either end a pull
+// overscrolls like a rubber band: the page moves less and less the further it goes, and it
+// springs back to the end once the finger lets go. A fling that runs into an end stops there
+// with a short bounce instead of sliding on into the stretch.
+// The Flickable's content is the page with room above and below it (`over`) for the pull;
+// a move the finger made is told from one the fling or the spring made by `flicked`, which
+// only the finger's moves call. The spring back is the Flickable's own smooth scroll, drawn
+// with the screen's frames.
 // `content-height` is the height of what is inside (its layout's preferred height).
 // (A Timer that was never started ignores `restart()`: each one here is set running first.)
 component Scroller inherits Rectangle {
@@ -484,18 +489,18 @@ component Scroller inherits Rectangle {
     // Whether the page is moving (the bar shows while it is), and the spring back.
     property <bool> moving;
     property <bool> springing;
-    property <length> target;
-    property <length> placed;
-    // A finger is moving the page: the Flickable says so at every move (and once more as a
-    // fling starts). It counts as let go once it has been quiet for a moment.
-    property <bool> held;
+    // Where the finger last put the page: a move to anywhere else is the fling's or the
+    // spring's.
+    property <length> finger-y;
+    // Back to the nearest end (from a pull or a fling past it).
     function spring() {
-        root.target = Math.clamp(flick.content-y, root.bottom, root.top);
-        root.placed = flick.content-y;
         root.springing = true;
-        step.running = true;
+        flick.scroll-to({ x: 0px, y: -Math.clamp(flick.content-y, root.bottom, root.top) }, ScrollBehavior.smooth);
     }
-    init => { flick.content-y = root.top; }
+    init => {
+        flick.content-y = root.top;
+        root.finger-y = root.top;
+    }
     // A page that got shorter rests at its new end.
     changed bottom => {
         if (flick.content-y < root.bottom) { flick.content-y = root.bottom; }
@@ -508,7 +513,8 @@ component Scroller inherits Rectangle {
         // A slider being dragged keeps the finger (Gesture).
         interactive: !Gesture.holding;
         flicked => {
-            root.held = true;
+            root.finger-y = self.content-y;
+            root.springing = false;
             quiet.running = true;
             quiet.restart();
         }
@@ -516,20 +522,13 @@ component Scroller inherits Rectangle {
             root.moving = true;
             hide.running = true;
             hide.restart();
-            // A finger (or a fling) moved the page while it sprang back: it is the finger's.
-            if (root.springing && self.content-y != root.placed) {
-                root.springing = false;
-                step.running = false;
+            if (root.springing) {
+                if (root.pulled == 0px) { root.springing = false; }
+                return;
             }
-            if (!root.springing && root.pulled != 0px) {
-                if (root.held) {
-                    // Pulled past an end: back once the finger stops or lets go.
-                    rest.running = true;
-                    rest.restart();
-                } else {
-                    // A fling ran into the end: it bounces off.
-                    root.spring();
-                }
+            // A fling that runs into an end: it bounces back at once.
+            if (root.pulled != 0px && self.content-y != root.finger-y) {
+                root.spring();
             }
         }
         // (Inside a Flickable, `parent` is the Flickable itself.) The page sits `over` down,
@@ -554,39 +553,14 @@ component Scroller inherits Rectangle {
             }
         }
     }
-    rest := Timer {
-        interval: 110ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (!root.springing && root.pulled != 0px) { root.spring(); }
-        }
-    }
-    // No move for a moment: the finger let go (or holds still).
+    // The finger made no move for a moment: it let go (or holds still), and a pull springs
+    // back.
     quiet := Timer {
-        interval: 130ms;
+        interval: 120ms;
         running: false;
         triggered => {
             self.running = false;
-            root.held = false;
             if (!root.springing && root.pulled != 0px) { root.spring(); }
-        }
-    }
-    // The spring: a fifth of the way back each frame, so it slows as it arrives.
-    step := Timer {
-        interval: 16ms;
-        running: false;
-        triggered => {
-            let left = root.target - flick.content-y;
-            if (Math.abs(left / 1px) < 0.75) {
-                root.placed = root.target;
-                flick.content-y = root.target;
-                root.springing = false;
-                self.running = false;
-            } else {
-                root.placed = flick.content-y + left * 0.2;
-                flick.content-y = root.placed;
-            }
         }
     }
     hide := Timer {
@@ -1610,6 +1584,8 @@ component Fact inherits Rectangle {
     in property <string> value;
     in property <bool> mono;
     in property <bool> large;
+    // A secret shown: drawn one character to a cell, coloured by kind (`ShownText`).
+    in property <bool> in-clear;
     in property <string> action;
     callback acted;
     VerticalLayout {
@@ -1631,7 +1607,7 @@ component Fact inherits Rectangle {
         }
         HorizontalLayout {
             spacing: 8px;
-            Text {
+            if !root.in-clear: Text {
                 text: root.value;
                 font-size: root.large ? Theme.headline : Theme.lead;
                 font-family: root.mono ? Theme.mono-font : Theme.ui-font;
@@ -1641,6 +1617,17 @@ component Fact inherits Rectangle {
                 wrap: root.large ? no-wrap : root.mono ? char-wrap : word-wrap;
                 horizontal-stretch: 1;
                 min-width: 0px;
+            }
+            if root.in-clear: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                accessible-role: AccessibleRole.text;
+                accessible-label: @tr("{}: shown on screen, not read aloud", root.label);
+                ShownText {
+                    text: root.value;
+                    font-size: root.large ? Theme.headline : Theme.lead;
+                }
             }
             @children
             if root.action != "": VerticalLayout {
@@ -1978,7 +1965,7 @@ export component PhoneWindow inherits Window {
     // 3 item password.
     in property <int> d-check;
     // Its picture, folder, dates; a card's full number and security code while asked for;
-    // a counter-based code; the notes with their formatting.
+    // a counter-based code.
     in property <int> d-brand;
     in property <string> d-glyph;
     in property <int> d-glyph-color;
@@ -1994,14 +1981,12 @@ export component PhoneWindow inherits Window {
     in property <bool> d-has-card-code;
     in property <string> d-card-code;
     in property <bool> d-counter-based;
-    in property <styled-text> d-notes-styled;
     // A secure note whose text shows only once asked for (every use asks).
     in property <bool> d-note-waits;
     callback show-note();
     callback toggle-card();
     callback next-code();
     callback open-website();
-    callback open-link(string);
     // A file's preview: 0 none, 1 a picture, 2 text, 3 a PDF's pages.
     in property <int> preview-kind;
     in property <string> preview-name;
@@ -2014,7 +1999,7 @@ export component PhoneWindow inherits Window {
     callback edit-item();
     callback toggle-favorite();
     callback toggle-password();
-    callback copy(int);                 // 0 username, 1 password, 2 code, 3 website, 4 public key
+    callback copy(int);                 // 0 username, 1 password, 2 code, 3 website, 4 public key, 7 notes
     callback unlock-item();
     // "Check this password": its strength (worked out here) and the leak check (asked of the
     // breach service on the tap): -1 asking, -2 no answer, 0 not found, else how many times.
@@ -3746,14 +3731,16 @@ export component PhoneWindow inherits Window {
                                             padding-right: 14px;
                                             padding-top: 12px;
                                             padding-bottom: 12px;
-                                            made := Text {
-                                                text: root.gen-password;
-                                                font-family: Theme.mono-font;
-                                                font-size: root.gen-password.character-count > 72 ? Theme.small : Theme.body;
-                                                color: Theme.ink;
-                                                wrap: char-wrap;
-                                                vertical-alignment: center;
+                                            // Drawn one character to a cell, coloured by kind.
+                                            made := VerticalLayout {
+                                                alignment: center;
                                                 min-height: 24px;
+                                                accessible-role: AccessibleRole.text;
+                                                accessible-label: @tr("Generated password: shown on screen, not read aloud");
+                                                ShownText {
+                                                    text: root.gen-password;
+                                                    font-size: root.gen-password.character-count > 72 ? Theme.small : Theme.body;
+                                                }
                                             }
                                         }
                                     }
@@ -3903,12 +3890,16 @@ export component PhoneWindow inherits Window {
                                                     horizontal-stretch: 1;
                                                     min-width: 0px;
                                                     preferred-width: 0px;
-                                                    Text {
+                                                    if !root.gen-history-shown || root.gen-history-locked: Text {
                                                         text: entry.text;
                                                         font-family: Theme.mono-font;
                                                         font-size: Theme.small;
                                                         color: Theme.ink;
                                                         overflow: elide;
+                                                    }
+                                                    if root.gen-history-shown && !root.gen-history-locked: ShownText {
+                                                        text: entry.text;
+                                                        font-size: Theme.small;
                                                     }
                                                     Text { text: entry.when; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
                                                 }
@@ -5708,6 +5699,7 @@ export component PhoneWindow inherits Window {
                             label: @tr("Security code");
                             icon: "shield";
                             value: root.d-card-shown ? root.d-card-code : "•••";
+                            in-clear: root.d-card-shown;
                             mono: true;
                             action: @tr("Copy");
                             acted => { root.copy(6); }
@@ -5735,7 +5727,7 @@ export component PhoneWindow inherits Window {
                             label: root.d-kind == 1 ? @tr("PIN") : root.d-kind == 4 ? @tr("Private key") : @tr("Password");
                             icon: root.d-kind == 1 ? "pin" : "key";
                             value: root.d-password != "" ? root.d-password : "••••••••••";
-                            mono: root.d-password != "";
+                            in-clear: root.d-password != "";
                             action: @tr("Copy");
                             acted => { root.copy(1); }
                             VerticalLayout {
@@ -5872,12 +5864,18 @@ export component PhoneWindow inherits Window {
                                 clicked => { root.show-note(); }
                             }
                         }
-                        if root.d-notes != "": StyledText {
-                            text: root.d-notes-styled;
-                            default-color: Theme.ink;
-                            default-font-size: Theme.lead;
-                            link-color: Theme.accent-stroke;
-                            link-clicked(link) => { root.open-link(link); }
+                        // The note as typed: its line breaks and blank lines kept, wrapped,
+                        // selectable (a long press: Copy, Select all), copied through the app.
+                        if root.d-notes != "": VerticalLayout {
+                            spacing: 8px;
+                            NoteText {
+                                text: root.d-notes;
+                                label: @tr("Notes: shown on screen, not read aloud");
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                QuietButton { text: @tr("Copy"); icon: "copy"; outlined: true; clicked => { root.copy(7); } }
+                            }
                         }
                         if root.d-notes != "": Rectangle {
                             height: 13px;
@@ -5946,6 +5944,7 @@ export component PhoneWindow inherits Window {
                                 placeholder: @tr("otpauth:// link or key");
                                 mono: true;
                                 text <=> root.ed-totp;
+                                secret: true;
                                 error: root.error-code == 10 || root.error-code == 21;
                                 edited(text) => { root.ed-totp-edited(text); }
                             }
@@ -6002,6 +6001,7 @@ export component PhoneWindow inherits Window {
                                 placeholder: "1234 5678 9012 3456";
                                 mono: true;
                                 text <=> root.ed-card-number;
+                                secret: true;
                                 error: root.error-code == 17;
                                 edited(text) => { root.ed-card-number-edited(text); }
                             }
@@ -6029,6 +6029,7 @@ export component PhoneWindow inherits Window {
                                 placeholder: "CVV";
                                 mono: true;
                                 text <=> root.ed-card-code;
+                                secret: true;
                                 error: root.error-code == 19;
                             }
                         }
@@ -6178,6 +6179,7 @@ export component PhoneWindow inherits Window {
                                 hint: @tr("Scan the QR code the site shows for its authenticator app, or paste the key shown under it (often under “Can't scan it?”). Leave it empty if the site has none.");
                                 mono: true;
                                 text <=> root.ed-totp;
+                                secret: true;
                                 error: root.error-code == 10;
                             }
                             if root.can-scan: VerticalLayout {
@@ -6191,12 +6193,6 @@ export component PhoneWindow inherits Window {
                             icon: "note";
                             field-height: root.ed-kind == 2 ? 240px : 110px;
                             text <=> root.ed-notes;
-                        }
-                        if root.ed-kind != 3: Text {
-                            text: @tr("Notes can be formatted: **bold**, *italic*, `code`, lists with - and links.");
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            wrap: word-wrap;
                         }
 
                         // Files kept with the item: encrypted with it, and locked with it.

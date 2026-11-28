@@ -2681,10 +2681,6 @@ msgid "Scan the QR code the site shows for its authenticator app, or paste the k
 msgstr "Escaneie o QR code que o site mostra para o app autenticador, ou cole a chave que aparece embaixo dele (muitas vezes em “Não consegue escanear?”). Deixe vazio se o site não tiver."
 
 msgctxt "PhoneWindow"
-msgid "Notes can be formatted: **bold**, *italic*, `code`, lists with - and links."
-msgstr "As notas aceitam formatação: **negrito**, *itálico*, `código`, listas com - e links."
-
-msgctxt "PhoneWindow"
 msgid "Folder"
 msgstr "Pasta"
 
@@ -4201,3 +4197,83 @@ msgstr "Digite seu endereço de e-mail, como you@example.com."
 msgctxt "Messages"
 msgid "The vault command can't reach this app: {}"
 msgstr "O comando vault não consegue chegar a este app: {}"
+
+msgctxt "Words"
+msgid "Text copied. The clipboard is cleared in {} seconds."
+msgstr "Texto copiado. A área de transferência será limpa em {} segundos."
+
+msgctxt "Fact"
+msgid "{}: shown on screen, not read aloud"
+msgstr "{}: mostrado na tela, não lido em voz alta"
+
+msgctxt "PhoneWindow"
+msgid "Generated password: shown on screen, not read aloud"
+msgstr "Senha gerada: mostrada na tela, não lida em voz alta"
+
+msgctxt "PhoneWindow"
+msgid "Notes: shown on screen, not read aloud"
+msgstr "Notas: mostradas na tela, não lidas em voz alta"
+
+msgctxt "LineField"
+msgid "Cut"
+msgstr "Recortar"
+
+msgctxt "LineField"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "LineField"
+msgid "Paste"
+msgstr "Colar"
+
+msgctxt "LineField"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "NotesField"
+msgid "Cut"
+msgstr "Recortar"
+
+msgctxt "NotesField"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "NotesField"
+msgid "Paste"
+msgstr "Colar"
+
+msgctxt "NotesField"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "NoteText"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "NoteText"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "PlainText"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "PlainText"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "SecretField"
+msgid "Paste"
+msgstr "Colar"
+
+msgctxt "SecretField"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "SecretField"
+msgid "Clear"
+msgstr "Limpar"
+
+msgctxt "Messages"
+msgid "Text copied. The clipboard clears in {} seconds."
+msgstr "Texto copiado. A área de transferência será limpa em {} segundos."

@@ -352,7 +352,7 @@ fn main() {
     app.invoke_new_item();
     app.set_ed_kind(2);
     app.set_ed_title("Wi-Fi at home".into());
-    app.set_ed_notes("Network: demo-net\nRouter page: 192.0.2.1".into());
+    app.set_ed_notes("Network: demo-net\nRouter page: 192.0.2.1\n\nGuests:\n- the same network, password on the fridge".into());
     app.invoke_save_item();
     app.invoke_close_item();
     app.invoke_open_item(1);
@@ -392,9 +392,12 @@ fn main() {
         .find(|&i| app.get_items().row_data(i).unwrap().title == "Wi-Fi at home")
         .unwrap();
     app.invoke_open_item(i32::try_from(note).unwrap());
+    camera.shot(
+        "item-note",
+        "A note as typed: its lines and blank lines kept, selectable, a Copy button",
+    );
     app.set_d_note_waits(true);
     app.set_d_notes("".into());
-    app.set_d_notes_styled(Default::default());
     camera.shot(
         "item-note-waits",
         "Every use asks: a secure note shows once asked for",

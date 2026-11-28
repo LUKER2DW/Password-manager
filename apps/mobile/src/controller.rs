@@ -407,30 +407,6 @@ fn grouped(code: &str) -> String {
     format!("{} {}", &code[..half], &code[half..])
 }
 
-/// Notes as the item page shows them: Markdown (bold, italic, code, lists, links). Headings
-/// (`# …`), which the renderer leaves out, show as bold lines; text that isn't valid Markdown
-/// shows as it is.
-fn styled_notes(notes: &str) -> slint::StyledText {
-    if notes.is_empty() {
-        return slint::StyledText::default();
-    }
-    let prepared: String = notes
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            let heading = trimmed.trim_start_matches('#');
-            if trimmed.starts_with('#') && heading.starts_with(' ') && !heading.trim().is_empty() {
-                format!("**{}**", heading.trim())
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    slint::StyledText::from_markdown(&prepared)
-        .unwrap_or_else(|_| slint::StyledText::from_plain_text(notes))
-}
-
 fn editor_kind(item: &ItemData) -> i32 {
     match item.kind {
         ItemKind::Card => editor::CARD,
@@ -985,7 +961,6 @@ impl Controller {
             let website = c.app().get_d_website();
             c.open_link(&website);
         });
-        on!(on_open_link, |c, link| c.open_link(&link));
         on!(on_preview_file, |c, index| c
             .use_of_item(Use::PreviewFile(index)));
         on!(on_ask_save_file, |c, index| c
@@ -2696,9 +2671,13 @@ impl Controller {
         let note_asked = open && !item.notes.is_empty() && self.note_waits(item.kind, asks);
         app.set_d_note_waits(note_asked);
         let notes_wait = (!open || note_asked) && item.kind == ItemKind::SecureNote;
-        let notes = if notes_wait { "" } else { item.notes.as_str() };
-        app.set_d_notes(notes.into());
-        app.set_d_notes_styled(styled_notes(notes));
+        // Shown as typed, whatever the file or the import wrote its line breaks as.
+        let notes = if notes_wait {
+            String::new()
+        } else {
+            view::plain_line_breaks(&item.notes)
+        };
+        app.set_d_notes(notes.as_str().into());
         let details = (item.kind == ItemKind::Card).then(|| CardDetails::from_item(&item));
         let card = match &details {
             Some(details) if open && details.number.len() >= 4 => {
@@ -2783,7 +2762,6 @@ impl Controller {
         app.set_d_has_card_code(false);
         app.set_d_card_shown(false);
         app.set_d_note_waits(false);
-        app.set_d_notes_styled(slint::StyledText::default());
         self.close_preview();
         app.set_d_files(ModelRc::default());
         app.set_d_passkeys(ModelRc::default());
@@ -3016,6 +2994,14 @@ impl Controller {
                 });
                 if let Some(value) = value.filter(|value| !value.is_empty()) {
                     self.copy_secret(&value, notice::COPIED);
+                }
+            }
+            // The notes as the page shows them (only what may show): through the app's
+            // clipboard path, out of the history and cleared after the usual time.
+            7 => {
+                let notes = self.app().get_d_notes();
+                if !notes.is_empty() {
+                    self.copy_secret(&notes, notice::TEXT_COPIED);
                 }
             }
             4 => {
