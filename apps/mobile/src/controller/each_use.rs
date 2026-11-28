@@ -12,6 +12,9 @@
 //! set or the setting is turned off. A computer's window and the web preview have no such check
 //! at all (`checks_person` is `None`): nothing is asked there.
 //!
+//! An SSH key's private key asks every time, with the setting off too: the phone's check, else
+//! the item lock's PIN or password (`always_asks`). It is what signs in to servers.
+//!
 //! The item lock works as it did: its check ("Show the secrets") opens the item's secrets for
 //! the visit. With this setting it also shows them (the password, the card's number), so that
 //! one action never asks twice: every later use asks the phone again.
@@ -49,6 +52,13 @@ pub(super) enum Use {
     /// fingerprint: the list may change while the check is asked).
     ShowGenerated,
     CopyGenerated([u8; 32]),
+    /// A hidden detail on the item page (its place among the item's fields): shown, copied.
+    ShowField(i32),
+    CopyField(i32),
+    /// A code's setup key on its page.
+    ShowSetupKey,
+    /// The editor's eye on an SSH key's private key.
+    EditPrivateKey,
 }
 
 impl Use {
@@ -77,6 +87,10 @@ impl Use {
             Self::ShowGenerated => 11,
             Self::CopyGenerated(_) => 12,
             Self::ShowCode | Self::ShowCodeOf(_) => 13,
+            Self::ShowField(_) => 14,
+            Self::CopyField(_) => 15,
+            Self::ShowSetupKey => 16,
+            Self::EditPrivateKey => 17,
             Self::Copy(_) => 0,
         }
     }
@@ -180,6 +194,40 @@ impl Controller {
         }
     }
 
+    /// What `act` asks first: a use of an SSH private key always asks (the phone's check, else
+    /// the item lock's PIN or password), whatever the setting says.
+    fn asks_for(&self, act: Use) -> Ask {
+        if !self.private_key_use(act) {
+            return self.each_use_asks();
+        }
+        let state = self.state.borrow();
+        match state.person_check {
+            None => Ask::Nothing,
+            Some(true) => Ask::Phone,
+            Some(false) => match state.vault.as_ref().and_then(typed_check) {
+                Some(check) => Ask::ItemLock(check),
+                None => Ask::Refused,
+            },
+        }
+    }
+
+    /// Whether `act` shows or copies an SSH key's private key.
+    fn private_key_use(&self, act: Use) -> bool {
+        match act {
+            Use::EditPrivateKey => true,
+            Use::ShowPassword | Use::Copy(1) => {
+                let state = self.state.borrow();
+                state
+                    .vault
+                    .as_ref()
+                    .zip(state.selected.as_ref())
+                    .and_then(|(vault, id)| vault.get_item(id).ok())
+                    .is_some_and(|item| item.kind == ItemKind::SshKey)
+            }
+            _ => false,
+        }
+    }
+
     /// Asks the system again whether it can check the person (a screen lock set or removed
     /// meanwhile), and shows what follows: Settings → Security (the switch, and what it does on
     /// this phone now), the codes (dots or not).
@@ -222,7 +270,7 @@ impl Controller {
     /// Does `act` now, or once the check it needs has passed. Nothing is remembered: the
     /// next use asks again.
     pub(super) fn ask_first(&self, act: Use) {
-        match self.each_use_asks() {
+        match self.asks_for(act) {
             Ask::Nothing => self.use_now(act),
             Ask::Phone => {
                 self.wait_for_check(act);
@@ -265,7 +313,11 @@ impl Controller {
             }
             Ask::Refused => {
                 self.refresh_each_use();
-                self.notify(notice::NO_SCREEN_LOCK, "");
+                if self.private_key_use(act) {
+                    self.notify(notice::KEY_NEEDS_CHECK, "");
+                } else {
+                    self.notify(notice::NO_SCREEN_LOCK, "");
+                }
             }
         }
     }
@@ -412,6 +464,10 @@ impl Controller {
                 self.publish_generated();
             }
             Use::CopyGenerated(which) => self.copy_generated_now(&which),
+            Use::ShowField(index) => self.show_field_now(index),
+            Use::CopyField(index) => self.copy_field_now(index),
+            Use::ShowSetupKey => self.show_setup_key_now(),
+            Use::EditPrivateKey => self.ssh_show_private_now(),
         }
     }
 

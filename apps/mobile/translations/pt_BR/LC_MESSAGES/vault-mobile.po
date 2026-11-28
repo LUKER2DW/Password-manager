@@ -4539,3 +4539,551 @@ msgstr "Preenchido pelo CEP: confira o endereço antes de salvar."
 msgctxt "Messages"
 msgid "The code now lives in “{}”."
 msgstr "O código agora fica em “{}”."
+
+msgctxt "Words"
+msgid "That isn't a CEP: it has eight digits, like 01310-100."
+msgstr "Isto não é um CEP: ele tem oito dígitos, como 01310-100."
+
+msgctxt "Words"
+msgid "No address has this CEP. Check it, or type the address."
+msgstr "Nenhum endereço tem este CEP. Confira, ou digite o endereço."
+
+msgctxt "Words"
+msgid "The address service didn't answer ({}). Type the address, or try again later."
+msgstr "O serviço de endereços não respondeu ({}). Digite o endereço, ou tente de novo mais tarde."
+
+msgctxt "Words"
+msgid "No QR code with a setup key was found in that picture."
+msgstr "Nenhum QR com chave de configuração foi encontrado nessa imagem."
+
+msgctxt "Words"
+msgid "That picture couldn't be read ({})."
+msgstr "Não foi possível ler essa imagem ({})."
+
+msgctxt "Words"
+msgid "That login is locked. Open it and show its secrets first, then link the code again."
+msgstr "Esse login está trancado. Abra-o e mostre os segredos dele antes, depois vincule o código de novo."
+
+msgctxt "Words"
+msgid "Those tags can't be kept: fewer and shorter, separated by commas."
+msgstr "Essas etiquetas não podem ser guardadas: use menos e mais curtas, separadas por vírgulas."
+
+msgctxt "Words"
+msgid "That isn't a date. Write it as YYYY-MM-DD, like 2027-03-14."
+msgstr "Isto não é uma data. Escreva como AAAA-MM-DD, por exemplo 2027-03-14."
+
+msgctxt "Words"
+msgid "Replace the code in “{}”?"
+msgstr "Substituir o código de “{}”?"
+
+msgctxt "Words"
+msgid "That login has a one-time code of its own. Its setup key is replaced by this one, and the code on its own goes to the trash."
+msgstr "Esse login já tem um código próprio. A chave de configuração dele é substituída por esta, e o código avulso vai para a lixeira."
+
+msgctxt "Words"
+msgid "Replace"
+msgstr "Substituir"
+
+msgctxt "Words"
+msgid "Show this detail"
+msgstr "Mostrar este dado"
+
+msgctxt "Words"
+msgid "Copy this detail"
+msgstr "Copiar este dado"
+
+msgctxt "Words"
+msgid "Show the setup key"
+msgstr "Mostrar a chave de configuração"
+
+msgctxt "Words"
+msgid "The address was filled in from the CEP. Check it."
+msgstr "O endereço foi preenchido pelo CEP. Confira."
+
+msgctxt "Words"
+msgid "The code is now in “{}”."
+msgstr "O código agora está em “{}”."
+
+msgctxt "Words"
+msgid "An SSH private key shows only after a check, and this phone has none. Set a screen lock in Android's settings, or an item PIN in Settings, Security."
+msgstr "Uma chave privada SSH só aparece depois de uma verificação, e este celular não tem nenhuma. Defina um bloqueio de tela nas configurações do Android, ou um PIN de item em Ajustes, Segurança."
+
+msgctxt "Words"
+msgid "The setup key was read from the picture."
+msgstr "A chave de configuração foi lida da imagem."
+
+msgctxt "PageRow"
+msgid "{}: shown on screen, not read aloud"
+msgstr "{}: mostrado na tela, não lido em voz alta"
+
+msgctxt "FieldLine"
+msgid "Hide"
+msgstr "Ocultar"
+
+msgctxt "FieldLine"
+msgid "Show"
+msgstr "Mostrar"
+
+msgctxt "FieldLine"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "StrengthBars"
+msgid "Strong"
+msgstr "Forte"
+
+msgctxt "StrengthBars"
+msgid "Good"
+msgstr "Boa"
+
+msgctxt "StrengthBars"
+msgid "Weak"
+msgstr "Fraca"
+
+msgctxt "StrengthBars"
+msgid "Very weak"
+msgstr "Muito fraca"
+
+msgctxt "CardFace"
+msgid "The card: {}"
+msgstr "O cartão: {}"
+
+msgctxt "IconTile"
+msgid "Change the icon"
+msgstr "Mudar o ícone"
+
+msgctxt "KindPicker"
+msgid "Login"
+msgstr "Login"
+
+msgctxt "KindPicker"
+msgid "Card"
+msgstr "Cartão"
+
+msgctxt "KindPicker"
+msgid "Note"
+msgstr "Nota"
+
+msgctxt "KindPicker"
+msgid "2FA"
+msgstr "2FA"
+
+msgctxt "KindPicker"
+msgid "SSH"
+msgstr "SSH"
+
+msgctxt "KindPicker"
+msgid "Identity"
+msgstr "Identidade"
+
+msgctxt "ReadLine"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "LiveCode"
+msgid "The code it makes now: shown on screen, not read aloud"
+msgstr "O código que ela gera agora: mostrado na tela, não lido em voz alta"
+
+msgctxt "LiveCode"
+msgid "{} s"
+msgstr "{} s"
+
+msgctxt "PhoneWindow"
+msgid "A code with no login"
+msgstr "Um código sem login"
+
+msgctxt "PhoneWindow"
+msgid "{} key"
+msgstr "Chave {}"
+
+msgctxt "PhoneWindow"
+msgid "One-time code (counter), tap to copy"
+msgstr "Código de uso único (contador), toque para copiar"
+
+msgctxt "PhoneWindow"
+msgid "One-time code, tap to copy"
+msgstr "Código de uso único, toque para copiar"
+
+msgctxt "PhoneWindow"
+msgid "{} s"
+msgstr "{} s"
+
+msgctxt "PhoneWindow"
+msgid "Show the code"
+msgstr "Mostrar o código"
+
+msgctxt "PhoneWindow"
+msgid "{} digits, every {} seconds, {}"
+msgstr "{} dígitos, a cada {} segundos, {}"
+
+msgctxt "PhoneWindow"
+msgid "Show the setup key"
+msgstr "Mostrar a chave de configuração"
+
+msgctxt "PhoneWindow"
+msgid "Hide the setup key"
+msgstr "Ocultar a chave de configuração"
+
+msgctxt "PhoneWindow"
+msgid "Link to a login"
+msgstr "Vincular a um login"
+
+msgctxt "PhoneWindow"
+msgid "Copy the username"
+msgstr "Copiar o usuário"
+
+msgctxt "PhoneWindow"
+msgid "Show the card number"
+msgstr "Mostrar o número do cartão"
+
+msgctxt "PhoneWindow"
+msgid "Copy the card number"
+msgstr "Copiar o número do cartão"
+
+msgctxt "PhoneWindow"
+msgid "Copy the expiry"
+msgstr "Copiar a validade"
+
+msgctxt "PhoneWindow"
+msgid "CVV"
+msgstr "CVV"
+
+msgctxt "PhoneWindow"
+msgid "Copy the CVV"
+msgstr "Copiar o CVV"
+
+msgctxt "PhoneWindow"
+msgid "Hide the password"
+msgstr "Ocultar a senha"
+
+msgctxt "PhoneWindow"
+msgid "Show the password"
+msgstr "Mostrar a senha"
+
+msgctxt "PhoneWindow"
+msgid "Copy the password"
+msgstr "Copiar a senha"
+
+msgctxt "PhoneWindow"
+msgid "Open the website"
+msgstr "Abrir o site"
+
+msgctxt "PhoneWindow"
+msgid "Copy the website"
+msgstr "Copiar o site"
+
+msgctxt "PhoneWindow"
+msgid "Showing or copying the number, CVV or PIN asks your fingerprint or PIN first."
+msgstr "Mostrar ou copiar o número, o CVV ou o PIN pede sua digital ou PIN antes."
+
+msgctxt "PhoneWindow"
+msgid "User {}, host {}, port {}."
+msgstr "Usuário {}, host {}, porta {}."
+
+msgctxt "PhoneWindow"
+msgid "Copy the command"
+msgstr "Copiar o comando"
+
+msgctxt "PhoneWindow"
+msgid "Public key, for the server"
+msgstr "Chave pública, para o servidor"
+
+msgctxt "PhoneWindow"
+msgid "Copy the public key"
+msgstr "Copiar a chave pública"
+
+msgctxt "PhoneWindow"
+msgid "Copy the fingerprint"
+msgstr "Copiar a impressão digital da chave"
+
+msgctxt "PhoneWindow"
+msgid "Shown only after your fingerprint, face or PIN"
+msgstr "Mostrada só depois da sua digital, rosto ou PIN"
+
+msgctxt "PhoneWindow"
+msgid "Hide the private key"
+msgstr "Ocultar a chave privada"
+
+msgctxt "PhoneWindow"
+msgid "Show the private key"
+msgstr "Mostrar a chave privada"
+
+msgctxt "PhoneWindow"
+msgid "Copy the private key"
+msgstr "Copiar a chave privada"
+
+msgctxt "PhoneWindow"
+msgid "Full name"
+msgstr "Nome completo"
+
+msgctxt "PhoneWindow"
+msgid "Copy the address"
+msgstr "Copiar o endereço"
+
+msgctxt "PhoneWindow"
+msgid "More details"
+msgstr "Mais dados"
+
+msgctxt "PhoneWindow"
+msgid "Copy all"
+msgstr "Copiar tudo"
+
+msgctxt "PhoneWindow"
+msgid "Press and hold to select part of it. A copy leaves the clipboard after {} seconds."
+msgstr "Toque e segure para selecionar uma parte. A cópia sai da área de transferência depois de {} segundos."
+
+msgctxt "PhoneWindow"
+msgid "Title, from the linked login"
+msgstr "Título, do login vinculado"
+
+msgctxt "PhoneWindow"
+msgid "Title"
+msgstr "Título"
+
+msgctxt "PhoneWindow"
+msgid "Home Wi-Fi"
+msgstr "Wi-Fi de casa"
+
+msgctxt "PhoneWindow"
+msgid "Taken from the setup key"
+msgstr "Tirado da chave de configuração"
+
+msgctxt "PhoneWindow"
+msgid "Home server"
+msgstr "Servidor de casa"
+
+msgctxt "PhoneWindow"
+msgid "Me"
+msgstr "Eu"
+
+msgctxt "PhoneWindow"
+msgid "Automatic"
+msgstr "Automático"
+
+msgctxt "PhoneWindow"
+msgid "Documents of"
+msgstr "Documentos de"
+
+msgctxt "PhoneWindow"
+msgid "Brazil"
+msgstr "Brasil"
+
+msgctxt "PhoneWindow"
+msgid "Another country"
+msgstr "Outro país"
+
+msgctxt "PhoneWindow"
+msgid "Sign-in"
+msgstr "Acesso"
+
+msgctxt "PhoneWindow"
+msgid "Make a strong password"
+msgstr "Gerar uma senha forte"
+
+msgctxt "PhoneWindow"
+msgid "Two-step sign-in"
+msgstr "Verificação em duas etapas"
+
+msgctxt "PhoneWindow"
+msgid "Scan the QR"
+msgstr "Ler o QR"
+
+msgctxt "PhoneWindow"
+msgid "From a screenshot"
+msgstr "De uma captura de tela"
+
+msgctxt "PhoneWindow"
+msgid "Point the camera at the QR on another screen, or pick a screenshot of it: the picture is read and forgotten. Or paste the text key the site shows under it."
+msgstr "Aponte a câmera para o QR em outra tela, ou escolha uma captura dele: a imagem é lida e esquecida. Ou cole a chave em texto que o site mostra embaixo dele."
+
+msgctxt "PhoneWindow"
+msgid "More settings: {} digits, every {} seconds, {}"
+msgstr "Mais ajustes: {} dígitos, a cada {} segundos, {}"
+
+msgctxt "PhoneWindow"
+msgid "More settings"
+msgstr "Mais ajustes"
+
+msgctxt "PhoneWindow"
+msgid "The digits, the seconds and the algorithm come with the key: most sites use 6 digits every 30 seconds. A site that wants others gives an otpauth:// link that says so; paste that link as the setup key."
+msgstr "Os dígitos, os segundos e o algoritmo vêm com a chave: a maioria dos sites usa 6 dígitos a cada 30 segundos. Um site que queira outros dá um link otpauth:// que diz isso; cole esse link como chave de configuração."
+
+msgctxt "PhoneWindow"
+msgid "Linked login"
+msgstr "Login vinculado"
+
+msgctxt "PhoneWindow"
+msgid "Change"
+msgstr "Trocar"
+
+msgctxt "PhoneWindow"
+msgid "Pick a login"
+msgstr "Escolher um login"
+
+msgctxt "PhoneWindow"
+msgid "Find the login"
+msgstr "Encontre o login"
+
+msgctxt "PhoneWindow"
+msgid "Its name, site or username"
+msgstr "Nome, site ou usuário"
+
+msgctxt "PhoneWindow"
+msgid "The code lives in this login and shows on its page, with its site and icon."
+msgstr "O código fica neste login e aparece na página dele, com o site e o ícone dele."
+
+msgctxt "PhoneWindow"
+msgid "Link it to the login it signs in to: the code then lives in that login, which gives it its site and icon. Or leave it on its own."
+msgstr "Vincule ao login em que ele entra: o código passa a ficar nesse login, que dá a ele o site e o ícone. Ou deixe-o avulso."
+
+msgctxt "PhoneWindow"
+msgid "Unlink: keep the code on its own"
+msgstr "Desvincular: manter o código avulso"
+
+msgctxt "PhoneWindow"
+msgid "If you use another"
+msgstr "Se você usa outro"
+
+msgctxt "PhoneWindow"
+msgid "DD/MM/YYYY"
+msgstr "DD/MM/AAAA"
+
+msgctxt "PhoneWindow"
+msgid "Numbers stay hidden"
+msgstr "Os números ficam ocultos"
+
+msgctxt "PhoneWindow"
+msgid "you@example.com"
+msgstr "voce@exemplo.com"
+
+msgctxt "PhoneWindow"
+msgid "Looking it up…"
+msgstr "Procurando…"
+
+msgctxt "PhoneWindow"
+msgid "Fill in"
+msgstr "Preencher"
+
+msgctxt "PhoneWindow"
+msgid "Only the CEP goes to ViaCEP, and only when you tap Fill in. It fills the empty fields below."
+msgstr "Só o CEP vai para o ViaCEP, e só quando você toca em Preencher. Ele preenche os campos vazios abaixo."
+
+msgctxt "PhoneWindow"
+msgid "Connection"
+msgstr "Conexão"
+
+msgctxt "PhoneWindow"
+msgid "User"
+msgstr "Usuário"
+
+msgctxt "PhoneWindow"
+msgid "Host or IP address"
+msgstr "Host ou endereço IP"
+
+msgctxt "PhoneWindow"
+msgid "Port"
+msgstr "Porta"
+
+msgctxt "PhoneWindow"
+msgid "Make a new key"
+msgstr "Gerar uma chave nova"
+
+msgctxt "PhoneWindow"
+msgid "Import a file"
+msgstr "Importar um arquivo"
+
+msgctxt "PhoneWindow"
+msgid "New keys are Ed25519: short, fast, and taken by most servers. An RSA or ECDSA key you already have can be imported or pasted."
+msgstr "Chaves novas são Ed25519: curtas, rápidas e aceitas pela maioria dos servidores. Uma chave RSA ou ECDSA que você já tem pode ser importada ou colada."
+
+msgctxt "PhoneWindow"
+msgid "Private key: shown after your fingerprint, face or PIN"
+msgstr "Chave privada: mostrada depois da sua digital, rosto ou PIN"
+
+msgctxt "PhoneWindow"
+msgid "Private key: edit or paste it here"
+msgstr "Chave privada: edite ou cole aqui"
+
+msgctxt "PhoneWindow"
+msgid "Public key, made from the private key"
+msgstr "Chave pública, gerada a partir da privada"
+
+msgctxt "PhoneWindow"
+msgid "Kept as it is; its public half couldn't be read."
+msgstr "Mantida como está; a parte pública dela não pôde ser lida."
+
+msgctxt "PhoneWindow"
+msgid "Work and notes"
+msgstr "Trabalho e notas"
+
+msgctxt "PhoneWindow"
+msgid "Notes and more"
+msgstr "Notas e mais"
+
+msgctxt "PhoneWindow"
+msgid "The bank's phone, the limit"
+msgstr "O telefone do banco, o limite"
+
+msgctxt "PhoneWindow"
+msgid "What this server is"
+msgstr "Que servidor é este"
+
+msgctxt "PhoneWindow"
+msgid "Attach a scan"
+msgstr "Anexar uma digitalização"
+
+msgctxt "PhoneWindow"
+msgid "Tags"
+msgstr "Etiquetas"
+
+msgctxt "PhoneWindow"
+msgid "work, bank"
+msgstr "trabalho, banco"
+
+msgctxt "PhoneWindow"
+msgid "YYYY-MM-DD"
+msgstr "AAAA-MM-DD"
+
+msgctxt "PhoneWindow"
+msgid "Favorite"
+msgstr "Favorito"
+
+msgctxt "PhoneWindow"
+msgid "Lock this item's secrets"
+msgstr "Trancar os segredos deste item"
+
+msgctxt "PhoneWindow"
+msgid "Keep out of autofill"
+msgstr "Fora do preenchimento automático"
+
+msgctxt "PhoneWindow"
+msgid "Use as a template"
+msgstr "Usar como modelo"
+
+msgctxt "CardFace"
+msgid "CVV"
+msgstr "CVV"
+
+msgctxt "PhoneWindow"
+msgid "Scan the QR code the site shows, or type the text key shown under it (often under “Can't scan it?”)."
+msgstr "Leia o QR code que o site mostra, ou digite a chave em texto que aparece embaixo dele (muitas vezes em “Não consegue ler?”)."
+
+msgctxt "CardFace"
+msgid "The back of the card"
+msgstr "O verso do cartão"
+
+msgctxt "CardFace"
+msgid "The front of the card"
+msgstr "A frente do cartão"
+
+msgctxt "CardFace"
+msgid "Card holder"
+msgstr "Titular"
+
+msgctxt "CardFace"
+msgid "Valid thru"
+msgstr "Válido até"
+
+msgctxt "CardFace"
+msgid "The security code is on the back of the card."
+msgstr "O código de segurança fica no verso do cartão."

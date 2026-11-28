@@ -37,9 +37,7 @@ use crate::{
     prefs::{self, Prefs},
     sketch,
     system::{NoSystem, System},
-    ui::{
-        Clip, CodeRow, ItemRow, Page, PhoneWindow, Place, Screen, Secrets, ShownChar, Sketch, Theme,
-    },
+    ui::{Clip, CodeRow, Page, PhoneWindow, Place, Screen, Secrets, ShownChar, Sketch, Theme},
     view,
 };
 
@@ -70,7 +68,11 @@ mod field {
     pub const PART_A: usize = 12;
     pub const PART_B: usize = 13;
     pub const PART_C: usize = 14;
-    pub const COUNT: usize = 15;
+    /// The editor's setup key (a login's two-step sign-in, an authenticator's own).
+    pub const SETUP_KEY: usize = 15;
+    /// The editor's hidden detail being typed (an identity's document number), one at a time.
+    pub const HIDDEN_FIELD: usize = 16;
+    pub const COUNT: usize = 17;
 }
 
 /// The shortest master password the phone sets (the desktop's rule).
@@ -154,6 +156,17 @@ mod error {
     pub const WEAK_EXPORT: i32 = 46;
     /// Too many failed unlocks in a row: the next try waits (controller/attempts.rs).
     pub const UNLOCK_WAIT: i32 = 47;
+    /// An identity's CEP: not eight digits; no address has it; the service didn't answer (the
+    /// detail says why).
+    pub const NOT_A_CEP: i32 = 220;
+    pub const CEP_UNKNOWN: i32 = 221;
+    pub const CEP_SERVICE: i32 = 222;
+    /// The login a code is linked to waits for the item lock: open it first.
+    pub const LINK_LOCKED: i32 = 224;
+    /// The tags typed can't be kept (too many, or too long).
+    pub const BAD_TAGS: i32 = 225;
+    /// The expiry date isn't a date (YYYY-MM-DD).
+    pub const BAD_DATE: i32 = 226;
 }
 
 /// The sheets that ask for a password (app.slint `ask`, `confirming`).
@@ -180,6 +193,8 @@ mod sheet {
     /// Settings, Security: remove this phone's copy after failed unlocks (what goes, and the
     /// master password).
     pub const REMOVE_AFTER_FAILURES: i32 = 21;
+    /// Linking a code to a login that has one already: replace it?
+    pub const REPLACE_CODE: i32 = 23;
 }
 
 /// Where the line of a scanned QR code goes (the screens' `scan-invite` purpose).
@@ -204,6 +219,7 @@ mod editor {
     pub const NOTE: i32 = 2;
     pub const AUTHENTICATOR: i32 = 3;
     pub const SSH: i32 = 4;
+    pub const IDENTITY: i32 = 5;
 }
 
 mod attachments;
@@ -219,6 +235,7 @@ mod icons;
 mod passkeys;
 mod passwords;
 mod preview;
+mod sections;
 mod security;
 mod settings;
 mod syncing;
@@ -284,6 +301,12 @@ mod notice {
     pub const SYNC_UNREADABLE: i32 = 33;
     /// Text of a note copied through the app (the argument: seconds until it is cleared).
     pub const TEXT_COPIED: i32 = 160;
+    /// The CEP's address filled the empty fields.
+    pub const CEP_FILLED: i32 = 220;
+    /// The code went into the login it was linked to (its title).
+    pub const CODE_LINKED: i32 = 221;
+    /// An SSH private key shows only after a check, and this phone has none to ask.
+    pub const KEY_NEEDS_CHECK: i32 = 222;
 }
 
 /// How long a copied secret may stay on the clipboard (Settings), in seconds.
@@ -412,10 +435,22 @@ fn editor_kind(item: &ItemData) -> i32 {
         ItemKind::Card => editor::CARD,
         ItemKind::SecureNote => editor::NOTE,
         ItemKind::SshKey => editor::SSH,
+        ItemKind::Identity => editor::IDENTITY,
         ItemKind::Login if item.password.is_empty() && !item.totp.is_empty() => {
             editor::AUTHENTICATOR
         }
         _ => editor::LOGIN,
+    }
+}
+
+/// The kind of item the editor's kind makes.
+fn editor_item_kind(kind: i32) -> ItemKind {
+    match kind {
+        editor::CARD => ItemKind::Card,
+        editor::NOTE => ItemKind::SecureNote,
+        editor::SSH => ItemKind::SshKey,
+        editor::IDENTITY => ItemKind::Identity,
+        _ => ItemKind::Login,
     }
 }
 
@@ -583,6 +618,24 @@ struct State {
     /// (controller/passwords.rs).
     weak_kept: Option<usize>,
     leaks_cleared: Option<usize>,
+    /// The item page: the hidden details shown after their check (their places among the
+    /// item's fields), the setup key shown, and the password's strength (1–4) by item and
+    /// change, so it isn't weighed again every second.
+    shown_fields: Vec<usize>,
+    show_setup_key: bool,
+    strength: Option<(ItemId, i64, i32)>,
+    /// The editor: an identity's details in their places (`sections::identity_layout`), and
+    /// whether they are laid out; the hidden one being typed (secret field 16).
+    edit_fields: Vec<vault_core::CustomField>,
+    id_layout: bool,
+    hidden_active: Option<usize>,
+    /// The CEP look-up: ViaCEP, or the tests' stand-in (they never reach the network).
+    postal_lookup: sections::PostalLookup,
+    /// The editor of a code: the login it goes into, the logins its search lists, and the
+    /// login's own code replaced once confirmed.
+    link_to: Option<ItemId>,
+    link_rows: Vec<ItemId>,
+    replace_code: bool,
 }
 
 thread_local! {
@@ -720,6 +773,16 @@ impl Controller {
                 unlock_until: None,
                 weak_kept: None,
                 leaks_cleared: None,
+                shown_fields: Vec::new(),
+                show_setup_key: false,
+                strength: None,
+                edit_fields: Vec::new(),
+                id_layout: false,
+                hidden_active: None,
+                postal_lookup: sections::POSTAL_LOOKUP,
+                link_to: None,
+                link_rows: Vec::new(),
+                replace_code: false,
                 lock_after: LOCK_CHOICES[usize::from(prefs.lock_choice).min(2)],
             }),
             tick: Timer::default(),
@@ -966,8 +1029,27 @@ impl Controller {
         on!(on_ask_save_file, |c, index| c
             .use_of_item(Use::SaveFile(index)));
         on!(on_close_preview, |c| c.close_preview());
-        on!(on_ed_totp_edited, |c, text| c.otp_names_into_editor(&text));
         on!(on_scan_otp, |c| c.scan_invite(scan::OTP));
+        on!(on_toggle_field, |c, index| c.toggle_field(index));
+        on!(on_copy_field, |c, index| c.copy_field(index));
+        on!(on_toggle_setup_key, |c| c.toggle_setup_key());
+        on!(on_link_from_page, |c| c.link_from_page());
+        on!(on_ed_kind_changed, |c| {
+            c.editor_kind_changed();
+            c.editor_site_icon();
+        });
+        on!(on_ed_title_edited, |c| c.editor_site_icon());
+        on!(on_ed_id_edited, |c, index, text| c
+            .id_field_edited(index, &text));
+        on!(on_ed_id_hidden_edit, |c, index, show| c
+            .id_hidden_edit(index, show));
+        on!(on_ed_cep_fill, |c| c.cep_fill());
+        on!(on_ed_ssh_toggle_private, |c| c.ssh_toggle_private());
+        on!(on_ed_ssh_copy, |c, which| c.ssh_copy(which));
+        on!(on_ed_link_search_edited, |c, text| c.link_search(&text));
+        on!(on_ed_link_pick, |c, index| c.link_pick(index));
+        on!(on_ed_link_clear, |c| c.link_clear());
+        on!(on_replace_code, |c| c.replace_code_confirmed());
         on!(on_gen_use, |c| c.generator_use());
         on!(on_gen_back, |c| c.generator_back());
         on!(on_gen_new_login, |c| c.generator_new_login());
@@ -1175,6 +1257,12 @@ impl Controller {
         }
         self.new_password_edited(index);
         self.publish_lengths();
+        match index {
+            field::ITEM_PASSWORD => self.editor_strength(),
+            field::SETUP_KEY => self.setup_key_edited(),
+            field::HIDDEN_FIELD => self.hidden_field_typed(),
+            _ => {}
+        }
     }
 
     /// A one-byte stand-in for each character field `id` holds.
@@ -1195,8 +1283,8 @@ impl Controller {
     fn publish_lengths(&self) {
         // The UI learns how many characters each field holds, nothing more; and the text only
         // of a field whose eye the person opened.
-        let mut lengths = vec![0i32; 15];
-        let mut carets = vec![0i32; 15];
+        let mut lengths = vec![0i32; field::COUNT];
+        let mut carets = vec![0i32; field::COUNT];
         let state = self.state.borrow();
         for (slot, buffer) in lengths.iter_mut().zip(&state.secrets) {
             *slot = i32::try_from(buffer.char_count()).unwrap_or(i32::MAX);
@@ -2531,37 +2619,7 @@ impl Controller {
                 {
                     continue;
                 }
-                let detail = [&item.username, &item.card_hint, &item.url]
-                    .into_iter()
-                    .find(|text| !text.is_empty())
-                    .cloned()
-                    .unwrap_or_default();
-                let (icon, has_icon) = self.picture(&item.url, &item.icon_url);
-                let (glyph, glyph_color, glyph_bg) = icons::look_of(&item.icon_url);
-                rows.push(ItemRow {
-                    brand: view::brand_mark(item.card_brand),
-                    glyph,
-                    glyph_color,
-                    glyph_bg,
-                    http: icons::plain_http(&item.url),
-                    icon,
-                    has_icon,
-                    title: item.title.as_str().into(),
-                    detail: detail.into(),
-                    initial: initial(&item.title),
-                    tint: tint(
-                        item.kind,
-                        if item.url.is_empty() {
-                            &item.title
-                        } else {
-                            &item.url
-                        },
-                    ),
-                    kind: kind_index(item.kind),
-                    favorite: item.favorite,
-                    locked: item.locked,
-                    leaked: state.leaked.contains(&item.id),
-                });
+                rows.push(self.item_row(item, state.leaked.contains(&item.id)));
                 ids.push(item.id);
             }
             (rows, ids, total)
@@ -2616,6 +2674,8 @@ impl Controller {
             state.show_card = false;
             state.show_note = false;
             state.each_use = None;
+            state.shown_fields.clear();
+            state.show_setup_key = false;
         }
         self.set_error(error::NONE, "");
         self.show_item();
@@ -2632,6 +2692,7 @@ impl Controller {
         let Ok(item) = vault.get_item(id) else {
             return;
         };
+        let item_id = *id;
         let check = self.check_for(vault, &item);
         let open = check == 0;
         let website = item.urls.first().cloned().unwrap_or_default();
@@ -2749,6 +2810,8 @@ impl Controller {
                 app.set_d_code_hidden(false);
             }
         }
+        drop(state);
+        self.show_item_sections(&item, item_id, open);
     }
 
     fn clear_item_page(&self) {
@@ -2779,7 +2842,19 @@ impl Controller {
         app.set_d_passkeys(ModelRc::default());
         app.set_d_checked(false);
         app.set_d_leak(0);
-        self.state.borrow_mut().leak_for = None;
+        app.set_d_fields(ModelRc::default());
+        app.set_d_person(ModelRc::default());
+        app.set_d_documents(ModelRc::default());
+        app.set_d_contact(ModelRc::default());
+        app.set_d_address(SharedString::new());
+        app.set_d_setup_key(SharedString::new());
+        app.set_d_strength(0);
+        app.set_d_code_only(false);
+        let mut state = self.state.borrow_mut();
+        state.leak_for = None;
+        state.shown_fields.clear();
+        state.show_setup_key = false;
+        state.strength = None;
     }
 
     /// Leaves the item: what the item lock opened for it is closed again.
@@ -2791,6 +2866,8 @@ impl Controller {
             state.show_password = false;
             state.show_card = false;
             state.show_note = false;
+            state.shown_fields.clear();
+            state.show_setup_key = false;
             state.each_use = None;
             state.master_checked = false;
             if let Some(vault) = state.vault.as_mut() {
@@ -2883,6 +2960,8 @@ impl Controller {
         }
         let shows = self.each_use_asks() != Ask::Nothing;
         let master = self.app().get_d_check() == 1;
+        // An SSH key's private key asks the phone each time all the same (each_use.rs).
+        let ssh = self.app().get_d_kind() == kind_index(ItemKind::SshKey);
         {
             let mut state = self.state.borrow_mut();
             if master {
@@ -2892,7 +2971,7 @@ impl Controller {
             // use asks, they show now (the password, the card's number, a note) instead of
             // asking the phone again for the same thing. Every later use asks.
             if shows {
-                state.show_password = true;
+                state.show_password = !ssh;
                 state.show_card = true;
                 state.show_note = true;
             }
@@ -3016,12 +3095,21 @@ impl Controller {
                     self.copy_secret(&notes, notice::TEXT_COPIED);
                 }
             }
-            4 => {
-                let public = self.app().get_d_ssh_public();
-                if !public.is_empty() && clipboard::copy_plain(&public).is_ok() {
+            // What shows in clear on the page: the public key, a card's expiry, an SSH key's
+            // command and fingerprint.
+            4 | 8 | 9 | 10 => {
+                let app = self.app();
+                let text = match what {
+                    4 => app.get_d_ssh_public(),
+                    8 => app.get_d_card_expiry(),
+                    9 => app.get_d_ssh_command(),
+                    _ => app.get_d_ssh_fingerprint(),
+                };
+                if !text.is_empty() && clipboard::copy_plain(&text).is_ok() {
                     self.notify(notice::COPIED_PLAIN, "");
                 }
             }
+            11 => self.copy_address(),
             _ => {}
         }
     }
@@ -3135,17 +3223,24 @@ impl Controller {
             PhoneWindow::set_ed_title,
             PhoneWindow::set_ed_username,
             PhoneWindow::set_ed_website,
-            PhoneWindow::set_ed_totp,
             PhoneWindow::set_ed_notes,
             PhoneWindow::set_ed_password,
             PhoneWindow::set_ed_card_number,
             PhoneWindow::set_ed_card_expiry,
             PhoneWindow::set_ed_card_code,
             PhoneWindow::set_ed_card_brand,
+            PhoneWindow::set_ed_tags,
+            PhoneWindow::set_ed_expires,
+            PhoneWindow::set_ed_ssh_host,
+            PhoneWindow::set_ed_ssh_port,
+            PhoneWindow::set_ed_code,
         ] {
             clear(&app, SharedString::new());
         }
         app.set_ed_favorite(false);
+        app.set_ed_reprompt(false);
+        app.set_ed_no_browser(false);
+        app.set_ed_template(false);
         app.set_ed_trashed(false);
         app.set_ed_confirm_delete(false);
         app.set_ed_folder(-1);
@@ -3153,7 +3248,22 @@ impl Controller {
         app.set_ed_glyph_color(0);
         app.set_ed_glyph_bg(0);
         app.set_ed_counter(false);
+        app.set_ed_code_more(false);
         app.set_ed_card_mark(0);
+        app.set_ed_cep_busy(false);
+        app.set_ed_card_number_shown(false);
+        app.set_ed_bits(0);
+        app.set_ed_icons_open(false);
+        app.set_ed_folders_open(false);
+        {
+            let mut state = self.state.borrow_mut();
+            state.secrets[field::SETUP_KEY].clear();
+            state.carets[field::SETUP_KEY] = 0;
+            state.showing[field::SETUP_KEY] = false;
+        }
+        self.close_private_text();
+        self.link_clear();
+        self.clear_edit_fields();
         self.clear_editor_files();
     }
 
@@ -3178,14 +3288,25 @@ impl Controller {
             let password = item.as_ref().map_or("", |item| item.password.as_str());
             state.secrets[field::ITEM_PASSWORD].set(password);
             state.carets[field::ITEM_PASSWORD] = state.secrets[field::ITEM_PASSWORD].char_count();
+            let key = item.as_ref().map_or("", |item| item.totp.as_str());
+            state.secrets[field::SETUP_KEY].set(key);
+            state.carets[field::SETUP_KEY] = state.secrets[field::SETUP_KEY].char_count();
         }
         if let Some(item) = &item {
             app.set_ed_title(item.title.as_str().into());
             app.set_ed_username(item.username.as_str().into());
             app.set_ed_website(item.urls.first().cloned().unwrap_or_default().into());
-            app.set_ed_totp(item.totp.as_str().into());
             app.set_ed_notes(item.notes.as_str().into());
             app.set_ed_favorite(item.favorite);
+            app.set_ed_reprompt(item.reprompt);
+            app.set_ed_no_browser(item.no_browser);
+            app.set_ed_template(item.template);
+            app.set_ed_tags(item.tags.join(", ").into());
+            app.set_ed_expires(if item.expires_at == 0 {
+                SharedString::new()
+            } else {
+                view::date(item.expires_at).into()
+            });
             app.set_ed_trashed(item.trashed_at != 0);
             app.set_ed_folder(self.folder_index(item.folder));
             let (glyph, glyph_color, glyph_bg) = icons::look_of(&item.icon_url);
@@ -3204,20 +3325,35 @@ impl Controller {
                     app.set_ed_card_mark(view::brand_mark(brand));
                 }
             }
+            if item.kind == ItemKind::SshKey {
+                let named = |name| SharedString::from(sections::field_value(item, name));
+                app.set_ed_ssh_host(named(vault_core::ssh::HOST_FIELD));
+                app.set_ed_ssh_port(named(vault_core::ssh::PORT_FIELD));
+            }
         }
+        self.edit_fields_from(item.as_ref());
         self.editor_files_from(item.as_ref());
         self.publish_lengths();
+        self.tick_editor_code();
+        self.editor_strength();
         self.editor_site_icon();
         app.set_page(Page::Editor);
     }
 
-    /// The site's icon next to the editor's Website field, from what is already known (the
-    /// list asks for new sites' icons once the item is saved).
+    /// The site's icon in the editor's Website field and on its tile, from what is already
+    /// known (the list asks for new sites' icons once the item is saved).
     fn editor_site_icon(&self) {
         let app = self.app();
-        let (icon, found) = self.picture(&app.get_ed_website(), "");
+        let website = app.get_ed_website();
+        let (icon, found) = self.picture(&website, "");
         app.set_ed_site_icon(icon);
         app.set_ed_has_site_icon(found);
+        let title = app.get_ed_title();
+        app.set_ed_initial(initial(if title.is_empty() { &website } else { &title }));
+        app.set_ed_tint(tint(
+            editor_item_kind(app.get_ed_kind()),
+            if website.is_empty() { &title } else { &website },
+        ));
     }
 
     fn show_editor_password(&self, shown: bool) {
@@ -3239,8 +3375,8 @@ impl Controller {
             state.confirm_delete = false;
             state.editing.take().is_some() && state.selected.is_some()
         };
-        self.publish_lengths();
         self.clear_editor();
+        self.publish_lengths();
         self.set_error(error::NONE, "");
         if back_to_item {
             self.show_item();
@@ -3254,13 +3390,16 @@ impl Controller {
     fn save_item(&self) {
         let app = self.app();
         let kind = app.get_ed_kind();
+        // The private key shown in its field may have been edited there: taken in first.
+        if kind == editor::SSH && app.get_ed_ssh_private_open() && !self.commit_private_text() {
+            return;
+        }
         // A bare key asked for as counter-based becomes its otpauth://hotp/ link.
         let totp = vault_core::totp::with_kind(
-            app.get_ed_totp().trim(),
+            &self.setup_key(),
             kind == editor::AUTHENTICATOR && app.get_ed_counter(),
         );
-        // Cards and authenticator items have no website on the phone's editor; what an older
-        // one had is kept.
+        // Only logins have a website in the phone's editor; what another kind had is kept.
         let website = if kind == editor::LOGIN {
             app.get_ed_website().trim().to_owned()
         } else {
@@ -3278,6 +3417,13 @@ impl Controller {
         {
             return self.set_error(error::TOTP, "");
         }
+        // A code linked to a login goes into that login.
+        let linked = self.state.borrow().link_to;
+        if kind == editor::AUTHENTICATOR
+            && let Some(login) = linked
+        {
+            return self.save_linked(login, &totp);
+        }
         let mut title = app.get_ed_title().trim().to_owned();
         if title.is_empty() && kind == editor::AUTHENTICATOR {
             title = view::authenticator_title(&totp, &website);
@@ -3285,6 +3431,15 @@ impl Controller {
         if title.is_empty() {
             return self.set_error(error::NAME, "");
         }
+        let expires = app.get_ed_expires();
+        let expires_at = if kind == editor::CARD || expires.trim().is_empty() {
+            0
+        } else {
+            match view::parse_date(&expires) {
+                Some(at) => at,
+                None => return self.set_error(error::BAD_DATE, ""),
+            }
+        };
         let password = self.secret(field::ITEM_PASSWORD);
         // The generator's password going into this item ("Use this password", "New login with
         // it"): from now on it is the item's, shown and copied only as the item allows.
@@ -3308,68 +3463,83 @@ impl Controller {
                 "",
             );
         }
+        let existing = {
+            let state = self.state.borrow();
+            state
+                .vault
+                .as_ref()
+                .zip(state.editing)
+                .and_then(|(vault, id)| vault.get_item(&id).ok())
+        };
+        let mut item = existing.unwrap_or_else(|| ItemData::new(editor_item_kind(kind), &title));
+        if item.set_tags(&app.get_ed_tags()).is_err() {
+            return self.set_error(error::BAD_TAGS, "");
+        }
+        item.title = title;
+        item.notes = app.get_ed_notes().to_string();
+        item.favorite = app.get_ed_favorite();
+        item.reprompt = app.get_ed_reprompt();
+        // Out of autofill and the browser: what fills (logins, cards, identities).
+        if matches!(kind, editor::LOGIN | editor::CARD | editor::IDENTITY) {
+            item.no_browser = app.get_ed_no_browser();
+        }
+        if kind != editor::AUTHENTICATOR && kind != editor::SSH {
+            item.template = app.get_ed_template();
+        }
+        item.expires_at = expires_at;
+        if item.kind != ItemKind::SecureNote {
+            item.username = app.get_ed_username().trim().to_owned();
+            // An authenticator item's account, when none was typed, is the one in its key.
+            if item.username.is_empty() && kind == editor::AUTHENTICATOR {
+                item.username = totp::names(&totp).account;
+            }
+            // A card's PIN is kept where a login keeps its password (an SSH key's private
+            // key too, from the editor's own copy below).
+            if !matches!(kind, editor::AUTHENTICATOR | editor::SSH | editor::IDENTITY) {
+                item.password = password.to_string();
+            }
+            // The first website is the one edited here (logins); any others stay.
+            match (
+                item.urls.first_mut(),
+                website.is_empty() || kind != editor::LOGIN,
+            ) {
+                (Some(_), true) if kind != editor::LOGIN => {}
+                (Some(first), false) => *first = website,
+                (Some(_), true) => {
+                    item.urls.remove(0);
+                }
+                (None, false) => item.urls.push(website),
+                (None, true) => {}
+            }
+        }
+        if item.kind == ItemKind::Login {
+            item.totp = totp;
+        }
+        if item.kind == ItemKind::Card {
+            card_details.apply(&mut item);
+        }
+        if item.kind == ItemKind::Identity {
+            self.identity_fields_into(&mut item);
+        }
+        if item.kind == ItemKind::SshKey {
+            self.connection_into(&mut item);
+        }
+        extras.apply(&mut item);
+        item.folder = folder;
+        // A chosen line icon is kept where a chosen site or picture is; choosing none
+        // leaves a site or picture chosen on the desktop as it was.
+        if !glyph.is_empty() {
+            item.icon_url = look.icon_url();
+        } else if item.icon_url.starts_with(icons::GLYPH) {
+            item.icon_url.clear();
+        }
+        item.touch();
         let stored = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
             let Some(vault) = state.vault.as_mut() else {
                 return;
             };
-            let existing = state.editing.and_then(|id| vault.get_item(&id).ok());
-            let mut item = existing.clone().unwrap_or_else(|| {
-                ItemData::new(
-                    match kind {
-                        editor::CARD => ItemKind::Card,
-                        editor::NOTE => ItemKind::SecureNote,
-                        editor::SSH => ItemKind::SshKey,
-                        _ => ItemKind::Login,
-                    },
-                    &title,
-                )
-            });
-            item.title = title;
-            item.notes = app.get_ed_notes().to_string();
-            item.favorite = app.get_ed_favorite();
-            if item.kind != ItemKind::SecureNote {
-                item.username = app.get_ed_username().trim().to_owned();
-                // An authenticator item's account, when none was typed, is the one in its key.
-                if item.username.is_empty() && kind == editor::AUTHENTICATOR {
-                    item.username = totp::names(&totp).account;
-                }
-                // A card's PIN is kept where a login keeps its password (an SSH key's private
-                // key too, from the editor's own copy below).
-                if kind != editor::AUTHENTICATOR && kind != editor::SSH {
-                    item.password = password.to_string();
-                }
-                // The first website is the one edited here (logins); any others stay.
-                match (
-                    item.urls.first_mut(),
-                    website.is_empty() || kind != editor::LOGIN,
-                ) {
-                    (Some(_), true) if kind != editor::LOGIN => {}
-                    (Some(first), false) => *first = website,
-                    (Some(_), true) => {
-                        item.urls.remove(0);
-                    }
-                    (None, false) => item.urls.push(website),
-                    (None, true) => {}
-                }
-            }
-            if item.kind == ItemKind::Login {
-                item.totp = totp;
-            }
-            if item.kind == ItemKind::Card {
-                card_details.apply(&mut item);
-            }
-            extras.apply(&mut item);
-            item.folder = folder;
-            // A chosen line icon is kept where a chosen site or picture is; choosing none
-            // leaves a site or picture chosen on the desktop as it was.
-            if !glyph.is_empty() {
-                item.icon_url = look.icon_url();
-            } else if item.icon_url.starts_with(icons::GLYPH) {
-                item.icon_url.clear();
-            }
-            item.touch();
             match state.editing {
                 Some(id) => vault.update_item(&id, &item).map(|()| id),
                 None => vault.add_item(&item),
@@ -3728,22 +3898,6 @@ impl Controller {
         self.system().open_link(&url);
     }
 
-    /// A setup key typed or scanned in the editor: an otpauth:// link brings its service and
-    /// account (into empty fields) and its kind (time or counter).
-    fn otp_names_into_editor(&self, text: &str) {
-        let app = self.app();
-        let names = totp::names(text);
-        if app.get_ed_title().trim().is_empty() && !names.issuer.is_empty() {
-            app.set_ed_title(names.issuer.as_str().into());
-        }
-        if app.get_ed_username().trim().is_empty() && !names.account.is_empty() {
-            app.set_ed_username(names.account.as_str().into());
-        }
-        if let Ok(parsed) = Totp::parse(text) {
-            app.set_ed_counter(parsed.is_counter_based());
-        }
-    }
-
     // ---- time ----
 
     fn every_second(&self) {
@@ -3780,6 +3934,8 @@ impl Controller {
         self.forget_spent_codes();
         if app.get_page() == Page::Item && app.get_d_has_code() {
             self.show_item();
+        } else if app.get_page() == Page::Editor && !app.get_ed_code().is_empty() {
+            self.tick_editor_code();
         } else if app.get_page() == Page::None && app.get_place() == Place::Codes {
             self.tick_codes();
         }

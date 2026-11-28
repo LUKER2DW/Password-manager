@@ -434,11 +434,11 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     app.set_ed_title("GitHub".into());
     app.set_ed_username("octocat".into());
     app.set_ed_website("github.com".into());
-    app.set_ed_totp("not a key!".into());
+    type_secret(&app, 15, "not a key!");
     type_secret(&app, 3, "gh-test-password-1");
     app.invoke_save_item();
     assert_eq!(app.get_error_code(), 10);
-    app.set_ed_totp("JBSWY3DPEHPK3PXP".into());
+    type_secret(&app, 15, "JBSWY3DPEHPK3PXP");
     app.invoke_save_item();
     assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
     assert_eq!(app.get_notice_code(), 3);
@@ -528,9 +528,10 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     assert_eq!((app.get_page(), app.get_ed_kind()), (Page::Editor, 3));
     app.invoke_save_item();
     assert_eq!(app.get_error_code(), 21, "the setup key comes first");
-    app.set_ed_totp(
-        "otpauth://totp/Example%20Mail:me%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Example%20Mail"
-            .into(),
+    type_secret(
+        &app,
+        15,
+        "otpauth://totp/Example%20Mail:me%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Example%20Mail",
     );
     app.invoke_save_item();
     assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_code());
@@ -850,7 +851,7 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
 
     // ---- a counter-based code: Next moves it on, in the item (it syncs) ----
     app.invoke_new_code();
-    app.set_ed_totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into());
+    type_secret(&app, 15, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
     app.set_ed_counter(true);
     app.set_ed_title("Bank token".into());
     app.invoke_save_item();
@@ -4234,4 +4235,249 @@ fn the_security_log_keeps_unlocks_and_wrong_passwords_and_clears() {
     assert!(file.exists());
     phone.app.invoke_security_log_clear();
     assert_eq!(kinds(&phone), [13]);
+}
+
+// ---- the item pages and the editors (M11 U20) ----
+
+/// A login with a hidden detail and a code, a login with no code, and a code on its own.
+fn sections_vault(vault: &mut Vault, _: &SecretKey) {
+    let mut mail = ItemData::login("Mail", "me", "mail-test-password", "https://mail.example");
+    mail.totp = "JBSWY3DPEHPK3PXP".into();
+    mail.custom_fields.push(vault_core::CustomField {
+        name: "Security answer".into(),
+        value: "test answer".into(),
+        sensitive: true,
+    });
+    vault.add_item(&mail).unwrap();
+    let bank = ItemData::login("Bank", "me", "bank-test-password", "https://bank.example");
+    vault.add_item(&bank).unwrap();
+    let mut chat = ItemData::new(ItemKind::Login, "Chat");
+    chat.totp = "GEZDGNBVGY3TQOJQ".into();
+    vault.add_item(&chat).unwrap();
+}
+
+fn items_of(file: &Vault) -> Vec<ItemData> {
+    file.item_ids()
+        .filter_map(|id| file.get_item(&id).ok())
+        .collect()
+}
+
+#[test]
+fn a_hidden_detail_shows_and_copies_only_after_the_phones_check() {
+    let phone = Phone::open(sections_vault);
+    let (app, controller) = (&phone.app, &phone.controller);
+    let system = CheckingSystem::with_screen_lock(true);
+    controller.set_system(system.clone());
+    phone.open_item("Mail");
+    assert!(
+        app.get_d_strength() >= 1,
+        "the password's strength in its row"
+    );
+    let row = app.get_d_fields().row_data(0).unwrap();
+    assert_eq!(
+        (row.label.as_str(), row.secret, row.shown),
+        ("Security answer", true, false)
+    );
+    assert_eq!(row.value, "", "nothing of it before its check");
+    app.invoke_toggle_field(row.index);
+    assert_eq!(system.asked.borrow().last().unwrap(), "Show this detail");
+    assert_eq!(app.get_d_fields().row_data(0).unwrap().value, "");
+    controller.person_checked(Ok(()));
+    let row = app.get_d_fields().row_data(0).unwrap();
+    assert_eq!((row.value.as_str(), row.shown), ("test answer", true));
+    // Hidden again without asking.
+    app.invoke_toggle_field(row.index);
+    assert_eq!(app.get_d_fields().row_data(0).unwrap().value, "");
+    app.set_notice_code(0);
+    app.invoke_copy_field(row.index);
+    assert_eq!(app.get_notice_code(), 0, "asked first");
+    controller.person_checked(Ok(()));
+    assert_ne!(app.get_notice_code(), 0, "copied once the phone said yes");
+    app.invoke_close_item();
+}
+
+type Postal =
+    Result<vault_platform::postal_code::Address, vault_platform::postal_code::LookupError>;
+
+/// The CEP look-up's stand-in: the tests never reach the network.
+fn cep_stand_in(cep: &str) -> Postal {
+    assert_eq!(
+        vault_platform::postal_code::digits(cep).as_deref(),
+        Some("01310100")
+    );
+    Ok(vault_platform::postal_code::Address {
+        street: "Avenida Paulista".into(),
+        complement: String::new(),
+        neighbourhood: "Bela Vista".into(),
+        city: "Sao Paulo".into(),
+        state: "SP".into(),
+    })
+}
+
+#[test]
+fn an_identity_is_made_on_the_phone_its_cep_filling_only_empty_fields() {
+    let phone = Phone::open(|_, _| {});
+    let (app, controller) = (&phone.app, &phone.controller);
+    controller.set_postal_lookup(cep_stand_in);
+    app.invoke_new_item();
+    app.set_ed_kind(5);
+    app.invoke_ed_kind_changed();
+    assert_eq!(app.get_ed_id_fields().row_count(), 35);
+    assert!(app.get_ed_documents_br());
+    app.set_ed_title("Me".into());
+    app.set_ed_username("Alex Test".into());
+    // A document number: typed in the hidden field, never in the screens' model.
+    app.invoke_ed_id_hidden_edit(6, false);
+    assert_eq!(app.get_ed_hidden_active(), 6);
+    type_secret(app, 16, "123.456.789-09");
+    assert_eq!(app.get_ed_id_fields().row_data(6).unwrap().value, "");
+    // The CEP: not one first, then one; a street typed stays.
+    app.invoke_ed_id_edited(24, "0131".into());
+    app.invoke_ed_cep_fill();
+    assert_eq!(app.get_error_code(), 220);
+    app.invoke_ed_id_edited(24, "01310-100".into());
+    app.invoke_ed_id_edited(25, "Rua Test".into());
+    app.invoke_ed_cep_fill();
+    assert_eq!(app.get_notice_code(), 220);
+    let fields = app.get_ed_id_fields();
+    assert_eq!(fields.row_data(25).unwrap().value, "Rua Test");
+    assert_eq!(fields.row_data(28).unwrap().value, "Bela Vista");
+    assert_eq!(fields.row_data(29).unwrap().value, "Sao Paulo");
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    assert_eq!(app.get_d_kind(), 5);
+    assert!(app.get_d_address().contains("Bela Vista"));
+    let cpf = app.get_d_documents().row_data(0).unwrap();
+    assert_eq!((cpf.code, cpf.value.as_str()), (7, ""));
+    app.invoke_toggle_field(cpf.index);
+    assert_eq!(
+        app.get_d_documents().row_data(0).unwrap().value,
+        "123.456.789-09"
+    );
+    app.invoke_close_item();
+    let items = items_of(&phone.file());
+    let item = items.iter().find(|item| item.title == "Me").unwrap();
+    assert_eq!(item.kind, ItemKind::Identity);
+    assert_eq!(item.username, "Alex Test");
+    use vault_core::identity;
+    assert_eq!(identity::get(item, identity::DOCUMENTS_OF), "BR");
+    assert_eq!(identity::get(item, identity::ADDRESS), "Rua Test");
+    let cpf = item
+        .custom_fields
+        .iter()
+        .find(|f| f.name == identity::TAX_NUMBER)
+        .unwrap();
+    assert!(cpf.sensitive && cpf.value == "123.456.789-09");
+}
+
+#[test]
+fn an_ssh_key_keeps_its_connection_and_its_private_key_asks_every_time() {
+    let phone = Phone::open(|_, _| {});
+    let (app, controller) = (&phone.app, &phone.controller);
+    let system = CheckingSystem::with_screen_lock(true);
+    controller.set_system(system.clone());
+    // Every use's setting off: the private key asks all the same.
+    app.invoke_ask_each_use_changed(false);
+    app.invoke_new_item();
+    app.set_ed_kind(4);
+    app.invoke_ed_kind_changed();
+    app.set_ed_title("Home server".into());
+    app.set_ed_username("root".into());
+    app.set_ed_ssh_host("192.168.100.1".into());
+    app.set_ed_ssh_port("2222".into());
+    app.invoke_ed_ssh_generate();
+    assert!(app.get_ed_ssh_has_key());
+    app.invoke_ed_ssh_toggle_private();
+    assert_eq!(
+        system.asked.borrow().last().unwrap(),
+        "Show the private key"
+    );
+    assert!(!app.get_ed_ssh_private_open() && app.get_ed_ssh_private_text().is_empty());
+    controller.person_checked(Ok(()));
+    assert!(app.get_ed_ssh_private_open());
+    assert!(
+        app.get_ed_ssh_private_text()
+            .starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")
+    );
+    app.invoke_ed_ssh_toggle_private();
+    assert!(
+        app.get_ed_ssh_private_text().is_empty(),
+        "out of the screens once hidden"
+    );
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    assert_eq!(app.get_d_ssh_command(), "ssh root@192.168.100.1 -p 2222");
+    let asked = system.asked();
+    app.invoke_toggle_password();
+    assert_eq!(system.asked(), asked + 1);
+    assert_eq!(app.get_d_password(), "");
+    controller.person_checked(Ok(()));
+    assert!(app.get_d_password().starts_with("-----BEGIN"));
+    app.invoke_toggle_password();
+    app.set_notice_code(0);
+    app.invoke_copy(1);
+    assert_eq!((system.asked(), app.get_notice_code()), (asked + 2, 0));
+    app.invoke_close_item();
+    let items = items_of(&phone.file());
+    let item = items
+        .iter()
+        .find(|item| item.title == "Home server")
+        .unwrap();
+    let field = |name: &str| {
+        item.custom_fields
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.value.clone())
+    };
+    assert_eq!(
+        field(vault_core::ssh::HOST_FIELD).as_deref(),
+        Some("192.168.100.1")
+    );
+    assert_eq!(field(vault_core::ssh::PORT_FIELD).as_deref(), Some("2222"));
+}
+
+#[test]
+fn a_code_linked_to_a_login_goes_into_it_asking_before_it_replaces_one() {
+    let phone = Phone::open(sections_vault);
+    let app = &phone.app;
+    // A new code linked to a login with none: it goes straight in.
+    app.invoke_new_code();
+    type_secret(app, 15, "KRSXG5CTMVRXEZLU");
+    assert!(!app.get_ed_code().is_empty(), "the live code");
+    app.invoke_ed_link_search_edited("bank".into());
+    assert_eq!(app.get_ed_link_rows().row_count(), 1);
+    app.invoke_ed_link_pick(0);
+    assert!(app.get_ed_linked() && app.get_ed_title() == "Bank");
+    app.invoke_save_item();
+    assert_eq!(app.get_notice_code(), 221, "{}", app.get_error_detail());
+    assert_eq!(
+        (app.get_page(), app.get_d_title().as_str()),
+        (Page::Item, "Bank")
+    );
+    assert!(app.get_d_has_code());
+    app.invoke_close_item();
+
+    // A code on its own, linked from its page to a login that has one: asked first.
+    phone.open_item("Chat");
+    assert!(app.get_d_code_only());
+    app.invoke_link_from_page();
+    assert_eq!(app.get_page(), Page::Editor);
+    assert!(app.get_ed_link_open());
+    app.invoke_ed_link_search_edited("mail".into());
+    app.invoke_ed_link_pick(0);
+    app.invoke_save_item();
+    assert_eq!(
+        app.get_confirming(),
+        23,
+        "the login's own code: replace it?"
+    );
+    app.invoke_confirmed(23);
+    assert_eq!(app.get_notice_code(), 221, "{}", app.get_error_detail());
+    let items = items_of(&phone.file());
+    let mail = items.iter().find(|i| i.title == "Mail").unwrap();
+    assert_eq!(mail.totp, "GEZDGNBVGY3TQOJQ");
+    let chat = items.iter().find(|i| i.title == "Chat").unwrap();
+    assert_ne!(chat.trashed_at, 0, "the code on its own went to the trash");
+    let bank = items.iter().find(|i| i.title == "Bank").unwrap();
+    assert_eq!(bank.totp, "KRSXG5CTMVRXEZLU");
 }

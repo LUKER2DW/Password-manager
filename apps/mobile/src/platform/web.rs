@@ -60,6 +60,38 @@ pub mod leak_check {
     }
 }
 
+/// An identity's address from its CEP: the preview asks no one.
+pub mod postal_code {
+    #[derive(Debug, Default, Clone, PartialEq, Eq)]
+    pub struct Address {
+        pub street: String,
+        pub complement: String,
+        pub neighbourhood: String,
+        pub city: String,
+        pub state: String,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum LookupError {
+        NotACep,
+        #[allow(dead_code)]
+        Unknown,
+        Service(String),
+    }
+
+    pub fn digits(cep: &str) -> Option<String> {
+        let digits: String = cep.chars().filter(char::is_ascii_digit).collect();
+        (digits.len() == 8).then_some(digits)
+    }
+
+    pub fn lookup(cep: &str) -> Result<Address, LookupError> {
+        digits(cep).ok_or(LookupError::NotACep)?;
+        Err(LookupError::Service(
+            "the browser preview doesn't use the network".into(),
+        ))
+    }
+}
+
 /// The browser's language (`navigator.language`, "pt-BR"): the preview follows it as the phone
 /// follows Android's, when the setting says "the phone's".
 #[wasm_bindgen(

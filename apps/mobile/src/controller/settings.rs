@@ -178,11 +178,7 @@ impl Controller {
                 app.set_sync_invite_typed(line);
                 self.sync_join();
             }
-            scan::OTP => {
-                let text = line.to_string();
-                app.set_ed_totp(line);
-                self.otp_names_into_editor(&text);
-            }
+            scan::OTP => self.code_into_editor(&line),
             _ => {}
         }
     }

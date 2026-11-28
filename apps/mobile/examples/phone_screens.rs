@@ -124,6 +124,14 @@ impl Camera {
         self.shot(name, caption);
     }
 
+    /// Scrolls the page down `drags` times and takes a shot.
+    fn shot_down(&mut self, name: &str, caption: &str, drags: usize) {
+        for _ in 0..drags {
+            self.drag(700.0, 260.0);
+        }
+        self.shot(name, caption);
+    }
+
     fn write_gallery(&self) {
         let mut html = String::from(
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
@@ -186,7 +194,7 @@ fn add_login(app: &PhoneWindow, title: &str, user: &str, password: &str, site: &
     app.set_ed_title(title.into());
     app.set_ed_username(user.into());
     app.set_ed_website(site.into());
-    app.set_ed_totp(totp.into());
+    type_secret(app, 15, totp);
     type_secret(app, 3, password);
     app.invoke_save_item();
     app.invoke_close_item();
@@ -462,16 +470,135 @@ fn main() {
     app.invoke_cancel_edit();
     app.invoke_close_item();
 
+    // ---- each kind's page and editor (M11 U20) ----
+    // A card.
+    app.invoke_new_item();
+    app.set_ed_kind(1);
+    app.invoke_ed_kind_changed();
+    app.set_ed_title("Visa ending 4242".into());
+    app.set_ed_username("ALEX DEMO".into());
+    app.set_ed_card_number("4242 4242 4242 4242".into());
+    app.invoke_ed_card_number_edited("4242 4242 4242 4242".into());
+    app.set_ed_card_expiry("08/29".into());
+    app.set_ed_card_code("123".into());
+    type_secret(&app, 3, "4321");
+    camera.shot(
+        "editor-card",
+        "A new card: number with its network, expiry, CVV and PIN",
+    );
+    app.invoke_save_item();
+    camera.shot("item-card", "A card: drawn as one, then its rows");
+    app.invoke_edit_item();
+    camera.shot_scrolled("editor-card-end", "A card's editor: notes and its options");
+    app.invoke_cancel_edit();
+    app.invoke_close_item();
+
+    // An identity, Brazilian documents.
+    app.invoke_new_item();
+    app.set_ed_kind(5);
+    app.invoke_ed_kind_changed();
+    app.set_ed_title("Me".into());
+    app.set_ed_username("Alex Demo da Silva".into());
+    for (index, text) in [
+        (1, "14/03/1990"),
+        (2, "Brazilian"),
+        (3, "Campinas, SP"),
+        (4, "Maria Demo"),
+        (8, "SSP"),
+        (9, "SP"),
+        (10, "02/05/2015"),
+        (21, "alex@example.com"),
+        (22, "(11) 90000-0000"),
+        (24, "01310-100"),
+        (25, "Avenida Paulista"),
+        (26, "1000"),
+        (27, "Apt 52"),
+        (28, "Bela Vista"),
+        (29, "São Paulo"),
+        (30, "SP"),
+        (31, "Brazil"),
+    ] {
+        app.invoke_ed_id_edited(index, text.into());
+    }
+    app.invoke_ed_id_hidden_edit(6, false);
+    type_secret(&app, 16, "123.456.789-09");
+    app.invoke_ed_id_hidden_edit(7, false);
+    type_secret(&app, 16, "12.345.678-9");
+    camera.shot(
+        "editor-identity",
+        "A new identity: whose documents, the person",
+    );
+    camera.shot_down(
+        "editor-identity-documents",
+        "An identity's documents: numbers hidden",
+        2,
+    );
+    camera.shot_down(
+        "editor-identity-address",
+        "Its address: the CEP fills in the rest",
+        3,
+    );
+    camera.shot_scrolled("editor-identity-end", "Work and notes, its options, Save");
+    app.invoke_save_item();
+    camera.shot(
+        "item-identity",
+        "An identity: person, documents with their eyes",
+    );
+    camera.shot_scrolled("item-identity-end", "Contact, and the address in one block");
+    app.invoke_close_item();
+
+    // An SSH key with where it connects.
     app.invoke_new_item();
     app.set_ed_kind(4);
+    app.invoke_ed_kind_changed();
     app.set_ed_title("Home server".into());
-    app.set_ed_username("me@laptop".into());
+    app.set_ed_username("root".into());
+    app.set_ed_ssh_host("192.168.100.1".into());
+    app.set_ed_ssh_port("22".into());
     app.invoke_ed_ssh_generate();
+    camera.shot("editor-ssh", "An SSH key: where it connects, then the key");
+    camera.shot_scrolled(
+        "editor-ssh-end",
+        "The key: its private half hidden, its public half",
+    );
+    app.invoke_save_item();
     camera.shot(
-        "editor-ssh",
-        "An SSH key: its type, fingerprint and public half",
+        "item-ssh",
+        "An SSH key: the command, the public key, the private one asked",
+    );
+    app.invoke_close_item();
+
+    // A note.
+    app.invoke_open_item(i32::try_from(note).unwrap());
+    app.invoke_edit_item();
+    camera.shot("editor-note", "A note's editor");
+    app.invoke_cancel_edit();
+    app.invoke_close_item();
+
+    // A code on its own, then linked to a login (a phone with the code scanner).
+    app.set_can_scan(true);
+    app.invoke_new_code();
+    type_secret(
+        &app,
+        15,
+        "otpauth://totp/Discord:me%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Discord",
+    );
+    camera.shot(
+        "editor-code",
+        "A new code: its setup key first, the live code",
+    );
+    app.invoke_save_item();
+    camera.shot(
+        "item-code-only",
+        "A code with no login: its code to tap, its setup key",
+    );
+    app.invoke_link_from_page();
+    camera.shot_scrolled(
+        "editor-code-link",
+        "Linking it: pick the login it signs in to",
     );
     app.invoke_cancel_edit();
+    app.invoke_close_item();
 
     app.invoke_new_item();
     camera.shot("new", "A new login or note");

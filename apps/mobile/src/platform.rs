@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub use vault_platform::{
     DeviceState, RollbackStatus, SecretBuffer, StateFile, clipboard, device, leak_check,
-    secret_store,
+    postal_code, secret_store,
 };
 
 /// The computer's language, where the system tells it through the process (not Android).

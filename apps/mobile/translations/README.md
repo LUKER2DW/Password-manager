@@ -11,8 +11,8 @@ vault-mobile.pot                          every text the phone's build compiles 
 pt_BR/LC_MESSAGES/vault-mobile.po         Brazilian Portuguese (complete)
 ```
 
-The phone compiles `ui/app.slint` and the desktop's `theme`, `widgets`, `icons`, `strength` and
-`model` (`apps/desktop/ui`), so their texts are in the template too. The desktop has its own
+The phone compiles `ui/app.slint` and the desktop's `theme`, `widgets`, `icons`, `strength`,
+`model` and `card` (`apps/desktop/ui`), so their texts are in the template too. The desktop has its own
 catalogue (`apps/desktop/translations`); the phone's is complete on its own. Terms are kept the
 same where they overlap: cofre, chave secreta, sincronização…
 
@@ -23,7 +23,7 @@ A text missing from a catalogue shows in English, so a language can be finished 
 ```powershell
 cargo install slint-tr-extractor --version 1.18.1 --locked
 cd apps/mobile
-slint-tr-extractor ui/app.slint ../desktop/ui/theme.slint ../desktop/ui/widgets.slint ../desktop/ui/icons.slint ../desktop/ui/strength.slint ../desktop/ui/model.slint -d vault-mobile --package-name vault-mobile -o translations/vault-mobile.pot
+slint-tr-extractor ui/app.slint ../desktop/ui/theme.slint ../desktop/ui/widgets.slint ../desktop/ui/icons.slint ../desktop/ui/strength.slint ../desktop/ui/model.slint ../desktop/ui/card.slint -d vault-mobile --package-name vault-mobile -o translations/vault-mobile.pot
 ```
 
 Then translate the new entries in `pt_BR/LC_MESSAGES/vault-mobile.po` (gettext's `msgmerge`, or

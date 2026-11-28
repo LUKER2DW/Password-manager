@@ -135,7 +135,7 @@ impl Controller {
         self.show_editor_key("", "", "");
     }
 
-    fn show_editor_key(&self, public: &str, fingerprint: &str, key_type: &str) {
+    pub(super) fn show_editor_key(&self, public: &str, fingerprint: &str, key_type: &str) {
         let app = self.app();
         app.set_ed_ssh_has_key(self.state.borrow().editor_ssh.is_some());
         app.set_ed_ssh_public(SharedString::from(public));
@@ -162,7 +162,7 @@ impl Controller {
 
     /// A private key brought in (pasted, or a file's text): read in any common form; one with
     /// a passphrase waits while the sheet asks for it (`ask(17)`).
-    fn set_editor_key(&self, text: Zeroizing<String>) {
+    pub(super) fn set_editor_key(&self, text: Zeroizing<String>) {
         let comment = self.app().get_ed_username().trim().to_owned();
         match ssh::import(&text, None, &comment) {
             Ok(pair) => self.take_key(pair),

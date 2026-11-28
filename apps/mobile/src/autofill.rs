@@ -488,8 +488,10 @@ pub fn logins_for(vault: &Vault, to: &Recipient) -> Vec<Login> {
         .item_ids()
         .filter_map(|id| {
             let item = vault.get_item(&id).ok()?;
+            // "Keep out of autofill" (`no_browser`): never offered here either.
             let usable = item.kind == ItemKind::Login
                 && item.is_active()
+                && !item.no_browser
                 && !behind_lock(vault, &item)
                 && !(item.password.is_empty() && item.username.is_empty())
                 && to.0.fits(&item);

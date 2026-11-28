@@ -101,7 +101,7 @@ mod tests {
     /// The Slint files the phone compiles: its own and the desktop's it imports, directly or
     /// through another of them (`strength.slint` imports `model.slint`). Keep this list and
     /// `translations/README.md` in step.
-    const SOURCES: [(&str, &str); 6] = [
+    const SOURCES: [(&str, &str); 7] = [
         ("ui/app.slint", include_str!("../ui/app.slint")),
         (
             "../desktop/ui/theme.slint",
@@ -122,6 +122,10 @@ mod tests {
         (
             "../desktop/ui/model.slint",
             include_str!("../../desktop/ui/model.slint"),
+        ),
+        (
+            "../desktop/ui/card.slint",
+            include_str!("../../desktop/ui/card.slint"),
         ),
     ];
 
