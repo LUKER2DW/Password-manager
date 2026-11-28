@@ -5969,8 +5969,8 @@ msgid "Typing into “{}” in {}…"
 msgstr "Digitando em “{}” em {}…"
 
 msgctxt "AutoTypeDialog"
-msgid "The username, Tab, the password and Enter go to that window, as if typed. If that isn't where they belong, cancel. Typing stops if another window takes the keyboard."
-msgstr "O usuário, Tab, a senha e Enter vão para essa janela, como se fossem digitados. Se não é ali que eles vão, cancele. A digitação para se outra janela tomar o teclado."
+msgid "The username, Tab and the password go to that window, as if typed; Enter is left for you to press. If that isn't where they belong, cancel. Typing stops if another window takes the keyboard."
+msgstr "O usuário, Tab e a senha vão para essa janela, como se fossem digitados; o Enter fica para você apertar. Se não é ali que eles vão, cancele. A digitação para se outra janela tomar o teclado."
 
 msgctxt "AutoTypeDialog"
 msgid "Cancel"

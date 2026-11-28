@@ -1,5 +1,6 @@
-//! Auto-type (M10 F11): the selected login's username, Tab, password and Enter typed into the
-//! window the person was in before this app (`vault_platform::autotype`).
+//! Auto-type (M10 F11): the selected login's username, Tab and password typed into the window
+//! the person was in before this app (`vault_platform::autotype`); never Enter, which the
+//! person presses.
 //!
 //! From the item page's "Auto-type" and the item's right-click menu. The window's title is
 //! shown first with a 3-second countdown and Cancel; then the app brings that window forward

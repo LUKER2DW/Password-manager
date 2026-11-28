@@ -1,12 +1,12 @@
 //! Auto-type (controller/autotype.rs) into a desktop in memory: the window's title shown with
-//! the countdown, username, Tab, password and Enter typed into it, nothing when it changed
+//! the countdown, username, Tab and password typed into it (never Enter), nothing when it changed
 //! meanwhile or the login waits for the item lock, and the lock cancelling a countdown.
 
 use std::{cell::RefCell, rc::Rc};
 
 use vault_core::{GuardCheck, ItemData, ItemKind, KdfParams, SecretKey, Vault};
 use vault_platform::{
-    autotype::{Desktop, KeyEvent, Target, VK_RETURN, VK_TAB},
+    autotype::{Desktop, KeyEvent, Target, VK_TAB},
     secret_store,
 };
 
@@ -57,16 +57,14 @@ impl Desktop for FakeDesktop {
     }
 }
 
-/// What the window received: the characters, with Tab and Enter as `\t` and `\n`.
+/// What the window received: the characters, with Tab as `\t` and any other key as `?`.
 fn received(desktop: &FakeDesktop) -> String {
     let mut units = Vec::new();
     for event in desktop.typed.borrow().iter() {
         match *event {
             KeyEvent::Unicode { unit, up: false } => units.push(unit),
             KeyEvent::Virtual { key, up: false } if key == VK_TAB => units.push(u16::from(b'\t')),
-            KeyEvent::Virtual { key, up: false } if key == VK_RETURN => {
-                units.push(u16::from(b'\n'));
-            }
+            KeyEvent::Virtual { up: false, .. } => units.push(u16::from(b'?')),
             _ => {}
         }
     }
@@ -128,7 +126,7 @@ fn auto_type_types_a_login_into_the_window_shown() {
     assert_eq!(app.get_autotype_left(), 3);
     assert!(desktop.typed.borrow().is_empty());
     controller.autotype_now();
-    assert_eq!(received(&desktop), "test.user\ttest pässword A Plain\n");
+    assert_eq!(received(&desktop), "test.user\ttest pässword A Plain");
     assert_eq!(app.get_notice_code(), AUTOTYPE_DONE);
     assert_eq!(app.get_autotype_title(), "");
 
@@ -168,7 +166,7 @@ fn auto_type_types_a_login_into_the_window_shown() {
     app.invoke_auto_type();
     assert_eq!(app.get_autotype_title(), "Remote Desktop");
     controller.autotype_now();
-    assert_eq!(received(&desktop), "test.user\ttest pässword B Guarded\n");
+    assert_eq!(received(&desktop), "test.user\ttest pässword B Guarded");
 
     // Locking cancels a countdown.
     desktop.typed.borrow_mut().clear();
