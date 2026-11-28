@@ -1178,11 +1178,15 @@ password's row; every editor in sections under a large icon tile).
   OpenSSH's pipe, Settings → Security → SSH agent → Set it up for me sets this user's
   `SSH_AUTH_SOCK` to the app's pipe (new terminals use it), and Undo takes it away only while
   it still names that pipe.
-- 🚧 U16. Every use asks Windows Hello or the PIN (one answer for each time / 1 / 5 minutes),
-  with a growing wait after wrong answers; nothing secret shown when the secure desktop hands
-  back; a setting that allows screenshots except while a secret is shown; auto-type without
-  Enter; restoring a version (no more endless restores, a question and the item check first,
-  each version's values shown); Change password only for sites known to have a change page.
+- ✅ U16. Every use asks: one right answer of the item lock lasts one use (new vaults), 1 or
+  5 minutes (Settings → Security → Item lock); wrong answers wait from the third (30 s,
+  doubling to 15 minutes, kept across restarts; 5 still lock the vault). Nothing secret on
+  screen when the secure desktop hands back (secrets hidden, the window covered until the
+  switch back has drawn), nor when the window goes to the tray or is minimized. Screenshots
+  can be allowed (off by default), never while a secret is shown. Auto-type presses no Enter.
+  Versions: each contents kept once, restoring the current contents does nothing, a version's
+  values shown with what differs, restoring asks first. Change password only for sites in the
+  bundled change-page list.
 - 🚧 U17. The vault's icon and its colours kept in the vault, so they sync (format v12); each
   vault's icon in the switcher; the phone shows and changes it.
 - ⬜ U18. The chosen layouts: the login page in one card, the strength as a short bar in the
