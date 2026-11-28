@@ -31,7 +31,24 @@ pub fn wait_after(failed: u32) -> i64 {
     (FIRST_WAIT_SECONDS << doublings).min(LONGEST_WAIT_SECONDS)
 }
 
-/// The failed unlocks of one vault on this device since its last right one.
+/// Wrong answers to the item lock (its PIN, password or master password) allowed in a row
+/// before the next answer waits. The item lock's own limit (`ItemGuard::MAX_ATTEMPTS` wrong
+/// answers lock the whole vault) comes on top: this wait spreads those answers out, and as it
+/// is kept on the device, unlocking the vault again doesn't start it over.
+pub const ITEM_FREE_TRIES: u32 = 2;
+
+/// How long the next answer to the item lock waits after `failed` wrong ones in a row: nothing
+/// before [`ITEM_FREE_TRIES`], then 30 s, doubling up to 15 min.
+pub fn item_wait_after(failed: u32) -> i64 {
+    if failed < ITEM_FREE_TRIES {
+        return 0;
+    }
+    let doublings = (failed - ITEM_FREE_TRIES).min(16);
+    (FIRST_WAIT_SECONDS << doublings).min(LONGEST_WAIT_SECONDS)
+}
+
+/// The failed unlocks of one vault on this device since its last right one. The same count
+/// keeps the item lock's wrong answers (with [`UnlockAttempts::item_wait_left`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UnlockAttempts {
@@ -79,7 +96,15 @@ impl UnlockAttempts {
     /// restarted that has been up longer than before counts too little time, which makes the
     /// wait longer, never shorter, and never more than [`LONGEST_WAIT_SECONDS`] from now.
     pub fn wait_left(&self, now: i64, uptime: Option<i64>) -> i64 {
-        let wait = wait_after(self.failed);
+        self.left_of(wait_after(self.failed), now, uptime)
+    }
+
+    /// [`Self::wait_left`] for a count of the item lock's wrong answers ([`item_wait_after`]).
+    pub fn item_wait_left(&self, now: i64, uptime: Option<i64>) -> i64 {
+        self.left_of(item_wait_after(self.failed), now, uptime)
+    }
+
+    fn left_of(&self, wait: i64, now: i64, uptime: Option<i64>) -> i64 {
         if wait == 0 {
             return 0;
         }
@@ -143,6 +168,22 @@ mod tests {
         assert!(!attempts.settle_clock(10_000 - 3_600));
         assert_eq!(attempts.wait_left(10_000 - 3_590, None), 20);
         assert!(!UnlockAttempts::default().settle_clock(0));
+    }
+
+    #[test]
+    fn the_item_lock_waits_from_the_third_wrong_answer() {
+        let waits: Vec<i64> = (0..8).map(item_wait_after).collect();
+        assert_eq!(waits, [0, 0, 30, 60, 120, 240, 480, 900]);
+        assert_eq!(item_wait_after(u32::MAX), LONGEST_WAIT_SECONDS);
+        let mut attempts = UnlockAttempts::default();
+        attempts.record_failure(100, Some(10));
+        assert_eq!(attempts.item_wait_left(100, Some(10)), 0);
+        attempts.record_failure(101, Some(11));
+        assert_eq!(attempts.item_wait_left(101, Some(11)), 30);
+        // The unlock's own wait starts later.
+        assert_eq!(attempts.wait_left(101, Some(11)), 0);
+        // A clock set forward doesn't shorten it.
+        assert_eq!(attempts.item_wait_left(101 + 3_600, Some(21)), 20);
     }
 
     #[test]
