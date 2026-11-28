@@ -533,10 +533,12 @@ export component DetailPage inherits Rectangle {
                         }
                     }
                 }
-                // Shown: hidden again when the disc runs out.
-                if root.revealed-password != "": VerticalLayout {
-                    alignment: center;
-                    Countdown { size: 18px; left: root.reveal-left; period: 15; }
+                // Shown: the seconds until it is hidden again, quietly.
+                if root.revealed-password != "": Text {
+                    text: @tr("{} s", root.reveal-left);
+                    font-size: Theme.small;
+                    color: Theme.faint;
+                    vertical-alignment: center;
                 }
                 EyeButton {
                     open: root.revealed-password != "";
