@@ -4282,10 +4282,55 @@ msgstr ""
 
 #: ui/pages.slint:995
 msgctxt "DetailPage"
-msgid "Delete “{}” for good? This can't be undone."
+msgid "Lock"
+msgstr ""
+
+#: ui/pages.slint:1005
+msgctxt "DetailPage"
+msgid "Edit"
 msgstr ""
 
 #: ui/pages.slint:1011
+msgctxt "DetailPage"
+msgid "New item from it"
+msgstr ""
+
+#: ui/pages.slint:1011
+msgctxt "DetailPage"
+msgid "Change password"
+msgstr ""
+
+#: ui/pages.slint:1021
+msgctxt "DetailPage"
+msgid "Enlarge password"
+msgstr ""
+
+#: ui/pages.slint:1026
+msgctxt "DetailPage"
+msgid "Take out of the archive"
+msgstr ""
+
+#: ui/pages.slint:1026
+msgctxt "DetailPage"
+msgid "Archive"
+msgstr ""
+
+#: ui/pages.slint:1031
+msgctxt "DetailPage"
+msgid "Move to the trash"
+msgstr ""
+
+#: ui/pages.slint:1047 ui/pages.slint:1065
+msgctxt "DetailPage"
+msgid "Delete for good"
+msgstr ""
+
+#: ui/pages.slint:1056
+msgctxt "DetailPage"
+msgid "Delete “{}” for good? This can't be undone."
+msgstr ""
+
+#: ui/pages.slint:1072
 msgctxt "DetailPage"
 msgid "Keep it"
 msgstr ""

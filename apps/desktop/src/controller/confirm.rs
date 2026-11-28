@@ -28,6 +28,8 @@ pub(super) mod kind {
     /// Showing a hidden extra field of the edited item in clear (the argument: its name);
     /// the item lock's check follows the yes, asked in the same question.
     pub const UNHIDE_FIELD: i32 = 8;
+    /// Restoring an earlier version of the open item (the argument: when it was replaced).
+    pub const RESTORE_VERSION: i32 = 9;
 }
 
 impl Controller {
@@ -80,6 +82,7 @@ impl Controller {
             kind::FORGET_PASSKEY => self.passkey_signal(index, true),
             kind::REMOVE_FIELD => self.field_remove(index),
             kind::CLEAR_GENERATED => self.clear_generated_history(),
+            kind::RESTORE_VERSION => self.restore_version(index),
             _ => {}
         }
         // Not taken (the action had nothing to do): the next one asks again.

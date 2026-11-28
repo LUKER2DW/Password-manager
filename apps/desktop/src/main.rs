@@ -183,14 +183,24 @@ fn main() -> anyhow::Result<()> {
     let tray = vault_desktop::tray::install(&app);
     let in_tray = tray.is_some();
     let weak_controller = std::rc::Rc::downgrade(&controller);
+    let weak_app = app.as_weak();
     app.window().on_close_requested(move || {
         let keep = weak_controller
             .upgrade()
             .is_some_and(|controller| controller.close_to_tray(in_tray));
         if !keep {
             let _ = slint::quit_event_loop();
+            return slint::CloseRequestResponse::HideWindow;
         }
-        slint::CloseRequestResponse::HideWindow
+        // Into the notification area: hidden once a frame without any secret is drawn
+        // (close_to_tray hid them), so the frame Windows shows when it comes back has none.
+        let weak_app = weak_app.clone();
+        slint::Timer::single_shot(vault_desktop::controller::FRAME, move || {
+            if let Some(app) = weak_app.upgrade() {
+                let _ = app.hide();
+            }
+        });
+        slint::CloseRequestResponse::KeepWindowShown
     });
 
     if at_sign_in && in_tray && controller.starts_in_tray() {

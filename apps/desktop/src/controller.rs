@@ -49,6 +49,7 @@ mod attachments;
 mod attempts;
 mod autotype;
 mod browser;
+mod capture;
 mod change;
 mod cli_link;
 mod confirm;
@@ -74,6 +75,8 @@ mod updates;
 
 /// How long a copy started after an update waits for the one it replaced to end.
 pub const UPDATE_HANDOVER: std::time::Duration = updates::HANDOVER;
+/// How long the window waits for a frame without secrets before it leaves the screen.
+pub const FRAME: std::time::Duration = capture::FRAME;
 mod watch;
 mod weigh;
 
@@ -782,6 +785,8 @@ struct State {
     item_lock_open_for: u32,
     /// A secret of a locked item is shown with one use: hiding it closes the lock.
     spend_on_conceal: bool,
+    /// Whether the window is kept out of screen captures now, as last applied (capture.rs).
+    capture_excluded: Option<bool>,
     /// The clocks unlock attempts are timed by (the tests put their own in its place).
     clock: fn() -> device::Clock,
     /// The breach check of a new master password (the tests put a stand-in in its place).
@@ -810,6 +815,8 @@ struct Timers {
     relock: Timer,
     /// Counts down the item lock's wait after wrong answers.
     item_lock_wait: Timer,
+    /// Checks twice a second whether the window may show in captures (capture.rs).
+    capture: Timer,
     /// Sync: a round a moment after a save, and one every few minutes.
     sync_soon: Timer,
     sync_every: Timer,
@@ -990,6 +997,7 @@ impl Controller {
                 guard_attempts: 0,
                 item_lock_open_for: device::ITEM_LOCK_OPEN_BEFORE,
                 spend_on_conceal: false,
+                capture_excluded: None,
                 clock: device::Clock::read,
                 leak_count: vault_platform::leak_check::count,
                 weak_kept: None,
@@ -1035,10 +1043,12 @@ impl Controller {
         app.set_update_install(controller.state.borrow().settings.update_install);
         app.set_sidebar_hidden(controller.state.borrow().settings.sidebar_hidden);
         app.set_secure_desktop(controller.state.borrow().settings.secure_desktop);
+        app.set_allow_capture(controller.state.borrow().settings.allow_capture);
         let language = controller.state.borrow().settings.language.clone();
         crate::i18n::apply(&language);
         app.set_language(crate::i18n::choice_of(&language));
         controller.wire(app);
+        controller.capture_setting_changed();
         controller.install_shortcuts(app);
         controller.show_extension_browsers();
         controller.show_extension_source();
@@ -1072,6 +1082,8 @@ impl Controller {
                         $body;
                         // Back/forward remember wherever the action led.
                         $c.note_place();
+                        // Kept out of captures before a secret it shows is drawn.
+                        $c.refresh_capture();
                     }
                 });
             }};
@@ -1088,6 +1100,7 @@ impl Controller {
                     let on = !c.showing.row_data(index).unwrap_or(false);
                     c.showing.set_row_data(index, on);
                     c.refresh_shown(index);
+                    c.refresh_capture();
                 }
             });
         }
@@ -1298,6 +1311,8 @@ impl Controller {
         on!(on_choose_keyfile, |c| c.choose_keyfile());
         on!(on_keyfile_action, |c, what| c.keyfile_action(what));
         on!(on_unlock_item, |c| c.unlock_secrets(AfterUnlock::Show));
+        on!(on_reveal_version_value, |c, version, value| c
+            .reveal_version_value(version, value));
         on!(on_item_lock_open_for, |c, choice| c.set_each_use(choice));
         on!(on_unlock_item_hello, |c| c
             .unlock_secrets_hello(AfterUnlock::Show));
@@ -1715,6 +1730,12 @@ impl Controller {
     /// extension would find it open), or open one vault under another one's file, whose next
     /// save would write the first vault's contents over the second.
     fn finish_job(&self, result: JobResult, ticket: &JobTicket) {
+        self.finish_job_shown(result, ticket);
+        // What the job showed is kept out of captures before it is drawn.
+        self.refresh_capture();
+    }
+
+    fn finish_job_shown(&self, result: JobResult, ticket: &JobTicket) {
         let app = self.app();
         app.set_busy(false);
         app.set_quick_waiting(false);
@@ -3082,6 +3103,9 @@ impl Controller {
     /// Lock does.
     pub fn windows_session_ended() {
         if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
+            // Windows shows the window's last frame when the session comes back: none shows
+            // a secret, whether the vault locks or not.
+            controller.leaving_screen();
             let lock = {
                 let state = controller.state.borrow();
                 state.settings.lock_with_windows && state.vault_open
@@ -3129,7 +3153,9 @@ impl Controller {
         // on screen is hidden again.
         self.timers.totp.stop();
         self.timers.auth.stop();
-        self.conceal();
+        // Its last frame, shown again when it comes back, holds no secret (main.rs hides the
+        // window once that frame is drawn).
+        self.leaving_screen();
         // Settings → Security: hidden in the notification area, the vault locks too.
         let lock = {
             let state = self.state.borrow();
@@ -3620,6 +3646,7 @@ impl Controller {
         self.conceal();
         self.timers.totp.stop();
         app.set_notes_shown(false);
+        app.set_detail_open_version(-1);
         app.set_confirming_delete(false);
         app.set_detail_locked(false);
         let Some((id, item)) = self.selected_item_raw() else {
@@ -3754,29 +3781,81 @@ impl Controller {
             SharedString::from(view::date(item.expires_at))
         });
         app.set_detail_expired(item.expires_at != 0 && item.expires_at <= view::now_unix());
-        let offset = vault_platform::locale::utc_offset_minutes();
         let versions: Vec<VersionRow> = if locked {
             Vec::new()
         } else {
-            // Each version, with what the change that replaced it altered (against the next
-            // version, or the item as it is now).
-            item.versions
-                .iter()
-                .enumerate()
-                .map(|(i, version)| {
-                    let after = item.versions.get(i + 1).map_or(item, |next| &next.item);
-                    let changes = view::version_changes(&version.item, after);
-                    VersionRow {
-                        date: SharedString::from(view::date_time(version.saved_at, offset)),
-                        changes: ModelRc::from(Rc::new(VecModel::from(changes))),
-                    }
-                })
-                .collect()
+            self.version_rows(item)
         };
         if versions.is_empty() {
             app.set_detail_versions_shown(false);
         }
         app.set_detail_versions(ModelRc::from(Rc::new(VecModel::from(versions))));
+    }
+
+    /// Each earlier version: what the change that replaced it altered (against the next
+    /// version, or the item as it is now), whether it holds what the item holds now (nothing
+    /// to restore then), and its values, each marked when the item holds something else now.
+    /// A secret value is filled only while its eye shows it (`reveal_version_value`).
+    fn version_rows(&self, item: &ItemData) -> Vec<VersionRow> {
+        let app = self.app();
+        let shown = (app.get_revealed_version(), app.get_revealed_version_value());
+        let offset = vault_platform::locale::utc_offset_minutes();
+        item.versions
+            .iter()
+            .enumerate()
+            .map(|(i, version)| {
+                let after = item.versions.get(i + 1).map_or(item, |next| &next.item);
+                let changes = view::version_changes(&version.item, after);
+                let values: Vec<crate::ui::VersionValue> =
+                    view::version_values(&version.item, item)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(j, value)| {
+                            let visible = !value.secret
+                                || (usize::try_from(shown.0) == Ok(i)
+                                    && usize::try_from(shown.1) == Ok(j));
+                            crate::ui::VersionValue {
+                                code: value.code,
+                                name: SharedString::from(value.name.as_str()),
+                                value: if visible {
+                                    SharedString::from(value.value.as_str())
+                                } else {
+                                    SharedString::new()
+                                },
+                                secret: value.secret,
+                                differs: value.differs,
+                            }
+                        })
+                        .collect();
+                VersionRow {
+                    date: SharedString::from(view::date_time(version.saved_at, offset)),
+                    changes: ModelRc::from(Rc::new(VecModel::from(changes))),
+                    same: !version.item.contents_differ(item),
+                    values: ModelRc::from(Rc::new(VecModel::from(values))),
+                }
+            })
+            .collect()
+    }
+
+    /// Shows one secret value of an earlier version (or hides it again), as a password's eye:
+    /// behind the item lock's check, for the reveal's countdown, one secret at a time.
+    fn reveal_version_value(&self, version: i32, value: i32) {
+        let app = self.app();
+        let again =
+            app.get_revealed_version() == version && app.get_revealed_version_value() == value;
+        self.conceal();
+        if again {
+            return;
+        }
+        let Some((_, item)) = self.selected_item() else {
+            return;
+        };
+        app.set_revealed_version(version);
+        app.set_revealed_version_value(value);
+        let rows = self.version_rows(&item);
+        app.set_detail_versions(ModelRc::from(Rc::new(VecModel::from(rows))));
+        self.start_reveal_countdown();
+        self.spend_when_hidden(self.selected_guarded());
     }
 
     fn tick_totp(&self) {
@@ -3860,6 +3939,16 @@ impl Controller {
         app.set_revealed_field(-1);
         app.set_revealed_field_value(SharedString::new());
         app.set_reveal_left(0);
+        // An earlier version's secret shown: its rows again, without it.
+        if app.get_revealed_version() >= 0 {
+            app.set_revealed_version(-1);
+            app.set_revealed_version_value(-1);
+            let rows = self
+                .selected_item()
+                .map(|(_, item)| self.version_rows(&item))
+                .unwrap_or_default();
+            app.set_detail_versions(ModelRc::from(Rc::new(VecModel::from(rows))));
+        }
         // A locked item's secret was shown for its one use: hidden, the lock closes again.
         let spent = std::mem::take(&mut self.state.borrow_mut().spend_on_conceal);
         if spent && self.state.borrow().secrets_open {
@@ -4164,14 +4253,37 @@ impl Controller {
         let Ok(index) = usize::try_from(index) else {
             return;
         };
-        if self.selected_item().is_none() {
+        let Some((_, item)) = self.selected_item() else {
+            return;
+        };
+        let Some(version) = item.versions.get(index) else {
+            return;
+        };
+        // Nothing to restore: it holds what the item holds now.
+        if !version.item.contents_differ(&item) {
             return;
         }
+        // Asked first, naming the version by its date.
+        if !self.take_confirmed(confirm::kind::RESTORE_VERSION) {
+            let date = view::date_time(
+                version.saved_at,
+                vault_platform::locale::utc_offset_minutes(),
+            );
+            self.ask_confirm(
+                confirm::kind::RESTORE_VERSION,
+                i32::try_from(index).unwrap_or(-1),
+                &date,
+            );
+            return;
+        }
+        let guarded = self.selected_guarded();
         self.app().set_detail_versions_shown(false);
         self.change_selected(
             |vault, id| vault.restore_version(id, index),
             notice::VERSION_RESTORED,
         );
+        // A locked item's contents changed: with one use, that was its use.
+        self.spend_use(guarded);
     }
 
     /// Opens the editor on a new item in the shape of the selected template.
@@ -5499,6 +5611,7 @@ impl Controller {
         app.set_auto_lock_minutes(settings.auto_lock_minutes as i32);
         app.set_lock_with_windows(settings.lock_with_windows);
         app.set_secure_desktop(settings.secure_desktop);
+        app.set_allow_capture(settings.allow_capture);
         app.set_lock_on_tray(settings.lock_on_tray);
         app.set_conceal_on_blur(settings.conceal_on_blur);
         app.set_master_at_start(settings.master_at_start);
@@ -6494,6 +6607,7 @@ impl Controller {
             update_install: app.get_update_install(),
             sidebar_hidden: app.get_sidebar_hidden(),
             secure_desktop: app.get_secure_desktop(),
+            allow_capture: app.get_allow_capture(),
             site_rules: self.state.borrow().settings.site_rules.clone(),
             master_at_start: app.get_master_at_start(),
             lock_on_tray: app.get_lock_on_tray(),
@@ -6523,7 +6637,11 @@ impl Controller {
             (state.settings.quick_hotkey, state.settings.lock_hotkey)
         };
         let locked_fill_was_on = self.state.borrow().settings.browser_locked_fill;
+        let capture_was = self.state.borrow().settings.allow_capture;
         self.state.borrow_mut().settings = settings.clone();
+        if capture_was != settings.allow_capture {
+            self.capture_setting_changed();
+        }
         if hotkeys_were != (settings.quick_hotkey, settings.lock_hotkey) {
             self.apply_hotkeys();
         }

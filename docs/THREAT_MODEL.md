@@ -171,6 +171,19 @@ On top of that:
   sleeps or hibernates.
 - A custom master-password input that does not leave copies of the string in memory.
 - Window excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE` on Windows, `FLAG_SECURE` on Android).
+  On Windows the person may allow screenshots and screen sharing of the window (Settings →
+  Security, off by default); the window is still kept out while any secret shows in clear (a
+  revealed password or hidden field, an open eye, the editor, the generator, the kit's keys,
+  the onboarding), checked after every action and job before the secret is drawn, and twice a
+  second besides. Windows hides a whole window or nothing, so the window goes dark in a
+  capture meanwhile. With it allowed, any program that captures the screen sees the rest of
+  the window (names, usernames, websites, notes of logins).
+- **The window's last frame.** Windows shows a window's last frame when it comes back (from
+  the secure desktop, the notification area, minimized, Windows' lock screen) before the app
+  draws again, and in the taskbar's preview. Before the window leaves the screen every shown
+  secret is hidden and every eye closed, and the window is hidden or minimized only after a
+  frame without them is drawn; for the secure desktop the window is also covered by a plain
+  page until the person is back and it has drawn again.
 - What the window shows is also read through the accessibility tree (UI Automation), by
   screen readers and by any program of the same user. A revealed password, PIN or private
   key, a sensitive field, one-time and recovery codes, notes, a generated password, the
@@ -882,7 +895,9 @@ own credential prompts and UAC keep other programs out; then it switches back.
   every desktop. The prompt doesn't start unless the desktop to come back to is known (not
   while another, like the lock screen or a UAC prompt, has the input). The typed password goes
   from each `WM_CHAR` straight into a `SecretBuffer` (no edit control, no Slint string), and
-  the window draws only how many characters there are. Not tried by hand yet: killing the app
+  the window draws only how many characters there are. Before the switch every eye of the app
+  is closed and its window covered, and the switch waits for that frame: switching back,
+  Windows shows the app's last frame for a moment, which then holds nothing. Not tried by hand yet: killing the app
   while the prompt shows, and two screens of different scaling.
 
 > **Honest limit:** malware running as the user while the vault is unlocked can, in theory, read

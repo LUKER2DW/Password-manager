@@ -4335,3 +4335,4 @@ msgid "Too many wrong answers. Try again in {n} second."
 msgid_plural "Too many wrong answers. Try again in {n} seconds."
 msgstr[0] "Respostas erradas demais. Tente de novo em {n} segundo."
 msgstr[1] "Respostas erradas demais. Tente de novo em {n} segundos."
+

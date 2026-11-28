@@ -273,7 +273,15 @@ impl Controller {
     }
 
     pub(super) fn window_minimize(&self) {
-        self.app().window().set_minimized(true);
+        // Its last frame, shown again when it comes back and in the taskbar's preview, holds
+        // no secret: they are hidden and one frame drawn before it goes.
+        self.leaving_screen();
+        let weak = self.app.clone();
+        slint::Timer::single_shot(super::capture::FRAME, move || {
+            if let Some(app) = weak.upgrade() {
+                app.window().set_minimized(true);
+            }
+        });
     }
 
     pub(super) fn window_toggle_maximized(&self) {
@@ -321,6 +329,16 @@ impl Controller {
                     if let Some(controller) = weak.upgrade() {
                         let app = controller.app();
                         app.set_window_maximized(app.window().is_maximized());
+                    }
+                });
+            }
+            // Minimized or hidden behind others: its last frame, shown again when it comes
+            // back (and in the taskbar's preview), holds no secret.
+            if matches!(event, WindowEvent::Occluded(true)) {
+                let weak = weak.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(controller) = weak.upgrade() {
+                        controller.leaving_screen();
                     }
                 });
             }

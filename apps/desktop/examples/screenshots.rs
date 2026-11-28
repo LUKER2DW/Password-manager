@@ -610,8 +610,10 @@ fn main() {
     // A new password: the old one goes to the history.
     type_into(&app, 4, "Gh-new-9!xQ2#rTz8wLm");
     app.invoke_save_item();
-    // Replacing a saved password asks first.
-    app.invoke_confirm_answered(true);
+    // Replacing a saved password asks first: yes.
+    if app.get_confirm_kind() != 0 {
+        app.invoke_confirm_answered(true);
+    }
     app.invoke_show_history();
     app.invoke_reveal_history(0);
     camera.shot("vault-history", "Password history, one entry shown");
@@ -622,6 +624,19 @@ fn main() {
         "vault-versions",
         "Earlier versions of the whole item, each with Restore",
     );
+    // One opened: what it held, what differs from now, the old password behind its eye.
+    app.set_detail_open_version(0);
+    camera.shot(
+        "vault-version-values",
+        "An earlier version opened: its values, what differs from now, secrets masked",
+    );
+    app.invoke_restore_version(0);
+    camera.shot(
+        "vault-version-restore",
+        "Restoring an earlier version asks first",
+    );
+    app.invoke_confirm_answered(false);
+    app.set_detail_open_version(-1);
     app.set_detail_versions_shown(false);
     // A new identity starts with every detail it offers.
     app.invoke_select_category(7);
@@ -708,6 +723,8 @@ fn main() {
         };
     app.set_security_log(slint::ModelRc::from(std::rc::Rc::new(
         slint::VecModel::from(vec![
+            line(20, "2026-11-27 21:15", "", "Bank", "device"),
+            line(21, "2026-11-27 21:15", "", "", "typed"),
             line(3, "2026-11-27 21:14", "github.com", "GitHub", "login"),
             line(2, "2026-11-27 21:12", "", "", "password"),
             line(1, "2026-11-27 08:03", "", "", "device"),
@@ -718,6 +735,7 @@ fn main() {
     )));
     app.set_security_log_more(12);
     app.set_secure_desktop(true);
+    app.set_allow_capture(true);
     camera.shot(
         "settings-full",
         "Settings → Security, whole: unlock protection level, Apply asks first",
@@ -1403,6 +1421,13 @@ fn main() {
         "vault-protected-wrong",
         "Item lock: a wrong PIN, tries left",
     );
+    // Wrong answers wait: the lock box counts down, Unlock waits with it.
+    app.global::<vault_desktop::ui::ItemLock>().set_wait(42);
+    camera.shot(
+        "vault-protected-wait",
+        "Item lock: too many wrong answers, the next one waits (counted down)",
+    );
+    app.global::<vault_desktop::ui::ItemLock>().set_wait(0);
     app.invoke_open_authenticator();
     camera.shot(
         "authenticator-locked",

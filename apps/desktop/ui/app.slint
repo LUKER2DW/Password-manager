@@ -951,6 +951,11 @@ export component AppWindow inherits Window {
     callback copy-field(int);
     in property <int> revealed-field: -1;
     in property <string> revealed-field-value;
+    in property <int> revealed-version: -1;
+    in property <int> revealed-version-value: -1;
+    callback reveal-version-value(int, int);
+    // The earlier version open below its line on the item page (-1 none).
+    in-out property <int> detail-open-version: -1;
     callback reveal-field(int);
     callback open-url(int);
     callback start-password-change();
@@ -1207,6 +1212,11 @@ export component AppWindow inherits Window {
     // Hello, and how many days Windows Hello opens the vault before the password is asked.
     in-out property <bool> lock-on-tray;
     in-out property <bool> conceal-on-blur: true;
+    // Settings → Security: screenshots and screen sharing may show the window (capture.rs).
+    in-out property <bool> allow-capture;
+    // A plain page over the whole window while it is away (the secure desktop): the frame
+    // Windows shows when it comes back holds nothing (capture.rs).
+    in property <bool> covered;
     in-out property <bool> master-at-start;
     in-out property <int> hello-master-days: 14;
     // Settings → Appearance: the shortcuts from any program (0 off, then the offered keys), and
@@ -1572,6 +1582,10 @@ export component AppWindow inherits Window {
                 copy-field(i) => { root.copy-field(i); }
                 revealed-field: root.revealed-field;
                 revealed-field-value: root.revealed-field-value;
+                revealed-version: root.revealed-version;
+                open-version <=> root.detail-open-version;
+                revealed-version-value: root.revealed-version-value;
+                reveal-version-value(v, i) => { root.reveal-version-value(v, i); }
                 reveal-field(i) => { root.reveal-field(i); }
                 open-url(i) => { root.open-url(i); }
                 start-password-change => { root.start-password-change(); }
@@ -1768,6 +1782,7 @@ export component AppWindow inherits Window {
                 lock-with-windows <=> root.lock-with-windows;
                 lock-on-tray <=> root.lock-on-tray;
                 conceal-on-blur <=> root.conceal-on-blur;
+                allow-capture <=> root.allow-capture;
                 master-at-start <=> root.master-at-start;
                 hello-master-days <=> root.hello-master-days;
                 quick-hotkey <=> root.quick-hotkey;
@@ -2111,6 +2126,7 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 4 ? @tr("Remove “{}”?", root.confirm-arg)
             : root.confirm-kind == 6 ? @tr("Remove the hidden field “{}”?", root.confirm-arg)
             : root.confirm-kind == 8 ? @tr("Show “{}” as plain text?", root.confirm-arg)
+            : root.confirm-kind == 9 ? @tr("Restore the version replaced on {}?", root.confirm-arg)
             : @tr("Clear the history of generated passwords?");
         text: root.confirm-kind == 1 ? @tr("The new password is saved in its place. The old one stays in the item's password history, in case the site didn't take the change.")
             : root.confirm-kind == 2 ? @tr("The passkey for {} is gone once you save the item. The site still expects it until you remove it in the site's security settings too.", root.confirm-arg)
@@ -2120,10 +2136,11 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 6 ? @tr("Its value is gone once you save the item.")
             : root.confirm-kind == 8 ? (root.guard-hello-on ? @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Windows Hello confirms it's you first.")
                 : @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Confirm it's you first."))
+            : root.confirm-kind == 9 ? @tr("The item takes that version's title, username, password, websites, notes, codes and fields. What it holds now is kept as an earlier version, so you can go back.")
             : @tr("Every password the generator made and you used is deleted from this list. The logins keep theirs.");
         action: root.confirm-kind == 1 ? @tr("Replace") : root.confirm-kind == 3 || root.confirm-kind == 7 ? @tr("Clear")
-            : root.confirm-kind == 8 ? @tr("Show as plain text") : @tr("Remove");
-        danger: true;
+            : root.confirm-kind == 8 ? @tr("Show as plain text") : root.confirm-kind == 9 ? @tr("Restore") : @tr("Remove");
+        danger: root.confirm-kind != 9;
         // Showing a hidden field asks the item lock's check here (Windows Hello, or what it
         // takes typed: field 11).
         asks-master: root.confirm-kind == 8 && !root.guard-hello-on;
@@ -2747,4 +2764,13 @@ export component AppWindow inherits Window {
     if !root.window-maximized: ResizeEdge { direction: 3; x: 0px; y: 0px; width: 8px; height: 8px; resize(d) => { root.window-resize(d); } }
     if !root.window-maximized: ResizeEdge { direction: 6; x: 0px; y: root.height - 8px; width: 8px; height: 8px; resize(d) => { root.window-resize(d); } }
     if !root.window-maximized: ResizeEdge { direction: 5; x: root.width - 8px; y: root.height - 8px; width: 8px; height: 8px; resize(d) => { root.window-resize(d); } }
+    // Over everything, the last thing drawn; takes every click while it shows.
+    if root.covered: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: Theme.canvas;
+        TouchArea { }
+    }
 }

@@ -218,17 +218,33 @@ impl Controller {
                 keys: messages.invoke_secure_prompt(2).into(),
             };
             self.set_error(super::error::NONE, "");
-            super::syncing::off_thread(
-                super::Runner::Thread,
-                move || secure_desktop::ask(&words).map_err(|err| format!("{err:#}")),
-                |controller, result| controller.secure_typed(result),
-            );
+            // Windows shows this window's last frame when it switches back: every eye is
+            // closed and the window covered first, and the switch waits for that frame.
+            self.hide_shown_secrets();
+            self.set_covered(true);
+            app.window().request_redraw();
+            let weak = self.weak();
+            slint::Timer::single_shot(super::capture::FRAME, move || {
+                let Some(controller) = weak.upgrade() else {
+                    return;
+                };
+                super::syncing::off_thread(
+                    super::Runner::Thread,
+                    move || secure_desktop::ask(&words).map_err(|err| format!("{err:#}")),
+                    |controller, result| controller.secure_typed(result),
+                );
+                drop(controller);
+            });
         }
     }
 
     #[cfg(windows)]
     fn secure_typed(&self, result: Result<vault_platform::secure_desktop::Prompted, String>) {
         use vault_platform::secure_desktop::Prompted;
+        // Back on the normal desktop: no eye opens by itself, so what the next frame draws
+        // (with the cover gone) holds no secret.
+        self.hide_shown_secrets();
+        self.set_covered(false);
         match result {
             Ok(Prompted::Typed(typed)) => {
                 // Still on the unlock screen (the vault wasn't opened another way meanwhile).

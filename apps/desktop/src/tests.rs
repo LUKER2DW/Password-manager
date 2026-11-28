@@ -34,6 +34,8 @@ const NEW_PASSWORD: &str = "desktop test passphrase two";
 mod attempts;
 /// Auto-type into a desktop in memory.
 mod autotype;
+/// Screen capture allowed only while no secret shows; secrets hidden before the window goes.
+mod capture;
 /// Every use asks: one use per answer to the item lock, and the wait after wrong ones.
 mod each_use;
 /// A new password's review: the warnings, the breach check, the protected export's floor.
@@ -46,6 +48,8 @@ mod review;
 mod secret_key;
 /// The SSH agent: keys listed while open, every signature asked, the item lock respected.
 mod ssh_agent;
+/// An item's earlier versions: their values, what differs, restoring asked first.
+mod versions;
 
 /// The clock the main flow's item lock tries read, moved past each wait.
 static ITEM_NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);

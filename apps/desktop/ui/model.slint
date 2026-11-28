@@ -76,9 +76,20 @@ export struct HistoryRow {
 }
 
 // An earlier version of the item shown (Earlier versions, format v11), oldest first.
+// One value an earlier version held (view::version_values).
+export struct VersionValue {
+    code: int,        // what it is (Messages.change-name; 7 a field, named by `name`)
+    name: string,
+    value: string,    // a secret's only while it is shown, "" otherwise
+    secret: bool,
+    differs: bool,    // not what the item holds now
+}
+
 export struct VersionRow {
     date: string,     // when it stopped being the current version
     changes: [int],   // what the change after it altered (Messages.change-name)
+    same: bool,       // its contents are the item's now: nothing to restore
+    values: [VersionValue],
 }
 
 // A password made by the generator and used (Generator page, newest first).

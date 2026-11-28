@@ -360,6 +360,12 @@ export component DetailPage inherits Rectangle {
     // One hidden extra field (card number, security code, a hidden field) shown on request.
     in property <int> revealed-field: -1;
     in property <string> revealed-field-value;
+    // An earlier version's secret value shown (its version and its place), and its eye.
+    in property <int> revealed-version: -1;
+    in property <int> revealed-version-value: -1;
+    callback reveal-version-value(int, int);
+    // The earlier version whose values are open below its line (-1 none).
+    in-out property <int> open-version: -1;
     callback reveal-field(int);
     callback open-url(int);
     callback copy-url(int);
@@ -903,11 +909,15 @@ export component DetailPage inherits Rectangle {
                 padding-top: 6px;
                 padding-bottom: 10px;
                 spacing: 2px;
-                for version[index] in root.versions: Rectangle {
+                for version[index] in root.versions: VerticalLayout {
+                  Rectangle {
                     height: 36px;
                     border-radius: Theme.radius;
-                    background: version-touch.has-hover ? Theme.hover : transparent;
-                    version-touch := TouchArea { }
+                    background: version-touch.has-hover || root.open-version == index ? Theme.hover : transparent;
+                    version-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.open-version = root.open-version == index ? -1 : index; }
+                    }
                     HorizontalLayout {
                         padding-left: 10px;
                         padding-right: 4px;
@@ -938,12 +948,58 @@ export component DetailPage inherits Rectangle {
                                 vertical-alignment: center;
                             }
                         }
-                        QuietButton {
+                        if version.same: Text {
+                            text: @tr("Same as now");
+                            font-size: Theme.small;
+                            color: Theme.faint;
+                            vertical-alignment: center;
+                        }
+                        if !version.same: QuietButton {
                             text: @tr("Restore");
                             enabled: !root.locked && !root.trashed;
                             clicked => { root.restore-version(index); }
                         }
                     }
+                  }
+                  // What it held, each value marked where the item holds something else now.
+                  if root.open-version == index: VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 4px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    for value[place] in version.values: HorizontalLayout {
+                        spacing: 10px;
+                        height: 30px;
+                        Text {
+                            width: 176px;
+                            text: value.code == 7 ? value.name : Messages.change-name(value.code);
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: value.secret && value.value == "" ? "••••••••" : value.value == "" ? "—" : value.value;
+                            font-size: Theme.body;
+                            color: value.differs ? Theme.ink : Theme.graphite;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-label: value.secret ? "" : self.text;
+                        }
+                        if value.differs: Text {
+                            text: @tr("not what it holds now");
+                            font-size: Theme.small;
+                            color: Theme.marker;
+                            vertical-alignment: center;
+                        }
+                        if value.secret: EyeButton {
+                            open: root.revealed-version == index && root.revealed-version-value == place;
+                            clicked => { root.reveal-version-value(index, place); }
+                        }
+                    }
+                  }
                 }
             }
 
@@ -2709,6 +2765,7 @@ export component SettingsPage inherits Rectangle {
     property <bool> security-log-confirm;
     in-out property <bool> lock-on-tray;
     in-out property <bool> conceal-on-blur;
+    in-out property <bool> allow-capture;
     in-out property <bool> master-at-start;
     in-out property <int> hello-master-days;
     in-out property <int> quick-hotkey;
@@ -2939,6 +2996,21 @@ export component SettingsPage inherits Rectangle {
                             text: @tr("Hide a shown password when you switch to another window");
                             checked <=> root.conceal-on-blur;
                             toggled => { root.settings-changed(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Check {
+                                text: @tr("Allow screenshots and screen sharing of this window");
+                                checked <=> root.allow-capture;
+                                toggled => { root.settings-changed(); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Hint {
+                                    text: @tr("Off: screenshots, recordings and screen sharing show this window as a dark box, and so does most malware that grabs the screen. On: they show it, except while a secret shows in clear (a password or hidden field you revealed, the editor, the generator, the emergency kit's keys). Windows can only hide a whole window, not part of it, so the whole window goes dark meanwhile. Anything that captures the screen sees what the window shows while this is on.");
+                                }
+                            }
                         }
                         Stepper {
                             label: @tr("Clear copied secrets after");

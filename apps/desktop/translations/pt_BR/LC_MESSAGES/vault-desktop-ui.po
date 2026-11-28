@@ -6575,3 +6575,32 @@ msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. A sen
 msgctxt "KitPage"
 msgid "The kit's keys and its PDF password are behind the item lock. Your master password shows them."
 msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. Sua senha mestra as mostra."
+
+
+msgctxt "SettingsPage"
+msgid "Allow screenshots and screen sharing of this window"
+msgstr "Permitir capturas de tela e compartilhamento de tela desta janela"
+
+msgctxt "SettingsPage"
+msgid "Off: screenshots, recordings and screen sharing show this window as a dark box, and so does most malware that grabs the screen. On: they show it, except while a secret shows in clear (a password or hidden field you revealed, the editor, the generator, the emergency kit's keys). Windows can only hide a whole window, not part of it, so the whole window goes dark meanwhile. Anything that captures the screen sees what the window shows while this is on."
+msgstr "Desativado: capturas de tela, gravações e compartilhamento de tela mostram esta janela como uma caixa escura, assim como a maioria dos programas maliciosos que capturam a tela. Ativado: elas a mostram, exceto enquanto um segredo aparece às claras (uma senha ou campo oculto que você revelou, o editor, o gerador, as chaves do kit de emergência). O Windows só consegue esconder uma janela inteira, não parte dela, então a janela inteira fica escura nesse meio-tempo. Com isto ativado, qualquer coisa que capture a tela vê o que a janela mostra."
+
+msgctxt "AppWindow"
+msgid "Restore the version replaced on {}?"
+msgstr "Restaurar a versão substituída em {}?"
+
+msgctxt "AppWindow"
+msgid "The item takes that version's title, username, password, websites, notes, codes and fields. What it holds now is kept as an earlier version, so you can go back."
+msgstr "O item recebe o título, o usuário, a senha, os sites, as notas, os códigos e os campos dessa versão. O que ele tem agora fica guardado como uma versão anterior, para você poder voltar."
+
+msgctxt "AppWindow"
+msgid "Restore"
+msgstr "Restaurar"
+
+msgctxt "DetailPage"
+msgid "Same as now"
+msgstr "Igual ao atual"
+
+msgctxt "DetailPage"
+msgid "not what it holds now"
+msgstr "diferente do atual"

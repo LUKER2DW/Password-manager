@@ -459,6 +459,114 @@ pub fn version_changes(before: &vault_core::ItemData, after: &vault_core::ItemDa
     changes
 }
 
+/// One value an earlier version held, as its row shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionValue {
+    /// What it is (`version_changes`' codes; 7 a field, named by `name`).
+    pub code: i32,
+    pub name: String,
+    pub value: String,
+    /// Shown masked until its eye is used (behind the item lock's check).
+    pub secret: bool,
+    /// Not what the item holds now.
+    pub differs: bool,
+}
+
+/// What an earlier version held, each value marked when the item holds something else now:
+/// the title, username, websites, password, notes, one-time code's secret, every field and
+/// the recovery codes. A value empty in both is left out.
+pub fn version_values(
+    version: &vault_core::ItemData,
+    current: &vault_core::ItemData,
+) -> Vec<VersionValue> {
+    let mut values = Vec::new();
+    let push = |values: &mut Vec<VersionValue>, code: i32, value: String, now: String, secret| {
+        if value.is_empty() && now.is_empty() {
+            return;
+        }
+        let differs = value != now;
+        values.push(VersionValue {
+            code,
+            name: String::new(),
+            value,
+            secret,
+            differs,
+        });
+    };
+    push(
+        &mut values,
+        1,
+        version.title.clone(),
+        current.title.clone(),
+        false,
+    );
+    push(
+        &mut values,
+        2,
+        version.username.clone(),
+        current.username.clone(),
+        false,
+    );
+    push(
+        &mut values,
+        4,
+        version.urls.join(", "),
+        current.urls.join(", "),
+        false,
+    );
+    push(
+        &mut values,
+        3,
+        version.password.clone(),
+        current.password.clone(),
+        true,
+    );
+    // A secure note's text is its secret.
+    let note_secret = version.kind == vault_core::ItemKind::SecureNote;
+    push(
+        &mut values,
+        5,
+        version.notes.clone(),
+        current.notes.clone(),
+        note_secret,
+    );
+    push(
+        &mut values,
+        6,
+        version.totp.clone(),
+        current.totp.clone(),
+        true,
+    );
+    for field in &version.custom_fields {
+        let now = current
+            .custom_fields
+            .iter()
+            .find(|f| f.name == field.name)
+            .map(|f| f.value.clone())
+            .unwrap_or_default();
+        let differs = now != field.value;
+        if field.value.is_empty() && !differs {
+            continue;
+        }
+        values.push(VersionValue {
+            code: 7,
+            name: field.name.clone(),
+            value: field.value.clone(),
+            secret: field.sensitive,
+            differs,
+        });
+    }
+    let codes = |item: &vault_core::ItemData| {
+        item.recovery_codes
+            .iter()
+            .map(|c| c.code.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    push(&mut values, 8, codes(version), codes(current), true);
+    values
+}
+
 /// A date typed as `YYYY-MM-DD` (the form [`date`] writes), as Unix seconds at midnight UTC.
 /// `None` when it isn't one.
 pub fn parse_date(text: &str) -> Option<i64> {
@@ -713,6 +821,38 @@ pub fn group_code(code: &str) -> String {
         format!("{a} {b}")
     } else {
         code.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+    use vault_core::{CustomField, ItemData};
+
+    #[test]
+    fn a_version_shows_its_values_and_what_differs_from_now() {
+        let mut old = ItemData::login("Mail", "me", "old-pw", "https://mail.example");
+        old.custom_fields.push(CustomField {
+            name: "PIN".into(),
+            value: "1234".into(),
+            sensitive: true,
+        });
+        let mut now = old.clone();
+        now.password = "new-pw".into();
+        now.notes = "added later".into();
+        let values = version_values(&old, &now);
+        let get = |code: i32| values.iter().find(|v| v.code == code).unwrap();
+        assert!(!get(1).differs && !get(2).differs && !get(4).differs);
+        assert!(get(3).differs && get(3).secret && get(3).value == "old-pw");
+        // Empty then, something now: shown as empty, marked.
+        assert!(get(5).differs && get(5).value.is_empty());
+        let pin = get(7);
+        assert_eq!(
+            (pin.name.as_str(), pin.secret, pin.differs),
+            ("PIN", true, false)
+        );
+        // Nothing empty in both (no code, no recovery codes).
+        assert!(values.iter().all(|v| v.code != 6 && v.code != 8));
     }
 }
 
