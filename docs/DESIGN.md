@@ -77,8 +77,21 @@ Scale 12 / 14 / 16 / 21 / 28 / 44 px. Radius 6 px. Controls 38 px tall.
   Paste, Select all. A secret field (and a field holding a secret, such as a card number) never
   copies or cuts; a note's text is copied through the app (out of the clipboard's history,
   cleared after the usual time).
-- **Notes on the item page** — in a card of their own, exactly as typed (line breaks and blank
-  lines kept), wrapped and selectable, with Copy for the whole note.
+- **Notes on the item page** — under their heading with an eye and Copy, in a card of their own,
+  exactly as typed (line breaks and blank lines kept), wrapped and selectable; hidden until the
+  eye shows them (a note may hold secrets).
+- **Item page** — a header with the item's icon tile, its title and one quiet line (its folder,
+  else its kind, and when it was updated), the star and Edit; then one card of equal rows (label
+  with its coloured icon, value, actions on the right; a password's strength as four short bars
+  in its own row). A website shows only on logins; an identity's rows are grouped under small
+  headings (Person, Documents, Contact, Address, Work); an SSH key has its `ssh` command to copy.
+- **Editor** — a header of a 60 px icon tile with a small pencil (a click opens the icon
+  choices), the title as a large underlined field and the folder on the right; the content in
+  section cards (panel background, 1 px rule, 10 px radius, a small heading with its coloured
+  icon: Sign-in, Two-step sign-in, Notes and more, Card, Person, Documents…); at the end one bar
+  of the same card with the check boxes that apply to the kind in a row and Cancel and Save on
+  its right. Short fields are sized to what they hold (a CVV, a state, a port), long ones share
+  the row. Only a login has a website field, with the site's icon drawn inside it at its left.
 - **Links** — a website on the item page reads as text with a hairline underline that turns
   yellow on hover; clicking it (or Open) opens the browser.
 - **Back and forward** — two small chevrons next to the vault name, faint when there is nowhere

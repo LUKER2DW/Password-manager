@@ -1189,7 +1189,7 @@ password's row; every editor in sections under a large icon tile).
   bundled change-page list.
 - 🚧 U17. The vault's icon and its colours kept in the vault, so they sync (format v12); each
   vault's icon in the switcher; the phone shows and changes it.
-- ⬜ U18. The chosen layouts: the login page in one card, the strength as a short bar in the
+- ✅ U18. The chosen layouts: the login page in one card, the strength as a short bar in the
   password's row; every editor in section cards under a large icon tile, the check boxes and
   Save in one bar at the end; the website only on logins (its icon inside the field, a click
   opens the icon choices); a card's CVV and PIN small, side by side; SSH keys with user, host
@@ -1197,6 +1197,15 @@ password's row; every editor in sections under a large icon tile).
   and the public key and fingerprint read only; an authenticator linked to a login (the code
   lives in the login, which gives its site and icon); one name, Setup key, masked, with a QR
   button, in both places.
+  Done: the item page's facts in one card of equal rows with hairlines between them; an
+  identity's page in boxes (person, contact, documents in two columns, the address with Copy
+  the address); a card's page as the card itself (masked until an eye shows the number; it
+  turns over to its CVV while that is shown or copied) beside its rows; the setup key a secret
+  field of its own (22) with its live code; an identity's details in their places with
+  "Documents of" and the CEP looked up from ViaCEP on a click. New SSH keys stay Ed25519:
+  `ssh-key` makes ECDSA and RSA keys only with its own RSA and NIST features, which are kept off
+  (see crates/core/Cargo.toml), so the editor says to import those. The SSH agent has no
+  per-key switch, so there is no "Offer to the SSH agent" box.
 - ✅ U19. The generator's extended ASCII was already off by default (a computer that turned it
   on keeps it).
 
