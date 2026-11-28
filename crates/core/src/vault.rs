@@ -1270,9 +1270,13 @@ impl Vault {
 
     /// Keeps `old` among the earlier versions of `data` when the change alters its contents
     /// (format v11), and keeps no more versions than the vault's history limit, dropping the
-    /// oldest.
+    /// oldest. Each version's contents are kept once: an earlier version with the same
+    /// contents as `old` makes room for it, so going back and forth between two versions
+    /// doesn't grow the list.
     fn keep_version(&self, old: &ItemData, data: &mut ItemData) {
         if old.contents_differ(data) {
+            data.versions
+                .retain(|version| version.item.contents_differ(old));
             data.versions.push(ItemVersion {
                 saved_at: crate::item::unix_now(),
                 item: old.as_version(),
@@ -1285,8 +1289,9 @@ impl Vault {
 
     /// Makes earlier version `index` of an item (in [`ItemData::versions`], oldest first) its
     /// current contents; its folder, mark, files, passkeys and state stay as they are. A change
-    /// like any other: the contents it replaces are kept as a version in their turn. Needs the
-    /// item's secrets open.
+    /// like any other: the contents it replaces are kept as a version in their turn (once,
+    /// see [`Vault::update_item`]). A version with the item's current contents changes
+    /// nothing. Needs the item's secrets open.
     pub fn restore_version(&mut self, id: &ItemId, index: usize) -> Result<()> {
         let mut item = self.get_item(id)?;
         if item.is_locked() {
@@ -1298,7 +1303,11 @@ impl Vault {
             .ok_or(Error::ItemNotFound)?
             .item
             .clone();
+        let before = item.clone();
         item.take_contents(&version);
+        if !before.contents_differ(&item) {
+            return Ok(());
+        }
         item.updated_at = later(item.updated_at);
         self.update_item(id, &item)
     }

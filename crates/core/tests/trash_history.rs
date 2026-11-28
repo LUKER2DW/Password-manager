@@ -156,6 +156,59 @@ fn a_change_keeps_the_earlier_version_and_one_can_be_restored() {
 }
 
 #[test]
+fn restoring_back_and_forth_neither_grows_the_list_nor_keeps_twins() {
+    let mut vault = vault();
+    let id = vault
+        .add_item(&ItemData::login("Site", "me", "pw-A", "https://s.example"))
+        .unwrap();
+    // A save that changes no contents keeps no version.
+    edit(&mut vault, &id, |_| {});
+    edit(&mut vault, &id, |item| item.title = "Site".into());
+    assert!(vault.get_item(&id).unwrap().versions.is_empty());
+    edit(&mut vault, &id, |item| item.password = "pw-B".into());
+    let item = vault.get_item(&id).unwrap();
+    assert_eq!(item.versions.len(), 1);
+
+    // A → B, then back to A, then to B again, many times: two versions at most, each
+    // contents once, and the one equal to the item never differs from it.
+    for round in 0..6 {
+        let item = vault.get_item(&id).unwrap();
+        let other = item
+            .versions
+            .iter()
+            .position(|v| v.item.contents_differ(&item))
+            .expect("a version to go back to");
+        vault.restore_version(&id, other).unwrap();
+        let item = vault.get_item(&id).unwrap();
+        let expected = if round % 2 == 0 { "pw-A" } else { "pw-B" };
+        assert_eq!(item.password, expected);
+        assert!(
+            item.versions.len() <= 2,
+            "round {round}: {}",
+            item.versions.len()
+        );
+        for (i, a) in item.versions.iter().enumerate() {
+            for b in &item.versions[i + 1..] {
+                assert!(a.item.contents_differ(&b.item), "twins kept");
+            }
+        }
+    }
+
+    // Restoring the version equal to the item changes nothing: no new version, same item.
+    let item = vault.get_item(&id).unwrap();
+    let same = item
+        .versions
+        .iter()
+        .position(|v| !v.item.contents_differ(&item))
+        .expect("the version equal to the item");
+    let before = vault.get_item(&id).unwrap();
+    vault.restore_version(&id, same).unwrap();
+    let after = vault.get_item(&id).unwrap();
+    assert_eq!(after.versions.len(), before.versions.len());
+    assert_eq!(after.updated_at, before.updated_at);
+}
+
+#[test]
 fn versions_are_sealed_with_the_item_lock() {
     let mut vault = vault();
     let mut login = ItemData::login("Bank", "me", "Unique-Old-Secret", "https://bank.example");
