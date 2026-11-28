@@ -4336,3 +4336,206 @@ msgid_plural "Too many wrong answers. Try again in {n} seconds."
 msgstr[0] "Respostas erradas demais. Tente de novo em {n} segundo."
 msgstr[1] "Respostas erradas demais. Tente de novo em {n} segundos."
 
+msgctxt "Messages"
+msgid "CPF"
+msgstr "CPF"
+
+msgctxt "Messages"
+msgid "RG"
+msgstr "RG"
+
+msgctxt "Messages"
+msgid "CNH (driving licence)"
+msgstr "CNH (carteira de motorista)"
+
+msgctxt "Messages"
+msgid "PIS / PASEP / NIT"
+msgstr "PIS / PASEP / NIT"
+
+msgctxt "Messages"
+msgid "CNS (SUS card)"
+msgstr "CNS (cartão do SUS)"
+
+msgctxt "Messages"
+msgid "CEP"
+msgstr "CEP"
+
+msgctxt "Messages"
+msgid "State"
+msgstr "Estado"
+
+msgctxt "Messages"
+msgid "CNPJ"
+msgstr "CNPJ"
+
+msgctxt "Messages"
+msgid "Social name"
+msgstr "Nome social"
+
+msgctxt "Messages"
+msgid "Birth date"
+msgstr "Data de nascimento"
+
+msgctxt "Messages"
+msgid "Nationality"
+msgstr "Nacionalidade"
+
+msgctxt "Messages"
+msgid "Born in"
+msgstr "Naturalidade"
+
+msgctxt "Messages"
+msgid "Mother's name"
+msgstr "Nome da mãe"
+
+msgctxt "Messages"
+msgid "Father's name"
+msgstr "Nome do pai"
+
+msgctxt "Messages"
+msgid "Tax number"
+msgstr "Número fiscal"
+
+msgctxt "Messages"
+msgid "ID number"
+msgstr "Número da identidade"
+
+msgctxt "Messages"
+msgid "Issued by"
+msgstr "Órgão emissor"
+
+msgctxt "Messages"
+msgid "Issued on"
+msgstr "Data de emissão"
+
+msgctxt "Messages"
+msgid "Driving licence"
+msgstr "Carteira de motorista"
+
+msgctxt "Messages"
+msgid "Category"
+msgstr "Categoria"
+
+msgctxt "Messages"
+msgid "Valid until"
+msgstr "Validade"
+
+msgctxt "Messages"
+msgid "Voter ID"
+msgstr "Título de eleitor"
+
+msgctxt "Messages"
+msgid "Zone"
+msgstr "Zona"
+
+msgctxt "Messages"
+msgid "Section"
+msgstr "Seção"
+
+msgctxt "Messages"
+msgid "Social security number"
+msgstr "Número da previdência social"
+
+msgctxt "Messages"
+msgid "Health card number"
+msgstr "Número do cartão de saúde"
+
+msgctxt "Messages"
+msgid "Passport"
+msgstr "Passaporte"
+
+msgctxt "Messages"
+msgid "Email"
+msgstr "E-mail"
+
+msgctxt "Messages"
+msgid "Mobile"
+msgstr "Celular"
+
+msgctxt "Messages"
+msgid "Phone"
+msgstr "Telefone"
+
+msgctxt "Messages"
+msgid "Postal code"
+msgstr "Código postal"
+
+msgctxt "Messages"
+msgid "Street"
+msgstr "Rua"
+
+msgctxt "Messages"
+msgid "Number"
+msgstr "Número"
+
+msgctxt "Messages"
+msgid "Complement"
+msgstr "Complemento"
+
+msgctxt "Messages"
+msgid "Neighbourhood"
+msgstr "Bairro"
+
+msgctxt "Messages"
+msgid "City"
+msgstr "Cidade"
+
+msgctxt "Messages"
+msgid "State or region"
+msgstr "Estado ou região"
+
+msgctxt "Messages"
+msgid "Country"
+msgstr "País"
+
+msgctxt "Messages"
+msgid "Company"
+msgstr "Empresa"
+
+msgctxt "Messages"
+msgid "Job title"
+msgstr "Cargo"
+
+msgctxt "Messages"
+msgid "Company tax number"
+msgstr "Número fiscal da empresa"
+
+msgctxt "Messages"
+msgid "Person"
+msgstr "Pessoa"
+
+msgctxt "Messages"
+msgid "Documents"
+msgstr "Documentos"
+
+msgctxt "Messages"
+msgid "Contact"
+msgstr "Contato"
+
+msgctxt "Messages"
+msgid "Address"
+msgstr "Endereço"
+
+msgctxt "Messages"
+msgid "Work"
+msgstr "Trabalho"
+
+msgctxt "Messages"
+msgid "Type the CEP's eight digits first."
+msgstr "Digite primeiro os oito dígitos do CEP."
+
+msgctxt "Messages"
+msgid "No address has this CEP. Check it, or type the address yourself."
+msgstr "Nenhum endereço tem este CEP. Confira, ou digite o endereço você mesmo."
+
+msgctxt "Messages"
+msgid "The address service couldn't be reached: {}"
+msgstr "Não foi possível falar com o serviço de endereços: {}"
+
+msgctxt "Messages"
+msgid "Filled in from the CEP: check the address before you save."
+msgstr "Preenchido pelo CEP: confira o endereço antes de salvar."
+
+msgctxt "Messages"
+msgid "The code now lives in “{}”."
+msgstr "O código agora fica em “{}”."
