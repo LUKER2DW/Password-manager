@@ -34,6 +34,8 @@ const NEW_PASSWORD: &str = "desktop test passphrase two";
 mod attempts;
 /// Auto-type into a desktop in memory.
 mod autotype;
+/// Every use asks: one use per answer to the item lock, and the wait after wrong ones.
+mod each_use;
 /// A new password's review: the warnings, the breach check, the protected export's floor.
 mod passwords;
 /// Renewing the vault key, and taking one renewed on another device.
@@ -44,6 +46,16 @@ mod review;
 mod secret_key;
 /// The SSH agent: keys listed while open, every signature asked, the item lock respected.
 mod ssh_agent;
+
+/// The clock the main flow's item lock tries read, moved past each wait.
+static ITEM_NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+fn item_clock() -> vault_platform::device::Clock {
+    vault_platform::device::Clock {
+        now: ITEM_NOW.load(Ordering::SeqCst),
+        uptime: None,
+    }
+}
 
 /// Every label and value the window's accessibility tree gives out as it is now: what a screen
 /// reader reads, and any program of this user asking UI Automation.
@@ -1992,6 +2004,13 @@ fn whole_app_flow_headless() {
     assert_eq!(row.code.len(), 7);
     app.invoke_auth_copy(0);
     assert_eq!(app.get_notice_code(), 3);
+    // A vault made here asks at every use: the copy was its one use, and the codes closed
+    // again. Five minutes from here on, as vaults had before.
+    assert!(app.get_auth_locked(), "one use, spent");
+    app.invoke_item_lock_open_for(2);
+    type_into(&app, 11, NEW_PASSWORD);
+    app.invoke_unlock_item();
+    assert!(!app.get_auth_locked());
     app.invoke_auth_open(0);
     assert_eq!(app.get_panel(), Panel::Detail);
     assert!(!app.get_detail_locked() && app.get_detail_guarded_open());
@@ -2268,17 +2287,28 @@ fn whole_app_flow_headless() {
         app.get_error_detail()
     );
     assert_eq!(app.get_notice_code(), 37);
-    // The PIN survives a save and a reopen; five wrong tries lock the whole vault.
+    // The PIN survives a save and a reopen; five wrong tries lock the whole vault. From the
+    // third, each waits first (each_use.rs): the test's clock moves past each wait.
     relock(&app);
     app.invoke_select(0);
     assert!(app.get_detail_locked());
+    ITEM_NOW.store(vault_platform::device::Clock::read().now, Ordering::SeqCst);
+    controller.set_clock(item_clock);
     for left in ["4", "3", "2", "1"] {
+        ITEM_NOW.fetch_add(
+            vault_core::attempts::LONGEST_WAIT_SECONDS + 1,
+            Ordering::SeqCst,
+        );
         type_into(&app, 11, "4821");
         app.invoke_unlock_item();
         assert_eq!(app.get_error_code(), 35);
         assert_eq!(app.get_error_detail(), left);
         assert_eq!(app.get_screen(), Screen::Vault);
     }
+    ITEM_NOW.fetch_add(
+        vault_core::attempts::LONGEST_WAIT_SECONDS + 1,
+        Ordering::SeqCst,
+    );
     type_into(&app, 11, "4821");
     app.invoke_unlock_item();
     assert_eq!(app.get_screen(), Screen::Unlock, "locked out");
@@ -2287,6 +2317,14 @@ fn whole_app_flow_headless() {
     app.invoke_unlock();
     assert_eq!(app.get_screen(), Screen::Vault);
     app.invoke_select(0);
+    // The wait those wrong tries started outlasts the lock: the right PIN waits for it too.
+    type_into(&app, 11, "777777");
+    app.invoke_unlock_item();
+    assert!(app.get_detail_locked(), "still waiting");
+    ITEM_NOW.fetch_add(
+        vault_core::attempts::LONGEST_WAIT_SECONDS + 1,
+        Ordering::SeqCst,
+    );
     type_into(&app, 11, "777777");
     app.invoke_unlock_item();
     assert!(!app.get_detail_locked());

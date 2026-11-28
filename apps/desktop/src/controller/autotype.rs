@@ -1,6 +1,7 @@
 //! Auto-type (M10 F11): the selected login's username, Tab and password typed into the window
 //! the person was in before this app (`vault_platform::autotype`); never Enter, which the
-//! person presses.
+//! person presses. With "every use asks" (`each_use.rs`) each auto-type of a locked login is
+//! one use.
 //!
 //! From the item page's "Auto-type" and the item's right-click menu. The window's title is
 //! shown first with a 3-second countdown and Cancel; then the app brings that window forward
@@ -130,13 +131,22 @@ impl Controller {
             self.set_error(error::SECRETS_LOCKED, "");
             return;
         };
+        let guarded = self
+            .state
+            .borrow()
+            .session
+            .as_ref()
+            .is_some_and(|s| s.vault.guards(&item));
         let title = item.title.clone();
         let username = Zeroizing::new(item.username.clone());
         let password = Zeroizing::new(item.password.clone());
         drop(item);
         let steps = autotype::login_steps(&username, &password);
         let desktop = self.state.borrow().desktop.clone();
-        match autotype::type_into(&*desktop, self.own_window(), &pending.target, &steps) {
+        let typed = autotype::type_into(&*desktop, self.own_window(), &pending.target, &steps);
+        // A locked login typed: with one use, the item lock closes again.
+        self.spend_use(guarded);
+        match typed {
             Ok(()) => {
                 self.notify(notice::AUTOTYPE_DONE, &pending.target.title);
                 self.log_event(

@@ -241,6 +241,11 @@ export global ItemLock {
     // it: 0 none, 1 it opens with a PIN, 2 with a password, 3 with nothing more (turned off,
     // or the master password as the check: only this computer's own lock is to be opened).
     in-out property <int> waiting;
+    // How long one right answer lasts on this computer (each_use.rs): 0 one use, 1 a minute,
+    // 2 five minutes.
+    in-out property <int> open-for;
+    // Seconds before the next answer may be tried, after wrong ones (0: now).
+    in-out property <int> wait;
 }
 
 export global Messages {
@@ -295,7 +300,25 @@ export global Messages {
         if (kind == 18 && detail != "") { return @tr("An SSH key signed for {}", detail); }
         if (kind == 18) { return @tr("An SSH key signed for a program"); }
         if (kind == 19) { return @tr("Auto-type typed a login into “{}”", detail); }
+        if (kind == 20 && detail == "device") { return @tr("The item lock was opened with Windows Hello"); }
+        if (kind == 20 && detail == "extension") { return @tr("The item lock was opened in the browser extension"); }
+        if (kind == 20) { return @tr("The item lock was opened"); }
+        if (kind == 21 && detail == "locked") { return @tr("A wrong answer to the item lock locked the vault"); }
+        if (kind == 21 && detail == "extension") { return @tr("A wrong answer to the item lock was typed in the browser extension"); }
+        if (kind == 21) { return @tr("A wrong answer to the item lock was typed"); }
         return @tr("Something this version of the app doesn't know");
+    }
+
+    // How long one right answer to the item lock lasts (ItemLock.open-for).
+    public pure function lock-lasts(open-for: int) -> string {
+        if (open-for == 1) { return @tr("One right answer opens every locked item for a minute."); }
+        if (open-for == 2) { return @tr("One right answer opens every locked item for 5 minutes."); }
+        return @tr("Each right answer is good for one use: one look or one copy, within 30 seconds. The next one asks again.");
+    }
+
+    // The item lock's wait after wrong answers.
+    public pure function lock-wait(seconds: int) -> string {
+        return @tr("Too many wrong answers. Try again in {n} second." | "Too many wrong answers. Try again in {n} seconds." % seconds);
     }
 
     // Where a security log entry happened: the site and the item, when it has them.

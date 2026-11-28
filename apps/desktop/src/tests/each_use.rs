@@ -1,0 +1,149 @@
+//! Every use asks (controller/each_use.rs): with one use, a right answer to the item lock opens
+//! a locked item for one look or one copy and closes it again; wrong answers wait, the wait
+//! counted down, kept in the device state and enforced (the right PIN too is refused until
+//! then); both written to the security log.
+
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use slint::ComponentHandle;
+use vault_core::{GuardCheck, ItemData, ItemKind, KdfParams, SecretKey, Vault};
+use vault_platform::{DeviceState, device::Clock, secret_store};
+
+use super::{ForgetOnDrop, PASSWORD, app_home, type_into};
+use crate::{
+    apply_sketches,
+    controller::{Controller, Runner},
+    ui::{AppWindow, ItemLock, Screen},
+};
+
+const MASTER: i32 = 0;
+const REPROMPT: i32 = 11;
+const PIN: &str = "246813";
+
+static NOW: AtomicI64 = AtomicI64::new(1_500_000_000);
+
+fn test_clock() -> Clock {
+    Clock {
+        now: NOW.load(Ordering::SeqCst),
+        uptime: None,
+    }
+}
+
+#[test]
+fn one_use_asks_again_and_wrong_answers_wait() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let key = SecretKey::generate().unwrap();
+    let path = dir.path().join("each-use.vault");
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let mut login = ItemData::new(ItemKind::Login, "Bank");
+    login.username = "test.user".into();
+    login.password = "test bank pässword".into();
+    vault.add_item(&login).unwrap();
+    vault
+        .set_item_guard(true, GuardCheck::Pin, Some(PIN), None)
+        .unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let id = vault.id_hex();
+    let _cleanup = ForgetOnDrop(id.clone());
+    secret_store::store(&id, &key).unwrap();
+    let app = AppWindow::new().unwrap();
+    apply_sketches(&app);
+    let controller = Controller::install(&app, path.clone(), Runner::Inline, None).unwrap();
+    crate::i18n::apply("en");
+    controller.set_clock(test_clock);
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(
+        app.get_screen(),
+        Screen::Vault,
+        "{}",
+        app.get_error_detail()
+    );
+    let lock = app.global::<ItemLock>();
+    assert_eq!(lock.get_open_for(), 2, "a vault from before: five minutes");
+
+    // One use.
+    app.invoke_item_lock_open_for(0);
+    assert_eq!(lock.get_open_for(), 0);
+    assert_eq!(
+        DeviceState::load().unwrap().item_lock_open_for(&id),
+        0,
+        "kept on this computer"
+    );
+    app.invoke_select_category(0);
+    app.invoke_select(0);
+    assert!(app.get_detail_locked());
+
+    // A look: shown, then hidden, and the lock is closed again.
+    type_into(&app, REPROMPT, PIN);
+    app.invoke_unlock_item();
+    assert!(app.get_secrets_open());
+    app.invoke_reveal();
+    assert_eq!(app.get_revealed_password(), "test bank pässword");
+    app.invoke_conceal();
+    assert_eq!(app.get_revealed_password(), "");
+    assert!(!app.get_secrets_open(), "the look was its one use");
+    assert!(app.get_detail_locked());
+    app.invoke_reveal();
+    assert_eq!(app.get_revealed_password(), "", "the next look asks again");
+
+    // A copy: copied, and closed again.
+    type_into(&app, REPROMPT, PIN);
+    app.invoke_unlock_item();
+    assert!(app.get_secrets_open());
+    app.invoke_copy_password();
+    assert!(!app.get_secrets_open(), "the copy was its one use");
+
+    // Wrong answers: the second one starts a wait, which even the right PIN meets.
+    for _ in 0..2 {
+        type_into(&app, REPROMPT, "000000");
+        app.invoke_unlock_item();
+    }
+    assert!(!app.get_secrets_open());
+    assert_eq!(lock.get_wait(), 30);
+    assert_eq!(
+        DeviceState::load().unwrap().item_lock_attempts(&id).failed,
+        2,
+        "kept on this computer: locking or a restart doesn't clear it"
+    );
+    type_into(&app, REPROMPT, PIN);
+    app.invoke_unlock_item();
+    assert!(!app.get_secrets_open(), "refused during the wait, untried");
+    NOW.fetch_add(31, Ordering::SeqCst);
+    type_into(&app, REPROMPT, PIN);
+    app.invoke_unlock_item();
+    assert!(app.get_secrets_open(), "{}", app.get_error_code());
+    assert_eq!(lock.get_wait(), 0);
+    assert!(
+        DeviceState::load()
+            .unwrap()
+            .item_lock_attempts(&id)
+            .is_clear()
+    );
+
+    // Both kinds are in the security log, with no secret.
+    app.invoke_open_settings();
+    let lines: Vec<_> = slint::Model::iter(&app.get_security_log()).collect();
+    assert!(lines.iter().filter(|l| l.kind == 21).count() >= 2);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.kind == 20 && l.title == "Bank" && l.detail == "typed")
+    );
+    assert!(lines.iter().all(|l| !l.detail.contains(PIN)));
+
+    // Five minutes again: one answer opens the items for longer than one use.
+    app.invoke_item_lock_open_for(2);
+    app.invoke_select_category(0);
+    app.invoke_select(0);
+    type_into(&app, REPROMPT, PIN);
+    app.invoke_unlock_item();
+    app.invoke_copy_password();
+    assert!(
+        app.get_secrets_open(),
+        "five minutes: still open after a copy"
+    );
+    drop(controller);
+}

@@ -676,6 +676,8 @@ export component AppWindow inherits Window {
     // Windows Hello for the item lock: usable right now / chosen in Settings.
     in property <bool> guard-hello-on;
     in-out property <bool> guard-hello;
+    // Settings → Security → Item lock: how long one right answer lasts (each_use.rs).
+    callback item-lock-open-for(int);
     callback unlock-item-hello();
     // Browser extension: the code of a connection waiting for an answer ("" = none);
     // whether one is connected.
@@ -1826,6 +1828,7 @@ export component AppWindow inherits Window {
                 sync-choose => { root.sync-choose(); }
                 sync-now => { root.sync-now(); }
                 guard-hello <=> root.guard-hello;
+                item-lock-open-for(choice) => { root.item-lock-open-for(choice); }
                 vault-file-name: root.vault-file-name;
                 vault-name <=> root.vault-name-edit;
                 history-limit <=> root.history-limit;

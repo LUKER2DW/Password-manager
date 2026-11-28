@@ -203,6 +203,12 @@ component LockBox inherits Rectangle {
             color: Theme.graphite;
             wrap: word-wrap;
         }
+        Text {
+            text: Messages.lock-lasts(ItemLock.open-for);
+            font-size: Theme.small;
+            color: Theme.graphite;
+            wrap: word-wrap;
+        }
         // A newer item lock from another device waits: what to type for the move. Written
         // out (not under an `if`), so the box measures its wrapped lines.
         Text {
@@ -225,23 +231,36 @@ component LockBox inherits Rectangle {
                 accepted => { root.unlock(); }
                 init => { self.focus(); }
             }
-            Button {
+            // Windows Hello first where it is set up; the typed answer stays beside it.
+            if root.hello: Button {
+                text: @tr("Use Windows Hello");
+                enabled: !root.busy;
+                clicked => { root.unlock-hello(); }
+            }
+            if !root.hello: Button {
                 text: @tr("Unlock");
                 busy-text: @tr("Checking…");
                 busy: root.busy;
+                enabled: ItemLock.wait <= 0;
                 clicked => { root.unlock(); }
             }
             if root.hello: VerticalLayout {
                 alignment: center;
                 QuietButton {
                     outlined: true;
-                    text: @tr("Use Windows Hello");
-                    enabled: !root.busy;
-                    clicked => { root.unlock-hello(); }
+                    text: @tr("Unlock");
+                    enabled: !root.busy && ItemLock.wait <= 0;
+                    clicked => { root.unlock(); }
                 }
             }
         }
-        if root.error-code != 0: Text {
+        if ItemLock.wait > 0: Text {
+            text: Messages.lock-wait(ItemLock.wait);
+            font-size: Theme.small;
+            color: Theme.seal;
+            wrap: word-wrap;
+        }
+        if root.error-code != 0 && ItemLock.wait <= 0: Text {
             text: Messages.error(root.error-code, root.error-detail);
             font-size: Theme.small;
             color: Theme.seal;
@@ -469,9 +488,9 @@ export component DetailPage inherits Rectangle {
                 padding-bottom: 14px;
                 LockBox {
                     check: root.check;
-                    text: root.check == 1 ? @tr("The password, codes and hidden fields of this item open with your PIN. One right PIN opens every locked item for 5 minutes.")
-                        : root.check == 2 ? @tr("The password, codes and hidden fields of this item open with your item password. It opens every locked item for 5 minutes.")
-                        : @tr("The password, codes and hidden fields of this item open with your master password. It opens every locked item for 5 minutes.");
+                    text: root.check == 1 ? @tr("The password, codes and hidden fields of this item open with your PIN.")
+                        : root.check == 2 ? @tr("The password, codes and hidden fields of this item open with your item password.")
+                        : @tr("The password, codes and hidden fields of this item open with your master password.");
                     busy: root.busy;
                     error-code: root.error-code;
                     error-detail: root.error-detail;
@@ -2189,9 +2208,9 @@ export component GeneratorPage inherits Rectangle {
             }
             if root.history-locked && root.history.length > 0: LockBox {
                 check: root.check;
-                text: root.check == 1 ? @tr("They may be passwords of locked items. Your PIN shows them for 5 minutes.")
-                    : root.check == 2 ? @tr("They may be passwords of locked items. Your item password shows them for 5 minutes.")
-                    : @tr("They may be passwords of locked items. Your master password shows them for 5 minutes.");
+                text: root.check == 1 ? @tr("They may be passwords of locked items. Your PIN shows them.")
+                    : root.check == 2 ? @tr("They may be passwords of locked items. Your item password shows them.")
+                    : @tr("They may be passwords of locked items. Your master password shows them.");
                 busy: root.busy;
                 error-code: root.error-code;
                 error-detail: root.error-detail;
@@ -2764,6 +2783,9 @@ export component SettingsPage inherits Rectangle {
     // The PIN or password typed for a newer item lock waiting from another device (or for
     // this computer's own one): the same check as a locked item's.
     callback guard-open-waiting();
+    // How long one right answer to the item lock lasts here (0 one use, 1 a minute, 2 five
+    // minutes): kept on this computer as soon as it is chosen.
+    callback item-lock-open-for(int);
     // Unlock protection (Argon2id cost): the level chosen on screen, the vault's current one
     // (-1 = custom values).
     in-out property <int> kdf-level: 1;
@@ -3002,7 +3024,7 @@ export component SettingsPage inherits Rectangle {
                         icon: "pin";
                         title: @tr("Item lock");
                         summary: @tr("A second check before an open vault shows passwords, codes and hidden fields. Names, usernames and websites stay visible so you can find the account.");
-                        hint: @tr("With a PIN or another password, the locked secrets are also encrypted with a key that only that PIN or password opens: a program that reads the open vault from your computer's memory still can't read items that are locked. A 4-digit PIN has only 10,000 combinations, and such a program could try them all in a few hours, so use 6 to 8 digits or a password for real strength. With the master password as the check nothing extra is encrypted; it only stops someone at your unlocked computer. One right answer opens every locked item for 5 minutes, or until you click Lock. After 5 wrong tries the whole vault locks. A forgotten PIN is replaced here, with your master password.");
+                        hint: @tr("With a PIN or another password, the locked secrets are also encrypted with a key that only that PIN or password opens: a program that reads the open vault from your computer's memory still can't read items that are locked. A 4-digit PIN has only 10,000 combinations, and such a program could try them all in a few hours, so use 6 to 8 digits or a password for real strength. With the master password as the check nothing extra is encrypted; it only stops someone at your unlocked computer. One right answer opens the locked items for one use, a minute or five minutes, as chosen below, or until you click Lock. After 2 wrong answers each next one waits, longer every time, and the wait stays after a restart; 5 wrong ones in a row lock the whole vault. A forgotten PIN is replaced here, with your master password.");
                         Choice {
                             options: [@tr("Master password"), @tr("PIN"), @tr("Another password")];
                             selected <=> root.guard-check;
@@ -3076,6 +3098,29 @@ export component SettingsPage inherits Rectangle {
                                 icon: "pin";
                                 clicked => { root.open-dialog(3); }
                             }
+                        }
+                        Rule { }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: @tr("One right answer lasts");
+                                font-size: Theme.body;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Hint {
+                                    text: @tr("One use: every look at a locked password, code, hidden field, card number or key, every copy of one and every auto-type asks first (Windows Hello where it is set up, or the item lock's PIN or password), so a vault left open on an unattended computer gives nothing away. The browser extension asks for every use on its own side. To have every item asked for, turn on “Lock every item” above and save. This choice is kept on this computer and applies right away.");
+                                }
+                            }
+                        }
+                        Choice {
+                            options: [@tr("One use"), @tr("1 minute"), @tr("5 minutes")];
+                            selected <=> ItemLock.open-for;
+                            changed(choice) => { root.item-lock-open-for(choice); }
                         }
                     }
 
@@ -4323,9 +4368,9 @@ export component AuthenticatorPage inherits Rectangle {
             }
             if root.locked: LockBox {
                 check: root.check;
-                text: root.check == 1 ? @tr("The codes of locked items are hidden and can't be copied. Your PIN opens all of them for 5 minutes.")
-                    : root.check == 2 ? @tr("The codes of locked items are hidden and can't be copied. Your item password opens all of them for 5 minutes.")
-                    : @tr("The codes of locked items are hidden and can't be copied. Your master password opens all of them for 5 minutes.");
+                text: root.check == 1 ? @tr("The codes of locked items are hidden and can't be copied. Your PIN opens them.")
+                    : root.check == 2 ? @tr("The codes of locked items are hidden and can't be copied. Your item password opens them.")
+                    : @tr("The codes of locked items are hidden and can't be copied. Your master password opens them.");
                 busy: root.busy;
                 error-code: root.error-code;
                 error-detail: root.error-detail;
@@ -5592,9 +5637,9 @@ export component KitPage inherits Rectangle {
                 if root.keys-locked: LockBox {
                     max-width: 1000px;
                     check: root.check;
-                    text: root.check == 1 ? @tr("The kit's keys and its PDF password are behind the item lock. Your PIN shows them for 5 minutes.")
-                        : root.check == 2 ? @tr("The kit's keys and its PDF password are behind the item lock. Your item password shows them for 5 minutes.")
-                        : @tr("The kit's keys and its PDF password are behind the item lock. Your master password shows them for 5 minutes.");
+                    text: root.check == 1 ? @tr("The kit's keys and its PDF password are behind the item lock. Your PIN shows them.")
+                        : root.check == 2 ? @tr("The kit's keys and its PDF password are behind the item lock. Your item password shows them.")
+                        : @tr("The kit's keys and its PDF password are behind the item lock. Your master password shows them.");
                     busy: root.busy;
                     error-code: root.error-code;
                     error-detail: root.error-detail;

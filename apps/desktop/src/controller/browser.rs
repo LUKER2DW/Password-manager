@@ -644,7 +644,9 @@ impl Controller {
             .map(|s| s.vault.id_hex())
             .is_some_and(|id| self.locked_fill_missing(&id));
         let pairing = self.pairing_key().map(|key| key.id());
-        let (mut answer, locked_out, save, before) = {
+        // Too many wrong answers: the extension's PIN isn't tried until the wait is over.
+        let waiting = self.item_lock_wait() > 0;
+        let (mut answer, locked_out, save, before, wrong) = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
             let id = state.session.as_ref().map(|s| s.vault.id_hex());
@@ -656,9 +658,14 @@ impl Controller {
                 });
             // Windows Hello answered for this request (with whichever key it was asked).
             let verified = device.is_some();
+            // Every use asks (`each_use.rs`): what the app opened for one use there is not
+            // open for the browser.
+            let one_use = state.item_lock_open_for == vault_platform::device::ITEM_LOCK_EACH_USE;
+            let attempts_before = state.guard_attempts;
             let mut gate = AppGate {
                 attempts: &mut state.guard_attempts,
-                app_open: state.secrets_open,
+                app_open: state.secrets_open && !one_use,
+                waiting,
                 hello,
                 always: state.settings.browser_always_asks,
                 presence,
@@ -677,8 +684,24 @@ impl Controller {
                 .then(|| vault.as_deref().map(Vault::snapshot))
                 .flatten();
             let answer = service::answer(request, vault, &mut gate);
-            (answer, gate.locked_out, gate.save, before)
+            let (locked_out, save) = (gate.locked_out, gate.save);
+            // Wrong (one more), or right after wrong ones (none left).
+            let wrong = (state.guard_attempts > attempts_before)
+                .then_some(true)
+                .or((attempts_before > 0 && state.guard_attempts == 0).then_some(false));
+            (answer, locked_out, save, before, wrong)
         };
+        // A wrong PIN or password typed in the extension: counted here too, for the wait.
+        match wrong {
+            Some(true) => self.item_lock_failed(
+                vault_platform::security_log::item_lock::EXTENSION,
+                locked_out,
+            ),
+            Some(false) => {
+                self.item_lock_opened(vault_platform::security_log::item_lock::EXTENSION)
+            }
+            None => {}
+        }
         if let Some(event) =
             super::security::extension_event(request, &answer, |id| self.title_of(id), false)
         {
@@ -1161,6 +1184,8 @@ struct AppGate<'a> {
     /// The lock was already opened in the app: nothing more is asked, nothing is closed
     /// (unless every use asks).
     app_open: bool,
+    /// Wrong answers wait (`each_use.rs`): a PIN or password is not tried now.
+    waiting: bool,
     /// Windows Hello can open the item lock on this computer.
     hello: bool,
     /// Every password, code or passkey asks for the person, each time (Settings).
@@ -1242,6 +1267,11 @@ impl Gate for AppGate<'_> {
     }
 
     fn open(&mut self, vault: &mut Vault, secret: &str) -> Opened {
+        if self.waiting {
+            return Opened::No {
+                left: ItemGuard::MAX_ATTEMPTS.saturating_sub(*self.attempts),
+            };
+        }
         let legacy = vault.item_guard().is_legacy();
         match vault.unlock_guard(secret).unwrap_or(GuardOpened::Neither) {
             GuardOpened::Own => {

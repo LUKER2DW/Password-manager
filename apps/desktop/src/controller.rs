@@ -53,6 +53,7 @@ mod change;
 mod cli_link;
 mod confirm;
 mod drop_box;
+mod each_use;
 mod extension;
 mod features;
 mod folders;
@@ -419,8 +420,6 @@ const MIN_MASTER_PASSWORD_CHARS: usize = 12;
 const FOLDER_CATEGORY: i32 = 100;
 const REVEAL_SECONDS: i32 = 15;
 const NOTICE_DURATION: Duration = Duration::from_millis(3500);
-/// How long one pass of the item lock keeps every locked item open.
-const SECRETS_OPEN_FOR: Duration = Duration::from_secs(5 * 60);
 const KDF_MEMORY_KIB: u32 = 256 * 1024;
 const KDF_TARGET: Duration = Duration::from_millis(1000);
 
@@ -523,6 +522,8 @@ enum JobResult {
         session: Session,
         upgraded: bool,
         then: AfterUnlock,
+        /// Windows Hello answered (not a typed PIN or password).
+        hello: bool,
     },
     /// A wrong PIN or password for a guarded item (counted; too many lock the vault).
     ItemRefused {
@@ -776,6 +777,11 @@ struct State {
     generated_shown: Option<usize>,
     /// Wrong tries at a guarded item since the last right one.
     guard_attempts: u32,
+    /// How long one right answer to the item lock keeps locked items open here (seconds; 0
+    /// one use, `each_use.rs`), for the open vault.
+    item_lock_open_for: u32,
+    /// A secret of a locked item is shown with one use: hiding it closes the lock.
+    spend_on_conceal: bool,
     /// The clocks unlock attempts are timed by (the tests put their own in its place).
     clock: fn() -> device::Clock,
     /// The breach check of a new master password (the tests put a stand-in in its place).
@@ -802,6 +808,8 @@ struct Timers {
     totp: Timer,
     auth: Timer,
     relock: Timer,
+    /// Counts down the item lock's wait after wrong answers.
+    item_lock_wait: Timer,
     /// Sync: a round a moment after a save, and one every few minutes.
     sync_soon: Timer,
     sync_every: Timer,
@@ -980,6 +988,8 @@ impl Controller {
                 editor_generated: None,
                 generated_shown: None,
                 guard_attempts: 0,
+                item_lock_open_for: device::ITEM_LOCK_OPEN_BEFORE,
+                spend_on_conceal: false,
                 clock: device::Clock::read,
                 leak_count: vault_platform::leak_check::count,
                 weak_kept: None,
@@ -1288,6 +1298,7 @@ impl Controller {
         on!(on_choose_keyfile, |c| c.choose_keyfile());
         on!(on_keyfile_action, |c, what| c.keyfile_action(what));
         on!(on_unlock_item, |c| c.unlock_secrets(AfterUnlock::Show));
+        on!(on_item_lock_open_for, |c, choice| c.set_each_use(choice));
         on!(on_unlock_item_hello, |c| c
             .unlock_secrets_hello(AfterUnlock::Show));
         on!(on_pairing_decided, |c, allow| c.pairing_decided(allow));
@@ -1725,6 +1736,7 @@ impl Controller {
                     self.remember_generator_prefs(self.current_generator_prefs());
                 }
                 security::started(&session.vault);
+                self.each_use_for_new_vault(&session.vault.id_hex());
                 self.clear_secret(field::MASTER);
                 self.clear_secret(field::CONFIRM);
                 self.state.borrow_mut().suggestion = None;
@@ -1860,7 +1872,13 @@ impl Controller {
                 session,
                 upgraded,
                 then,
+                hello,
             } => {
+                let how = if hello {
+                    security_log::item_lock::DEVICE
+                } else {
+                    security_log::item_lock::TYPED
+                };
                 self.clear_secret(field::REPROMPT);
                 {
                     let mut state = self.state.borrow_mut();
@@ -1871,6 +1889,7 @@ impl Controller {
                 }
                 self.set_error(error::NONE, "");
                 self.start_relock();
+                self.item_lock_opened(how);
                 // New items added while the item lock was closed are sealed now.
                 let sealed = self
                     .state
@@ -2882,6 +2901,7 @@ impl Controller {
         self.keep_secret_key();
         let id = self.app().get_vault_id().to_string();
         self.tell_failed_unlocks(&id);
+        self.load_each_use(&id);
     }
 
     /// Keeps the Secret Key the vault just opened with on this computer, in the strongest form
@@ -2955,6 +2975,7 @@ impl Controller {
                 session,
                 upgraded: false,
                 then: AfterUnlock::Show,
+                hello: false,
             },
             &ticket,
         );
@@ -2978,6 +2999,7 @@ impl Controller {
                 session,
                 upgraded: false,
                 then: AfterUnlock::Show,
+                hello: false,
             },
             &ticket,
         );
@@ -3764,13 +3786,15 @@ impl Controller {
     }
 
     fn reveal(&self) {
+        // Hidden first: with one use, what was shown before closes the lock (and this asks).
+        self.conceal();
         let Some((_, item)) = self.selected_item() else {
             return;
         };
-        self.conceal();
         let app = self.app();
         app.set_revealed_password(SharedString::from(item.password.as_str()));
         self.start_reveal_countdown();
+        self.spend_when_hidden(self.selected_guarded());
     }
 
     /// Shows one hidden extra field (a hidden custom field, a card's number or security code),
@@ -3781,6 +3805,7 @@ impl Controller {
             self.conceal();
             return;
         }
+        self.conceal();
         let Some((_, item)) = self.selected_item() else {
             return;
         };
@@ -3796,10 +3821,10 @@ impl Controller {
         } else {
             field.value.clone()
         };
-        self.conceal();
         app.set_revealed_field(index);
         app.set_revealed_field_value(SharedString::from(shown.as_str()));
         self.start_reveal_countdown();
+        self.spend_when_hidden(self.selected_guarded());
     }
 
     fn start_reveal_countdown(&self) {
@@ -3828,6 +3853,11 @@ impl Controller {
         app.set_revealed_field(-1);
         app.set_revealed_field_value(SharedString::new());
         app.set_reveal_left(0);
+        // A locked item's secret was shown for its one use: hidden, the lock closes again.
+        let spent = std::mem::take(&mut self.state.borrow_mut().spend_on_conceal);
+        if spent && self.state.borrow().secrets_open {
+            self.lock_secrets();
+        }
     }
 
     /// Opens one of the selected item's websites in the default browser.
@@ -3926,6 +3956,10 @@ impl Controller {
             }
         };
         self.copy(value, secret, code);
+        // A locked item's secret copied: with one use, the lock closes again.
+        if !visible {
+            self.spend_use(self.selected_guarded());
+        }
     }
 
     fn copy(&self, value: Zeroizing<String>, secret: bool, code: i32) {
@@ -4606,6 +4640,7 @@ impl Controller {
         {
             let mut state = self.state.borrow_mut();
             state.secrets_open = false;
+            state.spend_on_conceal = false;
             state.summaries_stale = true;
             if let Some(session) = state.session.as_mut() {
                 session.vault.lock_secrets();
@@ -4616,12 +4651,13 @@ impl Controller {
         self.secrets_changed();
     }
 
-    /// One pass of the item lock keeps it open this long (the relock timer, from now).
+    /// One pass of the item lock keeps it open this long (the relock timer, from now): the
+    /// period Settings chose (`each_use.rs`).
     fn start_relock(&self) {
         let weak = self.weak();
         self.timers
             .relock
-            .start(TimerMode::SingleShot, SECRETS_OPEN_FOR, move || {
+            .start(TimerMode::SingleShot, self.open_period(), move || {
                 if let Some(controller) = weak.upgrade() {
                     controller.relock_secrets();
                 }
@@ -4741,10 +4777,15 @@ impl Controller {
             .and_then(|i| visible.get(i))
             .and_then(|&i| {
                 let state = self.state.borrow();
-                state.auth[i].totp.as_ref().map(|totp| totp.now().0)
+                let entry = &state.auth[i];
+                entry
+                    .totp
+                    .as_ref()
+                    .map(|totp| (totp.now().0, entry.guarded))
             });
-        if let Some(code) = code {
+        if let Some((code, guarded)) = code {
             self.copy(code, true, notice::CODE_COPIED);
+            self.spend_use(guarded);
         }
     }
 

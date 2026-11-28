@@ -168,6 +168,23 @@ fn auto_type_types_a_login_into_the_window_shown() {
     controller.autotype_now();
     assert_eq!(received(&desktop), "test.user\ttest pässword B Guarded");
 
+    // Every use asks: with one use, the typed login closes the lock again, and the next
+    // auto-type of it asks first.
+    app.invoke_item_lock_open_for(0);
+    assert!(!app.get_secrets_open(), "shortened: what was open closes");
+    select("B Guarded");
+    type_into(&app, REPROMPT, "2468");
+    app.invoke_unlock_item();
+    assert!(app.get_secrets_open());
+    desktop.typed.borrow_mut().clear();
+    app.invoke_auto_type();
+    controller.autotype_now();
+    assert_eq!(received(&desktop), "test.user\ttest pässword B Guarded");
+    assert!(!app.get_secrets_open(), "one use, spent");
+    app.invoke_auto_type();
+    assert_eq!(app.get_error_code(), SECRETS_LOCKED);
+    app.invoke_item_lock_open_for(2);
+
     // Locking cancels a countdown.
     desktop.typed.borrow_mut().clear();
     select("A Plain");

@@ -788,9 +788,9 @@ msgstr ""
 #: ui/dialogs.slint:176
 msgctxt "AutoTypeDialog"
 msgid ""
-"The username, Tab, the password and Enter go to that window, as if typed. If "
-"that isn't where they belong, cancel. Typing stops if another window takes "
-"the keyboard."
+"The username, Tab and the password go to that window, as if typed; Enter is "
+"left for you to press. If that isn't where they belong, cancel. Typing stops "
+"if another window takes the keyboard."
 msgstr ""
 
 #: ui/dialogs.slint:184
@@ -3919,12 +3919,12 @@ msgstr ""
 
 #: ui/pages.slint:229
 msgctxt "LockBox"
-msgid "Unlock"
+msgid "Item password"
 msgstr ""
 
 #: ui/pages.slint:230
 msgctxt "LockBox"
-msgid "Checking…"
+msgid "Master password"
 msgstr ""
 
 #: ui/pages.slint:238
@@ -3995,23 +3995,21 @@ msgstr ""
 
 #: ui/pages.slint:472
 msgctxt "DetailPage"
-msgid ""
-"The password, codes and hidden fields of this item open with your PIN. One "
-"right PIN opens every locked item for 5 minutes."
+msgid "The password, codes and hidden fields of this item open with your PIN."
 msgstr ""
 
 #: ui/pages.slint:473
 msgctxt "DetailPage"
 msgid ""
 "The password, codes and hidden fields of this item open with your item "
-"password. It opens every locked item for 5 minutes."
+"password."
 msgstr ""
 
 #: ui/pages.slint:474
 msgctxt "DetailPage"
 msgid ""
 "The password, codes and hidden fields of this item open with your master "
-"password. It opens every locked item for 5 minutes."
+"password."
 msgstr ""
 
 #: ui/pages.slint:485
@@ -5089,22 +5087,17 @@ msgstr ""
 
 #: ui/pages.slint:2192
 msgctxt "GeneratorPage"
-msgid ""
-"They may be passwords of locked items. Your PIN shows them for 5 minutes."
+msgid "They may be passwords of locked items. Your PIN shows them."
 msgstr ""
 
 #: ui/pages.slint:2193
 msgctxt "GeneratorPage"
-msgid ""
-"They may be passwords of locked items. Your item password shows them for 5 "
-"minutes."
+msgid "They may be passwords of locked items. Your item password shows them."
 msgstr ""
 
 #: ui/pages.slint:2194
 msgctxt "GeneratorPage"
-msgid ""
-"They may be passwords of locked items. Your master password shows them for 5 "
-"minutes."
+msgid "They may be passwords of locked items. Your master password shows them."
 msgstr ""
 
 #: ui/pages.slint:2203
@@ -5513,9 +5506,11 @@ msgid ""
 "4-digit PIN has only 10,000 combinations, and such a program could try them "
 "all in a few hours, so use 6 to 8 digits or a password for real strength. "
 "With the master password as the check nothing extra is encrypted; it only "
-"stops someone at your unlocked computer. One right answer opens every locked "
-"item for 5 minutes, or until you click Lock. After 5 wrong tries the whole "
-"vault locks. A forgotten PIN is replaced here, with your master password."
+"stops someone at your unlocked computer. One right answer opens the locked "
+"items for one use, a minute or five minutes, as chosen below, or until you "
+"click Lock. After 2 wrong answers each next one waits, longer every time, "
+"and the wait stays after a restart; 5 wrong ones in a row lock the whole "
+"vault. A forgotten PIN is replaced here, with your master password."
 msgstr ""
 
 #: ui/pages.slint:3007 ui/pages.slint:3036
@@ -6869,22 +6864,22 @@ msgstr ""
 #: ui/pages.slint:4326
 msgctxt "AuthenticatorPage"
 msgid ""
-"The codes of locked items are hidden and can't be copied. Your PIN opens all "
-"of them for 5 minutes."
+"The codes of locked items are hidden and can't be copied. Your PIN opens "
+"them."
 msgstr ""
 
 #: ui/pages.slint:4327
 msgctxt "AuthenticatorPage"
 msgid ""
 "The codes of locked items are hidden and can't be copied. Your item password "
-"opens all of them for 5 minutes."
+"opens them."
 msgstr ""
 
 #: ui/pages.slint:4328
 msgctxt "AuthenticatorPage"
 msgid ""
 "The codes of locked items are hidden and can't be copied. Your master "
-"password opens all of them for 5 minutes."
+"password opens them."
 msgstr ""
 
 #: ui/pages.slint:4340
@@ -7680,21 +7675,21 @@ msgstr ""
 msgctxt "KitPage"
 msgid ""
 "The kit's keys and its PDF password are behind the item lock. Your PIN shows "
-"them for 5 minutes."
+"them."
 msgstr ""
 
 #: ui/pages.slint:5596
 msgctxt "KitPage"
 msgid ""
 "The kit's keys and its PDF password are behind the item lock. Your item "
-"password shows them for 5 minutes."
+"password shows them."
 msgstr ""
 
 #: ui/pages.slint:5597
 msgctxt "KitPage"
 msgid ""
 "The kit's keys and its PDF password are behind the item lock. Your master "
-"password shows them for 5 minutes."
+"password shows them."
 msgstr ""
 
 #: ui/pages.slint:5611

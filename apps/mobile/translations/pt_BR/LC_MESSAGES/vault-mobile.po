@@ -4293,3 +4293,45 @@ msgstr "Configurado: o ssh e o Git abertos a partir de agora pedem a este app. A
 msgctxt "Messages"
 msgid "Undone: programs no longer look for this app's agent through SSH_AUTH_SOCK."
 msgstr "Desfeito: os programas não procuram mais o agente deste app pelo SSH_AUTH_SOCK."
+
+msgctxt "Messages"
+msgid "The item lock was opened with Windows Hello"
+msgstr "A trava de itens foi aberta com o Windows Hello"
+
+msgctxt "Messages"
+msgid "The item lock was opened in the browser extension"
+msgstr "A trava de itens foi aberta na extensão do navegador"
+
+msgctxt "Messages"
+msgid "The item lock was opened"
+msgstr "A trava de itens foi aberta"
+
+msgctxt "Messages"
+msgid "A wrong answer to the item lock locked the vault"
+msgstr "Uma resposta errada à trava de itens trancou o cofre"
+
+msgctxt "Messages"
+msgid "A wrong answer to the item lock was typed in the browser extension"
+msgstr "Uma resposta errada à trava de itens foi digitada na extensão do navegador"
+
+msgctxt "Messages"
+msgid "A wrong answer to the item lock was typed"
+msgstr "Uma resposta errada à trava de itens foi digitada"
+
+msgctxt "Messages"
+msgid "One right answer opens every locked item for a minute."
+msgstr "Uma resposta certa abre todos os itens trancados por um minuto."
+
+msgctxt "Messages"
+msgid "One right answer opens every locked item for 5 minutes."
+msgstr "Uma resposta certa abre todos os itens trancados por 5 minutos."
+
+msgctxt "Messages"
+msgid "Each right answer is good for one use: one look or one copy, within 30 seconds. The next one asks again."
+msgstr "Cada resposta certa vale para um uso: uma olhada ou uma cópia, em até 30 segundos. O próximo uso pergunta de novo."
+
+msgctxt "Messages"
+msgid "Too many wrong answers. Try again in {n} second."
+msgid_plural "Too many wrong answers. Try again in {n} seconds."
+msgstr[0] "Respostas erradas demais. Tente de novo em {n} segundo."
+msgstr[1] "Respostas erradas demais. Tente de novo em {n} segundos."

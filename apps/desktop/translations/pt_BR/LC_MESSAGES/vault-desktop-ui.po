@@ -2363,18 +2363,6 @@ msgid "Email"
 msgstr "E-mail"
 
 msgctxt "DetailPage"
-msgid "The password, codes and hidden fields of this item open with your PIN. One right PIN opens every locked item for 5 minutes."
-msgstr "A senha, os códigos e os campos ocultos deste item abrem com o seu PIN. Um PIN correto abre todos os itens trancados por 5 minutos."
-
-msgctxt "DetailPage"
-msgid "The password, codes and hidden fields of this item open with your item password. It opens every locked item for 5 minutes."
-msgstr "A senha, os códigos e os campos ocultos deste item abrem com a senha do item. Ela abre todos os itens trancados por 5 minutos."
-
-msgctxt "DetailPage"
-msgid "The password, codes and hidden fields of this item open with your master password. It opens every locked item for 5 minutes."
-msgstr "A senha, os códigos e os campos ocultos deste item abrem com a sua senha mestra. Ela abre todos os itens trancados por 5 minutos."
-
-msgctxt "DetailPage"
 msgid "hides in {} s"
 msgstr "oculta em {} s"
 
@@ -2803,18 +2791,6 @@ msgid "Passwords you copied or used from here or from the browser extension, new
 msgstr "Senhas que você copiou ou usou aqui ou pela extensão do navegador, das mais recentes para as mais antigas, caso um cadastro falhe antes de você salvar o login. Guardadas criptografadas com este cofre neste computador, no máximo 50."
 
 msgctxt "GeneratorPage"
-msgid "They may be passwords of locked items. Your PIN shows them for 5 minutes."
-msgstr "Podem ser senhas de itens trancados. Seu PIN as mostra por 5 minutos."
-
-msgctxt "GeneratorPage"
-msgid "They may be passwords of locked items. Your item password shows them for 5 minutes."
-msgstr "Podem ser senhas de itens trancados. A senha da trava de itens as mostra por 5 minutos."
-
-msgctxt "GeneratorPage"
-msgid "They may be passwords of locked items. Your master password shows them for 5 minutes."
-msgstr "Podem ser senhas de itens trancados. Sua senha mestra as mostra por 5 minutos."
-
-msgctxt "GeneratorPage"
 msgid "Nothing yet."
 msgstr "Nada por enquanto."
 
@@ -2933,10 +2909,6 @@ msgstr "Trava de itens"
 msgctxt "SettingsPage"
 msgid "A second check before an open vault shows passwords, codes and hidden fields. Names, usernames and websites stay visible so you can find the account."
 msgstr "Uma segunda verificação antes que um cofre aberto mostre senhas, códigos e campos ocultos. Nomes, usuários e sites continuam visíveis para você encontrar a conta."
-
-msgctxt "SettingsPage"
-msgid "With a PIN or another password, the locked secrets are also encrypted with a key that only that PIN or password opens: a program that reads the open vault from your computer's memory still can't read items that are locked. A 4-digit PIN has only 10,000 combinations, and such a program could try them all in a few hours, so use 6 to 8 digits or a password for real strength. With the master password as the check nothing extra is encrypted; it only stops someone at your unlocked computer. One right answer opens every locked item for 5 minutes, or until you click Lock. After 5 wrong tries the whole vault locks. A forgotten PIN is replaced here, with your master password."
-msgstr "Com um PIN ou outra senha, os segredos trancados também são criptografados com uma chave que só esse PIN ou essa senha abre: um programa que lê o cofre aberto da memória do seu computador ainda não consegue ler os itens trancados. Um PIN de 4 dígitos tem apenas 10.000 combinações, e um programa assim poderia testar todas em algumas horas; por isso use de 6 a 8 dígitos ou uma senha para ter força de verdade. Com a senha mestra como verificação, nada extra é criptografado; ela só impede alguém que esteja diante do seu computador desbloqueado. Uma resposta certa abre todos os itens trancados por 5 minutos, ou até você clicar em Trancar. Depois de 5 tentativas erradas, o cofre inteiro é trancado. Um PIN esquecido é substituído aqui, com sua senha mestra."
 
 msgctxt "SettingsPage"
 msgid "Another password"
@@ -3471,18 +3443,6 @@ msgstr "Adicionar um código"
 msgctxt "AuthenticatorPage"
 msgid "Every two-step sign-in code in your vault, always current. Click Copy, then paste the code where the site asks for it."
 msgstr "Todos os códigos de uso único de login em duas etapas do seu cofre, sempre atualizados. Clique em Copiar e cole o código onde o site pedir."
-
-msgctxt "AuthenticatorPage"
-msgid "The codes of locked items are hidden and can't be copied. Your PIN opens all of them for 5 minutes."
-msgstr "Os códigos de itens trancados ficam ocultos e não podem ser copiados. O seu PIN abre todos eles por 5 minutos."
-
-msgctxt "AuthenticatorPage"
-msgid "The codes of locked items are hidden and can't be copied. Your item password opens all of them for 5 minutes."
-msgstr "Os códigos de itens trancados ficam ocultos e não podem ser copiados. A senha do item abre todos eles por 5 minutos."
-
-msgctxt "AuthenticatorPage"
-msgid "The codes of locked items are hidden and can't be copied. Your master password opens all of them for 5 minutes."
-msgstr "Os códigos de itens trancados ficam ocultos e não podem ser copiados. A sua senha mestra abre todos eles por 5 minutos."
 
 msgctxt "AuthenticatorPage"
 msgid "Lock the codes again"
@@ -4809,18 +4769,6 @@ msgid "PDF password copied. The clipboard clears in {} seconds."
 msgstr "Senha do PDF copiada. A área de transferência é limpa em {} segundos."
 
 msgctxt "KitPage"
-msgid "The kit's keys and its PDF password are behind the item lock. Your PIN shows them for 5 minutes."
-msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. Seu PIN as mostra por 5 minutos."
-
-msgctxt "KitPage"
-msgid "The kit's keys and its PDF password are behind the item lock. Your item password shows them for 5 minutes."
-msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. Sua senha de itens as mostra por 5 minutos."
-
-msgctxt "KitPage"
-msgid "The kit's keys and its PDF password are behind the item lock. Your master password shows them for 5 minutes."
-msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. Sua senha mestra as mostra por 5 minutos."
-
-msgctxt "KitPage"
 msgid "Opens a temporary PDF that asks for the PDF password, wiped from this computer when the vault locks."
 msgstr "Abre um PDF temporário que pede a senha do PDF, apagado deste computador quando o cofre trava."
 
@@ -5969,10 +5917,6 @@ msgid "Typing into “{}” in {}…"
 msgstr "Digitando em “{}” em {}…"
 
 msgctxt "AutoTypeDialog"
-msgid "The username, Tab and the password go to that window, as if typed; Enter is left for you to press. If that isn't where they belong, cancel. Typing stops if another window takes the keyboard."
-msgstr "O usuário, Tab e a senha vão para essa janela, como se fossem digitados; o Enter fica para você apertar. Se não é ali que eles vão, cancele. A digitação para se outra janela tomar o teclado."
-
-msgctxt "AutoTypeDialog"
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -6513,3 +6457,121 @@ msgstr "Configurado: terminais novos usam o agente deste app."
 msgctxt "SettingsPage"
 msgid "Undo"
 msgstr "Desfazer"
+
+msgctxt "AutoTypeDialog"
+msgid "The username, Tab and the password go to that window, as if typed; Enter is left for you to press. If that isn't where they belong, cancel. Typing stops if another window takes the keyboard."
+msgstr "O usuário, Tab e a senha vão para essa janela, como se fossem digitados; o Enter fica para você apertar. Se não é ali que eles vão, cancele. A digitação para se outra janela tomar o teclado."
+
+msgctxt "Messages"
+msgid "The item lock was opened with Windows Hello"
+msgstr "A trava de itens foi aberta com o Windows Hello"
+
+msgctxt "Messages"
+msgid "The item lock was opened in the browser extension"
+msgstr "A trava de itens foi aberta na extensão do navegador"
+
+msgctxt "Messages"
+msgid "The item lock was opened"
+msgstr "A trava de itens foi aberta"
+
+msgctxt "Messages"
+msgid "A wrong answer to the item lock locked the vault"
+msgstr "Uma resposta errada à trava de itens trancou o cofre"
+
+msgctxt "Messages"
+msgid "A wrong answer to the item lock was typed in the browser extension"
+msgstr "Uma resposta errada à trava de itens foi digitada na extensão do navegador"
+
+msgctxt "Messages"
+msgid "A wrong answer to the item lock was typed"
+msgstr "Uma resposta errada à trava de itens foi digitada"
+
+msgctxt "Messages"
+msgid "One right answer opens every locked item for a minute."
+msgstr "Uma resposta certa abre todos os itens trancados por um minuto."
+
+msgctxt "Messages"
+msgid "One right answer opens every locked item for 5 minutes."
+msgstr "Uma resposta certa abre todos os itens trancados por 5 minutos."
+
+msgctxt "Messages"
+msgid "Each right answer is good for one use: one look or one copy, within 30 seconds. The next one asks again."
+msgstr "Cada resposta certa vale para um uso: uma olhada ou uma cópia, em até 30 segundos. O próximo uso pergunta de novo."
+
+msgctxt "Messages"
+msgid "Too many wrong answers. Try again in {n} second."
+msgid_plural "Too many wrong answers. Try again in {n} seconds."
+msgstr[0] "Respostas erradas demais. Tente de novo em {n} segundo."
+msgstr[1] "Respostas erradas demais. Tente de novo em {n} segundos."
+
+msgctxt "DetailPage"
+msgid "The password, codes and hidden fields of this item open with your PIN."
+msgstr "A senha, os códigos e os campos ocultos deste item abrem com o seu PIN."
+
+msgctxt "DetailPage"
+msgid "The password, codes and hidden fields of this item open with your item password."
+msgstr "A senha, os códigos e os campos ocultos deste item abrem com a senha da trava de itens."
+
+msgctxt "DetailPage"
+msgid "The password, codes and hidden fields of this item open with your master password."
+msgstr "A senha, os códigos e os campos ocultos deste item abrem com a sua senha mestra."
+
+msgctxt "GeneratorPage"
+msgid "They may be passwords of locked items. Your PIN shows them."
+msgstr "Podem ser senhas de itens trancados. Seu PIN as mostra."
+
+msgctxt "GeneratorPage"
+msgid "They may be passwords of locked items. Your item password shows them."
+msgstr "Podem ser senhas de itens trancados. A senha da trava de itens as mostra."
+
+msgctxt "GeneratorPage"
+msgid "They may be passwords of locked items. Your master password shows them."
+msgstr "Podem ser senhas de itens trancados. Sua senha mestra as mostra."
+
+msgctxt "SettingsPage"
+msgid "With a PIN or another password, the locked secrets are also encrypted with a key that only that PIN or password opens: a program that reads the open vault from your computer's memory still can't read items that are locked. A 4-digit PIN has only 10,000 combinations, and such a program could try them all in a few hours, so use 6 to 8 digits or a password for real strength. With the master password as the check nothing extra is encrypted; it only stops someone at your unlocked computer. One right answer opens the locked items for one use, a minute or five minutes, as chosen below, or until you click Lock. After 2 wrong answers each next one waits, longer every time, and the wait stays after a restart; 5 wrong ones in a row lock the whole vault. A forgotten PIN is replaced here, with your master password."
+msgstr "Com um PIN ou outra senha, os segredos trancados também são criptografados com uma chave que só esse PIN ou essa senha abre: um programa que lê o cofre aberto da memória do seu computador ainda não consegue ler os itens trancados. Um PIN de 4 dígitos tem apenas 10.000 combinações, e um programa assim poderia testar todas em algumas horas; por isso use de 6 a 8 dígitos ou uma senha para ter força de verdade. Com a senha mestra como verificação, nada extra é criptografado; ela só impede alguém que esteja diante do seu computador desbloqueado. Uma resposta certa abre os itens trancados por um uso, um minuto ou cinco minutos, como escolhido abaixo, ou até você clicar em Trancar. Depois de 2 respostas erradas, cada próxima espera, mais a cada vez, e a espera continua depois de reiniciar; 5 erradas seguidas trancam o cofre inteiro. Um PIN esquecido é substituído aqui, com sua senha mestra."
+
+msgctxt "SettingsPage"
+msgid "One right answer lasts"
+msgstr "Uma resposta certa vale"
+
+msgctxt "SettingsPage"
+msgid "One use: every look at a locked password, code, hidden field, card number or key, every copy of one and every auto-type asks first (Windows Hello where it is set up, or the item lock's PIN or password), so a vault left open on an unattended computer gives nothing away. The browser extension asks for every use on its own side. To have every item asked for, turn on “Lock every item” above and save. This choice is kept on this computer and applies right away."
+msgstr "Um uso: cada olhada numa senha, código, campo oculto, número de cartão ou chave trancados, cada cópia de um deles e cada digitação automática pergunta antes (o Windows Hello onde estiver configurado, ou o PIN ou a senha da trava de itens), para que um cofre aberto num computador sozinho não entregue nada. A extensão do navegador pergunta a cada uso por conta própria. Para que todo item pergunte, ative “Trancar todos os itens” acima e salve. Esta escolha fica guardada neste computador e vale na hora."
+
+msgctxt "SettingsPage"
+msgid "One use"
+msgstr "Um uso"
+
+msgctxt "SettingsPage"
+msgid "1 minute"
+msgstr "1 minuto"
+
+msgctxt "SettingsPage"
+msgid "5 minutes"
+msgstr "5 minutos"
+
+msgctxt "AuthenticatorPage"
+msgid "The codes of locked items are hidden and can't be copied. Your PIN opens them."
+msgstr "Os códigos de itens trancados ficam ocultos e não podem ser copiados. O seu PIN os abre."
+
+msgctxt "AuthenticatorPage"
+msgid "The codes of locked items are hidden and can't be copied. Your item password opens them."
+msgstr "Os códigos de itens trancados ficam ocultos e não podem ser copiados. A senha da trava de itens os abre."
+
+msgctxt "AuthenticatorPage"
+msgid "The codes of locked items are hidden and can't be copied. Your master password opens them."
+msgstr "Os códigos de itens trancados ficam ocultos e não podem ser copiados. A sua senha mestra os abre."
+
+msgctxt "KitPage"
+msgid "The kit's keys and its PDF password are behind the item lock. Your PIN shows them."
+msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. Seu PIN as mostra."
+
+msgctxt "KitPage"
+msgid "The kit's keys and its PDF password are behind the item lock. Your item password shows them."
+msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. A senha da trava de itens as mostra."
+
+msgctxt "KitPage"
+msgid "The kit's keys and its PDF password are behind the item lock. Your master password shows them."
+msgstr "As chaves do kit e a senha do PDF estão atrás da trava de itens. Sua senha mestra as mostra."

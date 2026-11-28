@@ -191,6 +191,11 @@ impl Controller {
         if typed.is_empty() {
             return;
         }
+        // Too many wrong answers: this one waits (counted down in the lock box), untried.
+        if self.item_lock_wait() > 0 {
+            self.clear_secret(field::REPROMPT);
+            return;
+        }
         let Some(session) = self.state.borrow_mut().session.take() else {
             return;
         };
@@ -228,6 +233,7 @@ impl Controller {
                     upgraded: !encrypted_before && session.vault.item_guard().encrypts(),
                     session,
                     then,
+                    hello: false,
                 },
                 GuardOpened::NewerOnly => JobResult::ItemNewerOpened { session },
                 GuardOpened::Neither => JobResult::ItemRefused { session },
@@ -303,6 +309,7 @@ impl Controller {
                         session,
                         upgraded: false,
                         then,
+                        hello: true,
                     }
                 }
                 _ => {
@@ -332,7 +339,10 @@ impl Controller {
             state.guard_attempts
         };
         self.clear_secret(field::REPROMPT);
-        if attempts >= ItemGuard::MAX_ATTEMPTS {
+        let locked_out = attempts >= ItemGuard::MAX_ATTEMPTS;
+        // Counted on this computer too, for the wait (`each_use.rs`), and logged.
+        self.item_lock_failed(vault_platform::security_log::item_lock::TYPED, locked_out);
+        if locked_out {
             self.lock();
             self.notify_long(notice::GUARD_LOCKED_OUT, "");
         } else {

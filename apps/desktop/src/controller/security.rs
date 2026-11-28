@@ -125,7 +125,7 @@ pub(super) fn extension_event(
 
 impl Controller {
     /// The open vault's id, or the id of the vault this window would unlock.
-    fn log_vault_id(&self) -> Option<String> {
+    pub(super) fn log_vault_id(&self) -> Option<String> {
         let open = self
             .state
             .borrow()
