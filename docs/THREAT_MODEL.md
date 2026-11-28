@@ -752,7 +752,8 @@ On top of that:
   lock is open; a locked vault lists no keys. While the app holds `\\.\pipe\openssh-ssh-agent`
   no other agent can take it; while it doesn't run, any program of the user could take that
   name and receive the sign-in requests of `ssh` (not keys: it has none to answer with).
-- **Auto-type** types the username, Tab, the password and Enter into the window behind the app
+- **Auto-type** types the username, Tab and the password (never Enter: the person submits the
+  form, having seen where it went) into the window behind the app
   as keystrokes (`SendInput`), after showing that window's title for 3 seconds, and only while
   that same window has the keyboard. It can't protect what is typed: **a keylogger or any
   program that hooks the keyboard sees every character**, exactly as if the person typed the
