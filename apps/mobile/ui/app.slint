@@ -55,7 +55,7 @@ export struct PasskeyRow {
 // A vault this phone keeps, for the vault chooser: its name and initial, its colour, where it
 // syncs ("" = it doesn't) and whether it is the one open now.
 export struct VaultRow {
-    icon: string,       // a line icon chosen for it on this phone ("" = its initial)
+    icon: string,       // its icon, as last seen on this phone ("" = its initial)
     icon-color: int,    // the icon's colours (IconLook, 0 = white on the vault's colour)
     icon-bg: int,
     name: string,
@@ -2190,7 +2190,8 @@ export component PhoneWindow inherits Window {
         { version: "0.1.0", notes: @tr("The first phone app: opens the vault made on the computer, syncs with your vault server, autofill, one-time codes, the generator.") },
     ];
     in-out property <bool> releases-all;
-    // The current vault's icon on this phone ("" = its initial) and its colours (IconLook).
+    // The current vault's icon ("" = its initial) and its colours (IconLook): kept in the vault
+    // (so it syncs); while it is locked, the one last seen on this phone.
     in property <string> vault-icon;
     in property <int> vault-icon-color;
     in property <int> vault-icon-bg;
@@ -4294,7 +4295,7 @@ export component PhoneWindow inherits Window {
                                         }
                                         Section {
                                             title: @tr("This vault");
-                                            note: @tr("The name is kept in the vault, so your other devices show it too. The icon is this phone's own. The phone keeps its copy in the app's private storage, where other apps can't read it and Android encrypts it with the phone.");
+                                            note: @tr("The name and the icon are kept in the vault, so your other devices show them too. The phone keeps its copy in the app's private storage, where other apps can't read it and Android encrypts it with the phone.");
                                             if !root.vault-renaming: SetRow {
                                                 icon: "pencil";
                                                 text: @tr("Name");
@@ -4350,7 +4351,7 @@ export component PhoneWindow inherits Window {
                                                         tint: root.vault-current >= 0 && root.vault-current < root.vaults.length ? root.vaults[root.vault-current].tint : Theme.rule;
                                                     }
                                                     Text {
-                                                        text: @tr("Icon on this phone");
+                                                        text: @tr("Vault icon");
                                                         font-size: Theme.body;
                                                         color: Theme.ink;
                                                         vertical-alignment: center;

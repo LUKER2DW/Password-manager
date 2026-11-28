@@ -2088,6 +2088,7 @@ impl Controller {
         app.set_settings_section(-1);
         app.set_bio_ready(false);
         app.set_bio_stale(false);
+        self.adopt_phone_icon();
         self.remember_open_vault();
         self.add_dropped_logins();
         self.publish_vault_facts();
@@ -2157,6 +2158,17 @@ impl Controller {
     /// Items came from another device: the list, and the open item if it is still there.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn after_sync_changes(&self) {
+        // The vault's name and icon, which another device may have changed.
+        let name = self
+            .state
+            .borrow()
+            .vault
+            .as_ref()
+            .map(|vault| vault.settings().name.clone());
+        if let Some(name) = name {
+            self.app().set_vault_name(name.into());
+        }
+        self.note_vault_look();
         self.refresh_list();
         // What came may be an item behind the item lock whose password is in the generator's
         // history (copied here, used on another device): the history waits for the lock now,

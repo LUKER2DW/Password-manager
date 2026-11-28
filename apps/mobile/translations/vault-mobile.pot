@@ -2432,9 +2432,9 @@ msgstr ""
 #: ui/app.slint:4297
 msgctxt "PhoneWindow"
 msgid ""
-"The name is kept in the vault, so your other devices show it too. The icon "
-"is this phone's own. The phone keeps its copy in the app's private storage, "
-"where other apps can't read it and Android encrypts it with the phone."
+"The name and the icon are kept in the vault, so your other devices show them "
+"too. The phone keeps its copy in the app's private storage, where other apps "
+"can't read it and Android encrypts it with the phone."
 msgstr ""
 
 #: ui/app.slint:4300 ui/app.slint:4312 ui/app.slint:5446 ui/app.slint:5977
@@ -2465,7 +2465,7 @@ msgstr ""
 
 #: ui/app.slint:4353
 msgctxt "PhoneWindow"
-msgid "Icon on this phone"
+msgid "Vault icon"
 msgstr ""
 
 #: ui/app.slint:4364 ui/app.slint:4791 ui/app.slint:5516 ui/app.slint:6293
@@ -3575,52 +3575,52 @@ msgctxt "PhoneWindow"
 msgid "otpauth:// link or key"
 msgstr ""
 
-#: ui/app.slint:5968
+#: ui/app.slint:5969
 msgctxt "PhoneWindow"
 msgid "Kind of code"
 msgstr ""
 
-#: ui/app.slint:5970
+#: ui/app.slint:5971
 msgctxt "PhoneWindow"
 msgid "Time-based"
 msgstr ""
 
-#: ui/app.slint:5970
+#: ui/app.slint:5971
 msgctxt "PhoneWindow"
 msgid "Counter-based"
 msgstr ""
 
-#: ui/app.slint:5977
+#: ui/app.slint:5978
 msgctxt "PhoneWindow"
 msgid "Card name"
 msgstr ""
 
-#: ui/app.slint:5977
+#: ui/app.slint:5978
 msgctxt "PhoneWindow"
 msgid "Service"
 msgstr ""
 
-#: ui/app.slint:5980
+#: ui/app.slint:5981
 msgctxt "PhoneWindow"
 msgid "The site or app"
 msgstr ""
 
-#: ui/app.slint:5981
+#: ui/app.slint:5982
 msgctxt "PhoneWindow"
 msgid "Visa ending 4242"
 msgstr ""
 
-#: ui/app.slint:5982
+#: ui/app.slint:5983
 msgctxt "PhoneWindow"
 msgid "Taken from the QR code or key"
 msgstr ""
 
-#: ui/app.slint:5983
+#: ui/app.slint:5984
 msgctxt "PhoneWindow"
 msgid "The server or what the key is for"
 msgstr ""
 
-#: ui/app.slint:5984
+#: ui/app.slint:5985
 msgctxt "PhoneWindow"
 msgid "What the note is about"
 msgstr ""

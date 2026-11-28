@@ -253,14 +253,30 @@ impl Controller {
                 .collect()
         };
         let index = kept.iter().position(|v| v.file == current);
-        // A vault's icon on this phone, with its colours (`view::IconLook`, as `home:2:5`).
-        let look = |spec: &str| crate::view::IconLook::parse(spec).unwrap_or_default();
+        // A vault's icon with its colours (`view::IconLook`): the open vault's own, the others'
+        // as last seen here (a locked vault can't be read; `seen_icon` is only a cache).
+        let open_look = if open {
+            self.state
+                .borrow()
+                .vault
+                .as_ref()
+                .and_then(|vault| crate::view::IconLook::of_vault(vault.settings()))
+        } else {
+            None
+        };
+        let look = |known: &prefs::KnownVault| {
+            if open && known.file == current {
+                open_look.clone().unwrap_or_default()
+            } else {
+                crate::view::IconLook::parse(&known.seen_icon).unwrap_or_default()
+            }
+        };
         let rows: Vec<VaultRow> = kept
             .iter()
             .map(|known| VaultRow {
-                icon: look(&known.icon).name.as_str().into(),
-                icon_color: look(&known.icon).color,
-                icon_bg: look(&known.icon).background,
+                icon: look(known).name.as_str().into(),
+                icon_color: look(known).color,
+                icon_bg: look(known).background,
                 name: known.name.as_str().into(),
                 initial: super::initial(&known.name),
                 tint: super::tint(vault_core::ItemKind::Login, &known.name),
@@ -280,10 +296,7 @@ impl Controller {
                     .unwrap_or_default(),
             );
         }
-        let own = index
-            .and_then(|i| kept.get(i))
-            .map(|v| look(&v.icon))
-            .unwrap_or_default();
+        let own = index.and_then(|i| kept.get(i)).map(look).unwrap_or_default();
         app.set_vault_icon(own.name.as_str().into());
         app.set_vault_icon_color(own.color);
         app.set_vault_icon_bg(own.background);
@@ -291,22 +304,94 @@ impl Controller {
         app.set_vault_current(index.map_or(-1, |i| i32::try_from(i).unwrap_or(0)));
     }
 
-    /// Settings → Vaults → Icon on this phone, and its colours: kept with this phone's list of
-    /// vaults ("" = its initial).
+    /// Settings → Vaults → Vault icon, and its colours ("" = its initial): kept in the vault
+    /// (format v12), so it syncs to the vault's other devices, and as the icon last seen here.
     pub(super) fn vault_icon_changed(&self, name: &str, color: i32, background: i32) {
-        let current = self.current_file();
-        let name = name.chars().take(32).collect::<String>();
-        let spec = if name.is_empty() {
-            String::new()
-        } else {
-            crate::view::IconLook::new(&name, color, background).spec()
+        let look = (!name.is_empty()).then(|| crate::view::IconLook::new(name, color, background));
+        let applied = {
+            let mut state = self.state.borrow_mut();
+            let Some(vault) = state.vault.as_mut() else {
+                return;
+            };
+            let settings = crate::view::IconLook::into_vault(look.as_ref(), vault.settings());
+            if settings == *vault.settings() {
+                return;
+            }
+            vault.set_settings(settings)
+        };
+        if let Err(err) = applied {
+            return self.set_error(error::NOT_SAVED, &err.to_string());
+        }
+        if self.save() {
+            self.note_vault_look();
+        }
+    }
+
+    /// The open vault's name and icon as this phone's list of vaults keeps them (the icon only
+    /// as the one last seen, for while it is locked), and the vault chooser shown again.
+    pub(super) fn note_vault_look(&self) {
+        let file = self.current_file();
+        let (name, seen) = {
+            let state = self.state.borrow();
+            let Some(vault) = state.vault.as_ref() else {
+                return;
+            };
+            let seen = crate::view::IconLook::of_vault(vault.settings())
+                .map(|look| look.spec())
+                .unwrap_or_default();
+            (vault.settings().name.clone(), seen)
         };
         self.change_prefs(|prefs| {
-            if let Some(known) = prefs.vaults.iter_mut().find(|v| v.file == current) {
-                known.icon = spec;
+            if let Some(known) = prefs.vaults.iter_mut().find(|v| v.file == file) {
+                known.name = name;
+                known.seen_icon = seen;
             }
         });
         self.publish_vaults();
+    }
+
+    /// At the first unlock after the update to format v12: the icon an earlier version chose
+    /// for this vault on this phone moves into the vault (unless it has one already, from
+    /// another device), and leaves this phone's list once the vault is saved.
+    pub(super) fn adopt_phone_icon(&self) {
+        let file = self.current_file();
+        let legacy = self
+            .state
+            .borrow()
+            .prefs
+            .vaults
+            .iter()
+            .find(|v| v.file == file)
+            .map(|v| v.icon.clone())
+            .unwrap_or_default();
+        if legacy.is_empty() {
+            return;
+        }
+        let look = crate::view::IconLook::parse(&legacy)
+            .filter(|look| vault_core::VaultSettings::is_icon_name(&look.name));
+        let applied = {
+            let mut state = self.state.borrow_mut();
+            let Some(vault) = state.vault.as_mut() else {
+                return;
+            };
+            match look {
+                Some(look) if vault.settings().icon.is_empty() => {
+                    let settings = crate::view::IconLook::into_vault(Some(&look), vault.settings());
+                    Some(vault.set_settings(settings).is_ok())
+                }
+                _ => None, // the vault has its own already, or this was no icon
+            }
+        };
+        match applied {
+            Some(true) if self.save_quietly() => {}
+            Some(_) => return, // kept here, to be moved at the next unlock
+            None => {}
+        }
+        self.change_prefs(|prefs| {
+            if let Some(known) = prefs.vaults.iter_mut().find(|v| v.file == file) {
+                known.icon.clear();
+            }
+        });
     }
 
     /// Settings → Vaults → Name: the vault's own name, kept in the vault (so it syncs) and in
@@ -596,9 +681,21 @@ impl Controller {
             .as_ref()
             .map(|vault| (vault.id_hex(), vault.settings().name.clone()))
             .unwrap_or_default();
+        let seen = self
+            .state
+            .borrow()
+            .vault
+            .as_ref()
+            .and_then(|vault| crate::view::IconLook::of_vault(vault.settings()))
+            .map(|look| look.spec())
+            .unwrap_or_default();
         self.change_prefs(|prefs| {
             prefs.remember_vault(&file, &id, &name);
             prefs.current.clone_from(&file);
+            // The icon last seen for it, shown while it is locked (only a cache).
+            if let Some(known) = prefs.vaults.iter_mut().find(|v| v.file == file) {
+                known.seen_icon = seen;
+            }
         });
         self.state.borrow_mut().previous = None;
         self.app().set_adding_vault(false);

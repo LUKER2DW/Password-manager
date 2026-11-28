@@ -147,7 +147,8 @@ impl Camera {
     }
 }
 
-/// Two vaults for the vault chooser (demo names and places only).
+/// Two vaults for the vault chooser, each with its icon as last seen on the phone (demo names
+/// and places only).
 fn demo_vaults(first_open: bool) -> slint::ModelRc<vault_mobile::ui::VaultRow> {
     slint::ModelRc::new(slint::VecModel::from(vec![
         vault_mobile::ui::VaultRow {
@@ -163,7 +164,7 @@ fn demo_vaults(first_open: bool) -> slint::ModelRc<vault_mobile::ui::VaultRow> {
         vault_mobile::ui::VaultRow {
             icon: "briefcase".into(),
             icon_color: 0,
-            icon_bg: 0,
+            icon_bg: 3,
             name: "Work".into(),
             initial: "W".into(),
             tint: slint::Color::from_rgb_u8(0xC0, 0x4A, 0x84),
@@ -781,12 +782,14 @@ fn main() {
     );
     app.set_folder_editing(-2);
     app.set_settings_section(2);
+    app.invoke_vault_icon_changed("home".into(), 0, 1);
     app.set_vault_icons_open(true);
     camera.shot_scrolled(
         "settings-vault-icon",
-        "The vault's icon on this phone, and its colours",
+        "The vault's icon and its colours, kept in the vault",
     );
     app.set_vault_icons_open(false);
+    app.invoke_vault_icon_changed("".into(), 0, 0);
     app.invoke_ask(1);
     camera.shot(
         "settings-vault-remove-asked",

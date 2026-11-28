@@ -923,7 +923,7 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     app.invoke_sheet_closed(8);
     assert_eq!(length(&app, 10), 0);
 
-    // ---- the vault's icon on this phone, its colours, its name ----
+    // ---- the vault's icon (kept in the vault), its colours, its name ----
     app.invoke_vault_icon_changed("home".into(), 0, 0);
     assert_eq!(app.get_vault_icon(), "home");
     app.invoke_vault_icon_changed("home".into(), 2, 9);
@@ -2278,6 +2278,85 @@ fn fingerprint_unlock_renews_nothing_but_the_master_password() {
     assert!(!controller.is_unlocked());
     assert!(app.get_bio_stale(), "the master password is asked");
     phone.unlock(PASSWORD);
+}
+
+#[test]
+fn the_vault_icon_is_kept_in_the_vault_and_seen_while_locked() {
+    let phone = Phone::open(|_, _| {});
+    let app = &phone.app;
+    let look = |vault: &Vault| {
+        let settings = vault.settings();
+        (
+            settings.icon.clone(),
+            settings.icon_color,
+            settings.icon_background,
+        )
+    };
+    let row = |app: &PhoneWindow| {
+        let row = app.get_vaults().row_data(0).unwrap();
+        (row.icon.to_string(), row.icon_color, row.icon_bg)
+    };
+
+    // Chosen here: kept in the vault, so sync takes it to the other devices.
+    app.invoke_vault_icon_changed("home".into(), 2, 9);
+    assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+    assert_eq!(look(&phone.file()), ("home".into(), 2, 9));
+    assert_eq!(row(app), ("home".into(), 2, 9));
+
+    // Locked: the icon last seen here, in the chooser and on the unlock screen.
+    app.invoke_lock_now();
+    assert_eq!(app.get_screen(), Screen::Unlock);
+    assert_eq!(row(app), ("home".into(), 2, 9));
+    assert_eq!(
+        (
+            app.get_vault_icon().to_string(),
+            app.get_vault_icon_color(),
+            app.get_vault_icon_bg()
+        ),
+        ("home".into(), 2, 9)
+    );
+
+    // Changed on another device (its copy merged into the phone's file): the vault's own
+    // icon shows at the next unlock, and is the one seen from then on.
+    let mut elsewhere = phone.file();
+    let settings = vault_core::VaultSettings {
+        icon: "code".into(),
+        icon_color: 0,
+        icon_background: 3,
+        ..elsewhere.settings().clone()
+    };
+    elsewhere.set_settings(settings).unwrap();
+    std::fs::write(&phone.path, elsewhere.to_bytes().unwrap()).unwrap();
+    phone.unlock(PASSWORD);
+    assert_eq!(app.get_vault_icon(), "code");
+    assert_eq!(row(app), ("code".into(), 0, 3));
+
+    // Back to its initial, and an icon an earlier version chose on this phone, in its list of
+    // vaults: when the app starts again and the vault opens, it moves into the vault (which
+    // has none) and leaves the list.
+    app.invoke_vault_icon_changed("".into(), 5, 5);
+    assert_eq!(look(&phone.file()), (String::new(), 0, 0), "no colours for no icon");
+    app.invoke_lock_now();
+    let prefs_file = crate::prefs::path_for(&phone.path);
+    let mut prefs: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&prefs_file).unwrap()).unwrap();
+    assert!(prefs["vaults"][0].get("seen_icon").is_none(), "none seen");
+    prefs["vaults"][0]["icon"] = serde_json::Value::from("wifi:3:0");
+    std::fs::write(&prefs_file, serde_json::to_vec(&prefs).unwrap()).unwrap();
+    let again = window();
+    let _restarted = Controller::start(&again, phone.path.clone(), true);
+    type_secret(&again, 0, PASSWORD);
+    again.invoke_unlock();
+    assert_eq!(again.get_screen(), Screen::Vault, "{}", again.get_error_detail());
+    assert_eq!(
+        (again.get_vault_icon().to_string(), again.get_vault_icon_color()),
+        ("wifi".into(), 3)
+    );
+    assert_eq!(look(&phone.file()), ("wifi".into(), 3, 0), "moved into the vault");
+    let prefs: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&prefs_file).unwrap()).unwrap();
+    assert!(prefs["vaults"][0].get("icon").is_none(), "left the list");
+    assert_eq!(prefs["vaults"][0]["seen_icon"], "wifi:3:0");
 }
 
 #[test]

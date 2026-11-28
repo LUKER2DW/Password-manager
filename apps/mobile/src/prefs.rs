@@ -89,9 +89,17 @@ pub struct KnownVault {
     /// The vault's id (it is in the file's plain header too), for where it syncs.
     #[serde(default)]
     pub id: String,
-    /// The icon chosen for it on this phone (a line icon's name; "" = its initial).
-    #[serde(default)]
+    /// The icon chosen for it on this phone by versions before format v12 (`name` or
+    /// `name:colour:tile`). Read only to move it into the vault at its next unlock; the vault
+    /// keeps its own icon now.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon: String,
+    /// The vault's icon as it was when the vault was last open here (`name` or
+    /// `name:colour:tile`, "" = its initial), for the vault chooser while it is locked: the
+    /// vault keeps its icon in its encrypted settings (format v12), so this is only a cache of
+    /// an icon's look, nothing secret.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub seen_icon: String,
 }
 
 /// The first vault's file, kept where the phone has always kept its one vault.
@@ -204,6 +212,7 @@ impl Prefs {
                 name: name.to_owned(),
                 id: id.to_owned(),
                 icon: String::new(),
+                seen_icon: String::new(),
             }),
         }
     }

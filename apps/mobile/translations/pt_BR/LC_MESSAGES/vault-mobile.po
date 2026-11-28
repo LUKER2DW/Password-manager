@@ -2429,8 +2429,8 @@ msgid "Each vault opens with its own master password and Secret Key, and syncs o
 msgstr "Cada cofre abre com a própria senha mestra e chave secreta, e sincroniza por conta própria. Toque no nome do cofre no topo da lista para trocar."
 
 msgctxt "PhoneWindow"
-msgid "Icon on this phone"
-msgstr "Ícone neste celular"
+msgid "Vault icon"
+msgstr "Ícone do cofre"
 
 msgctxt "PhoneWindow"
 msgid "The encrypted vault file, to keep elsewhere"
@@ -2881,8 +2881,8 @@ msgid "{}s"
 msgstr "{}s"
 
 msgctxt "PhoneWindow"
-msgid "The name is kept in the vault, so your other devices show it too. The icon is this phone's own. The phone keeps its copy in the app's private storage, where other apps can't read it and Android encrypts it with the phone."
-msgstr "O nome fica guardado no cofre, então os seus outros aparelhos também o mostram. O ícone é só deste celular. O celular guarda a cópia dele no armazenamento privado do app, onde outros apps não leem e o Android a criptografa com o celular."
+msgid "The name and the icon are kept in the vault, so your other devices show them too. The phone keeps its copy in the app's private storage, where other apps can't read it and Android encrypts it with the phone."
+msgstr "O nome e o ícone ficam guardados no cofre, então os seus outros aparelhos também os mostram. O celular guarda a cópia dele no armazenamento privado do app, onde outros apps não leem e o Android a criptografa com o celular."
 
 msgctxt "PhoneWindow"
 msgid "Choose"
