@@ -25,6 +25,30 @@ use crate::{Result, random};
 pub const PUBLIC_KEY_FIELD: &str = "Public key";
 pub const FINGERPRINT_FIELD: &str = "Fingerprint";
 pub const KEY_TYPE_FIELD: &str = "Key type";
+/// Where the key signs in: the host (a name or an IP address) and its port, kept as named
+/// fields of the item (the user is the item's `username`). Plain fields, so no format change.
+pub const HOST_FIELD: &str = "Host";
+pub const PORT_FIELD: &str = "Port";
+
+/// The `ssh` command that connects to `host` as `user` (`-p` only for a port other than 22);
+/// empty without a host.
+pub fn command(user: &str, host: &str, port: &str) -> String {
+    let (user, host, port) = (user.trim(), host.trim(), port.trim());
+    if host.is_empty() {
+        return String::new();
+    }
+    let mut command = String::from("ssh ");
+    if !user.is_empty() {
+        command.push_str(user);
+        command.push('@');
+    }
+    command.push_str(host);
+    if !port.is_empty() && port != "22" {
+        command.push_str(" -p ");
+        command.push_str(port);
+    }
+    command
+}
 
 /// The most work a passphrase may ask for (bcrypt rounds): `ssh-keygen` uses 16 and people
 /// raise it to a few hundred. A key that asks for more is refused rather than left to freeze
@@ -570,6 +594,20 @@ fn rsa_sign(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_command_names_the_port_only_when_not_22() {
+        assert_eq!(
+            command("root", "192.168.100.1", "22"),
+            "ssh root@192.168.100.1"
+        );
+        assert_eq!(
+            command(" me ", "example.org", "2222"),
+            "ssh me@example.org -p 2222"
+        );
+        assert_eq!(command("", "example.org", ""), "ssh example.org");
+        assert_eq!(command("root", "  ", "22"), "");
+    }
 
     // Keys made for these tests only (`ssh-keygen` and `openssl`), never used anywhere.
     const ED25519_PASSPHRASE: &str = "correct horse";
