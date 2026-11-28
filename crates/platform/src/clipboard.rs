@@ -42,6 +42,36 @@ pub fn paste_text() -> Option<Zeroizing<String>> {
     Some(Zeroizing::new(first.to_owned()))
 }
 
+/// The clipboard's picture (a screenshot taken with Win+Shift+S, say) as RGBA pixels: width,
+/// height and 4 bytes per pixel, wiped when dropped. `None` when the clipboard holds no
+/// picture, or one larger than `max_side` pixels on a side.
+pub fn paste_picture(max_side: usize) -> Option<(usize, usize, Zeroizing<Vec<u8>>)> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    let picture = clipboard.get_image().ok()?;
+    if picture.width == 0
+        || picture.height == 0
+        || picture.width > max_side
+        || picture.height > max_side
+    {
+        return None;
+    }
+    let bytes = Zeroizing::new(picture.bytes.into_owned());
+    (bytes.len() == picture.width * picture.height * 4).then_some((
+        picture.width,
+        picture.height,
+        bytes,
+    ))
+}
+
+/// Whether the clipboard holds a picture and no text: what Ctrl+V pastes as a picture
+/// without taking a text paste away from a field.
+pub fn holds_picture_only() -> bool {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else {
+        return false;
+    };
+    clipboard.get_text().is_err() && clipboard.get_image().is_ok()
+}
+
 /// Clears the clipboard only if it still holds `expected` (the user may have copied something
 /// else since). Returns whether it was cleared.
 pub fn clear_if(expected: &str) -> bool {

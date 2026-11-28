@@ -488,6 +488,127 @@ mod imp {
     }
 }
 
+/// Setting OpenSSH up in one click, when the app's agent can't take [`OPENSSH_PIPE`]
+/// (Windows' own agent service holds it): `SSH_AUTH_SOCK` in this user's environment names
+/// the app's pipe, so `ssh`, `scp` and Git started afterwards ask the app. Terminals already
+/// open keep what they had. Undone only while it still names that pipe: a value the person set
+/// to something else is never touched.
+#[cfg(windows)]
+pub mod openssh_setup {
+    use anyhow::Result;
+
+    use crate::registry;
+
+    /// Where Windows keeps this user's own environment variables.
+    const USER_ENVIRONMENT: &str = "Environment";
+    const VARIABLE: &str = "SSH_AUTH_SOCK";
+
+    /// Whether this user's `SSH_AUTH_SOCK` names `pipe`.
+    pub fn points_at(pipe: &str) -> bool {
+        points_at_in(USER_ENVIRONMENT, pipe)
+    }
+
+    /// Sets this user's `SSH_AUTH_SOCK` to `pipe` and tells running programs the environment
+    /// changed (Explorer, so new terminals get it).
+    pub fn point_at(pipe: &str) -> Result<()> {
+        point_at_in(USER_ENVIRONMENT, pipe)?;
+        announce();
+        Ok(())
+    }
+
+    /// Removes this user's `SSH_AUTH_SOCK` if it still names `pipe`. Whether it did.
+    pub fn undo(pipe: &str) -> Result<bool> {
+        let removed = undo_in(USER_ENVIRONMENT, pipe)?;
+        if removed {
+            announce();
+        }
+        Ok(removed)
+    }
+
+    pub(super) fn points_at_in(key: &str, pipe: &str) -> bool {
+        registry::read_text(
+            windows_sys::Win32::System::Registry::HKEY_CURRENT_USER,
+            key,
+            Some(VARIABLE),
+        )
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case(pipe))
+    }
+
+    pub(super) fn point_at_in(key: &str, pipe: &str) -> Result<()> {
+        anyhow::ensure!(
+            pipe.starts_with(r"\\.\pipe\") && !pipe.contains(['"', '\0', '\n']),
+            "not a pipe of this computer"
+        );
+        registry::write_text(key, Some(VARIABLE), pipe)
+    }
+
+    pub(super) fn undo_in(key: &str, pipe: &str) -> Result<bool> {
+        if !points_at_in(key, pipe) {
+            return Ok(false);
+        }
+        registry::delete_value(key, VARIABLE)?;
+        Ok(true)
+    }
+
+    /// WM_SETTINGCHANGE with "Environment", as the System dialog sends it: programs that
+    /// listen (Explorer) read the user's environment again. One second at most per window.
+    fn announce() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+        };
+        let what: Vec<u16> = "Environment\0".encode_utf16().collect();
+        let mut result = 0usize;
+        // SAFETY: `what` is a NUL-terminated UTF-16 string that outlives the call, which reads
+        // it only during the call; `result` is a valid place for the answer.
+        #[allow(unsafe_code)]
+        unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                what.as_ptr() as isize,
+                SMTO_ABORTIFHUNG,
+                1000,
+                &mut result,
+            );
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// In a throwaway key of this user's, never the real environment.
+        #[test]
+        fn set_up_and_undone_only_while_it_names_the_pipe() {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let key = format!(
+                r"Software\vault-openssh-test-{}-{nanos}",
+                std::process::id()
+            );
+            let pipe = r"\\.\pipe\vault-ssh-agent-test";
+            let outcome = (|| -> Result<()> {
+                assert!(!points_at_in(&key, pipe));
+                assert!(!undo_in(&key, pipe)?, "nothing to undo");
+                point_at_in(&key, pipe)?;
+                assert!(points_at_in(&key, pipe));
+                assert!(point_at_in(&key, "C:\\not-a-pipe").is_err());
+                assert!(undo_in(&key, pipe)?);
+                assert!(!points_at_in(&key, pipe));
+                // Changed by the person since: left as it is.
+                registry::write_text(&key, Some(VARIABLE), r"\\.\pipe\someone-else")?;
+                assert!(!undo_in(&key, pipe)?);
+                assert!(points_at_in(&key, r"\\.\pipe\someone-else"));
+                Ok(())
+            })();
+            registry::delete_tree(&key);
+            outcome.unwrap();
+        }
+    }
+}
+
 #[cfg(not(windows))]
 mod imp {
     use anyhow::{Result, bail};
