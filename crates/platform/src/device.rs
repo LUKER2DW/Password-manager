@@ -259,6 +259,10 @@ pub struct Settings {
     /// (`secure_desktop.rs`): other programs' keyboard hooks and screen capture don't reach
     /// it. Off by default: screen readers and on-screen keyboards don't either.
     pub secure_desktop: bool,
+    /// Screenshots, recordings and screen sharing may show the app's window (Settings →
+    /// Security). Off by default: the window is kept out of every capture. Even when on, it
+    /// is kept out while a secret shows in clear: Windows hides a whole window or nothing.
+    pub allow_capture: bool,
     /// What the browser extension may do on particular sites (Settings → Browser extension,
     /// and the extension's window for the site in front). Kept on this device only, in this
     /// file: the vault's format has no place for them yet. Not secret, but it names the sites
@@ -343,6 +347,7 @@ impl Default for Settings {
             update_install: true,
             sidebar_hidden: false,
             secure_desktop: false,
+            allow_capture: false,
             site_rules: Vec::new(),
             master_at_start: false,
             lock_on_tray: false,
