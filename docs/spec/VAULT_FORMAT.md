@@ -1,6 +1,6 @@
-# Vault File Format — v11
+# Vault File Format — v12
 
-> Status: **draft v11**, not stable. v0–v10 files are still read and upgraded to v11 on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
+> Status: **draft v12**, not stable. v0–v11 files are still read and upgraded to v12 on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
 > Structures are serialized with [postcard](https://postcard.jamesmunns.com/wire-format) 1.x
 > (stable wire format). Integers in the file envelope are little-endian.
 
@@ -9,7 +9,7 @@
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 8 | magic `"PMVAULT\0"` |
-| 8 | 2 | `format_version` (u16) = `11` (`0`–`10` are read and upgraded) |
+| 8 | 2 | `format_version` (u16) = `12` (`0`–`11` are read and upgraded) |
 | 10 | 4 | `header_len` (u32) |
 | 14 | `header_len` | `header` (postcard `VaultHeader`) |
 | … | 4 | `body_len` (u32) |
@@ -136,6 +136,9 @@ struct WrappedGuardKey {
 struct VaultSettings {
     name: String,            // shown instead of the file name when not empty (≤ 60 chars)
     history_limit: u16,      // old passwords kept per item, 0–100 (default 10)
+    icon: String,            // v12: the vault's line icon (≤ 32 of a–z, 0–9, "-"), "" = initial
+    icon_color: u8,          // v12: the icon's colour index 0–9, 0 = the icon's own
+    icon_background: u8,     // v12: its tile's colour index 0–9, 0 = a wash of the icon's colour
 }
 
 struct Folder {
@@ -274,7 +277,7 @@ A v0 file has no `folders` in the body and its items end after `updated_at`; a v
 items after `password_changed_at`; a v3 file's folders end after `color`; v3 and v4 items end
 after `icon_url`. When an older file is opened, every item is decrypted with its old layout and
 re-encrypted with the current layout in memory (same ids and revisions, new item keys); the next
-save writes a v11 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
+save writes a v12 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
 A v0–v6 body has no `sync`; it is read as never synced (no writer, no tombstones, revisions
 at 0). The item layout is unchanged in v7. A v0–v7 header ends after `slots` (no `parts`); the
 body and items are unchanged in v8. Such a vault keeps its Recovery Key until a new emergency
@@ -287,7 +290,16 @@ read as they are. v10 items end after `passkeys` and are re-encrypted in the v11
 open (no tags, no expiry, out of the trash, not archived, no template, reachable by the
 browser, no versions); their sealed secrets end after `passkey_keys`. A v7–v10 body's
 tombstones end after `deleted_at`, and v4–v10 folders after `icon_url` (every browser reaches
-them).
+them). A v2–v11 body's `settings` end after `history_limit` (no icon: the vault shows its
+initial); the items and everything else are unchanged in v12, so v11 items are read as they
+are.
+
+**Vault icon (v12).** The icon and its two colours live in `settings`, so they follow the vault
+through sync like its name: the copy with the later `settings_changed_at` wins (SYNC.md §4). An
+app may keep the icon last seen for each vault on its own device, to show it while the vault is
+locked; that copy holds only the icon's name and colours, never anything secret. Earlier apps
+kept the icon on the device only; the first unlock after the update moves it into the vault
+when the vault has none.
 
 **Trash (v11).** Deleting an item puts it in the trash: `trashed_at` is set, nothing else
 changes, and it syncs like any other change. Restoring clears `trashed_at`. "Delete for good"

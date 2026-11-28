@@ -186,7 +186,7 @@ is still there is its password or in its history.
 |---|---|
 | Folders | By id, newer wins by `(folder_times, bytes)`, folder tombstones. An item whose folder is gone keeps the dangling id and shows under no folder |
 | Folder order | The whole list, newer `order_changed_at` wins; folders missing from it go to the end |
-| Settings (`name`, `history_limit`) | Newer `settings_changed_at` wins |
+| Settings (`name`, `history_limit`, the vault's icon and its colours) | Newer `settings_changed_at` wins |
 | Item lock (`guard`) | Newer `guard_revision` wins (see §4.5) |
 | Key slots (master password, keyfile, recovery) | Newer `unlock_revision` wins (see §4.5) |
 | Drop box key (CRYPTO.md §3.5) | Per vault, kept as is (it never changes after creation) |
