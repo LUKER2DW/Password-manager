@@ -2335,7 +2335,11 @@ fn the_vault_icon_is_kept_in_the_vault_and_seen_while_locked() {
     // vaults: when the app starts again and the vault opens, it moves into the vault (which
     // has none) and leaves the list.
     app.invoke_vault_icon_changed("".into(), 5, 5);
-    assert_eq!(look(&phone.file()), (String::new(), 0, 0), "no colours for no icon");
+    assert_eq!(
+        look(&phone.file()),
+        (String::new(), 0, 0),
+        "no colours for no icon"
+    );
     app.invoke_lock_now();
     let prefs_file = crate::prefs::path_for(&phone.path);
     let mut prefs: serde_json::Value =
@@ -2347,12 +2351,24 @@ fn the_vault_icon_is_kept_in_the_vault_and_seen_while_locked() {
     let _restarted = Controller::start(&again, phone.path.clone(), true);
     type_secret(&again, 0, PASSWORD);
     again.invoke_unlock();
-    assert_eq!(again.get_screen(), Screen::Vault, "{}", again.get_error_detail());
     assert_eq!(
-        (again.get_vault_icon().to_string(), again.get_vault_icon_color()),
+        again.get_screen(),
+        Screen::Vault,
+        "{}",
+        again.get_error_detail()
+    );
+    assert_eq!(
+        (
+            again.get_vault_icon().to_string(),
+            again.get_vault_icon_color()
+        ),
         ("wifi".into(), 3)
     );
-    assert_eq!(look(&phone.file()), ("wifi".into(), 3, 0), "moved into the vault");
+    assert_eq!(
+        look(&phone.file()),
+        ("wifi".into(), 3, 0),
+        "moved into the vault"
+    );
     let prefs: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&prefs_file).unwrap()).unwrap();
     assert!(prefs["vaults"][0].get("icon").is_none(), "left the list");

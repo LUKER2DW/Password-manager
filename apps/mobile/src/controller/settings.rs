@@ -296,7 +296,10 @@ impl Controller {
                     .unwrap_or_default(),
             );
         }
-        let own = index.and_then(|i| kept.get(i)).map(look).unwrap_or_default();
+        let own = index
+            .and_then(|i| kept.get(i))
+            .map(look)
+            .unwrap_or_default();
         app.set_vault_icon(own.name.as_str().into());
         app.set_vault_icon_color(own.color);
         app.set_vault_icon_bg(own.background);

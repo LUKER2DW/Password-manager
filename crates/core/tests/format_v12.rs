@@ -101,13 +101,24 @@ fn expected_items(folder: Option<FolderId>, one_browser: Option<FolderId>) -> Ve
         item: earlier,
     }];
 
-    let mut person = identity::new("Fixture Identity");
+    // Its details in the order identities kept them when this fixture was written (the list
+    // has grown since; a fixture is never written again).
+    let mut person = ItemData::new(ItemKind::Identity, "Fixture Identity");
     person.username = "Test Person ✓".into();
     person.created_at = 1_795_000_200;
     person.updated_at = 1_795_000_200;
-    identity::set(&mut person, identity::EMAIL, "person@example.invalid");
-    identity::set(&mut person, identity::CITY, "Testville");
-    identity::set(&mut person, identity::PASSPORT, "X0000000");
+    person.custom_fields = [
+        (identity::EMAIL, "person@example.invalid", false),
+        (identity::CITY, "Testville", false),
+        (identity::PASSPORT, "X0000000", true),
+    ]
+    .into_iter()
+    .map(|(name, value, sensitive)| vault_core::CustomField {
+        name: name.into(),
+        value: value.into(),
+        sensitive,
+    })
+    .collect();
     person.folder = one_browser;
 
     let mut template = ItemData::new(ItemKind::Login, "Fixture Template");
