@@ -1,4 +1,4 @@
-//! Auto-type (M10 F11): a login's username, Tab, password and Enter typed into the window
+//! Auto-type (M10 F11): a login's username, Tab and password typed into the window
 //! the person was in before this app, as if typed on the keyboard (`SendInput` with Unicode
 //! characters, so the keyboard layout doesn't change them).
 //!
@@ -7,7 +7,8 @@
 //! down; then it brings the window forward and types only while that same window (same
 //! handle, same program, same title) has the keyboard, looked at again before each step, and
 //! never into the app's own window. A step that finds anything else stops everything after
-//! it.
+//! it. Enter is never pressed: the person signs in themselves, once they have seen that
+//! everything went where it belongs.
 //!
 //! What it can't protect against (THREAT_MODEL.md §2.5): keys typed this way are seen by a
 //! keylogger and by any program that hooks the keyboard, as typed ones are; and Windows
@@ -30,7 +31,6 @@ pub struct Target {
 pub enum Step<'a> {
     Text(&'a str),
     Tab,
-    Enter,
 }
 
 impl std::fmt::Debug for Step<'_> {
@@ -38,7 +38,6 @@ impl std::fmt::Debug for Step<'_> {
         match self {
             Self::Text(_) => f.write_str("Text(<redacted>)"),
             Self::Tab => f.write_str("Tab"),
-            Self::Enter => f.write_str("Enter"),
         }
     }
 }
@@ -48,7 +47,7 @@ impl std::fmt::Debug for Step<'_> {
 pub enum KeyEvent {
     /// A UTF-16 unit typed as itself.
     Unicode { unit: u16, up: bool },
-    /// A key by its virtual-key code (Tab, Enter).
+    /// A key by its virtual-key code (Tab).
     Virtual { key: u16, up: bool },
 }
 
@@ -62,7 +61,6 @@ impl std::fmt::Debug for KeyEvent {
 }
 
 pub const VK_TAB: u16 = 0x09;
-pub const VK_RETURN: u16 = 0x0D;
 
 /// The key presses and releases for one step. Line breaks in a text are left out: they would
 /// press Enter in the middle of it.
@@ -75,7 +73,6 @@ pub fn key_events(step: Step<'_>) -> Vec<KeyEvent> {
     };
     match step {
         Step::Tab => press(VK_TAB),
-        Step::Enter => press(VK_RETURN),
         Step::Text(text) => text
             .chars()
             .filter(|c| !matches!(c, '\r' | '\n'))
@@ -93,8 +90,8 @@ pub fn key_events(step: Step<'_>) -> Vec<KeyEvent> {
     }
 }
 
-/// What a login types: username, Tab, password, Enter (a part that is empty is left out
-/// with the Tab after it).
+/// What a login types: username, Tab, password (a part that is empty is left out with the Tab
+/// between them). No Enter: the person submits the form.
 pub fn login_steps<'a>(username: &'a str, password: &'a str) -> Vec<Step<'a>> {
     let mut steps = Vec::new();
     if !username.is_empty() {
@@ -106,7 +103,6 @@ pub fn login_steps<'a>(username: &'a str, password: &'a str) -> Vec<Step<'a>> {
     if !password.is_empty() {
         steps.push(Step::Text(password));
     }
-    steps.push(Step::Enter);
     steps
 }
 
@@ -411,9 +407,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_login_types_username_tab_password_enter_as_unicode() {
+    fn a_login_types_username_tab_password_as_unicode_and_no_enter() {
         let steps = login_steps("me@example.com", "pässwörd 🔑");
-        assert_eq!(steps.len(), 4);
+        assert_eq!(steps.len(), 3);
         let events: Vec<KeyEvent> = steps.iter().flat_map(|s| key_events(*s)).collect();
         let typed: Vec<u16> = events
             .iter()
@@ -436,18 +432,15 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            vec![
-                (VK_TAB, false),
-                (VK_TAB, true),
-                (VK_RETURN, false),
-                (VK_RETURN, true)
-            ]
+            vec![(VK_TAB, false), (VK_TAB, true)],
+            "Tab, never Enter"
         );
         // Each press is released.
         assert_eq!(events.len() % 2, 0);
         // An empty part is left out with its Tab; a line break never presses Enter.
-        assert_eq!(login_steps("", "pw").len(), 2);
-        assert_eq!(login_steps("me", "").len(), 2);
+        assert_eq!(login_steps("", "pw").len(), 1);
+        assert_eq!(login_steps("me", "").len(), 1);
+        assert!(login_steps("", "").is_empty());
         assert_eq!(key_events(Step::Text("a\r\nb")).len(), 4);
         assert!(format!("{:?}", Step::Text("secret")).contains("redacted"));
         // The unit typed (`Q`, 81) shows nowhere in what is printed.
@@ -517,7 +510,7 @@ mod tests {
         // All of it, into the window shown.
         let fake = Fake::new();
         type_into(&fake, 1, &target(), &steps).unwrap();
-        assert_eq!(fake.sent.borrow().len(), 4);
+        assert_eq!(fake.sent.borrow().len(), 3);
         // Never into the app's own window.
         let fake = Fake::new();
         assert_eq!(
