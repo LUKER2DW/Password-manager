@@ -487,11 +487,31 @@ export component DetailPage inherits Rectangle {
                 value: root.revealed-password != "" ? root.revealed-password : "••••••••••••";
                 secret: true;
                 in-clear: root.revealed-password != "";
-                if root.revealed-password != "": Text {
-                    text: @tr("hides in {} s", root.reveal-left);
-                    font-size: Theme.small;
-                    color: Theme.faint;
-                    vertical-alignment: center;
+                // How safe it is, in the row itself so every row keeps one height: four short
+                // bars (the word for screen readers).
+                if root.kind == 0 && root.strength-score > 0: HorizontalLayout {
+                    spacing: 3px;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: root.strength-score >= 4 ? @tr("Strong")
+                        : root.strength-score == 3 ? @tr("Good")
+                        : root.strength-score == 2 ? @tr("Weak")
+                        : @tr("Very weak");
+                    for i in 4: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 14px;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: i < Math.max(1, root.strength-score)
+                                ? (root.strength-score >= 4 ? Theme.good : root.strength-score >= 3 ? Theme.marker : Theme.seal)
+                                : Theme.rule;
+                        }
+                    }
+                }
+                // Shown: hidden again when the disc runs out.
+                if root.revealed-password != "": VerticalLayout {
+                    alignment: center;
+                    Countdown { size: 18px; left: root.reveal-left; period: 15; }
                 }
                 EyeButton {
                     open: root.revealed-password != "";
@@ -499,63 +519,19 @@ export component DetailPage inherits Rectangle {
                         if (root.revealed-password != "") { root.conceal(); } else { root.reveal(); }
                     }
                 }
-                if root.kind == 0 && !root.locked: QuietButton {
-                    text: @tr("Auto-type");
-                    clicked => { root.auto-type(); }
-                }
                 QuietButton {
                     text: @tr("Copy");
                     clicked => { root.copy-password(); }
                 }
             }
-            // How safe the password is, and when it last changed.
-            if root.has-password && root.kind == 0: HorizontalLayout {
+            // What is wrong with the password, under its row: only when something is.
+            if root.has-password && root.kind == 0 && (root.weakness != 0 || root.reused-by > 0): HorizontalLayout {
                 padding-top: 2px;
                 padding-bottom: 12px;
                 padding-left: 198px;
                 VerticalLayout {
                     spacing: 6px;
                     horizontal-stretch: 1;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        height: 18px;
-                        HorizontalLayout {
-                            spacing: 3px;
-                            for i in 4: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 22px;
-                                    height: 4px;
-                                    border-radius: 2px;
-                                    background: i < Math.max(1, root.strength-score)
-                                        ? (root.strength-score >= 4 ? Theme.good : root.strength-score >= 3 ? Theme.marker : Theme.seal)
-                                        : Theme.rule;
-                                }
-                            }
-                        }
-                        Text {
-                            text: root.strength-score >= 4 ? @tr("Strong")
-                                : root.strength-score == 3 ? @tr("Good")
-                                : root.strength-score == 2 ? @tr("Weak")
-                                : @tr("Very weak");
-                            font-size: Theme.small;
-                            color: root.strength-score >= 3 ? Theme.graphite : Theme.seal;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: "·";
-                            font-size: Theme.small;
-                            color: Theme.faint;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: root.age-unit < 0 ? "" : @tr("changed {}", Messages.ago(root.age-unit, root.age-amount));
-                            font-size: Theme.small;
-                            color: Theme.faint;
-                            vertical-alignment: center;
-                        }
-                    }
                     if root.weakness != 0: Text {
                         text: Messages.weakness(root.weakness);
                         font-size: Theme.small;
@@ -972,6 +948,12 @@ export component DetailPage inherits Rectangle {
                     outlined: true;
                     text: @tr("New item from it");
                     clicked => { root.new-from-template(); }
+                }
+                if root.kind == 0 && root.has-password && !root.locked: QuietButton {
+                    outlined: true;
+                    icon: "keyboard";
+                    text: @tr("Auto-type");
+                    clicked => { root.auto-type(); }
                 }
                 if root.can-change: QuietButton {
                     outlined: true;
