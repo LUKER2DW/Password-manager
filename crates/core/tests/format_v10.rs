@@ -236,7 +236,7 @@ fn the_v10_fixture_is_upgraded_on_save() {
     };
     let mut vault = Vault::open(&bytes, unlock()).unwrap();
     let saved = vault.to_bytes().unwrap();
-    assert_eq!(&saved[8..10], &11u16.to_le_bytes());
+    assert_eq!(&saved[8..10], &12u16.to_le_bytes());
     let mut reopened = Vault::open(&saved, unlock()).unwrap();
     assert_eq!(
         reopened.item_ids().count(),
@@ -329,6 +329,7 @@ fn generate_fixture() {
         .set_settings(VaultSettings {
             name: VAULT_NAME.into(),
             history_limit: 5,
+            ..VaultSettings::default()
         })
         .unwrap();
     let folder = vault.add_folder(FOLDER).unwrap();

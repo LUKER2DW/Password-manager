@@ -466,6 +466,7 @@ fn password_changes_are_kept_in_the_history() {
         .set_settings(vault_core::VaultSettings {
             name: "  Home  ".into(),
             history_limit: 2,
+            ..vault_core::VaultSettings::default()
         })
         .unwrap();
     assert_eq!(vault.settings().name, "Home");
@@ -494,6 +495,7 @@ fn password_changes_are_kept_in_the_history() {
             .set_settings(vault_core::VaultSettings {
                 name: "x".repeat(61),
                 history_limit: 2,
+                ..vault_core::VaultSettings::default()
             })
             .is_err()
     );
@@ -502,9 +504,51 @@ fn password_changes_are_kept_in_the_history() {
             .set_settings(vault_core::VaultSettings {
                 name: String::new(),
                 history_limit: 101,
+                ..vault_core::VaultSettings::default()
             })
             .is_err()
     );
+}
+
+#[test]
+fn the_vault_icon_is_a_line_icon_with_two_colours() {
+    let mut f = fixture();
+    let vault = &mut f.vault;
+    let with = |icon: &str, color: u8, background: u8| vault_core::VaultSettings {
+        name: "Home".into(),
+        icon: icon.into(),
+        icon_color: color,
+        icon_background: background,
+        ..vault_core::VaultSettings::default()
+    };
+    vault.set_settings(with("briefcase", 2, 9)).unwrap();
+    let kept = vault.settings();
+    assert_eq!(
+        (kept.icon.as_str(), kept.icon_color, kept.icon_background),
+        ("briefcase", 2, 9)
+    );
+    for bad in [
+        with("../not an icon", 0, 0),
+        with("Briefcase", 0, 0),
+        with(&"a".repeat(33), 0, 0),
+        with("home", 10, 0),
+        with("home", 0, 10),
+    ] {
+        assert!(vault.set_settings(bad).is_err());
+    }
+    // Back to the initial: no colours kept for no icon.
+    vault.set_settings(with("", 4, 5)).unwrap();
+    let kept = vault.settings();
+    assert_eq!(
+        (kept.icon.as_str(), kept.icon_color, kept.icon_background),
+        ("", 0, 0)
+    );
+    let reopened = Vault::open(
+        &vault.to_bytes().unwrap(),
+        Unlock::Recovery(&f.recovery_key),
+    )
+    .unwrap();
+    assert_eq!(reopened.settings().name, "Home");
 }
 
 use vault_core::{
@@ -706,10 +750,10 @@ fn foreign_files_and_future_versions_are_rejected() {
         Err(Error::NotAVault)
     ));
     let mut bytes = f.vault.to_bytes().unwrap();
-    bytes[8] = 12; // format_version = 12: from the future
+    bytes[8] = 13; // format_version = 13: from the future
     assert!(matches!(
         Vault::open(&bytes, Unlock::Recovery(&f.recovery_key)),
-        Err(Error::UnsupportedVersion(12))
+        Err(Error::UnsupportedVersion(13))
     ));
     // Relabelling a current file as an older version never opens it: the header no longer
     // parses in the old layout, and where it does (v5, same body layout aside) the version is

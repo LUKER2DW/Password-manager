@@ -316,6 +316,56 @@ fn the_fixture_merges_with_a_copy_from_its_other_device() {
     assert_eq!(seen.revision(&DeviceId::from_bytes(PHONE)), Some(2));
 }
 
+#[test]
+fn the_v11_fixture_is_upgraded_on_save() {
+    let bytes = std::fs::read(fixture_dir().join("vault-v11.bin")).unwrap();
+    let (secret_key, [a, b, c]) = credentials();
+    let unlock = || Unlock::Password {
+        password: PASSWORD,
+        secret_key: &secret_key,
+    };
+    let mut vault = Vault::open(&bytes, unlock()).unwrap();
+    let saved = vault.to_bytes().unwrap();
+    assert_eq!(&saved[8..10], &12u16.to_le_bytes());
+    let mut reopened = Vault::open(&saved, unlock()).unwrap();
+    // The settings keep their name and history limit, and the vault has no icon yet.
+    let settings = reopened.settings().clone();
+    assert_eq!(settings.name, VAULT_NAME);
+    assert_eq!(settings.history_limit, 5);
+    assert_eq!(
+        (
+            settings.icon.as_str(),
+            settings.icon_color,
+            settings.icon_background
+        ),
+        ("", 0, 0)
+    );
+    assert_eq!(reopened.item_ids().count(), 6);
+    assert!(reopened.unlock_secrets(GUARD_PIN).unwrap());
+    let (folder, one_browser) = folders(&reopened);
+    assert_eq!(
+        read(&reopened),
+        expected_items(Some(folder), Some(one_browser))
+    );
+    assert!(Vault::open(&saved, Unlock::Parts([&a, &b, &c])).is_ok());
+    // An icon chosen now is kept in the vault.
+    reopened
+        .set_settings(VaultSettings {
+            icon: "briefcase".into(),
+            icon_color: 2,
+            icon_background: 9,
+            ..settings
+        })
+        .unwrap();
+    let again = Vault::open(&reopened.to_bytes().unwrap(), unlock()).unwrap();
+    let kept = again.settings();
+    assert_eq!(
+        (kept.icon.as_str(), kept.icon_color, kept.icon_background),
+        ("briefcase", 2, 9)
+    );
+    assert_eq!(kept.name, VAULT_NAME);
+}
+
 /// Regenerates the fixture. Run only when intentionally creating a new format version:
 /// `cargo test -p vault-core --test format_v11 -- --ignored`
 #[test]
@@ -339,6 +389,7 @@ fn generate_fixture() {
         .set_settings(VaultSettings {
             name: VAULT_NAME.into(),
             history_limit: 5,
+            ..VaultSettings::default()
         })
         .unwrap();
     let folder = vault.add_folder(FOLDER).unwrap();

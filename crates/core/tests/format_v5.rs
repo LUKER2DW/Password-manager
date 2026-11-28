@@ -148,7 +148,7 @@ fn a_v5_vault_is_upgraded_on_save() {
     let upgraded = vault.to_bytes().unwrap();
     assert_eq!(
         &upgraded[8..10],
-        &11u16.to_le_bytes(),
+        &12u16.to_le_bytes(),
         "written as format v9"
     );
     let mut reopened = Vault::open(&upgraded, unlock()).unwrap();
@@ -198,6 +198,7 @@ fn generate_fixture() {
         .set_settings(VaultSettings {
             name: VAULT_NAME.into(),
             history_limit: 7,
+            ..VaultSettings::default()
         })
         .unwrap();
     let folder = vault.add_folder(FOLDER).unwrap();

@@ -9,7 +9,8 @@ use crate::{
     RecoveryKey, RecoveryPart, RecoveryParts, Result, SecretKey, VaultSettings, aead,
     format::{
         self, ItemRecord, KeySlot, PartsSlot, SlotKind, VaultBody, VaultBodyV0, VaultBodyV1,
-        VaultBodyV2, VaultBodyV3, VaultBodyV4, VaultBodyV5, VaultBodyV6, VaultBodyV10, VaultHeader,
+        VaultBodyV2, VaultBodyV3, VaultBodyV4, VaultBodyV5, VaultBodyV6, VaultBodyV10,
+        VaultBodyV11, VaultHeader,
     },
     guard::{GuardKeySlots, GuardOpened, GuardSlot, WrappedGuardKey},
     item::{
@@ -384,7 +385,7 @@ impl Vault {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV1::upgrade).collect(),
-                    settings: old.settings,
+                    settings: old.settings.upgrade(),
                     guard: ItemGuard::default(),
                     sync: SyncState::default(),
                 }
@@ -395,7 +396,7 @@ impl Vault {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV3::upgrade).collect(),
-                    settings: old.settings,
+                    settings: old.settings.upgrade(),
                     guard: ItemGuard::default(),
                     sync: SyncState::default(),
                 }
@@ -406,7 +407,7 @@ impl Vault {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
-                    settings: old.settings,
+                    settings: old.settings.upgrade(),
                     guard: ItemGuard::default(),
                     sync: SyncState::default(),
                 }
@@ -417,7 +418,7 @@ impl Vault {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
-                    settings: old.settings,
+                    settings: old.settings.upgrade(),
                     guard: old.guard.upgrade(),
                     sync: SyncState::default(),
                 }
@@ -428,7 +429,7 @@ impl Vault {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
-                    settings: old.settings,
+                    settings: old.settings.upgrade(),
                     guard: old.guard,
                     sync: SyncState::default(),
                 }
@@ -439,9 +440,20 @@ impl Vault {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
-                    settings: old.settings,
+                    settings: old.settings.upgrade(),
                     guard: old.guard,
                     sync: old.sync.upgrade(),
+                }
+            }
+            11 => {
+                let old: VaultBodyV11 = format::decode_exact(plain)?;
+                VaultBody {
+                    revision: old.revision,
+                    items: old.items,
+                    folders: old.folders,
+                    settings: old.settings.upgrade(),
+                    guard: old.guard,
+                    sync: old.sync,
                 }
             }
             _ => format::decode_exact(plain)?,
@@ -508,17 +520,23 @@ impl Vault {
     }
 
     /// Replaces the vault's settings. Lowering the history limit trims every item's history
-    /// on its next change, not now.
+    /// on its next change, not now. Without an icon, its colours are the default ones.
     pub fn set_settings(&mut self, settings: VaultSettings) -> Result<()> {
         let name = settings.name.trim();
         if name.chars().count() > VaultSettings::MAX_NAME_CHARS
             || name.chars().any(char::is_control)
             || settings.history_limit > VaultSettings::MAX_HISTORY_LIMIT
+            || !VaultSettings::is_icon_name(&settings.icon)
+            || settings.icon_color > VaultSettings::MAX_ICON_COLOR
+            || settings.icon_background > VaultSettings::MAX_ICON_COLOR
         {
             return Err(Error::InvalidName);
         }
+        let plain = settings.icon.is_empty();
         self.settings = VaultSettings {
             name: name.to_owned(),
+            icon_color: if plain { 0 } else { settings.icon_color },
+            icon_background: if plain { 0 } else { settings.icon_background },
             ..settings
         };
         self.sync.settings_changed_at = later(self.sync.settings_changed_at);

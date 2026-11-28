@@ -307,12 +307,33 @@ pub struct VaultSettings {
     pub name: String,
     /// Old passwords kept per item (0 = keep none).
     pub history_limit: u16,
+    /// The vault's icon: a line icon's name, shown with its name ("" = its name's initial).
+    /// (Format v12.)
+    pub icon: String,
+    /// The icon's colour, an index into the apps' palette (0 = the icon's own). (Format v12.)
+    pub icon_color: u8,
+    /// The colour of the tile under the icon, from the same palette (0 = a wash of the icon's
+    /// colour). (Format v12.)
+    pub icon_background: u8,
 }
 
 impl VaultSettings {
     pub const DEFAULT_HISTORY_LIMIT: u16 = 10;
     pub const MAX_HISTORY_LIMIT: u16 = 100;
     pub const MAX_NAME_CHARS: usize = 60;
+    /// Longest icon name accepted.
+    pub const MAX_ICON_CHARS: usize = 32;
+    /// Highest colour index accepted for the icon and its tile.
+    pub const MAX_ICON_COLOR: u8 = 9;
+
+    /// Whether `icon` can be a vault's icon: empty, or a line icon's name (lowercase ASCII
+    /// letters, digits and dashes, short).
+    pub fn is_icon_name(icon: &str) -> bool {
+        icon.len() <= Self::MAX_ICON_CHARS
+            && icon
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    }
 }
 
 impl Default for VaultSettings {
@@ -320,6 +341,26 @@ impl Default for VaultSettings {
         Self {
             name: String::new(),
             history_limit: Self::DEFAULT_HISTORY_LIMIT,
+            icon: String::new(),
+            icon_color: 0,
+            icon_background: 0,
+        }
+    }
+}
+
+/// Vault settings as stored by formats v2 to v11 (before the vault's icon).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VaultSettingsV11 {
+    pub(crate) name: String,
+    pub(crate) history_limit: u16,
+}
+
+impl VaultSettingsV11 {
+    pub(crate) fn upgrade(self) -> VaultSettings {
+        VaultSettings {
+            name: self.name,
+            history_limit: self.history_limit,
+            ..VaultSettings::default()
         }
     }
 }

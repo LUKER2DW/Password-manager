@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 use crate::{
     Error, Folder, ItemGuard, ItemId, KdfParams, PasswordKdf, Result, VaultSettings,
     guard::ItemGuardV5,
-    item::{FolderV1, FolderV3, FolderV10},
+    item::{FolderV1, FolderV3, FolderV10, VaultSettingsV11},
     sync::{SyncState, SyncStateV10},
 };
 
@@ -31,8 +31,9 @@ pub(crate) const MAGIC: &[u8; 8] = b"PMVAULT\0";
 /// sealed with them when the item lock covers it);
 /// v11 = the trash, archived items, templates, identities, tags and an expiry date, each item's
 /// earlier versions (with its secrets), items and folders kept out of the browser, and
-/// tombstones that name the versions they delete.
-pub(crate) const FORMAT_VERSION: u16 = 11;
+/// tombstones that name the versions they delete;
+/// v12 = the vault's icon and its two colours in the vault settings.
+pub(crate) const FORMAT_VERSION: u16 = 12;
 /// Last version whose header has Argon2id parameters only.
 const LAST_ARGON2_ONLY_VERSION: u16 = 5;
 /// Last version whose header has no recovery parts.
@@ -177,6 +178,17 @@ pub(crate) struct VaultBody {
     pub(crate) sync: SyncState,
 }
 
+/// Body layout of format v11 (vault settings without the icon).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VaultBodyV11 {
+    pub(crate) revision: u64,
+    pub(crate) items: Vec<ItemRecord>,
+    pub(crate) folders: Vec<Folder>,
+    pub(crate) settings: VaultSettingsV11,
+    pub(crate) guard: ItemGuard,
+    pub(crate) sync: SyncState,
+}
+
 /// Body layout of formats v7 to v10 (folders without the browser setting, tombstones without
 /// versions).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,7 +196,7 @@ pub(crate) struct VaultBodyV10 {
     pub(crate) revision: u64,
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<FolderV10>,
-    pub(crate) settings: VaultSettings,
+    pub(crate) settings: VaultSettingsV11,
     pub(crate) guard: ItemGuard,
     pub(crate) sync: SyncStateV10,
 }
@@ -195,7 +207,7 @@ pub(crate) struct VaultBodyV6 {
     pub(crate) revision: u64,
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<FolderV10>,
-    pub(crate) settings: VaultSettings,
+    pub(crate) settings: VaultSettingsV11,
     pub(crate) guard: ItemGuard,
 }
 
@@ -205,7 +217,7 @@ pub(crate) struct VaultBodyV5 {
     pub(crate) revision: u64,
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<FolderV10>,
-    pub(crate) settings: VaultSettings,
+    pub(crate) settings: VaultSettingsV11,
     pub(crate) guard: ItemGuardV5,
 }
 
@@ -215,7 +227,7 @@ pub(crate) struct VaultBodyV4 {
     pub(crate) revision: u64,
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<FolderV10>,
-    pub(crate) settings: VaultSettings,
+    pub(crate) settings: VaultSettingsV11,
 }
 
 /// Body layout of format v1 (no settings, plain folders).
@@ -232,7 +244,7 @@ pub(crate) struct VaultBodyV3 {
     pub(crate) revision: u64,
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<FolderV3>,
-    pub(crate) settings: VaultSettings,
+    pub(crate) settings: VaultSettingsV11,
 }
 
 /// Body layout of format v2 (plain folders).
@@ -241,7 +253,7 @@ pub(crate) struct VaultBodyV2 {
     pub(crate) revision: u64,
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<FolderV1>,
-    pub(crate) settings: VaultSettings,
+    pub(crate) settings: VaultSettingsV11,
 }
 
 /// Body layout of format v0 (no folders).

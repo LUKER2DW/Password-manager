@@ -104,6 +104,7 @@ fn a_change_keeps_the_earlier_version_and_one_can_be_restored() {
         .set_settings(VaultSettings {
             name: String::new(),
             history_limit: 2,
+            ..VaultSettings::default()
         })
         .unwrap();
     let id = vault
