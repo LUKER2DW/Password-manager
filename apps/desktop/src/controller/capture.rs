@@ -78,7 +78,6 @@ impl Controller {
         let shown = !app.get_revealed_password().is_empty()
             || app.get_revealed_field() >= 0
             || app.get_revealed_version() >= 0
-            || app.get_large_chars().row_count() > 0
             || !app.get_editor_password_shown().is_empty()
             || !app.get_kit_secret_key().is_empty()
             || self.state.borrow().codes_shown.is_some()
