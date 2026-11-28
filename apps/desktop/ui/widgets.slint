@@ -777,52 +777,65 @@ export component PlainText inherits Rectangle {
     }
 }
 
-// A key as the emergency kit prints it: one character per box, a dash between groups. `cells`
-// are the characters ("" for a box still empty, "-" for a dash): the two-character prefix, then
-// groups of `group-len`, each after its dash. On a computer it is one line; on a phone two
-// groups to a line, in boxes big enough to read, the second line under the first group (a
-// key in one line of phone-sized boxes runs off the screen).
+// A key under the field that shows it: one small square per character, a wider gap between
+// groups, the line centred under the field (on a computer the whole key is one line and may
+// reach a little past the field on each side; on a phone as many groups to a line as fit).
+// The prefix (S0, A0…) is in the field already and left out here.
 export component KeyCells inherits Rectangle {
+    // The prefix's two characters, then for each group a "-" and its characters
+    // (`view::key_cells`); characters not typed yet are "".
     in property <[string]> cells;
     in property <int> group-len: 7;
-    property <int> per-row: Theme.touch ? 2 : 1000;
-    property <length> box: Theme.touch ? 15px : 12px;
-    property <length> box-height: Theme.touch ? 24px : 18px;
-    property <length> dash: Theme.touch ? 8px : 6px;
+    // The width there is (the field's). The layout itself sees only one group's width: a
+    // width taken from it would loop back.
+    in property <length> room: 10000px;
     property <length> gap: Theme.touch ? 3px : 2px;
+    property <length> group-gap: Theme.touch ? 10px : 8px;
     property <length> line-gap: 6px;
-    property <int> groups: Math.max(0, Math.floor((root.cells.length - 2) / (root.group-len + 1)));
-    property <int> rows: Math.max(1, Math.ceil(root.groups / root.per-row));
-    // Where the first group starts (after the prefix and its dash), and one group with the
-    // dash after it.
-    property <length> lead: 2 * (root.box + root.gap) + root.dash + root.gap;
-    property <length> block: root.group-len * (root.box + root.gap) + root.dash + root.gap;
-    width: root.lead + Math.min(root.groups, root.per-row) * root.block - root.dash - 2 * root.gap;
+    property <length> least: Theme.touch ? 18px : 14px;
+    property <length> spill: Theme.touch ? 0px : 48px;
+    property <int> groups: Math.max(1, Math.floor((root.cells.length - 2) / (root.group-len + 1)));
+    property <length> group-room: root.group-len * root.least + (root.group-len - 1) * root.gap;
+    property <int> fit: Theme.touch
+        ? Math.clamp(Math.floor((root.room + root.group-gap) / (root.group-room + root.group-gap)), 1, root.groups)
+        : root.groups;
+    property <int> rows: Math.ceil(root.groups / root.fit);
+    property <int> per-row: Math.ceil(root.groups / root.rows);
+    // One square's side: the line shared out, never larger than reads well.
+    property <length> box: Math.min(Theme.touch ? 26px : 20px,
+        (root.room + root.spill - (root.per-row - 1) * root.group-gap - root.per-row * (root.group-len - 1) * root.gap)
+            / (root.per-row * root.group-len));
+    property <length> box-height: root.box + (Theme.touch ? 8px : 6px);
+    property <length> group-w: root.group-len * root.box + (root.group-len - 1) * root.gap;
+    property <length> line-width: root.per-row * root.group-w + (root.per-row - 1) * root.group-gap;
+    property <length> start: (root.room - root.line-width) / 2;
+    min-width: root.group-room;
+    preferred-width: self.min-width;
     height: root.rows * root.box-height + (root.rows - 1) * root.line-gap;
+
     for cell[i] in root.cells: Rectangle {
-        // The prefix (k = -1), or group k: its dash (j = 0), then its characters.
-        property <int> k: i < 2 ? -1 : Math.floor((i - 2) / (root.group-len + 1));
-        property <int> j: i < 2 ? i : Math.mod(i - 2, root.group-len + 1);
-        property <int> place: self.k < 0 ? 0 : Math.mod(self.k, root.per-row);
-        property <int> line: self.k < 0 ? 0 : Math.floor(self.k / root.per-row);
-        x: self.k < 0 ? i * (root.box + root.gap)
-            : self.j == 0 ? root.lead + self.place * root.block - root.dash - root.gap
-            : root.lead + self.place * root.block + (self.j - 1) * (root.box + root.gap);
-        y: self.line * (root.box-height + root.line-gap);
-        width: cell == "-" ? root.dash : root.box;
+        // Group k and place j within it (j = 0 is the group's "-"; the prefix comes before).
+        property <int> k: Math.floor((i - 2) / (root.group-len + 1));
+        property <int> j: Math.mod(i - 2, root.group-len + 1);
+        visible: i >= 2 && self.j > 0;
+        x: root.start + Math.mod(self.k, root.per-row) * (root.group-w + root.group-gap) + (self.j - 1) * (root.box + root.gap);
+        y: Math.floor(self.k / root.per-row) * (root.box-height + root.line-gap);
+        width: root.box;
         height: root.box-height;
-        // A line after the first starts with its group, without the dash.
-        visible: !(self.k > 0 && self.j == 0 && self.place == 0);
-        border-radius: 2px;
-        border-width: cell == "-" ? 0px : 1px;
+        border-radius: 3px;
+        border-width: 1px;
         border-color: Theme.rule;
-        background: cell == "-" ? transparent : Theme.field;
+        background: Theme.field;
         Text {
+            width: parent.width;
+            height: parent.height;
             text: cell;
             font-family: Theme.mono-font;
-            font-size: Theme.touch ? 15px : 11px;
+            font-size: Theme.touch ? 15px : 12px;
             font-weight: 600;
-            color: cell == "-" ? Theme.graphite : Theme.ink;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }
@@ -1328,7 +1341,10 @@ export component SecretField inherits VerticalLayout {
             clicked => { Secrets.toggle-shown(root.field); }
         }
     }
-    if root.cells && root.showing: KeyCells { cells: Secrets.shown-cells[root.field]; }
+    if root.cells && root.showing: HorizontalLayout {
+        alignment: start;
+        KeyCells { cells: Secrets.shown-cells[root.field]; room: root.width; }
+    }
 }
 
 // A hidden value not being typed in (the editor's hidden extra fields): its dots and an eye,

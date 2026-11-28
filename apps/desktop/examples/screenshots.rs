@@ -1495,6 +1495,15 @@ fn main() {
         "unlock-new-device",
         "A computer that hasn't seen this vault",
     );
+    // The Secret Key typed and shown: its characters in boxes, in groups.
+    type_into(&app, 2, "S0-BH6T2HX-FCM62PT-Z7TJ8NN-ZGSF0PH");
+    app.global::<Secrets>().invoke_toggle_shown(2);
+    camera.shot(
+        "unlock-new-device-key-shown",
+        "The Secret Key typed and shown in its boxes",
+    );
+    app.global::<Secrets>().invoke_toggle_shown(2);
+    type_into(&app, 2, "");
     app.set_error_code(90);
     camera.shot(
         "unlock-chip-cleared",

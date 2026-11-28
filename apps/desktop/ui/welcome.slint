@@ -261,11 +261,11 @@ component FormArea inherits Rectangle {
     page := Flickable {
         width: root.width;
         height: root.height;
-        viewport-height: Math.max(root.height, column.preferred-height);
+        content-height: Math.max(root.height, column.preferred-height);
         interactive: column.preferred-height > root.height;
     column := HorizontalLayout {
         width: root.width;
-        height: page.viewport-height;
+        height: page.content-height;
         padding: 48px;
         alignment: center;
         VerticalLayout {
