@@ -279,6 +279,7 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `ui/icons.slint` | Field icons (Lucide), card network marks, import source icons |
 | `ui/dialogs.slint` | Dialogs over the whole window (`Modal`, `FolderDialog`, `PartsUsedDialog`, `ConfirmDialog`) |
 | `ui/strength.slint` | The strength meter (shared with the phone) |
+| `ui/card.slint` | A payment card drawn as one, front and back (shared with the phone) |
 | `ui/tray.slint` | The notification area's menu window |
 | `ui/welcome.slint`, `vault.slint`, `pages.slint`, `kit.slint`, `app.slint` | Screens; right-click menus live in `app.slint` |
 | `ui/brand/` | The logo, the lock screen's scene and the open vault's texture |
@@ -300,7 +301,9 @@ import, "Check this password"), `filling.rs` (autofill from the open vault),
 `attachments.rs` (files and SSH keys), `preview.rs` (previews of attached pictures, text and
 PDFs), `icons.rs` (website icons and the preset `glyph:` icons), `each_use.rs` (every use of a
 secret asks the phone's check first: a fingerprint, a face or the screen lock, else the item
-lock's PIN), `folders.rs`, `health.rs`
+lock's PIN; an SSH private key asks every time), `sections.rs` (the item page's details,
+an identity's and an SSH key's sections, the setup key and its live code, the CEP look-up, a
+code linked to a login), `folders.rs`, `health.rs`
 (password health), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
 for other apps from the open vault), `security.rs` (the security log on the phone). `prefs.rs` is the
 phone's own settings file, `bio.rs` a vault's fingerprint unlock file, `autofill.rs` which

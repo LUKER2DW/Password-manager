@@ -1210,6 +1210,22 @@ password's row; every editor in sections under a large icon tile).
   per-key switch, so there is no "Offer to the SSH agent" box.
 - ✅ U19. The generator's extended ASCII was already off by default (a computer that turned it
   on keeps it).
+- ✅ U20. The phone's item pages and editors in the chosen layouts (the desktop's U18 with the
+  phone's widgets): each page one box of rows (label above value, 44 px icon buttons), the
+  login's strength as four bars in its password row, the one-time code copied by a tap, notes
+  as typed with Copy all; a card drawn small above its rows; an identity in boxes (person,
+  documents with eyes, contact, the address with Copy the address); an SSH key's `ssh` command,
+  public key and fingerprint, its private key shown or copied only after the phone's check
+  every time (the setting off too, `each_use.rs`); a code on its own compact, with its setup
+  key behind an eye and "Link to a login". Editors: kind tiles, a 64 px icon tile with a
+  pencil, a large title, section cards, the options as switches (favorite, item lock, keep out
+  of autofill, which the phone's autofill and passkeys now honour, template), tags and expiry,
+  Save fixed at the bottom; identities (new on the phone) with "Documents of", the hidden
+  document numbers in secure field 16 and the CEP filled from ViaCEP off the UI thread; SSH
+  user, host and port; the setup key a secure field of its own (15) with its live code, "Scan
+  the QR" (the phone's code scanner) or typed, and the login it is linked to. Number
+  fields open the number keyboard (`LineField.digits`); the card's PIN stays a secure field on
+  the password keyboard.
 
 ## Engineering practices
 
