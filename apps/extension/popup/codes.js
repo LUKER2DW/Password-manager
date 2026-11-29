@@ -5,9 +5,10 @@
 // front when the login belongs there.
 
 import { listAsks } from "./asks.js";
-import { codeClockElement, codeControl, eyeElement } from "./code-view.js";
+import { codeBarElement, codeClockElement, codeControl, eyeElement } from "./code-view.js";
 import { guarded } from "./guard.js";
 import { fillTheCode } from "./site.js";
+import { icon } from "./icons.js";
 import { here } from "./state.js";
 import { $, asksLine, explain, explainRefusal, mark, siteIcon, siteName, t, toast, view } from "./ui.js";
 
@@ -34,7 +35,12 @@ function rowOf(id) {
 function partsOf(id) {
   const row = rowOf(id);
   if (!row) return undefined;
-  return { digits: row.querySelector(".code-digits"), clock: row.querySelector(".code-clock"), eye: row.querySelector("button.eye") };
+  return {
+    digits: row.querySelector(".code-digits"),
+    clock: row.querySelector(".code-clock"),
+    bar: row.querySelector(".code-bar"),
+    eye: row.querySelector("button.eye"),
+  };
 }
 
 function codeRow(entry, listing) {
@@ -46,12 +52,16 @@ function codeRow(entry, listing) {
   tile.className = "code-tile";
   tile.append(siteIcon(entry.site, entry.title || entry.username));
 
+  // Whose code: the name, then the account, on one quiet line above the digits (as the phone).
   const name = document.createElement("span");
-  name.className = "title";
-  name.textContent = entry.title || entry.username || t("noUsername");
+  name.className = "code-name";
+  const title = document.createElement("span");
+  title.className = "code-title";
+  title.textContent = entry.title || entry.username || t("noUsername");
   const who = document.createElement("span");
-  who.className = "detail";
-  who.textContent = entry.username || siteName(entry.site);
+  who.className = "code-who";
+  who.textContent = entry.title ? entry.username || siteName(entry.site) : "";
+  name.append(title, who);
 
   const line = document.createElement("div");
   line.className = "code-line";
@@ -71,6 +81,11 @@ function codeRow(entry, listing) {
     if ($("codes").hidden) showCodes();
     toast(reply.seconds ? t("copiedSecret", String(reply.seconds)) : t("copied"));
   });
+  copy.className = "icon";
+  copy.textContent = "";
+  copy.title = t("copyButton");
+  copy.setAttribute("aria-label", t("copyButton"));
+  copy.append(icon("copy"));
   acts.append(codeClockElement(), eye, copy);
   // Fill, when this login belongs to the page in front (the app decides that).
   if (here.site?.items.some((item) => item.id === entry.id)) {
@@ -83,7 +98,7 @@ function codeRow(entry, listing) {
     acts.append(fill);
   }
   line.append(digits, acts);
-  row.append(tile, name, who, line);
+  row.append(tile, name, line, codeBarElement());
   return row;
 }
 
@@ -91,7 +106,7 @@ export function showCodes() {
   mark("codes");
   const reply = here.vault;
   if (!reply) return explain(here.vaultProblem || "failed");
-  view("tabs", "codes", "foot");
+  view("tabs", "codes");
   const items = reply.items.filter((entry) => entry.has_code);
   const asks = listAsks(items, reply);
   asksLine($("codes-asks"), asks.kind, asks.all ? ALL_ASK : SOME_ASK);

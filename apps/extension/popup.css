@@ -1,36 +1,228 @@
-/* The extension's window: the tabs at the top, one view in the middle, who it is connected to
-   at the bottom. Tokens, the login row, buttons and check boxes live in tokens.css.
+/* The extension's window, drawn as a small piece of the desktop app (docs/DESIGN.md): the
+   places down a rail on the left, on the panel colour, as the app's index; the place's name
+   above the view in the app's light page-title weight, the vault's name beside it; the view
+   on the sheet. Tokens, the login row, buttons and check boxes live in tokens.css, shared with
+   the frame in pages and the passkey window, which stay as they are.
 
-   Every view sits inside `main`, which keeps 16 px from every edge of the window and scrolls
-   when a view is taller than the window can be: nothing (a button, its focus ring) ever
-   touches the window's edge. The one hand-drawn stroke sits under the site's name, because
-   that name is what to read before anything is filled; the highlighter underlines the tab
-   (and the generator's mode) that is shown, as in the app. */
+   One yellow thing at a time: the stroke under the place shown in the rail, or the one primary
+   button of a view. The hand-drawn stroke under the site's name is the one detail drawn by
+   hand, because that name is what to read before anything is filled. */
 
 html {
-  background: var(--canvas);
+  background: var(--sheet);
 }
 
 body {
   display: flex;
-  flex-direction: column;
-  width: 380px;
-  min-height: 200px;
+  width: 400px;
+  min-height: 240px;
   max-height: 600px;
   margin: 0;
-  background: var(--canvas);
+  background: var(--sheet);
   color: var(--ink);
   font: 14px/1.45 var(--text);
+}
+
+/* Not connected yet, an app that can't answer: no rail, the view alone. */
+body.bare #pane {
+  padding-left: 0;
+}
+
+/* ---- the rail ---- */
+
+.rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 68px;
+  padding: 12px 6px 8px;
+  border-right: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.rail-logo {
+  display: block;
+  align-self: center;
+  margin: 0 0 10px;
+}
+
+.rail-gap {
+  flex: 1;
+  min-height: 8px;
+}
+
+#foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+
+button.place {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-height: 50px;
+  padding: 7px 2px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--graphite);
+  font: 11px/1.15 var(--text);
+  text-align: center;
+  cursor: pointer;
+}
+
+button.place.small {
+  min-height: 44px;
+  padding: 6px 2px 7px;
+}
+
+button.place svg.ic {
+  width: 18px;
+  height: 18px;
+}
+
+button.place:hover:enabled {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+button.place[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--ink);
+}
+
+/* The place shown: the highlighter under its word, slightly uneven, drawn in from the left. */
+button.place span {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-bottom: 3px;
+}
+
+button.place span::after {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--marker);
+  transform: scaleX(0) rotate(-1.2deg);
+  transform-origin: left center;
+  transition: transform 220ms ease-out;
+}
+
+#tabs button.place[aria-pressed="true"] span::after {
+  transform: scaleX(1) rotate(-1.2deg);
+}
+
+#tabs button[aria-pressed="true"] svg.ic {
+  color: var(--ink);
+}
+
+#foot-prefs[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.place span::after {
+    transition: none;
+  }
+}
+
+/* ---- the pane: the place's name, then the view ---- */
+
+#pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 600px;
+}
+
+#head {
+  flex: none;
+  padding: 16px 18px 4px;
+}
+
+.head-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+#head-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 21px;
+  font-weight: 300;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#head-stroke {
+  width: min(70%, 150px);
+  margin-top: 3px;
+}
+
+/* The vault the window is connected to: a dot (hollow while it is locked) and its name. */
+#head-vault {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 45%;
+  font-size: 12px;
+  color: var(--graphite);
+}
+
+#foot-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#foot-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--good);
+}
+
+#head-vault.locked #foot-dot {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--graphite);
 }
 
 main {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 16px;
+  padding: 12px 18px 18px;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--rule) transparent;
+}
+
+#head[hidden] + main {
+  padding-top: 16px;
 }
 
 main > section,
@@ -86,6 +278,14 @@ p:empty {
   margin-top: 2px;
 }
 
+/* A card, as the app's item page and editor sections: the panel colour, one hairline. */
+.card {
+  margin: 0;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
 /* Back, at the top left of a view opened from another. */
 button.back {
   align-self: flex-start;
@@ -97,76 +297,9 @@ button.back svg.ic {
   height: 15px;
 }
 
-/* ---- the three places ---- */
-
-#tabs {
-  flex: none;
-  display: flex;
-  gap: 2px;
-  padding: 8px 10px 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-#tabs button,
-.choice button {
-  position: relative;
-  height: 36px;
-  padding: 0 9px 2px;
-  border: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: none;
-  color: var(--graphite);
-  font: inherit;
-  cursor: pointer;
-}
-
-#tabs button:hover {
-  color: var(--ink);
-  background: var(--hover);
-}
-
-#tabs button[aria-pressed="true"],
-.choice button[aria-pressed="true"] {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-#tabs button[aria-pressed="true"]:hover {
-  background: none;
-}
-
-#tabs button:focus-visible,
-.choice button:focus-visible {
-  outline-offset: -2px;
-}
-
-/* The place shown is underlined with the highlighter, as in the app: a slightly uneven
-   stroke drawn in from the left. */
-#tabs button::after,
-.choice button::after {
-  content: "";
-  position: absolute;
-  left: 9px;
-  right: 9px;
-  bottom: 3px;
-  height: 2.5px;
-  border-radius: 2px;
-  background: var(--marker);
-  transform: scaleX(0) rotate(-0.6deg);
-  transform-origin: left center;
-  transition: transform 220ms ease-out;
-}
-
-#tabs button[aria-pressed="true"]::after,
-.choice button[aria-pressed="true"]::after {
-  transform: scaleX(1) rotate(-0.6deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #tabs button::after,
-  .choice button::after {
-    transition: none;
-  }
+.page-title {
+  font-size: 21px;
+  font-weight: 300;
 }
 
 /* ---- a newer extension ---- */
@@ -177,10 +310,10 @@ button.back svg.ic {
   column-gap: 10px;
   row-gap: 8px;
   align-items: start;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   padding: 10px 12px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--panel);
 }
 
@@ -198,6 +331,77 @@ button.back svg.ic {
 #update-now {
   grid-column: 2;
   justify-self: start;
+}
+
+/* ---- opening the window: Windows Hello, or the item lock's answer ---- */
+
+#verify {
+  gap: 10px;
+  padding-top: 18px;
+}
+
+.verify-art img {
+  display: block;
+  border-radius: 12px;
+}
+
+#verify h2 {
+  margin-top: 6px;
+  font-size: 21px;
+  font-weight: 300;
+}
+
+#verify-hello {
+  align-self: flex-start;
+  height: 38px;
+  margin-top: 6px;
+  padding: 0 18px 0 14px;
+}
+
+#verify-hello svg.ic {
+  width: 18px;
+  height: 18px;
+}
+
+#verify-form {
+  margin-top: 4px;
+  flex-wrap: nowrap;
+}
+
+#verify-input,
+#check-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--field);
+  color: var(--ink);
+  font: 16px var(--mono);
+  letter-spacing: 2px;
+}
+
+#verify-input.pin,
+#check-input.pin {
+  font-size: 20px;
+  letter-spacing: 6px;
+}
+
+#verify-input::placeholder,
+#check-input::placeholder {
+  font: 14px var(--text);
+  letter-spacing: 0;
+  color: var(--faint);
+}
+
+#verify-go,
+#check-go {
+  height: 40px;
+}
+
+#verify-error:not(.problem) {
+  color: var(--graphite);
 }
 
 /* ---- what a login asks before anything is given to the browser ---- */
@@ -225,32 +429,15 @@ button.back svg.ic {
   color: var(--c-warning);
 }
 
-/* ---- the site ---- */
+/* ---- offers and warnings above a list ---- */
 
-.site-head {
-  min-width: 0;
-}
-
-#origin {
-  font-size: 21px;
-  font-weight: 300;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.site-head .stroke {
-  width: min(100%, 132px);
-  margin-top: 4px;
-}
-
-/* A login typed into the page, not saved yet. */
 .offer {
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 12px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--panel);
 }
 
@@ -268,7 +455,6 @@ button.back svg.ic {
   margin-top: 8px;
 }
 
-/* A warning about the page: its title in the seal's colour. */
 .offer.warns .offer-title {
   color: var(--seal);
 }
@@ -280,6 +466,24 @@ button.back svg.ic {
   flex-direction: column;
   gap: 2px;
   margin: 0 -8px;
+}
+
+.logins .login {
+  grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  min-height: 50px;
+}
+
+.logins .login .star {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  width: 14px;
+  height: 14px;
+  color: var(--marker);
+  fill: var(--marker);
+}
+
+.logins .login .lock {
+  grid-column: 4;
 }
 
 .login-row {
@@ -325,6 +529,7 @@ button.side:hover:enabled {
 .empty {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
   padding-top: 4px;
 }
@@ -333,27 +538,36 @@ button.side:hover:enabled {
   font-size: 15px;
 }
 
-/* A page that only looks like a saved site: the title in the seal's colour. */
+.empty p {
+  font-size: 13px;
+}
+
+.empty button {
+  margin-top: 6px;
+}
+
 .empty.warns h2 {
   color: var(--seal);
 }
 
-.empty-line {
-  padding: 8px 0;
-  font-size: 13px;
+.group-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--graphite);
 }
 
-/* ---- the vault ---- */
+/* ---- every login ---- */
 
 .search-row {
   position: sticky;
-  top: -16px;
+  top: -12px;
   z-index: 1;
   display: flex;
-  gap: 8px;
-  margin: -16px -16px 0;
-  padding: 16px 16px 4px;
-  background: var(--canvas);
+  gap: 6px;
+  margin: -12px -18px 0;
+  padding: 12px 18px 4px;
+  background: var(--sheet);
 }
 
 label.search {
@@ -390,13 +604,33 @@ label.search:focus-within {
   color: var(--faint);
 }
 
-#add-login {
-  flex: none;
-  height: 36px;
-  padding: 0 12px 0 10px;
+#search::-webkit-search-cancel-button {
+  filter: grayscale(1);
 }
 
-/* ---- one login ---- */
+#add-login {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--rule);
+}
+
+/* ---- one login: a header, then one card of equal rows ---- */
+
+.entry-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -6px -8px -4px;
+}
+
+.entry-bar button.back {
+  margin: 0;
+}
+
+#entry-open svg.ic {
+  width: 15px;
+  height: 15px;
+}
 
 .who {
   display: flex;
@@ -406,24 +640,38 @@ label.search:focus-within {
 }
 
 .who-lines {
+  flex: 1;
   min-width: 0;
 }
 
 .who h2 {
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 21px;
+  font-weight: 300;
+  line-height: 1.2;
 }
 
 .who p {
   font-size: 12px;
 }
 
+.entry-star {
+  flex: none;
+  display: grid;
+  color: var(--marker);
+}
+
+.entry-star svg.ic {
+  width: 18px;
+  height: 18px;
+  fill: var(--marker);
+}
+
 .big-tile .favicon,
 .big-tile .tile {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  font-size: 18px;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 19px;
 }
 
 .big-tile {
@@ -432,11 +680,11 @@ label.search:focus-within {
 }
 
 .facts {
-  margin: 0;
-  border-top: 1px solid var(--rule);
+  overflow: hidden;
 }
 
 .fact {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
@@ -445,8 +693,12 @@ label.search:focus-within {
     "note note";
   align-items: center;
   column-gap: 8px;
-  padding: 9px 0 10px;
+  padding: 10px 10px 11px 14px;
   border-bottom: 1px solid var(--rule);
+}
+
+.fact:last-child {
+  border-bottom: 0;
 }
 
 .fact dt {
@@ -454,7 +706,7 @@ label.search:focus-within {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
   font-size: 12px;
   color: var(--graphite);
 }
@@ -482,7 +734,22 @@ label.search:focus-within {
   grid-area: acts;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+}
+
+.fact .acts button.icon,
+.fact .acts button.eye {
+  width: 32px;
+  height: 32px;
+}
+
+.fact .acts button.icon svg.ic {
+  width: 16px;
+  height: 16px;
+}
+
+#value-site {
+  color: var(--ink);
 }
 
 .secret {
@@ -491,7 +758,7 @@ label.search:focus-within {
   letter-spacing: 1px;
 }
 
-/* A shown password: plain text in a field, which can be selected; digits and symbols in
+/* A shown password: plain text in a well, which can be selected; digits and symbols in
    their own colours. */
 #value-password.shown {
   padding: 6px 10px;
@@ -520,10 +787,6 @@ label.search:focus-within {
 /* Under a shown password: the seconds until it hides. */
 .shown-note {
   grid-area: note;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   margin-top: 4px;
   font-size: 12px;
   color: var(--graphite);
@@ -531,13 +794,14 @@ label.search:focus-within {
 }
 
 #value-code {
-  min-height: 30px;
+  min-height: 32px;
   display: flex;
   align-items: center;
 }
 
-/* The one-time code: dots like the password's until shown, then large, in two halves; the
-   ring beside it drains with its period. */
+/* ---- a one-time code: dots until shown, then large in two halves, its seconds written
+   beside it, and a thin bar along the bottom that drains with its period ---- */
+
 .code-digits {
   font-family: var(--mono);
   letter-spacing: 1px;
@@ -547,66 +811,57 @@ label.search:focus-within {
 .code-digits.shown {
   font-size: 26px;
   line-height: 1.1;
+  letter-spacing: 0.5px;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
   user-select: text;
 }
 
-/* The seconds sit inside the ring. */
 .code-clock {
-  position: relative;
   flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
+  min-width: 30px;
+  white-space: nowrap;
   margin-right: 2px;
-  color: var(--ink);
-}
-
-.code-clock svg {
-  position: absolute;
-  inset: 0;
-  width: 32px;
-  height: 32px;
-  fill: none;
-  stroke-width: 2.2;
-}
-
-.code-clock .code-left {
-  position: relative;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1;
+  text-align: right;
+  color: var(--c-clock);
   font-variant-numeric: tabular-nums;
-}
-
-.code-clock .track {
-  stroke: var(--rule);
-}
-
-.code-clock .arc {
-  stroke: var(--c-clock);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 250ms linear;
-}
-
-.code-clock.ending .arc {
-  stroke: var(--seal);
 }
 
 .code-clock.ending {
   color: var(--seal);
 }
 
+.code-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: transparent;
+}
+
+.code-bar i {
+  display: block;
+  height: 100%;
+  background: var(--c-clock);
+  transform-origin: left center;
+  transition: transform 250ms linear;
+}
+
+.code-bar.ending i {
+  background: var(--seal);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .code-clock .arc {
+  .code-bar i {
     transition: none;
   }
 }
 
 #entry-actions {
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 #entry-fill {
@@ -618,23 +873,22 @@ label.search:focus-within {
   height: 38px;
 }
 
-/* ---- the one-time codes ---- */
+/* ---- the one-time codes, as the phone's Codes ---- */
 
 .code-list {
   display: flex;
   flex-direction: column;
+  margin: 0 -18px;
 }
 
 .code-row {
+  position: relative;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: 32px minmax(0, 1fr);
   column-gap: 12px;
-  padding: 10px 0;
+  row-gap: 1px;
+  padding: 11px 12px 12px 18px;
   border-bottom: 1px solid var(--rule);
-}
-
-.code-row:first-child {
-  padding-top: 0;
 }
 
 .code-row:last-child {
@@ -642,35 +896,78 @@ label.search:focus-within {
 }
 
 .code-tile {
-  grid-row: 1 / span 3;
+  grid-row: 1 / span 2;
   display: grid;
-  align-self: start;
-  padding-top: 2px;
+  align-self: center;
 }
 
-.code-row .title,
-.code-row .detail,
+.code-tile .tile,
+.code-tile .favicon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.code-name {
+  grid-column: 2;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--graphite);
+}
+
+.code-title {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-who:not(:empty)::before {
+  content: "· ";
+}
+
 .code-line {
   grid-column: 2;
-}
-
-.code-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   min-height: 34px;
-  margin-top: 2px;
 }
 
 .code-line .acts {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+}
+
+.code-line .acts button.plain {
+  margin-left: 4px;
+}
+
+.code-line .code-digits {
+  flex: none;
+  white-space: nowrap;
 }
 
 .code-line .code-digits.shown {
-  font-size: 24px;
+  font-size: 23px;
+}
+
+.code-line .acts button.icon,
+.code-line .acts button.eye {
+  width: 30px;
+  height: 30px;
 }
 
 /* ---- the generator ---- */
@@ -778,6 +1075,54 @@ label.search:focus-within {
   font-variant-numeric: tabular-nums;
 }
 
+/* Characters or words: a few words, the chosen one underlined with the highlighter, as the
+   app's Choice. */
+.choice button {
+  position: relative;
+  height: 32px;
+  padding: 0 9px 2px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--graphite);
+  font: inherit;
+  cursor: pointer;
+}
+
+.choice button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.choice button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.choice button::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 3px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--marker);
+  transform: scaleX(0) rotate(-0.6deg);
+  transform-origin: left center;
+  transition: transform 220ms ease-out;
+}
+
+.choice button[aria-pressed="true"]::after {
+  transform: scaleX(1) rotate(-0.6deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choice button::after {
+    transition: none;
+  }
+}
+
 .choice {
   display: flex;
   gap: 2px;
@@ -819,6 +1164,7 @@ label.search:focus-within {
 #gen-count-number:focus,
 .field-input input:focus,
 #check-input:focus,
+#verify-input:focus,
 #gen-separator:focus {
   outline: none;
   border-bottom-color: var(--marker);
@@ -994,36 +1340,6 @@ label.search:focus-within {
   font-family: var(--mono);
 }
 
-/* ---- the item lock's PIN ---- */
-
-#check-input {
-  flex: 1;
-  min-width: 0;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--field);
-  color: var(--ink);
-  font: 16px var(--mono);
-  letter-spacing: 2px;
-}
-
-#check-input.pin {
-  font-size: 20px;
-  letter-spacing: 6px;
-}
-
-#check-input::placeholder {
-  font: 14px var(--text);
-  letter-spacing: 0;
-  color: var(--faint);
-}
-
-#check-go {
-  height: 40px;
-}
-
 /* ---- connecting ---- */
 
 #pair {
@@ -1056,7 +1372,8 @@ label.search:focus-within {
 }
 
 #pair h2 {
-  font-size: 18px;
+  font-size: 21px;
+  font-weight: 300;
 }
 
 /* The connection code, read against the one the app shows: one character to a box, two
@@ -1099,17 +1416,18 @@ label.search:focus-within {
   margin-left: -8px;
 }
 
+
 /* ---- a message in place of a view ---- */
 
 #message {
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 6px;
 }
 
 .message-icon {
   display: grid;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   place-items: center;
   margin-bottom: 4px;
   border-radius: 50%;
@@ -1122,20 +1440,33 @@ label.search:focus-within {
   height: 18px;
 }
 
+#message h2 {
+  font-size: 18px;
+  font-weight: 400;
+}
+
 #message.error h2 {
   color: var(--seal);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
 }
 
 /* ---- settings ---- */
 
+.settings {
+  padding: 4px 14px;
+}
+
 .setting {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-bottom: 12px;
+  padding: 12px 0;
   border-bottom: 1px solid var(--rule);
+}
+
+.setting:last-child {
+  border-bottom: 0;
 }
 
 .setting label.box {
@@ -1150,13 +1481,13 @@ label.search:focus-within {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- what just happened, and who we are connected to ---- */
+/* ---- what just happened ---- */
 
 #toast {
   position: fixed;
-  left: 16px;
+  left: 84px;
   right: 16px;
-  bottom: 52px;
+  bottom: 14px;
   z-index: 2;
   padding: 9px 12px;
   border-radius: 8px;
@@ -1166,64 +1497,23 @@ label.search:focus-within {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
-#foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 5px 8px 5px 16px;
-  border-top: 1px solid var(--rule);
-  font-size: 12px;
-  color: var(--graphite);
+body.bare #toast {
+  left: 16px;
 }
 
-#foot-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--good);
-}
+/* ---- the site's rules (popup/rules.js): a fold under its logins ---- */
 
-/* Locked vault: a hollow dot. */
-#foot.locked #foot-dot {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--graphite);
-}
-
-#foot-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#foot button {
-  font-size: 12px;
-}
-
-#foot button svg.ic {
-  width: 14px;
-  height: 14px;
-}
-
-#foot-prefs {
-  width: 30px;
-  padding: 0;
-}
-
-/* The site's rules (popup/rules.js): a fold under its logins. */
 .rules {
-  margin-top: 12px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
   font-size: 12px;
   color: var(--graphite);
 }
 
 .rules summary {
   cursor: pointer;
-  padding: 4px 0;
+  padding: 2px 0;
 }
 
 .rules .rule {
@@ -1234,14 +1524,7 @@ label.search:focus-within {
   color: var(--ink);
 }
 
-/* The vault's cards for the page's payment fields (popup/cards-view.js). */
+/* The vault's cards and identities for the page's payment and address fields. */
 .cards {
-  margin-top: 14px;
-}
-
-.cards-title {
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--graphite);
+  margin-top: 6px;
 }

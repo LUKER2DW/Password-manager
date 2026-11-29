@@ -1,0 +1,1096 @@
+{
+  "extensionName": {
+    "message": "Vault: preencher e salvar logins"
+  },
+  "extensionDescription": {
+    "message": "Preenche, mostra e salva logins do gerenciador de senhas do computador. Não guarda senha nenhuma: cada uma vem do app, que pede sua confirmação antes de o navegador recebê-la."
+  },
+  "actionTitle": {
+    "message": "Abrir o seu cofre"
+  },
+  "checking": {
+    "message": "Perguntando ao app…"
+  },
+  "notRunningTitle": {
+    "message": "O app não está respondendo"
+  },
+  "notRunningText": {
+    "message": "Abra o gerenciador de senhas neste computador e ative Configurações → Extensão do navegador. Depois clique neste botão de novo."
+  },
+  "lockedTitle": {
+    "message": "O cofre está trancado"
+  },
+  "lockedText": {
+    "message": "Destranque-o no app. Para preencher com ele trancado, ative Configurações → Extensão do navegador → Preencher com o Windows Hello enquanto o cofre estiver trancado."
+  },
+  "insecureTitle": {
+    "message": "Esta página não tem https"
+  },
+  "insecureText": {
+    "message": "O que se digita aqui pode ser lido no caminho, por isso logins não são preenchidos nela."
+  },
+  "notAWebsiteTitle": {
+    "message": "Nada para preencher aqui"
+  },
+  "notAWebsiteText": {
+    "message": "Logins são preenchidos só em sites."
+  },
+  "noLoginsTitle": {
+    "message": "Nenhum login salvo para este site"
+  },
+  "noLoginsText": {
+    "message": "Um login é oferecido só no site exato salvo nele ($ORIGIN$). Confira o site do item no app se você esperava um.",
+    "placeholders": {
+      "origin": {
+        "content": "$1"
+      }
+    }
+  },
+  "noUsername": {
+    "message": "Sem nome de usuário"
+  },
+  "lockedItem": {
+    "message": "Abra-o no app"
+  },
+  "asksHello": {
+    "message": "Windows Hello"
+  },
+  "asksPin": {
+    "message": "PIN"
+  },
+  "asksPassword": {
+    "message": "Senha do item"
+  },
+  "pinLabel": {
+    "message": "PIN"
+  },
+  "passwordLabel": {
+    "message": "Senha do item"
+  },
+  "pinText": {
+    "message": "Trancado. Seu PIN o abre só para este preenchimento."
+  },
+  "passwordText": {
+    "message": "Trancado. A senha do item o abre só para este preenchimento."
+  },
+  "fillButton": {
+    "message": "Preencher"
+  },
+  "backButton": {
+    "message": "Voltar"
+  },
+  "wrongCheck": {
+    "message": "Não é esse. Restam $LEFT$ tentativas antes de o cofre trancar.",
+    "placeholders": {
+      "left": {
+        "content": "$1"
+      }
+    }
+  },
+  "wrongCheckLast": {
+    "message": "Não é esse. Mais uma tentativa errada tranca o cofre."
+  },
+  "pairTitle": {
+    "message": "Conectar ao seu cofre"
+  },
+  "pairText": {
+    "message": "Faça isto uma vez. Conectar abre o gerenciador de senhas, onde você digita a senha mestra. Nenhuma senha é digitada nem guardada aqui."
+  },
+  "pairButton": {
+    "message": "Conectar"
+  },
+  "pairWaitTitle": {
+    "message": "Continue no app"
+  },
+  "pairWaitText": {
+    "message": "O gerenciador de senhas também mostra um código. Conecte lá com a senha mestra só se for este mesmo código. Esta janela continua sozinha assim que você conectar."
+  },
+  "pairRestart": {
+    "message": "Recomeçar"
+  },
+  "itemLockedText": {
+    "message": "Este login está atrás da trava de itens, que pede a senha mestra. Abra-o no app e tente de novo. Para abrir logins daqui, escolha um PIN em Configurações → Trava de itens no app."
+  },
+  "pageChanged": {
+    "message": "A página mudou antes do preenchimento. Nada foi digitado."
+  },
+  "noFields": {
+    "message": "Nenhum campo de login foi encontrado nesta página. Nada foi digitado."
+  },
+  "notSavedTitle": {
+    "message": "Não salvo"
+  },
+  "notSavedText": {
+    "message": "O app não conseguiu gravar no arquivo do cofre (ele foi alterado em outro lugar, ou o disco recusou). Nada foi guardado. Tente de novo daqui a pouco."
+  },
+  "chooseField": {
+    "message": "Esta página tem mais de um formulário de login. Clique naquele a preencher e tente de novo. Nada foi digitado."
+  },
+  "insecureForm": {
+    "message": "Este formulário envia o que é digitado sem criptografia (http). Nada foi digitado."
+  },
+  "filledUsername": {
+    "message": "Nome de usuário preenchido. Siga para a etapa da senha e clique no botão de novo."
+  },
+  "failed": {
+    "message": "Não deu certo. Nada foi digitado."
+  },
+  "tabSite": {
+    "message": "Este site"
+  },
+  "tabVault": {
+    "message": "Todos os logins"
+  },
+  "connected": {
+    "message": "Conectado ao app"
+  },
+  "connectedTo": {
+    "message": "Conectado a $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "goneTitle": {
+    "message": "Esse login não está mais lá"
+  },
+  "goneText": {
+    "message": "Ele foi removido ou alterado no app. Feche esta janela e abra de novo."
+  },
+  "turnedOffTitle": {
+    "message": "Desativado no app"
+  },
+  "turnedOffText": {
+    "message": "Salvar logins do navegador, ou chaves de acesso, está desativado no app: Configurações, Extensão do navegador."
+  },
+  "detailsButton": {
+    "message": "Detalhes"
+  },
+  "searchLabel": {
+    "message": "Buscar logins"
+  },
+  "searchEmpty": {
+    "message": "Nenhum login corresponde a essa busca."
+  },
+  "vaultEmpty": {
+    "message": "Ainda não há logins neste cofre. Adicione um no app, ou entre em um site e escolha Salvar."
+  },
+  "backToList": {
+    "message": "‹ Voltar"
+  },
+  "label_username": {
+    "message": "Nome de usuário"
+  },
+  "label_password": {
+    "message": "Senha"
+  },
+  "label_code": {
+    "message": "Código de uso único"
+  },
+  "label_site": {
+    "message": "Site"
+  },
+  "copyButton": {
+    "message": "Copiar"
+  },
+  "showButton": {
+    "message": "Mostrar"
+  },
+  "hideButton": {
+    "message": "Ocultar"
+  },
+  "openButton": {
+    "message": "Abrir"
+  },
+  "copied": {
+    "message": "Copiado."
+  },
+  "copiedSecret": {
+    "message": "Copiado pelo app. A área de transferência é limpa em $SECONDS$ segundos.",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "entryAsks": {
+    "message": "Trancado. Mostrar, copiar ou preencher pede $CHECK$.",
+    "placeholders": {
+      "check": {
+        "content": "$1"
+      }
+    }
+  },
+  "fillHere": {
+    "message": "Preencher nesta página"
+  },
+  "saveTitle": {
+    "message": "Salvar este login no seu cofre?"
+  },
+  "saveOn": {
+    "message": "em $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveYes": {
+    "message": "Salvar"
+  },
+  "saveNo": {
+    "message": "Agora não"
+  },
+  "saveFailed": {
+    "message": "Não salvo. Confira se o app está aberto e tente de novo."
+  },
+  "savedQueued": {
+    "message": "Salvo. Ele entra no seu cofre na próxima vez que você o destrancar."
+  },
+  "savedToast": {
+    "message": "Salvo no seu cofre."
+  },
+  "saveGone": {
+    "message": "Não salvo: esta oferta não está mais esperando. Entre de novo para ser perguntado de novo."
+  },
+  "saveClose": {
+    "message": "Fechar"
+  },
+  "updateChangedSince": {
+    "message": "Não atualizado: este login foi alterado no Vault desde então. Nada foi substituído."
+  },
+  "badAnswerTitle": {
+    "message": "Resposta ignorada"
+  },
+  "badAnswerText": {
+    "message": "Uma resposta chegou ao navegador alterada no caminho desde o Vault, por isso nada nela foi usado. Se você não instalou algo que se conecta a navegadores, verifique este computador e então desative e ative de novo a configuração da extensão no Vault."
+  },
+  "oldAppTitle": {
+    "message": "Atualize o Vault"
+  },
+  "oldAppText": {
+    "message": "O app Vault neste computador é mais antigo que esta extensão e não a entendeu. No Vault, abra Configurações, Sobre, escolha Procurar atualizações e tente de novo."
+  },
+  "outdatedTitle": {
+    "message": "Atualize a extensão"
+  },
+  "outdatedText": {
+    "message": "O Vault não aceita uma extensão tão antiga, então não responde nada do que ela pede. No Vault, abra Configurações → Extensão do navegador e escolha Adicionar a um navegador: isso grava a extensão mais nova na pasta dela. Depois recarregue a extensão na página de extensões do navegador, ou reinicie o navegador."
+  },
+  "changedSinceTitle": {
+    "message": "Não atualizado"
+  },
+  "changedSinceText": {
+    "message": "Este login foi alterado no Vault depois que a atualização foi oferecida (editado, ou por uma sincronização). Nada foi substituído. Entre de novo para ser perguntado de novo."
+  },
+  "offerText": {
+    "message": "Você entrou como $USERNAME$. Salvar este login no seu cofre?",
+    "placeholders": {
+      "username": {
+        "content": "$1"
+      }
+    }
+  },
+  "tabGen": {
+    "message": "Gerador"
+  },
+  "lengthLabel": {
+    "message": "Tamanho"
+  },
+  "anotherButton": {
+    "message": "Outra"
+  },
+  "useForLogin": {
+    "message": "Usar em um novo login"
+  },
+  "genNote": {
+    "message": "Feita pelo app. Copiar também é feito pelo app: fora do histórico da área de transferência e limpa depois de um tempo."
+  },
+  "genImpossible": {
+    "message": "Escolha pelo menos um tipo de caractere."
+  },
+  "strengthBits": {
+    "message": "Cerca de $BITS$ bits",
+    "placeholders": {
+      "bits": {
+        "content": "$1"
+      }
+    }
+  },
+  "newLoginTitle": {
+    "message": "Novo login"
+  },
+  "nameLabel": {
+    "message": "Nome"
+  },
+  "nameHint": {
+    "message": "O nome do site, se ficar vazio"
+  },
+  "generateButton": {
+    "message": "Gerar"
+  },
+  "cancelButton": {
+    "message": "Cancelar"
+  },
+  "newSiteError": {
+    "message": "Digite o endereço do site, por exemplo example.com. Só sites https."
+  },
+  "newExists": {
+    "message": "Já há um login com este nome de usuário salvo para este site."
+  },
+  "addLogin": {
+    "message": "Novo"
+  },
+  "suggestTitle": {
+    "message": "Use uma senha forte"
+  },
+  "suggestUse": {
+    "message": "Usar esta senha"
+  },
+  "suggestAnother": {
+    "message": "Sugerir outra"
+  },
+  "suggestNote": {
+    "message": "$LENGTH$ caracteres, dentro das regras deste site. Você será perguntado se quer salvar o login depois do cadastro.",
+    "placeholders": {
+      "length": {
+        "content": "$1"
+      }
+    }
+  },
+  "modeChars": {
+    "message": "Caracteres"
+  },
+  "modeWords": {
+    "message": "Palavras"
+  },
+  "wordsLabel": {
+    "message": "Palavras"
+  },
+  "avoidAmbiguous": {
+    "message": "Deixar de fora os parecidos (I l 1 O 0)"
+  },
+  "capitalize": {
+    "message": "Maiúsculas"
+  },
+  "addNumber": {
+    "message": "Um dígito"
+  },
+  "separatorLabel": {
+    "message": "Entre as palavras"
+  },
+  "managePasswords": {
+    "message": "Gerenciar senhas…"
+  },
+  "asksHelloLong": {
+    "message": "Abre com o Windows Hello"
+  },
+  "asksPinLong": {
+    "message": "Abre com o seu PIN"
+  },
+  "asksPasswordLong": {
+    "message": "Abre com a senha do item"
+  },
+  "pairAgainTitle": {
+    "message": "O app não conhece mais esta extensão"
+  },
+  "pairAgainText": {
+    "message": "Ela foi desconectada no app, ou outro cofre está aberto lá. Conecte de novo: o app pede a sua senha mestra."
+  },
+  "pairAgainButton": {
+    "message": "Conectar de novo"
+  },
+  "connectedLocked": {
+    "message": "O Vault está trancado"
+  },
+  "fillCode": {
+    "message": "Preencher o código de uso único"
+  },
+  "fillCodeRow": {
+    "message": "Preencher o código de uso único dele"
+  },
+  "noCodeField": {
+    "message": "Nenhum campo de código de uso único nesta página"
+  },
+  "chooseCodeField": {
+    "message": "Esta página pede um código de uso único em mais de um formulário. Clique naquele a preencher e tente de novo. Nada foi digitado."
+  },
+  "updateTitle": {
+    "message": "Atualizar a senha salva?"
+  },
+  "updateYes": {
+    "message": "Atualizar"
+  },
+  "offerUpdateText": {
+    "message": "Você entrou como $USERNAME$ com outra senha. Atualizar a que está salva?",
+    "placeholders": {
+      "username": {
+        "content": "$1"
+      }
+    }
+  },
+  "updatedToast": {
+    "message": "Senha atualizada. A antiga está no histórico do login."
+  },
+  "alreadySavedToast": {
+    "message": "Essa senha já estava salva."
+  },
+  "prefsTitle": {
+    "message": "Configurações"
+  },
+  "prefsSaving": {
+    "message": "O Vault oferece salvar senhas, não o navegador"
+  },
+  "prefsSavingHint": {
+    "message": "Ativado, o Vault oferece salvar ou atualizar um login depois que você entra, e o “Oferecer para salvar senhas e chaves de acesso” do próprio navegador fica desativado (as configurações do navegador dizem que o Vault o controla). Desativado, o Vault não guarda nem oferece nada do que você digita em formulários de login, e o salvamento do próprio navegador volta. Preencher pelo Vault funciona dos dois jeitos."
+  },
+  "prefsSavingOther": {
+    "message": "Outra extensão controla esta configuração do navegador. Desative-a para que o Vault fique com ela."
+  },
+  "prefsSavingPolicy": {
+    "message": "A sua organização controla esta configuração do navegador."
+  },
+  "back": {
+    "message": "Voltar"
+  },
+  "passkeyGetTitle": {
+    "message": "Entrar com uma chave de acesso salva no Vault"
+  },
+  "passkeyCreateTitle": {
+    "message": "Salvar uma chave de acesso no Vault?"
+  },
+  "passkeyCreateText": {
+    "message": "O Vault a guarda com o seu login deste site. O site recebe só a metade pública, e da próxima vez você entra com ela pelo Vault."
+  },
+  "passkeySave": {
+    "message": "Salvar"
+  },
+  "passkeyOther": {
+    "message": "Usar outro dispositivo"
+  },
+  "passkeyLockedGet": {
+    "message": "O Vault está trancado. Destranque-o no app e tente de novo entrar com uma chave de acesso salva lá."
+  },
+  "passkeyLockedCreate": {
+    "message": "O Vault está trancado. Destranque-o no app e tente de novo salvar a chave de acesso lá."
+  },
+  "passkeyRetry": {
+    "message": "Tentar de novo"
+  },
+  "passkeyStillLocked": {
+    "message": "O Vault continua trancado."
+  },
+  "passkeyLockedRow": {
+    "message": "Pede a trava de itens antes"
+  },
+  "passkeyPin": {
+    "message": "Este login está trancado. Seu PIN o abre só para esta chave de acesso."
+  },
+  "passkeyItemPassword": {
+    "message": "Este login está trancado. A senha do item o abre só para esta chave de acesso."
+  },
+  "passkeyHello": {
+    "message": "Usar o Windows Hello"
+  },
+  "passkeyOpenInApp": {
+    "message": "Este login está trancado. Abra-o no app e escolha-o aqui de novo."
+  },
+  "passkeyPageChanged": {
+    "message": "A página mudou enquanto isso, então nada foi enviado a ela."
+  },
+  "passkeyFailed": {
+    "message": "O Vault não conseguiu fazer isso. Tente de novo, ou use outro dispositivo."
+  },
+  "passkeyForSite": {
+    "message": "para $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "passkeyMadeNotSent": {
+    "message": "O Vault salvou a chave de acesso, mas a página mudou ou parou de esperar antes de recebê-la, então o site não pode usá-la. Você pode apagá-la do login deste site no app e tentar de novo na página."
+  },
+  "passkeyMadeNotSentReplaced": {
+    "message": "O Vault salvou a chave de acesso, mas a página mudou ou parou de esperar antes de recebê-la, então o site não pode usá-la. Ela tomou o lugar da chave de acesso salva antes para esta conta, que não está mais no Vault: entre no site de outro jeito (sua senha) e crie uma chave de acesso de novo."
+  },
+  "passkeyClose": {
+    "message": "Fechar"
+  },
+  "passkeyRow": {
+    "message": "Chave de acesso"
+  },
+  "passkeyRowFor": {
+    "message": "Chave de acesso para $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "prefsPasskeys": {
+    "message": "O Vault guarda chaves de acesso, não o navegador"
+  },
+  "prefsPasskeysHint": {
+    "message": "Quando um site cria ou pede uma chave de acesso, o Vault oferece a sua: numa janela própria, ou sob o campo de login quando o site sugere chaves de acesso ali. Escolha “Usar outro dispositivo” na janela para um celular ou uma chave de segurança. Desativado, o navegador cuida das chaves de acesso como antes."
+  },
+  "prefsAgent": {
+    "message": "Um agente de IA ou um programa está usando este navegador"
+  },
+  "prefsAgentHint": {
+    "message": "Ativado, o Vault não mostra nada nas páginas: nenhuma lista sob campos de login, nenhuma oferta de salvar ali, nenhuma chave de acesso nas sugestões de um campo. Preencha, salve e copie por esta janela, que pede o de sempre. O que uma página contém está ao alcance de um agente, e uma página pode esconder instruções para ele. O Vault faz isso sozinho quando o navegador diz que um programa o controla."
+  },
+  "prefsAgentAutomated": {
+    "message": "Este navegador diz que um programa o está controlando: o Vault não mostra nada nas páginas, seja o que for que esta caixa diga."
+  },
+  "lockButton": {
+    "message": "Trancar"
+  },
+  "lockTitle": {
+    "message": "Trancar o cofre no Vault, como o Trancar agora dele"
+  },
+  "lockedNowToast": {
+    "message": "Vault trancado."
+  },
+  "setupTitle": {
+    "message": "Configure o Windows Hello ou um PIN no Vault"
+  },
+  "setupText": {
+    "message": "O Vault pede o Windows Hello ou um PIN antes de o navegador receber uma senha, um código ou uma chave de acesso, e nenhum dos dois está configurado. No Vault, abra Configurações → Extensão do navegador e configure um, depois tente de novo."
+  },
+  "setupShort": {
+    "message": "O Vault pede o Windows Hello ou um PIN antes de o navegador receber uma senha, e nenhum dos dois está configurado. Configure um no Vault: Configurações → Extensão do navegador."
+  },
+  "helloRefusedTitle": {
+    "message": "O Windows Hello não confirmou que é você"
+  },
+  "helloRefusedText": {
+    "message": "Nada foi mostrado, copiado ou preenchido. Tente de novo e confirme na janela do Windows Hello."
+  },
+  "siteAsksHello": {
+    "message": "Preencher pede o Windows Hello, toda vez."
+  },
+  "siteAsksPin": {
+    "message": "Preencher pede o seu PIN, toda vez."
+  },
+  "siteAsksPassword": {
+    "message": "Preencher pede a senha do item, toda vez."
+  },
+  "siteAsksApp": {
+    "message": "Estes logins estão atrás da trava de itens, que só a senha mestra abre, no Vault."
+  },
+  "vaultAsksHello": {
+    "message": "Mostrar, copiar ou preencher uma senha pede o Windows Hello, toda vez."
+  },
+  "vaultAsksPin": {
+    "message": "Mostrar, copiar ou preencher uma senha pede o seu PIN, toda vez."
+  },
+  "vaultAsksPassword": {
+    "message": "Mostrar, copiar ou preencher uma senha pede a senha do item, toda vez."
+  },
+  "vaultAsksApp": {
+    "message": "Estes logins estão atrás da trava de itens, que só a senha mestra abre, no Vault."
+  },
+  "someAskHello": {
+    "message": "Logins com uma digital pedem o Windows Hello antes."
+  },
+  "someAskPin": {
+    "message": "Logins com um cadeado pedem o seu PIN antes."
+  },
+  "someAskPassword": {
+    "message": "Logins com um cadeado pedem a senha do item antes."
+  },
+  "someAskApp": {
+    "message": "Logins com um cadeado estão atrás da trava de itens: abra-os no Vault antes."
+  },
+  "entryAsksHello": {
+    "message": "Mostrar, copiar ou preencher pede o Windows Hello, toda vez."
+  },
+  "entryAsksPin": {
+    "message": "Mostrar, copiar ou preencher pede o seu PIN, toda vez."
+  },
+  "entryAsksPassword": {
+    "message": "Mostrar, copiar ou preencher pede a senha do item, toda vez."
+  },
+  "codeShort": {
+    "message": "Código"
+  },
+  "showCode": {
+    "message": "Mostrar o código"
+  },
+  "secondsShort": {
+    "message": "Faltam $SECONDS$ segundos",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "hidesIn": {
+    "message": "Some em $SECONDS$ s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "pairCodeLabel": {
+    "message": "Código de conexão: $CODE$",
+    "placeholders": {
+      "code": {
+        "content": "$1"
+      }
+    }
+  },
+  "strengthWeak": {
+    "message": "Fraca"
+  },
+  "strengthFair": {
+    "message": "Razoável"
+  },
+  "strengthStrong": {
+    "message": "Forte"
+  },
+  "strengthVeryStrong": {
+    "message": "Muito forte"
+  },
+  "bitsLabel": {
+    "message": "$BITS$ bits",
+    "placeholders": {
+      "bits": {
+        "content": "$1"
+      }
+    }
+  },
+  "kindUpper": {
+    "message": "A–Z maiúsculas"
+  },
+  "kindLower": {
+    "message": "a–z minúsculas"
+  },
+  "kindDigits": {
+    "message": "0–9 dígitos"
+  },
+  "kindSymbols": {
+    "message": "!#$% símbolos"
+  },
+  "separatorOwn": {
+    "message": "Próprio"
+  },
+  "separatorOwnLabel": {
+    "message": "O seu, até 3 caracteres"
+  },
+  "separatorSpace": {
+    "message": "Um espaço"
+  },
+  "countBoxLabel": {
+    "message": "Quantos"
+  },
+  "genFailed": {
+    "message": "O app não conseguiu fazer uma senha. Tente de novo."
+  },
+  "updateText": {
+    "message": "A versão $VERSION$ desta extensão está pronta.",
+    "placeholders": {
+      "version": {
+        "content": "$1"
+      }
+    }
+  },
+  "updateManual": {
+    "message": "O Vault tem uma versão mais nova desta extensão ($VERSION$). Os passos para instalá-la estão no Vault: Configurações → Extensão do navegador.",
+    "placeholders": {
+      "version": {
+        "content": "$1"
+      }
+    }
+  },
+  "updateNow": {
+    "message": "Atualizar agora"
+  },
+  "updating": {
+    "message": "Atualizando…"
+  },
+  "prefsInApp": {
+    "message": "O que a extensão pode fazer, e o que o Vault pede antes de o navegador receber uma senha, se define no Vault: Configurações → Extensão do navegador."
+  },
+  "prefsVersion": {
+    "message": "Versão da extensão $VERSION$",
+    "placeholders": {
+      "version": {
+        "content": "$1"
+      }
+    }
+  },
+  "connectedLockedHello": {
+    "message": "Vault trancado. O Windows Hello preenche."
+  },
+  "lockedTextPin": {
+    "message": "Destranque-o no app e abra esta janela de novo. O gerador funciona com ele trancado."
+  },
+  "setupTitlePin": {
+    "message": "Escolha um PIN no Vault"
+  },
+  "setupTextPin": {
+    "message": "O Vault pede um PIN antes de o navegador receber uma senha, um código ou uma chave de acesso, e nenhum foi definido. No Vault, abra Configurações → Extensão do navegador e escolha um, depois tente de novo."
+  },
+  "setupShortPin": {
+    "message": "O Vault pede um PIN antes de o navegador receber uma senha, e nenhum foi definido. Escolha um no Vault: Configurações → Extensão do navegador."
+  },
+  "tabCodes": {
+    "message": "Códigos"
+  },
+  "codesEmptyTitle": {
+    "message": "Nenhum código de uso único ainda"
+  },
+  "codesEmptyText": {
+    "message": "Logins com código de uso único (verificação em duas etapas) aparecem aqui. Adicione um a um login no Vault: edite-o, depois Código de uso único."
+  },
+  "codesAsksHello": {
+    "message": "Mostrar, copiar ou preencher um código pede o Windows Hello, toda vez."
+  },
+  "codesAsksPin": {
+    "message": "Mostrar, copiar ou preencher um código pede o seu PIN, toda vez."
+  },
+  "codesAsksPassword": {
+    "message": "Mostrar, copiar ou preencher um código pede a senha do item, toda vez."
+  },
+  "codesAsksApp": {
+    "message": "Estes logins estão atrás da trava de itens, que só a senha mestra abre, no Vault."
+  },
+  "lookalikeTitle": {
+    "message": "Confira o endereço"
+  },
+  "lookalikeText": {
+    "message": "Esta página é $PAGE$. Ela parece $SITE$, onde você tem um login, mas é outro site: o Vault não preenche nada aqui.",
+    "placeholders": {
+      "page": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "pastedTitle": {
+    "message": "Esta senha é de $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "pastedText": {
+    "message": "Esta página é $PAGE$, não $SITE$. Não envie a senha, a não ser que você use a mesma senha aqui de propósito.",
+    "placeholders": {
+      "page": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "pastedLookalike": {
+    "message": "Esta página é $PAGE$: ela só parece $SITE$. Não entre aqui.",
+    "placeholders": {
+      "page": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "pastedRemove": {
+    "message": "Remover"
+  },
+  "pastedKeep": {
+    "message": "Manter"
+  },
+  "sentTitle": {
+    "message": "Você enviou a senha de $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "sentText": {
+    "message": "Ela foi para $PAGE$. Se não era a intenção, troque-a em $SITE$ agora.",
+    "placeholders": {
+      "page": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "sentLookalike": {
+    "message": "$PAGE$ só parece $SITE$. Troque essa senha em $SITE$ agora, digitando o endereço você mesmo.",
+    "placeholders": {
+      "page": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "kitTitle": {
+    "message": "Nunca digite as chaves do seu kit de emergência em um site"
+  },
+  "kitText": {
+    "message": "O Vault nunca pede a sua Chave secreta nem uma parte de recuperação em uma página: quem as pede quer abrir o seu cofre. A colagem foi impedida."
+  },
+  "kitTypedText": {
+    "message": "O Vault nunca pede a sua Chave secreta nem uma parte de recuperação em uma página: quem as pede quer abrir o seu cofre. Ela foi tirada do campo."
+  },
+  "warnOk": {
+    "message": "Entendi"
+  },
+  "saveLookalike": {
+    "message": "Este site só parece $SITE$, onde você tem um login.",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "rulesTitle": {
+    "message": "Regras para este site"
+  },
+  "ruleNeverSave": {
+    "message": "Nunca oferecer salvar um login aqui"
+  },
+  "ruleNoCard": {
+    "message": "Nenhum cartão sob os campos dele"
+  },
+  "ruleNeverFill": {
+    "message": "Nunca preencher aqui"
+  },
+  "ruleNoPasskeys": {
+    "message": "Nenhuma chave de acesso do Vault aqui"
+  },
+  "ruleChanged": {
+    "message": "Regra alterada para $ONE$. O Vault a mostra em Configurações.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "ruleNotChanged": {
+    "message": "A regra não pôde ser alterada. Tente de novo no app: Configurações, Extensão do navegador."
+  },
+  "siteRuleTitle": {
+    "message": "Não neste site"
+  },
+  "siteRuleText": {
+    "message": "A sua regra para este site no Vault diz não a isto. Mude-a em Regras para este site, ou no app: Configurações, Extensão do navegador, Regras por site."
+  },
+  "cardRow": {
+    "message": "Cartão"
+  },
+  "cardExpires": {
+    "message": "até $ONE$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "cardExpired": {
+    "message": "venceu em $ONE$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "cardFrameAsk": {
+    "message": "Os campos de cartão desta página estão em um quadro de $ONE$. Preencher cartões ali neste site?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "cardFramePartly": {
+    "message": "Alguns campos de cartão estão em um quadro de $ONE$. Preencher cartões ali também neste site?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "cardFrameYes": {
+    "message": "Preencher ali"
+  },
+  "cardFrameNo": {
+    "message": "Agora não"
+  },
+  "cardFrameFailed": {
+    "message": "O cartão não foi preenchido. Use a janela da extensão, ou digite-o."
+  },
+  "cardsTitle": {
+    "message": "Cartões"
+  },
+  "fillCardButton": {
+    "message": "Preencher o cartão"
+  },
+  "cardNoFields": {
+    "message": "Nenhum campo de cartão encontrado nesta página."
+  },
+  "cardFrameWindowAsk": {
+    "message": "Os campos de cartão desta página estão em um quadro de $ONE$. Permitir cartões ali neste site e preencher de novo?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "cardFrameWindowYes": {
+    "message": "Permitir e preencher"
+  },
+  "saveLeaked": {
+    "message": "Esta senha apareceu em vazamentos de dados $ONE$ vezes. Salve-a e depois troque-a no site.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveReusedOne": {
+    "message": "Outro login no Vault tem esta senha: um vazamento de um expõe os dois."
+  },
+  "saveReused": {
+    "message": "$ONE$ outros logins no Vault têm esta senha: um vazamento de um expõe todos.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "identityRow": {
+    "message": "Identidade"
+  },
+  "identitiesTitle": {
+    "message": "Endereços"
+  },
+  "cardsAndAddressesTitle": {
+    "message": "Cartões e endereços"
+  },
+  "fillAddressButton": {
+    "message": "Preencher o endereço"
+  },
+  "addressNoFields": {
+    "message": "Nenhum campo de endereço encontrado nesta página."
+  },
+  "place_site": {
+    "message": "Este site"
+  },
+  "place_vault": {
+    "message": "Todos os logins"
+  },
+  "place_fav": {
+    "message": "Favoritos"
+  },
+  "place_codes": {
+    "message": "Códigos de uso único"
+  },
+  "place_gen": {
+    "message": "Gerador de senhas"
+  },
+  "rail_site": {
+    "message": "Este site"
+  },
+  "rail_vault": {
+    "message": "Todos"
+  },
+  "rail_fav": {
+    "message": "Favoritos"
+  },
+  "rail_codes": {
+    "message": "Códigos"
+  },
+  "rail_gen": {
+    "message": "Gerador"
+  },
+  "rail_prefs": {
+    "message": "Ajustes"
+  },
+  "searchAll": {
+    "message": "Buscar em todos os logins"
+  },
+  "searchCount": {
+    "message": "Buscar em $COUNT$ logins",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "searchFavorites": {
+    "message": "Buscar nos favoritos"
+  },
+  "favoritesEmptyTitle": {
+    "message": "Nenhum favorito ainda"
+  },
+  "favoritesEmptyText": {
+    "message": "Marque um login com a estrela no app e ele aparece aqui."
+  },
+  "openInApp": {
+    "message": "Abrir no Vault"
+  },
+  "openInAppTitle": {
+    "message": "Mostrar este login no app"
+  },
+  "secondsBeside": {
+    "message": "$SECONDS$ s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "verifyTitle": {
+    "message": "Abra o seu cofre aqui"
+  },
+  "verifyHello": {
+    "message": "O Vault não mostra nada nesta janela até o Windows Hello confirmar que é você."
+  },
+  "verifyHelloOrPin": {
+    "message": "O Vault não mostra nada nesta janela até o Windows Hello confirmar que é você, ou você digitar o PIN da trava de itens."
+  },
+  "verifyHelloOrPassword": {
+    "message": "O Vault não mostra nada nesta janela até o Windows Hello confirmar que é você, ou você digitar a senha da trava de itens."
+  },
+  "verifyPin": {
+    "message": "O Vault não mostra nada nesta janela até você digitar o PIN da trava de itens."
+  },
+  "verifyPassword": {
+    "message": "O Vault não mostra nada nesta janela até você digitar a senha da trava de itens."
+  },
+  "verifyHelloButton": {
+    "message": "Usar o Windows Hello"
+  },
+  "verifyOpen": {
+    "message": "Abrir"
+  },
+  "verifyWaiting": {
+    "message": "Esperando o Windows Hello…"
+  },
+  "verifyHelloNo": {
+    "message": "O Windows Hello não confirmou. Tente de novo, ou use a trava de itens."
+  },
+  "verifySetupText": {
+    "message": "O Vault não mostra nada nesta janela até poder confirmar que é você. Ative o Windows Hello, ou defina um PIN, no app: Configurações → Trava de itens."
+  },
+  "verifySetupTextPin": {
+    "message": "O Vault não mostra nada nesta janela até poder confirmar que é você. Defina um PIN no app: Configurações → Trava de itens."
+  }
+}

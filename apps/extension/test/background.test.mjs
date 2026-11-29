@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-import { openRequest, sealed, versionOf } from "./sealed.mjs";
+import { openRequest, openText, sealed, versionOf } from "./sealed.mjs";
 
 // ---- the stand-ins, in place before the worker loads ----
 
@@ -54,6 +54,8 @@ const versions = [];
 // `use_dynamic_url`) one for this session only.
 let frameHost = "vault-extension";
 let onMessage;
+let onConnect;
+const windows = [];
 const ignored = { addListener() {} };
 
 globalThis.chrome = {
@@ -67,11 +69,13 @@ globalThis.chrome = {
     onInstalled: ignored,
     onStartup: ignored,
     onMessage: { addListener: (listener) => (onMessage = listener) },
+    onConnect: { addListener: (listener) => (onConnect = listener) },
     // The app: the sealed request opened, answered from `answers` by its type, sealed to the
     // request as the app does.
     sendNativeMessage: async (_host, envelope) => {
       const request = openRequest(envelope);
       versions.push(versionOf(envelope));
+      windows.push(openText(envelope).window);
       asked.push(request);
       const answer = answers[request.type];
       return sealed(envelope, typeof answer === "function" ? await answer(request) : (answer ?? { type: "error", code: "bad_request" }));
@@ -90,6 +94,9 @@ globalThis.chrome = {
     session: {
       get: async (key) => ({ [key]: session[key] }),
       set: async (values) => Object.assign(session, structuredClone(values)),
+      remove: async (key) => {
+        delete session[key];
+      },
     },
     // The extension's settings; a change is told to the listeners, as the browser does.
     local: {
@@ -842,4 +849,48 @@ test("while the person says an agent uses the browser, the frame gets nothing an
     await chrome.storage.local.set({ vaultAgent: false });
   }
   assert.deepEqual(await t.page({ kind: "field-focused" }), { show: true }, "turned off: cards again");
+});
+
+test("only the extension's window opens itself, and a token of one use ends with it", async () => {
+  const TOKEN = "ab".repeat(16);
+  answers = {
+    open_window: (request) =>
+      request.hello ? { type: "window_opened", window: TOKEN, keep_seconds: 0 } : { type: "verify", check: "pin", hello: true },
+    close_window: { type: "window_closed" },
+  };
+  const popup = { id: "vault-extension", url: chrome.runtime.getURL("popup.html") };
+  const send = (message, sender) => new Promise((resolve) => onMessage(message, sender, resolve));
+  // A page, the frame in a page, or another extension: nothing asked of the app.
+  asked.length = 0;
+  const t = tab();
+  assert.equal(await t.page({ kind: "open-window", hello: true }), undefined);
+  assert.equal(await t.frame({ kind: "open-window", hello: true }), undefined);
+  assert.equal(await send({ kind: "open-window", hello: true }, { ...popup, id: "another-extension" }), undefined);
+  assert.equal(asked.length, 0);
+  // The window: what can verify, then Windows Hello; the token stays here, not in the answer.
+  assert.deepEqual(await send({ kind: "open-window" }, popup), { type: "verify", check: "pin", hello: true });
+  const opened = await send({ kind: "open-window", hello: true, check: "x".repeat(300) }, popup);
+  assert.deepEqual(opened, { type: "window_opened", keep_seconds: 0 });
+  assert.equal(asked.at(-1).check, undefined, "nothing that long is passed on");
+  assert.deepEqual(session.vaultWindow, { token: TOKEN, keep: 0 });
+  // A port from anywhere else is closed; the window's port, closed, ends its one-use token.
+  let closedOther = false;
+  onConnect({ name: "vault-window", sender: { ...popup, tab: { id: 1 } }, disconnect: () => (closedOther = true) });
+  assert.ok(closedOther);
+  let disconnected;
+  let said;
+  onConnect({
+    name: "vault-window",
+    sender: popup,
+    disconnect() {},
+    onMessage: { addListener: (listener) => (said = listener) },
+    onDisconnect: { addListener: (listener) => (disconnected = listener) },
+  });
+  said({ claimed: TOKEN });
+  windows.length = 0;
+  disconnected();
+  for (let i = 0; i < 50 && asked.at(-1).type !== "close_window"; i++) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(asked.at(-1).type, "close_window");
+  assert.equal(windows.at(-1), TOKEN, "named with the token");
+  assert.equal(session.vaultWindow, undefined);
 });

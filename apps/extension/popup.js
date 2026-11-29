@@ -9,10 +9,14 @@
 // allowed there. Every request and every answer is sealed with keys derived from it; the
 // browser holds it as a key object that scripts (this one included) can use but not read.
 //
-// The views live in popup/: the site in front (site.js), the whole vault (vault.js), one
-// login (entry.js), the one-time codes (codes.js), the generator (generator.js), a new login (new-login.js), the settings
-// (prefs.js), connecting (pairing.js); the rules they share and test on their own are the
-// small modules beside them.
+// And the window opens for the person only: the app lists nothing, shows and copies nothing
+// here, until the person is verified in it (Windows Hello, or the item lock's PIN or
+// password; popup/window.js). The generator needs no vault and works either way.
+//
+// The places, down the rail on the left: the site in front (site.js), every login and the
+// starred ones (vault.js), the one-time codes (codes.js), the generator (generator.js); one
+// login (entry.js), a new login (new-login.js), the settings (prefs.js), connecting
+// (pairing.js). The rules they share and test on their own are the small modules beside them.
 
 import { ask, pendingSave } from "./app.js";
 import { loadKey, stopWaiting, waitingCode } from "./link.js";
@@ -25,46 +29,52 @@ import { connect, offerPairing, stopWatching, waitForApp } from "./popup/pairing
 import { showPrefs } from "./popup/prefs.js";
 import { showSite } from "./popup/site.js";
 import { here, routes } from "./popup/state.js";
-import { $, explain, say, t, toast } from "./popup/ui.js";
+import { $, explain, PLACES, say, t, toast } from "./popup/ui.js";
 import { showUpdate } from "./popup/update.js";
-import { showVault } from "./popup/vault.js";
+import { showFavorites, showVault } from "./popup/vault.js";
+import { claimWindow, dropWindow, showVerify } from "./popup/window.js";
 
 Object.assign(routes, {
-  site: showSite,
-  vault: showVault,
-  codes: showCodes,
+  site: () => gated(showSite),
+  vault: () => gated(showVault),
+  fav: () => gated(showFavorites),
+  codes: () => gated(showCodes),
   gen: showGenerator,
   entry: showEntry,
   newLogin: showNewLogin,
   connect,
+  verify: () => showVerify(() => open()),
   refresh: () => open(),
   reload: () => load(),
 });
 
-/** Where the person was, to go back to from the settings. */
-function backToPlace() {
-  if (here.place === "gen") return showGenerator();
-  if (here.place === "vault") return showVault();
-  if (here.place === "codes") return showCodes();
-  return here.site ? showSite() : showVault();
+/** A place that shows the vault: only once the person was verified in this window. */
+function gated(show) {
+  if (!here.vault && here.vaultProblem === "unverified") return routes.verify();
+  return show();
 }
 
-/** Asks the app for this page's logins and for the vault's list. */
+/** Asks the app for this page's logins and for the vault's list (with this window's token). */
 async function load() {
   const tab = here.tab;
-  const [site, vault, status] = await Promise.all([
-    tab?.url ? ask({ type: "logins", url: tab.url }) : { type: "error", code: "not_a_website" },
-    // Only this page's logins, unless the app lets the window list the whole vault (S18).
-    ask({ type: "vault", url: tab?.url }),
-    // Sealed like the rest: the app tells the vault's name to the connected extension only.
-    ask({ type: "status" }),
-  ]);
+  // Sealed like the rest: the app tells the vault's name to the connected extension only.
+  const status = await ask({ type: "status" });
   if (status.code === "locked") status.locked = true;
   here.status = status;
-  here.site = site.type === "logins" && Array.isArray(site.items) ? site : undefined;
-  here.siteProblem = site.code;
+  // Only this page's logins, unless the app lets the window list the whole vault (S18).
+  const vault = await ask({ type: "vault", url: tab?.url });
   here.vault = vault.type === "vault" && Array.isArray(vault.items) ? vault : undefined;
   here.vaultProblem = vault.code;
+  if (!here.vault) {
+    // Nothing of the vault before the person is verified here: not this page's logins either.
+    if (vault.code === "unverified") await dropWindow();
+    here.site = undefined;
+    drawFoot();
+    return vault;
+  }
+  const site = tab?.url ? await ask({ type: "logins", url: tab.url }) : { type: "error", code: "not_a_website" };
+  here.site = site.type === "logins" && Array.isArray(site.items) ? site : undefined;
+  here.siteProblem = site.code;
   here.pending = tab?.id ? await pendingSave(tab.id) : undefined;
   // Said once: kept for this window while it is open (a reload keeps what it was told).
   if (tab?.id && !here.warnings) {
@@ -78,19 +88,15 @@ async function load() {
   return vault;
 }
 
-/** Who this window is connected to, and the vault's lock. */
+/** The vault the window is connected to, and its lock, beside the place's name. */
 function drawFoot() {
   const status = here.status || {};
   const locked = Boolean(status.locked);
   // Locked, a login may still be filled where the app fills with Windows Hello while locked.
   const helloFills = locked && Boolean(here.site?.hello || here.vault?.hello);
-  $("foot-text").textContent = locked
-    ? t(helloFills ? "connectedLockedHello" : "connectedLocked")
-    : status.name
-      ? t("connectedTo", status.name)
-      : t("connected");
-  $("foot-text").title = $("foot-text").textContent;
-  $("foot").classList.toggle("locked", locked);
+  $("foot-text").textContent = locked ? t(helloFills ? "connectedLockedHello" : "connectedLocked") : status.name || t("connected");
+  $("head-vault").title = locked ? $("foot-text").textContent : status.name ? t("connectedTo", status.name) : t("connected");
+  $("head-vault").classList.toggle("locked", locked);
   $("foot-lock").hidden = locked || !here.canLock;
 }
 
@@ -101,6 +107,7 @@ async function lockNow() {
   const reply = await ask({ type: "lock" });
   button.disabled = false;
   if (reply.type === "locked_now") {
+    await dropWindow();
     toast(t("lockedNowToast"));
     return open();
   }
@@ -121,34 +128,48 @@ function wire() {
   drawIcons();
   // The PIN and new-login forms never navigate, whatever is clicked before their handlers are
   // in place.
-  $("check").addEventListener("submit", (event) => event.preventDefault());
-  $("new-login").addEventListener("submit", (event) => event.preventDefault());
+  for (const form of ["check", "new-login", "verify-form"]) $(form).addEventListener("submit", (event) => event.preventDefault());
   $("tabs").setAttribute("aria-label", t("actionTitle"));
-  $("tab-site").textContent = t("tabSite");
-  $("tab-vault").textContent = t("tabVault");
-  $("tab-codes").textContent = t("tabCodes");
-  $("tab-gen").textContent = t("tabGen");
-  $("tab-site").onclick = showSite;
-  $("tab-vault").onclick = showVault;
-  $("tab-codes").onclick = showCodes;
-  $("tab-gen").onclick = showGenerator;
+  for (const place of PLACES) {
+    const button = $(`tab-${place}`);
+    $(`tab-${place}-text`).textContent = t(`rail_${place}`);
+    button.title = t(`place_${place}`);
+    button.onclick = () => routes[place]();
+  }
   $("foot-lock-text").textContent = t("lockButton");
   $("foot-lock").title = t("lockTitle");
   $("foot-lock").onclick = lockNow;
+  $("foot-prefs-text").textContent = t("rail_prefs");
   $("foot-prefs").title = t("prefsTitle");
-  $("foot-prefs").setAttribute("aria-label", t("prefsTitle"));
-  $("foot-prefs").onclick = () => showPrefs(backToPlace);
+  $("foot-prefs").onclick = () => showPrefs();
+  // Typing a letter anywhere outside a field searches the vault; `/` goes to the search.
+  document.addEventListener("keydown", (event) => {
+    const target = event.target;
+    if (event.ctrlKey || event.metaKey || event.altKey || target?.closest?.("input, textarea, select")) return;
+    if (!here.vault || !$("check").hidden || !$("verify").hidden) return;
+    const typed = event.key.length === 1 && /\S/.test(event.key);
+    if (event.key !== "/" && !typed) return;
+    if (here.place !== "vault" || $("vault").hidden) routes.vault();
+    const search = $("search");
+    search.focus();
+    if (event.key === "/") event.preventDefault();
+  });
 }
 
-/** Connected or not, locked or open: asks the app and shows the right place. */
+/** Connected or not, verified or not, locked or open: asks the app and shows the right place. */
 async function open() {
   stopWatching();
   say(t("checking"));
   // Before anything else: an extension that is not connected offers to connect, whatever
   // page is in front.
   if (!(await loadKey())) return offerPairing();
+  await claimWindow();
   const vault = await load();
   if (!here.vault) {
+    if (vault.code === "unverified") {
+      await stopWaiting();
+      return routes.verify();
+    }
     // Locked while a connection waits: the app asks after it is unlocked, so keep waiting.
     const code = vault.code === "locked" ? await waitingCode() : undefined;
     return code ? waitForApp(code) : explain(vault.code);

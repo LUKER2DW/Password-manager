@@ -211,7 +211,7 @@ function wire() {
 
 export async function showGenerator() {
   mark("gen");
-  view("tabs", "gen", "foot");
+  view("tabs", "gen");
   $("gen-mode-chars").textContent = t("modeChars");
   $("gen-mode-words").textContent = t("modeWords");
   $("gen-upper-label").textContent = t("kindUpper");

@@ -18,32 +18,47 @@ export const $ = (id) => document.getElementById(id);
  * there is no Windows Hello (Linux, macOS). Where the app offers Windows Hello for a login
  * (`hello` in its answer) it is Windows, and the words name it.
  */
-const NAMES_HELLO = new Set(["setupTitle", "setupText", "setupShort", "lockedText"]);
+const NAMES_HELLO = new Set(["setupTitle", "setupText", "setupShort", "lockedText", "verifySetupText"]);
 export function forPlatform(key) {
   return NAMES_HELLO.has(key) && here.os !== "win" ? `${key}Pin` : key;
 }
 
 // ---- views ----
 
-const VIEWS = ["tabs", "site", "vault", "codes", "gen", "new-login", "entry", "check", "pair", "message", "prefs", "foot"];
+const VIEWS = ["verify", "site", "vault", "codes", "gen", "new-login", "entry", "check", "pair", "message", "prefs"];
+/** The places in the rail, in its order. */
+export const PLACES = ["site", "vault", "fav", "codes", "gen"];
 
 /**
- * Shows the views named and hides the rest. Whatever secret was on screen goes first, and a
- * PIN typed and not sent goes with its form.
+ * Shows the views named and hides the rest. `tabs` shows the rail and the place's title above
+ * the view; `foot` the rail alone (a login's page, the PIN). Whatever secret was on screen
+ * goes first, and a PIN typed and not sent goes with its form.
  */
 export function view(...shown) {
   hideSecrets();
   for (const id of VIEWS) $(id).hidden = !shown.includes(id);
+  const rail = shown.includes("tabs") || shown.includes("foot");
+  $("tabs").hidden = !rail;
+  $("head").hidden = !shown.includes("tabs");
+  document.body.classList.toggle("bare", !rail);
+  $("head-stroke").toggleAttribute("hidden", true);
   $("check-input").value = "";
+  $("verify-input").value = "";
   $("main").scrollTop = 0;
 }
 
-/** Marks the tab of the window that is shown. */
-export function mark(place) {
+/**
+ * Marks the place shown in the rail (a view of its own, such as the settings, marks none)
+ * and names it above the view: `title` when given, else the place's own name.
+ */
+export function mark(place, title) {
   here.place = place;
-  for (const name of ["site", "vault", "codes", "gen"]) {
+  for (const name of PLACES) {
     $(`tab-${name}`).setAttribute("aria-pressed", String(place === name));
   }
+  $("foot-prefs").setAttribute("aria-pressed", String(place === "prefs"));
+  $("head-title").textContent = title ?? t(`place_${place}`);
+  $("head-title").title = $("head-title").textContent;
 }
 
 let toastTimer = 0;
@@ -63,7 +78,7 @@ export function toast(text) {
  * around it (the window is connected), so the person can go on from there.
  */
 export function say(title, text = "", { isError = false, chrome: keep = false, mark: symbol } = {}) {
-  view(...(keep ? ["tabs", "message", "foot"] : ["message"]));
+  view(...(keep ? ["message", "foot"] : ["message"]));
   $("message").classList.toggle("error", isError);
   $("message-icon").replaceChildren(...(symbol ? [icon(symbol)] : []));
   $("message-icon").hidden = !symbol;
@@ -102,6 +117,9 @@ export function explain(code) {
       return say(t("changedSinceTitle"), t("changedSinceText"), { ...connected, isError: true });
     case "not_paired":
       return routes.connect();
+    case "unverified":
+      // The window's token ran out, or the vault locked: the person is verified again.
+      return routes.verify();
     case "bad_answer":
       // An answer that didn't come from the app as it was: something between the browser and
       // the app changed it, and it was ignored.
@@ -207,7 +225,7 @@ export function siteIcon(site, title, size = 28) {
  * every login asks the same (`marks: false`). `onPick` runs for a click on the row; `extra`
  * buttons sit beside it (fill the code, details).
  */
-export function loginRow(entry, listing, { detail, site, onPick, extra = [], marks = true }) {
+export function loginRow(entry, listing, { detail, site, onPick, extra = [], marks = true, star = false }) {
   const wrap = document.createElement("div");
   wrap.className = "login-row";
   const button = document.createElement("button");
@@ -220,6 +238,7 @@ export function loginRow(entry, listing, { detail, site, onPick, extra = [], mar
   sub.className = "detail";
   sub.textContent = detail || t("noUsername");
   button.append(siteIcon(site ?? entry.site, entry.title || entry.username), title, sub);
+  if (star) button.append(icon("star", "ic star", t("place_fav")));
   const kind = asksFor(entry, listing);
   if (marks && kind !== "none") {
     button.append(icon(kind === "hello" ? "fingerprint" : "lock", "ic lock", asksTitle(kind)));

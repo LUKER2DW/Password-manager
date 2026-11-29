@@ -22,8 +22,10 @@ export const here = {
    * of the kit refused (`kit`). From the worker, said once.
    */
   warnings: undefined,
-  /** Which tab of the window is shown: "site", "vault", "codes" or "gen". */
+  /** Which place of the window is shown: "site", "vault", "fav", "codes", "gen" or "prefs". */
   place: "site",
+  /** The token the app handed this window once the person was verified here (window.js). */
+  window: undefined,
   /** False once the app said it doesn't know `lock` (an older app): the button goes. */
   canLock: true,
   /** False once the app said it doesn't show codes (an older app): "Show code" goes. */
@@ -37,8 +39,11 @@ export const here = {
 export const routes = {
   site: () => {},
   vault: () => {},
+  fav: () => {},
   codes: () => {},
   gen: () => {},
+  /** The person is verified again, then the window carries on. */
+  verify: () => {},
   /** One login: `(entry, listing, back)`. */
   entry: () => {},
   /** A new login, with a generated password `{ id, password }` or none. */

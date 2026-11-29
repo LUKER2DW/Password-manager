@@ -32,16 +32,26 @@ export async function send(message) {
  *
  * What is sealed is `{ version, request }` (crates/browser/src/protocol.rs `asked`).
  */
-export async function ask(request) {
+export async function ask(request, { window: token = windowToken } = {}) {
   const key = await loadKey();
   if (!key) return { type: "error", code: "not_paired" };
-  const text = { version: extensionVersion(), request };
+  // The extension's window names the token the app handed it once the person was verified
+  // there (popup/window.js); nothing else in the extension holds one.
+  const text = token ? { version: extensionVersion(), window: token, request } : { version: extensionVersion(), request };
   let sent = await seal(key, text);
   let reply = await opened(key, sent, await send(sent.message));
   if (reply.code !== "not_paired") return heard(reply);
   await new Promise((done) => setTimeout(done, 120));
   sent = await seal(key, text);
   return heard(await opened(key, sent, await send(sent.message)));
+}
+
+/** The token of the extension's window, in this window's memory only (popup/window.js). */
+let windowToken;
+
+/** Sets (or, with nothing, forgets) the token this window names in its requests. */
+export function setWindow(token) {
+  windowToken = typeof token === "string" && /^[0-9a-f]{32}$/.test(token) ? token : undefined;
 }
 
 // The version of the extension the app has in use, named in its answers to `status` and

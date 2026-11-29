@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { listAsks, asksFor, refusal } from "../popup/asks.js";
 import { cellsOf, codeGroups, kindOf, spacedCode } from "../popup/cells.js";
-import { codeClock, secondsLeft, SHOW_FOR_MS } from "../popup/countdown.js";
+import { codeTimeline, secondsLeft, SHOW_FOR_MS } from "../popup/countdown.js";
 import { canMake, generateRequest, keptOptions, separatorOf, startOptions } from "../popup/options.js";
 import { strengthOf } from "../popup/strength.js";
 import { throttleLatest } from "../popup/throttle.js";
@@ -164,25 +164,26 @@ test("the generator's choices stay inside what the app accepts", () => {
 
 // ---- how long a secret stays ----
 
-test("a code goes back to dots when it runs out, and a secret never stays past 15 seconds", () => {
+test("a code stays shown as it changes, with its seconds, until the codes given run out", () => {
   assert.equal(SHOW_FOR_MS, 15_000);
-  const clock = codeClock({ left: 9, period: 30 }, 1000);
-  assert.equal(clock.until, 1000 + 9_000);
-  assert.deepEqual(clock.at(1000), { seconds: 9, fraction: 9 / 30, expired: false });
-  assert.deepEqual(clock.at(1000 + 8_500), { seconds: 1, fraction: 0.5 / 30, expired: false });
-  assert.equal(clock.at(1000 + 9_000).expired, true);
-  assert.equal(clock.at(1000 + 9_000).seconds, 0);
-  // A code good for longer goes back to dots after 15 seconds all the same, and its clock
-  // counts down to that.
-  const long = codeClock({ left: 17, period: 30 }, 0);
-  assert.equal(long.until, SHOW_FOR_MS);
-  assert.equal(long.at(SHOW_FOR_MS).expired, true);
-  assert.equal(long.at(0).seconds, 15);
-  assert.equal(long.at(SHOW_FOR_MS - 1).seconds, 1);
-  assert.equal(long.at(0).fraction, 15 / 30);
+  const line = codeTimeline({ code: "111111", left: 9, period: 30, next: ["222222", "333333"] }, 1000);
+  assert.equal(line.until, 1000 + 9_000 + 2 * 30_000);
+  assert.deepEqual(line.at(1000), { code: "111111", seconds: 9, fraction: 9 / 30, expired: false });
+  assert.deepEqual(line.at(1000 + 8_500), { code: "111111", seconds: 1, fraction: 0.5 / 30, expired: false });
+  // The next period: the next code, its seconds counted from 30 again.
+  assert.deepEqual(line.at(1000 + 9_000), { code: "222222", seconds: 30, fraction: 1, expired: false });
+  assert.equal(line.at(1000 + 9_000 + 29_999).seconds, 1);
+  assert.equal(line.at(1000 + 9_000 + 30_000).code, "333333");
+  // All given run out: back to dots, nothing left to show.
+  assert.deepEqual(line.at(line.until), { code: "", seconds: 0, fraction: 0, expired: true });
+  // A counter-based code stays as it is, with no clock.
+  const counter = codeTimeline({ code: "424242", left: 0, period: 30 }, 0);
+  assert.equal(counter.until, Infinity);
+  assert.equal(counter.at(10 ** 9).code, "424242");
+  assert.equal(counter.at(0).seconds, undefined);
   // Nonsense from the app shows nothing for long.
-  assert.equal(codeClock({ left: -5, period: 0 }, 0).at(0).expired, true);
-  assert.equal(codeClock({}, 0).until, 0);
+  assert.equal(codeTimeline({ code: "1", left: 3, period: 0, next: [7, ""] }, 0).until, 3_000);
+  assert.equal(codeTimeline({}, 0).at(0).expired, true);
   assert.equal(secondsLeft(10_001, 0), 11);
   assert.equal(secondsLeft(0, 50), 0);
 });
@@ -327,4 +328,18 @@ test("a site's icon is looked for under the pages the browser has most likely sh
   assert.deepEqual(iconPages("ftp://files.example", ""), []);
   assert.deepEqual(iconPages("", "https://github.com/"), []);
   assert.ok(iconPages("a.example/x", "https://a.example/y").length <= 4);
+});
+
+test("every word has its Brazilian Portuguese, with the same placeholders", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (locale) => JSON.parse(readFileSync(new URL(`../_locales/${locale}/messages.json`, import.meta.url), "utf8"));
+  const en = read("en");
+  const pt = read("pt_BR");
+  assert.deepEqual(Object.keys(pt).sort(), Object.keys(en).sort());
+  for (const [key, entry] of Object.entries(en)) {
+    assert.deepEqual(pt[key].placeholders, entry.placeholders, key);
+    for (const name of Object.keys(entry.placeholders ?? {})) {
+      assert.ok(pt[key].message.includes(`$${name.toUpperCase()}$`), `${key}: ${name}`);
+    }
+  }
 });

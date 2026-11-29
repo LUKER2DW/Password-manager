@@ -989,5 +989,108 @@
   },
   "addressNoFields": {
     "message": "No address fields found on this page."
+  },
+  "place_site": {
+    "message": "This site"
+  },
+  "place_vault": {
+    "message": "All logins"
+  },
+  "place_fav": {
+    "message": "Favorites"
+  },
+  "place_codes": {
+    "message": "One-time codes"
+  },
+  "place_gen": {
+    "message": "Password generator"
+  },
+  "rail_site": {
+    "message": "This site"
+  },
+  "rail_vault": {
+    "message": "All"
+  },
+  "rail_fav": {
+    "message": "Favorites"
+  },
+  "rail_codes": {
+    "message": "Codes"
+  },
+  "rail_gen": {
+    "message": "Generator"
+  },
+  "rail_prefs": {
+    "message": "Settings"
+  },
+  "searchAll": {
+    "message": "Search all logins"
+  },
+  "searchCount": {
+    "message": "Search $COUNT$ logins",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "searchFavorites": {
+    "message": "Search favorites"
+  },
+  "favoritesEmptyTitle": {
+    "message": "No favorites yet"
+  },
+  "favoritesEmptyText": {
+    "message": "Star a login in the app and it shows here."
+  },
+  "openInApp": {
+    "message": "Open in Vault"
+  },
+  "openInAppTitle": {
+    "message": "Show this login in the app"
+  },
+  "secondsBeside": {
+    "message": "$SECONDS$ s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "verifyTitle": {
+    "message": "Open your vault here"
+  },
+  "verifyHello": {
+    "message": "Vault shows nothing in this window until Windows Hello confirms it's you."
+  },
+  "verifyHelloOrPin": {
+    "message": "Vault shows nothing in this window until Windows Hello confirms it's you, or you type the PIN of the item lock."
+  },
+  "verifyHelloOrPassword": {
+    "message": "Vault shows nothing in this window until Windows Hello confirms it's you, or you type the password of the item lock."
+  },
+  "verifyPin": {
+    "message": "Vault shows nothing in this window until you type the PIN of the item lock."
+  },
+  "verifyPassword": {
+    "message": "Vault shows nothing in this window until you type the password of the item lock."
+  },
+  "verifyHelloButton": {
+    "message": "Use Windows Hello"
+  },
+  "verifyOpen": {
+    "message": "Open"
+  },
+  "verifyWaiting": {
+    "message": "Waiting for Windows Hello…"
+  },
+  "verifyHelloNo": {
+    "message": "Windows Hello didn't confirm. Try again, or use the item lock."
+  },
+  "verifySetupText": {
+    "message": "Vault shows nothing in this window until it can confirm it's you. Turn on Windows Hello, or set a PIN, in the app: Settings → Item lock."
+  },
+  "verifySetupTextPin": {
+    "message": "Vault shows nothing in this window until it can confirm it's you. Set a PIN in the app: Settings → Item lock."
   }
 }

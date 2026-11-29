@@ -48,7 +48,22 @@ export function showEntry(entry, listing, back) {
   for (const name of ["username", "password", "code", "site"]) {
     $(`label-${name}`).textContent = t(`label_${name}`);
   }
-  for (const id of ["copy-username", "copy-password", "copy-code"]) $(id).textContent = t("copyButton");
+  for (const id of ["copy-username", "copy-password", "copy-code"]) {
+    $(id).title = t("copyButton");
+    $(id).setAttribute("aria-label", t("copyButton"));
+  }
+  $("entry-star").hidden = entry.favorite !== true;
+  $("entry-star").title = t("place_fav");
+  // Open in Vault: the app comes forward on this login's page (it says nothing back of it).
+  $("entry-open-text").textContent = t("openInApp");
+  $("entry-open").title = t("openInAppTitle");
+  $("entry-open").hidden = !entry.id;
+  $("entry-open").onclick = async () => {
+    const reply = await ask({ type: "show_item", id: entry.id });
+    if (reply?.type === "shown") return window.close();
+    if (reply?.code === "bad_request") $("entry-open").hidden = true;
+    else explainRefusal(reply, listing);
+  };
 
   /** Asks the app to copy; the value never comes here. */
   const copy = (what) => async () => {
@@ -85,7 +100,7 @@ export function showEntry(entry, listing, back) {
   // ---- one-time code: dots and an eye, as the password ----
   $("field-code").hidden = !entry.has_code;
   codeControl(entry, listing, {
-    find: () => ({ digits: $("code-digits"), clock: $("code-clock"), eye: $("show-code") }),
+    find: () => ({ digits: $("code-digits"), clock: $("code-clock"), bar: $("code-bar"), eye: $("show-code") }),
     again,
     isHere: () => stillOn(entry),
     shown: () => !$("entry").hidden,
@@ -96,7 +111,8 @@ export function showEntry(entry, listing, back) {
   const url = siteUrl(entry.site);
   $("field-site").hidden = !url;
   $("value-site").textContent = siteName(entry.site);
-  $("open-site-text").textContent = t("openButton");
+  $("open-site").title = t("openButton");
+  $("open-site").setAttribute("aria-label", t("openButton"));
   $("open-site").onclick = () => {
     if (originOf(url).startsWith("https://") || originOf(url).startsWith("http://")) chrome.tabs.create({ url });
   };

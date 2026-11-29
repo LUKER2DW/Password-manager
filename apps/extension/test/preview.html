@@ -4,8 +4,9 @@
 
   Serve the `extension` folder (for example `python -m http.server 8766` inside it) and open
   http://localhost:8766/test/preview.html?state=logins
-  Popup states: logins, offer, vault, entry, revealed, revealed_long, code, code_old, codes,
-  codes_shown,
+  Popup states: logins, offer, vault, favorites, entry, revealed, revealed_long, code, code_old,
+  codes, codes_shown, verify (the window asks for Windows Hello or the PIN first), verify_pin
+  (the item lock's PIN only), verify_setup (nothing here can verify),
   generator, words, long, new_login, pin, wrong_pin, hello, setup, pair, pair_wait, empty,
   locked, not_running, insecure, item_locked, username, update, update_manual, prefs,
   prefs_agent (an AI agent uses this browser, the person said), prefs_automated (the browser
@@ -56,10 +57,10 @@
         ...listing,
         items: [
           { id: "11", title: "Bank", username: "test.user", site: "https://bank.example", locked: true, has_password: true, has_code: false },
-          { id: "01", title: "GitHub", username: "octocat", site: "github.com", locked: true, has_password: true, has_code: true },
+          { id: "01", title: "GitHub", username: "octocat", site: "github.com", locked: true, has_password: true, has_code: true, favorite: true },
           { id: "12", title: "Mail", username: "test.user@mail.example", site: "mail.example", locked: true, has_password: true, has_code: false },
           { id: "13", title: "Shop", username: "", site: "*.shop.example", locked: true, has_password: true, has_code: false },
-          { id: "14", title: "Video games", username: "player-one", site: "games.example", locked: true, has_password: true, has_code: true },
+          { id: "14", title: "Video games", username: "player-one", site: "games.example", locked: true, has_password: true, has_code: true, favorite: true },
           { id: "15", title: "Forum", username: "nightowl", site: "forum.example", locked: true, has_password: true, has_code: false },
         ],
       };
@@ -86,7 +87,7 @@
           case "status":
             return { type: "status", locked: false, name: state === "long_texts" ? "A vault with a name far too long for the footer" : "Personal" };
           case "vault":
-            return vault;
+            return state.startsWith("verify") ? { type: "error", code: "unverified" } : vault;
           case "logins":
             return lists[state] ?? (["vault", "entry", "revealed", "revealed_long", "code", "code_old"].includes(state) ? { ...logins, origin: "https://news.example", items: [] } : logins);
           case "generate": {
@@ -100,7 +101,7 @@
           case "reveal":
             if (request.what === "code") {
               if (tooOld) return { type: "error", code: "bad_request" };
-              return { type: "code_shown", code: "932663", period: 30, left: 17 };
+              return { type: "code_shown", code: "932663", period: 30, left: 17, next: ["104381", "557902", "268114"] };
             }
             return { type: "reveal", password: state === "revealed_long" ? "Gh-demo-7Kq!vR2#pL9w x_Tz4&mN8@Yb3^cV6*" : "Gh-demo-7Kq!vR2#pL9w" };
           case "fill":
@@ -110,12 +111,16 @@
             return { type: "fill", origin: "https://github.com", username: "octocat", password: "test" };
           case "lock":
             return { type: "locked_now" };
+          case "show_item":
+            return { type: "shown" };
           default:
             return { type: "error", code: "failed" };
         }
       };
 
       const session = {};
+      // Verified in this window already, except where the verifying itself is under review.
+      if (!state.startsWith("verify")) session.vaultWindow = { token: "ab".repeat(16), keep: 300 };
       if (state === "offer") {
         session.pendingSaves = { 1: { id: "offer-1", url: page, origin: "https://github.com", username: "new.user@example.com", password: "test", at: Date.now() } };
       }
@@ -141,7 +146,14 @@
           getManifest: () => ({ version: "0.4.7" }),
           // `&os=linux` shows the words of a system without Windows Hello.
           getPlatformInfo: async () => ({ os: new URLSearchParams(location.search).get("os") || "win" }),
+          connect: () => ({ postMessage() {}, onDisconnect: { addListener() {} }, onMessage: { addListener() {} } }),
           sendMessage: async (message) => {
+            if (message.kind === "open-window") {
+              if (state === "verify_setup") return { type: "error", code: "unsupported" };
+              if (message.hello) return { type: "verify", check: "pin", hello: true };
+              if (message.check) return { type: "error", code: "wrong_check", check: "pin", left: 4 };
+              return { type: "verify", check: "pin", hello: state === "verify" };
+            }
             if (message.kind === "frame-logins") {
               const passkeys = {
                 origin: logins.origin,
@@ -175,6 +187,7 @@
           session: {
             get: async (key) => ({ [key]: session[key] }),
             set: async (values) => Object.assign(session, values),
+            remove: async (key) => delete session[key],
           },
           local: {
             get: async (key) => (typeof key === "string" ? { [key]: local[key] } : { ...local }),
@@ -266,6 +279,7 @@
           }
         }
         if (state.startsWith("prefs")) click("#foot-prefs");
+        if (state === "favorites") click("#tab-fav");
         if (state.startsWith("codes")) {
           click("#tab-codes");
           await wait(50);

@@ -1,6 +1,6 @@
 // A password or code shown in this window is kept on screen no longer than it is looked at:
-// it goes after its time (SHOW_FOR_MS at most), when the window shows something else, and
-// when the window closes or is hidden. Nothing shown is ever written anywhere (no
+// it goes after its time (a password SHOW_FOR_MS at most; a code when the codes the app gave
+// run out), when the window shows something else, and when the window closes or is hidden. Nothing shown is ever written anywhere (no
 // `chrome.storage`): it lives in the page's text, and that text is emptied.
 
 import { SHOW_FOR_MS } from "./countdown.js";
@@ -18,14 +18,21 @@ function drop(secret) {
 }
 
 /**
- * Something shown; `hide` takes it off the screen. It goes by itself after `ms`. Returns the
- * function that hides it sooner (the eye clicked again).
+ * Something shown; `hide` takes it off the screen. It goes by itself after `ms` (no later than
+ * SHOW_FOR_MS unless `capped` is false: a one-time code, which follows its own clock). Returns
+ * the function that hides it sooner (the eye clicked again).
  */
-export function keepShown(hide, ms = SHOW_FOR_MS) {
+export function keepShown(hide, ms = SHOW_FOR_MS, { capped = true } = {}) {
   const secret = { hide, timer: 0 };
-  secret.timer = setTimeout(() => drop(secret), Math.max(0, Math.min(ms, SHOW_FOR_MS)));
+  const wait = Math.max(0, capped ? Math.min(ms, SHOW_FOR_MS) : Math.min(ms, 2 ** 31 - 1));
+  secret.timer = setTimeout(() => drop(secret), wait);
   shown.add(secret);
   return () => drop(secret);
+}
+
+/** Whether anything is on screen now. */
+export function anyShown() {
+  return shown.size > 0;
 }
 
 /** Takes everything shown off the screen (another view, the window closing). */

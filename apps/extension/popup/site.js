@@ -40,12 +40,17 @@ const SOME_ASK = {
 };
 
 export function showSite() {
-  mark("site");
   const reply = here.site;
-  if (!reply) return explain(here.siteProblem || "not_a_website");
-  view("tabs", "site", "foot");
-  $("origin").textContent = siteName(reply.origin);
-  $("origin").title = reply.origin;
+  if (!reply) {
+    mark("site");
+    return explain(here.siteProblem || "not_a_website");
+  }
+  view("tabs", "site");
+  // The site's name is what to read before anything is filled: the place's title, with the
+  // hand-drawn stroke under it.
+  mark("site", siteName(reply.origin));
+  $("head-title").title = reply.origin;
+  $("head-stroke").toggleAttribute("hidden", false);
   showWarnings();
   showOffer();
   showRules();
@@ -65,6 +70,9 @@ export function showSite() {
       ? t("lookalikeText", looks.page || siteName(reply.origin), looks.site)
       : t("noLoginsText", reply.origin);
     $("list").replaceChildren();
+    $("site-search-text").textContent = t("searchAll");
+    $("site-search").onclick = () => routes.vault();
+    $("site-search").hidden = Boolean(looks);
     return;
   }
   const rows = reply.items.map((entry) => {

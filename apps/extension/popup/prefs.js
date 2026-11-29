@@ -8,13 +8,12 @@
 
 import { dropPendingSaves, vaultSaves } from "../app.js";
 import { here } from "./state.js";
-import { $, t, view } from "./ui.js";
+import { $, mark, t, view } from "./ui.js";
 
-export async function showPrefs(back) {
-  view("prefs", "foot");
-  $("prefs-title").textContent = t("prefsTitle");
-  $("prefs-back-text").textContent = t("backButton");
-  $("prefs-back").onclick = back;
+/** The settings: a place of the rail (its gear), with no tab of its own marked. */
+export async function showPrefs() {
+  view("tabs", "prefs");
+  mark("prefs", t("prefsTitle"));
   $("prefs-saving-label").textContent = t("prefsSaving");
   $("prefs-saving-hint").textContent = t("prefsSavingHint");
   $("prefs-passkeys-label").textContent = t("prefsPasskeys");

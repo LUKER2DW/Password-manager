@@ -1,51 +1,45 @@
 // A login's one-time code on screen, as its password is: dots and an eye. The eye asks the app
-// for the current code (the PIN, or Windows Hello where the app offers it, each time); the
-// code then shows in two halves with a ring that counts down to when it goes back to dots
-// (when it runs out, 15 seconds at most). It never comes back by itself.
-// Used by a login's page (entry.js) and by the Codes tab (codes.js).
+// for the current code (the PIN, or Windows Hello where the app offers it, each time). The code
+// then shows in two halves, with the seconds it has left written beside it and a thin bar under
+// it draining with its period, and stays shown as it changes (the app handed over the codes of
+// the next few minutes with it, never the key), until the person hides it: its eye, another
+// view, the window closing, or the vault locking (asked of the app every few seconds while a
+// code is shown). Once the codes given run out it goes back to dots.
+// Used by a login's page (entry.js) and by the Codes place (codes.js).
 
+import { ask } from "../app.js";
 import { spacedCode } from "./cells.js";
-import { codeClock } from "./countdown.js";
+import { codeTimeline } from "./countdown.js";
 import { guarded } from "./guard.js";
-import { keepShown } from "./secrets.js";
-import { here } from "./state.js";
+import { anyShown, hideSecrets, keepShown } from "./secrets.js";
+import { here, routes } from "./state.js";
 import { explainRefusal, eye, t } from "./ui.js";
 
 const CODE_DOTS = "••• •••";
-/** The ring's length (radius 9): its stroke is drawn for the part of the period left. */
-const RING = 2 * Math.PI * 9;
 const SVG = "http://www.w3.org/2000/svg";
+/** How often the app is asked whether the vault is still open while a code is shown. */
+const WATCH_MS = 8_000;
 
 /** What hides each shown code sooner (its eye clicked again), by its eye. */
 const hiders = new WeakMap();
 
-/** The ring and its seconds, for a code drawn by script (the Codes tab). */
+/** The seconds beside a shown code, and the bar under it, for a code drawn by script. */
 export function codeClockElement() {
   const clock = document.createElement("span");
   clock.className = "code-clock";
   clock.setAttribute("role", "timer");
   clock.hidden = true;
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  const track = document.createElementNS(SVG, "circle");
-  const arc = document.createElementNS(SVG, "circle");
-  for (const [circle, name] of [
-    [track, "track"],
-    [arc, "arc"],
-  ]) {
-    circle.setAttribute("class", name);
-    circle.setAttribute("cx", "12");
-    circle.setAttribute("cy", "12");
-    circle.setAttribute("r", "9");
-  }
-  arc.setAttribute("transform", "rotate(-90 12 12)");
-  svg.append(track, arc);
-  const seconds = document.createElement("span");
-  seconds.className = "code-left";
-  seconds.setAttribute("aria-hidden", "true");
-  clock.append(svg, seconds);
   return clock;
+}
+
+/** The bar under a shown code that drains with its period. */
+export function codeBarElement() {
+  const bar = document.createElement("span");
+  bar.className = "code-bar";
+  bar.setAttribute("aria-hidden", "true");
+  bar.hidden = true;
+  bar.append(document.createElement("i"));
+  return bar;
 }
 
 /** The eye button, as the password's. */
@@ -86,41 +80,74 @@ function reset(parts) {
   parts.digits.textContent = CODE_DOTS;
   parts.digits.classList.remove("shown");
   parts.clock.hidden = true;
+  parts.clock.textContent = "";
+  if (parts.bar) parts.bar.hidden = true;
   parts.eye.hidden = !here.showsCodes;
   eye(parts.eye, false);
 }
 
+// ---- while a code is shown, the vault may lock in the app: asked every few seconds ----
+
+let watching = 0;
+
+function watchLock() {
+  if (watching) return;
+  watching = setInterval(async () => {
+    if (!anyShown()) {
+      clearInterval(watching);
+      watching = 0;
+      return;
+    }
+    const status = await ask({ type: "status" });
+    if (status?.locked === true || status?.code === "locked" || status?.code === "not_paired") {
+      clearInterval(watching);
+      watching = 0;
+      hideSecrets();
+      routes.refresh();
+    }
+  }, WATCH_MS);
+}
+
 function show(parts, reply) {
-  const clock = codeClock(reply, Date.now());
-  parts.digits.textContent = spacedCode(reply.code);
+  const line = codeTimeline(reply, Date.now());
   parts.digits.classList.add("shown");
-  parts.clock.hidden = false;
+  parts.clock.hidden = line.counter;
+  if (parts.bar) parts.bar.hidden = line.counter;
   eye(parts.eye, true);
-  const arc = parts.clock.querySelector(".arc");
-  arc.setAttribute("stroke-dasharray", RING.toFixed(2));
+  let hide = () => {};
   const tick = () => {
-    const now = clock.at(Date.now());
-    arc.setAttribute("stroke-dashoffset", (RING * (1 - now.fraction)).toFixed(2));
-    // The number inside the ring; the whole words for a screen reader and on hover.
-    parts.clock.querySelector(".code-left").textContent = String(now.seconds);
-    parts.clock.title = t("secondsShort", now.seconds);
+    const now = line.at(Date.now());
+    if (now.expired) return hide();
+    parts.digits.textContent = spacedCode(now.code);
+    if (now.seconds === undefined) return;
+    // Always the seconds in words beside the code; the bar under it for a glance.
+    parts.clock.textContent = t("secondsBeside", now.seconds);
     parts.clock.setAttribute("aria-label", t("secondsShort", now.seconds));
     parts.clock.classList.toggle("ending", now.seconds <= 5);
+    if (parts.bar) {
+      parts.bar.firstElementChild.style.transform = `scaleX(${now.fraction.toFixed(3)})`;
+      parts.bar.classList.toggle("ending", now.seconds <= 5);
+    }
   };
   tick();
-  const timer = setInterval(tick, 250);
-  const hide = keepShown(() => {
-    clearInterval(timer);
-    hiders.delete(parts.eye);
-    // Run out (or the window moved on): back to dots, and showing it again asks again.
-    reset(parts);
-  }, clock.until - Date.now());
+  const timer = line.counter ? 0 : setInterval(tick, 250);
+  hide = keepShown(
+    () => {
+      clearInterval(timer);
+      hiders.delete(parts.eye);
+      // Hidden (or the window moved on): back to dots, and showing it again asks again.
+      reset(parts);
+    },
+    line.until - Date.now(),
+    { capped: false },
+  );
   hiders.set(parts.eye, hide);
+  watchLock();
 }
 
 /**
  * Puts `entry`'s code behind dots and an eye. `find()` gives its elements (`digits`, `clock`,
- * `eye`) as they are now: a PIN form may replace the view, and `again()` draws it anew.
+ * `bar`, `eye`) as they are now: a PIN form may replace the view, and `again()` draws it anew.
  * `isHere()` says whether the person is still where the code was asked for; `shown()`
  * whether that view is on screen (not the PIN form).
  */
@@ -146,5 +173,6 @@ export function codeControl(entry, listing, { find, again, isHere, shown }) {
     const now = find();
     if (now) show(now, reply);
     reply.code = "";
+    if (Array.isArray(reply.next)) reply.next.fill("");
   };
 }

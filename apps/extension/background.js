@@ -48,6 +48,7 @@ import {
   passkeysForField,
 } from "./passkey-worker.js";
 import { applyUpdate, checkForUpdate } from "./update.js";
+import { fromWindow, openWindow, watchWindow } from "./window-worker.js";
 
 /**
  * Whether `url` is the extension's frame in pages (inline.html). Its address in a page is the
@@ -514,6 +515,12 @@ async function handle(message, sender) {
       ? applyUpdate()
       : undefined;
   }
+  // The extension's window, opened for the person: Windows Hello or the item lock's answer,
+  // asked of the app here so the token outlives a popup the Hello prompt closed
+  // (window-worker.js).
+  if (message.kind === "open-window") {
+    return fromWindow(sender, chrome.runtime.getURL("popup.html")) ? openWindow(message, ask) : undefined;
+  }
   // The extension's window, about the tab in front: its warnings (names of sites only), each
   // said once, and the toolbar's mark for them taken off.
   if (message.kind === "tab-warnings") {
@@ -825,6 +832,24 @@ async function handle(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   handle(message, sender).then(respond, () => respond(undefined));
   return true;
+});
+
+// The session storage holds the logins waiting to be saved and the window's token: closed to
+// content scripts, as the browser has it by default, and said here so that it stays so.
+try {
+  chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })?.catch?.(() => {});
+} catch {
+  // A browser without the call keeps the session storage to the extension's own pages anyway.
+}
+
+// The extension's window says which token it claimed; when it closes, a token that ends with
+// its window ends (window-worker.js). Any other port is closed at once.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "vault-window" || !fromWindow(port.sender, chrome.runtime.getURL("popup.html"))) {
+    port.disconnect();
+    return;
+  }
+  watchWindow(port, ask);
 });
 
 // Each start of the worker: is the app carrying a newer version of the extension? (At most
