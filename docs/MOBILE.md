@@ -148,7 +148,7 @@ thumb (bottom of the form, not the top bar), nothing that needs hover.
 |---|---|---|
 | M7.0 | **Base** — crate, screens, controller, off-screen screenshots, headless test | ✅ |
 | M7.1 | **Runs on a phone** — NDK build (cargo + Gradle, §7.2), Slint Android backend, the system keyboard for secret fields (§6.1, §7.2), bundled fonts (§6.2), Back | ✅ an APK opens a test vault on a device; ⬜ fonts |
-| M7.2 | **Phone storage** — Keystore-backed Secret Key, app-private vault path, the system file picker and "open with" for `.vault` files (§6.3), `FLAG_SECURE`, sensitive clipboard | ✅ a vault made on Windows opens on the phone; ✅ `FLAG_SECURE`; ⬜ "open with" |
+| M7.2 | **Phone storage** — Keystore-backed Secret Key, app-private vault path, the system file picker and "open with" for `.vault` files (§6.3), `FLAG_SECURE`, sensitive clipboard | ✅ a vault made on Windows opens on the phone; ✅ `FLAG_SECURE`; ✅ "open with" (M11 U40) |
 | M7.3 | **Biometrics** — Class 3 prompt, key invalidated when biometrics change; an app lock | ✅ built (CRYPTO.md §3.1.1); ⬜ tried on a device |
 | M7.4 | **Autofill** — `AutofillService` with app and origin matching, save prompt | ✅ built: offers, a confirmation on every fill, "Save to Vault?", a strong password suggested; ⬜ tried on a device |
 | M7.5 | **Passkeys and Credential Manager** (Android 14+) | ✅ built: sign-in and new passkeys for browsers and apps, a fingerprint or the phone's lock first, the vault file opened with the fingerprint while locked (THREAT_MODEL.md); ⬜ tried on a device |
@@ -393,7 +393,14 @@ What is in this first build (M7.1):
   deleted.
 - **The credential store** is SharedPreferences encrypted with a key in the Android Keystore
   (`android-native-keyring-store`); **the clipboard** is the system's `ClipboardManager`
-  over JNI, with copied secrets marked sensitive.
+  over JNI, with copied secrets marked sensitive and taken back after Settings' seconds:
+  by the app's own timer (in the background too, where Android lets it clear the clipboard
+  but not read it), and by an alarm left with Android (`ClipboardClear.java`) for an app
+  frozen in the background.
+- **Opening a `.vault` file** from a file manager (or "open with") reads it through the
+  content resolver as the picker's file, and asks for its master password; the launcher
+  screen answers only VIEW of content:// and file:// data (never from a web page), which
+  `check-manifest.ps1` holds it to.
 - `INTERNET` is the only permission that reaches out. The Java side may use no plain http
   (`usesCleartextTraffic="false"`); the app's own connections, made by its Rust library,
   refuse `http://` except to the phone itself or a Tailscale address (and for WebDAV, which

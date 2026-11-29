@@ -1334,6 +1334,41 @@ password's row; every editor in sections under a large icon tile).
   kind comes with the key); the authenticator's "Linked login" box folded until tapped; a new
   item's kind change clears its password field (a login's password no longer becomes a card's
   PIN); the card editor's Expires and CVV side by side and the PIN on its own line.
+- ✅ U40. The phone opens .vault files: a file manager's tap (or another app's "open with")
+  on a .vault file offers Vault, and the file opens as "Open a vault file" does (the master
+  password asked). Intent filters for VIEW of content:// and file:// data, the type a file
+  manager gives an unknown file (`application/octet-stream`) with a `.vault` name, or
+  `application/x-vault`; not BROWSABLE. A file:// path into the app's own folder is refused.
+  `check-manifest.ps1` allows nothing more than that on the launcher screen.
+- ✅ U41. RSA 4096 SSH keys on the phone: Android's own software generator
+  (`KeyPairGenerator`, not the Keystore: the key must leave it) off the app's thread, its
+  numbers handed over JNI, Java's byte arrays wiped, and the key checked and written by
+  `vault_core::ssh::from_rsa_numbers` (`System::make_rsa_key`, a stand-in in the tests).
+- ✅ U42. Authenticator items have notes on the phone: the editor's notes field, the notes on
+  its page, and "Issuer: …" / "Account: …" lines written from the setup key's otpauth:// link
+  (scanned, pasted or typed; the lines of a key changed again replace the first ones).
+- ✅ U43. The clipboard on the phone: a copied secret leaves it after Settings' seconds also
+  when the app is in the background, where Android refuses it the clipboard's contents (the
+  check "still ours?" read nothing and kept the secret); and an alarm left with Android
+  (`ClipboardClear.java`) clears it when the app is frozen in the background and its own
+  timer can't fire.
+- ✅ U44. The Codes page's sideways drag: once it is clearly sideways it holds the page's
+  scroll (`Gesture.holding`) until the finger lets go, so a drift up or down no longer cancels
+  it, and the card follows the finger from where the swipe began (no jump); the same for the
+  pages' swipe between places.
+- ✅ U45. Codes on time on the phone: the once-a-second tick runs just after each whole
+  second of the clock instead of from whenever the app started it (a code changed up to a
+  second late, and a repeated timer drifted later with each late wake-up).
+- ✅ U46. A card on the phone as on the computer: the number, the security code and the PIN
+  each have their own eye and copy, each use asking first; the card drawn turns to its back
+  while the security code shows or has just been copied. Settings → Security → "One right
+  answer lasts" (one use, 1 minute, 5 minutes; the phone's settings): within that time a passed
+  check stands for the next uses of the same session (an SSH private key still asks each time).
+- ✅ U47. Recovery with the kit's parts: each part's field has its eye, and shows what was typed
+  in the kit's boxes, as the Secret Key does at the first unlock.
+- ✅ U48. The phone's security log: each line's tag (this app, the phone's autofill and
+  passkeys, sync) and the device that wrote it, and pages with ‹ › (ten lines a page) instead
+  of "Show older".
 
 ## Engineering practices
 
