@@ -19,6 +19,10 @@
 //! panic (the guard's `Drop`); if the process dies, its desktop goes with its last handle and
 //! Windows shows the default desktop again; and Ctrl+Alt+Del works on every desktop.
 
+// The desktop's access list and name, and the prompt's layout and typing, are plain code
+// tested on every platform but used only by the Windows prompt.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};

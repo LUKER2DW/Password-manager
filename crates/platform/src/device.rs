@@ -983,7 +983,10 @@ pub fn uptime_seconds() -> Option<i64> {
         // the device started, suspend included) exists on every kernel Android supports.
         #[allow(unsafe_code)]
         let read = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut time) };
-        (read == 0).then(|| i64::from(time.tv_sec))
+        // `time_t` is 32 bits on 32-bit targets, 64 on the phones built today.
+        #[allow(clippy::useless_conversion)]
+        let seconds = i64::from(time.tv_sec);
+        (read == 0).then_some(seconds)
     }
     #[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
     {

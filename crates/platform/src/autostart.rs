@@ -68,6 +68,7 @@ pub fn program_of(command: &str) -> &str {
 /// Whether a `StartupApproved` value says the entry is turned off. Windows writes 12 bytes:
 /// the first is even while the entry is on (2, or 6) and odd once turned off (3, or 7),
 /// followed by the time it was turned off. A missing value means on.
+#[cfg(any(windows, test))]
 fn turned_off(data: &[u8]) -> bool {
     data.first().is_some_and(|first| first & 1 == 1)
 }
