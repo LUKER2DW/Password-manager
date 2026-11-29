@@ -118,6 +118,7 @@ impl Controller {
     /// confirmation: its result is dropped when it comes back), and an unlock still on its
     /// way opens nothing.
     pub fn left_app(&self) {
+        self.hide_codes_on_leaving();
         if !self.state.borrow().prefs.lock_on_leave {
             return;
         }

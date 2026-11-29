@@ -546,7 +546,7 @@ impl Controller {
         } else {
             period - now % period
         };
-        let hidden = hide && !self.state.borrow().codes_shown.contains(&(id, which));
+        let hidden = hide && !self.code_is_shown(id);
         let text = if hidden {
             dots(usize::try_from(totp.digits()).unwrap_or(6))
         } else {
@@ -560,8 +560,18 @@ impl Controller {
         }
     }
 
-    /// The item's current code counts as asked for, until it runs out (nothing while the item
-    /// waits for the item lock, or has no code).
+    /// Whether the item's code was shown with its eye: it stays shown, code after code, until
+    /// the eye hides it, the app is left or the vault locks.
+    fn code_is_shown(&self, id: ItemId) -> bool {
+        self.state
+            .borrow()
+            .codes_shown
+            .iter()
+            .any(|(shown, _)| *shown == id)
+    }
+
+    /// The item's code counts as asked for, until its eye hides it, the app is left or the vault
+    /// locks (nothing while the item waits for the item lock, or has no code).
     pub(super) fn mark_code_shown(&self, id: ItemId) {
         let mut state = self.state.borrow_mut();
         let which = state
@@ -572,7 +582,7 @@ impl Controller {
             .and_then(|item| Totp::parse(&item.totp).ok())
             .map(|totp| which_code(&totp, now()));
         if let Some(which) = which
-            && !state.codes_shown.contains(&(id, which))
+            && !state.codes_shown.iter().any(|(shown, _)| *shown == id)
         {
             state.codes_shown.push((id, which));
         }
@@ -592,22 +602,36 @@ impl Controller {
         self.refresh_codes();
     }
 
-    /// Codes shown after their check go back to dots once a newer code is the current one
-    /// (the time step passed, or a counter-based code moved on). Never asked again by itself.
+    /// Codes shown after their check stay shown, the next code too, until the eye hides them,
+    /// the app is left or the vault locks (the maintainer's choice: watching a code through
+    /// its change is what the eye is for). Only items gone, or without a code now, leave the
+    /// list.
     pub(super) fn forget_spent_codes(&self) {
-        let now = now();
         let mut state = self.state.borrow_mut();
         if state.codes_shown.is_empty() {
             return;
         }
         let state = &mut *state;
         let vault = state.vault.as_ref();
-        state.codes_shown.retain(|(id, which)| {
+        state.codes_shown.retain(|(id, _)| {
             vault
                 .and_then(|vault| vault.get_item(id).ok())
-                .and_then(|item| Totp::parse(&item.totp).ok())
-                .is_some_and(|totp| which_code(&totp, now) == *which)
+                .is_some_and(|item| Totp::parse(&item.totp).is_ok())
         });
+    }
+
+    /// The app left the screen: every code shown goes back to dots.
+    pub(super) fn hide_codes_on_leaving(&self) {
+        let ids: Vec<ItemId> = self
+            .state
+            .borrow_mut()
+            .codes_shown
+            .drain(..)
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            self.show_codes_again(id);
+        }
     }
 
     /// The item page's eye on the code: shown (asked first) or hidden (never asked).
@@ -658,7 +682,7 @@ impl Controller {
     }
 
     /// The tests: every code shown counts as one that ran out (as once its time step passed),
-    /// and the screens are drawn again as each second does.
+    /// and the screens are drawn again as each second does (a shown code stays shown).
     #[cfg(test)]
     pub(crate) fn codes_run_out(&self) {
         for (_, which) in &mut self.state.borrow_mut().codes_shown {

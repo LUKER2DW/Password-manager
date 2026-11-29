@@ -1994,13 +1994,16 @@ component EditCard inherits Rectangle {
     in property <string> heading;
     in property <string> icon;
     in property <string> aside;
+    // A tap on the heading folds the box away and opens it again (a chevron says which).
+    in property <bool> foldable;
+    in-out property <bool> folded;
     border-radius: 12px;
     background: Theme.panel;
     border-width: 1px;
     border-color: Theme.rule;
     VerticalLayout {
         padding: 14px;
-        spacing: 12px;
+        spacing: root.foldable && root.folded ? 0px : 12px;
         if root.heading != "": HorizontalLayout {
             spacing: 8px;
             if root.icon != "": VerticalLayout {
@@ -2008,9 +2011,27 @@ component EditCard inherits Rectangle {
                 Glyph { width: 16px; height: 16px; name: root.icon; }
             }
             Text { text: root.heading; font-size: Theme.body; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-            if root.aside != "": Text { text: root.aside; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; }
+            if root.aside != "": Text { text: root.aside; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; overflow: elide; }
+            if root.foldable: VerticalLayout {
+                alignment: center;
+                Glyph { width: 18px; height: 18px; name: root.folded ? "chevron-right" : "chevron-down"; tint: Theme.graphite; }
+            }
         }
-        @children
+        Fold {
+            open: !root.foldable || !root.folded;
+            VerticalLayout {
+                spacing: 12px;
+                @children
+            }
+        }
+    }
+    // The whole heading takes the tap.
+    if root.foldable: TouchArea {
+        y: 0px;
+        height: 48px;
+        accessible-role: button;
+        accessible-label: root.heading;
+        clicked => { root.folded = !root.folded; }
     }
 }
 
@@ -2606,8 +2627,8 @@ export component PhoneWindow inherits Window {
     in-out property <string> ed-glyph;
     in-out property <int> ed-glyph-color;
     in-out property <int> ed-glyph-bg;
+    // A counter-based code (HOTP): it comes with the key (an otpauth://hotp/ link).
     in-out property <bool> ed-counter;
-    // The kind of code (time or counter) shown under Advanced options.
     callback scan-otp();
     callback ed-card-number-edited(string);
     // An SSH key (kind 4): its private key stays in Rust; the editor shows its public half,
@@ -2658,7 +2679,8 @@ export component PhoneWindow inherits Window {
     in property <int> ed-code-period: 30;
     in property <int> ed-code-digits: 6;
     in property <string> ed-code-algorithm;
-    in-out property <bool> ed-code-more;
+    // The authenticator editor's linked login box, folded until opened.
+    in-out property <bool> ed-link-folded: true;
     // A code linked to a login: the login (its picture, title, account and site), the search.
     in property <bool> ed-linked;
     in property <string> ed-linked-title;
@@ -2733,8 +2755,6 @@ export component PhoneWindow inherits Window {
     property <length> code-row: 88px;
     property <int> code-drop: root.code-drag < 0 ? -1
         : Math.clamp(root.code-drag + Math.round(root.code-drag-dy / root.code-row), 0, root.codes.length - 1);
-    // The card whose code was just copied shows it for a moment.
-    property <int> code-flash: -1;
 
     // Generator
     in property <string> gen-password;
@@ -3202,21 +3222,6 @@ export component PhoneWindow inherits Window {
         root.code-drag = -1;
     }
     changed ed-website => { root.ed-website-changed(); }
-    // "Copied" shows on a code's card for a moment.
-    changed code-flash => {
-        if (root.code-flash >= 0) {
-            flash.running = true;
-            flash.restart();
-        }
-    }
-    flash := Timer {
-        interval: 1400ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.code-flash = -1;
-        }
-    }
 
     property <length> gutter: 20px;
     // What sits at the bottom of the open vault: the places, and a page's main button.
@@ -4162,7 +4167,6 @@ export component PhoneWindow inherits Window {
                                                         root.edit-code(index);
                                                     } else if (row.code != "") {
                                                         root.copy-code(index);
-                                                        root.code-flash = index;
                                                     }
                                                 }
                                             }
@@ -4229,7 +4233,6 @@ export component PhoneWindow inherits Window {
                                                 clicked => {
                                                     if (!self.held && row.code != "") {
                                                         root.copy-code(index);
-                                                        root.code-flash = index;
                                                     }
                                                 }
                                             }
@@ -4254,7 +4257,7 @@ export component PhoneWindow inherits Window {
                                                 // See-through over the page's texture; solid while it
                                                 // moves, lifted while it is held.
                                                 background: root.code-drag == index ? Theme.panel
-                                                    : touch.pressed || root.code-flash == index ? Theme.hover
+                                                    : touch.pressed ? Theme.hover
                                                     : slot.slide != 0px || root.code-drag >= 0 ? Theme.canvas : transparent;
                                                 border-radius: root.code-drag == index ? Theme.radius : 0px;
                                                 drop-shadow-blur: root.code-drag == index ? 18px : 0px;
@@ -4293,18 +4296,15 @@ export component PhoneWindow inherits Window {
                                                             overflow: elide;
                                                         }
                                                         Text {
-                                                            text: row.code == "" ? @tr("Locked: open the login first")
-                                                                : root.code-flash == index ? @tr("Copied")
-                                                                : row.code;
-                                                            font-family: row.code != "" && root.code-flash != index ? Theme.mono-font : Theme.ui-font;
+                                                            text: row.code == "" ? @tr("Locked: open the login first") : row.code;
+                                                            font-family: row.code != "" ? Theme.mono-font : Theme.ui-font;
                                                             font-size: row.code != "" ? Theme.headline : Theme.body;
                                                             color: row.code == "" ? Theme.graphite
-                                                                : root.code-flash == index ? Theme.good
                                                                 : row.left <= 5 && !row.counter && !row.hidden ? Theme.seal : Theme.ink;
-                                                            letter-spacing: row.code != "" && root.code-flash != index ? 1px : 0px;
+                                                            letter-spacing: row.code != "" ? 1px : 0px;
                                                         }
                                                     }
-                                                    if row.code != "" && !row.counter && !row.hidden: HorizontalLayout {
+                                                    if row.code != "" && !row.counter: HorizontalLayout {
                                                         spacing: 8px;
                                                         Text {
                                                             text: @tr("{}s", row.left);
@@ -6344,13 +6344,13 @@ export component PhoneWindow inherits Window {
                                     value: root.d-code;
                                     mono: true;
                                     large: true;
-                                    if !root.d-counter-based && !root.d-code-hidden: Text {
+                                    if !root.d-counter-based: Text {
                                         text: @tr("{} s", root.d-code-left);
                                         font-size: Theme.small;
                                         color: root.d-code-left <= 5 ? Theme.seal : Theme.graphite;
                                         vertical-alignment: center;
                                     }
-                                    if !root.d-counter-based && !root.d-code-hidden: VerticalLayout {
+                                    if !root.d-counter-based: VerticalLayout {
                                         alignment: center;
                                         padding-left: 8px;
                                         padding-right: 10px;
@@ -6463,13 +6463,13 @@ export component PhoneWindow inherits Window {
                                     value: root.d-code;
                                     mono: true;
                                     large: true;
-                                    if !root.d-counter-based && !root.d-code-hidden: Text {
+                                    if !root.d-counter-based: Text {
                                         text: @tr("{} s", root.d-code-left);
                                         font-size: Theme.small;
                                         color: root.d-code-left <= 5 ? Theme.seal : Theme.graphite;
                                         vertical-alignment: center;
                                     }
-                                    if !root.d-counter-based && !root.d-code-hidden: VerticalLayout {
+                                    if !root.d-counter-based: VerticalLayout {
                                         alignment: center;
                                         padding-left: 8px;
                                         padding-right: 10px;
@@ -6982,37 +6982,13 @@ export component PhoneWindow inherits Window {
                                     color: Theme.graphite;
                                 }
                             }
-                            if root.ed-kind == 3: HorizontalLayout {
-                                alignment: start;
-                                QuietButton {
-                                    icon: root.ed-code-more ? "chevron-down" : "chevron-right";
-                                    text: @tr("More settings");
-                                    tint: Theme.graphite;
-                                    clicked => { root.ed-code-more = !root.ed-code-more; }
-                                }
-                            }
-                            Fold {
-                                open: root.ed-kind == 3 && (root.ed-code-more || root.ed-counter);
-                                VerticalLayout {
-                                    spacing: 8px;
-                                    Text { text: @tr("Kind of code"); font-size: Theme.small; color: Theme.graphite; }
-                                    Choice {
-                                        options: [@tr("Time-based"), @tr("Counter-based")];
-                                        selected: root.ed-counter ? 1 : 0;
-                                        changed(index) => { root.ed-counter = index == 1; }
-                                    }
-                                    Text {
-                                        text: @tr("The digits, the seconds and the algorithm come with the key: most sites use 6 digits every 30 seconds. A site that wants others gives an otpauth:// link that says so; paste that link as the setup key.");
-                                        font-size: Theme.small;
-                                        color: Theme.graphite;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                            }
                         }
                         if root.ed-kind == 3: EditCard {
                             heading: @tr("Linked login");
                             icon: "swap";
+                            foldable: true;
+                            folded <=> root.ed-link-folded;
+                            aside: root.ed-link-folded && root.ed-linked ? root.ed-linked-title : "";
                             if root.ed-linked: HorizontalLayout {
                                 spacing: 12px;
                                 VerticalLayout {
@@ -7130,6 +7106,8 @@ export component PhoneWindow inherits Window {
                                         text <=> root.ed-card-number;
                                         secret: true;
                                         error: root.error-code == 17;
+                                        eye: root.ed-card-number-shown && root.ed-card-number != "";
+                                        eye-clicked => { root.ed-card-number-shown = false; }
                                         edited(text) => { root.ed-card-number-edited(text); }
                                     }
                                     if !root.ed-card-number-shown && root.ed-card-number != "": HiddenValue {
@@ -7142,10 +7120,6 @@ export component PhoneWindow inherits Window {
                                         alignment: center;
                                         BrandMark { brand: root.ed-card-mark; size: 44px; }
                                     }
-                                    if root.ed-card-number-shown && root.ed-card-number != "": VerticalLayout {
-                                        alignment: center;
-                                        EyeButton { open: true; clicked => { root.ed-card-number-shown = false; } }
-                                    }
                                 }
                             }
                             LineField {
@@ -7156,6 +7130,7 @@ export component PhoneWindow inherits Window {
                                 spacing: 10px;
                                 LineField {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     label: @tr("Expires");
                                     placeholder: @tr("MM/YY");
                                     mono: true;
@@ -7164,6 +7139,7 @@ export component PhoneWindow inherits Window {
                                 }
                                 LineField {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     label: @tr("CVV");
                                     placeholder: "123";
                                     mono: true;
@@ -7172,14 +7148,13 @@ export component PhoneWindow inherits Window {
                                     secret: true;
                                     error: root.error-code == 19;
                                 }
-                                SecretField {
-                                    horizontal-stretch: 1;
-                                    field: 3;
-                                    eye: true;
-                                    label: @tr("PIN");
-                                    placeholder: "••••";
-                                    error: root.error-code == 20;
-                                }
+                            }
+                            SecretField {
+                                field: 3;
+                                eye: true;
+                                label: @tr("PIN");
+                                placeholder: "••••";
+                                error: root.error-code == 20;
                             }
                         }
 

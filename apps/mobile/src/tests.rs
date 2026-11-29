@@ -495,7 +495,11 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
 
     // ---- a card: checked, its PIN kept as the item's secret ----
     app.invoke_new_item();
+    // A password typed for a login doesn't move into the card's PIN when the kind changes.
+    type_secret(&app, 3, "login password");
     app.set_ed_kind(1);
+    app.invoke_ed_kind_changed();
+    assert_eq!(length(&app, 3), 0);
     app.set_ed_title("Test card".into());
     app.set_ed_username("Test Person".into());
     app.set_ed_card_number("4111 1111 1111 1112".into());
@@ -3854,7 +3858,7 @@ fn code_index(app: &PhoneWindow, title: &str) -> i32 {
 }
 
 #[test]
-fn one_time_codes_show_after_the_phone_asks_until_they_run_out() {
+fn one_time_codes_show_after_the_phone_asks_until_hidden_again() {
     const DOTS: &str = "••• •••";
     let phone = Phone::open(codes_vault);
     let (app, controller) = (&phone.app, &phone.controller);
@@ -3872,11 +3876,14 @@ fn one_time_codes_show_after_the_phone_asks_until_they_run_out() {
     controller.person_checked(Ok(()));
     assert!(!app.get_d_code_hidden());
     assert_eq!(app.get_d_code(), code_now("JBSWY3DPEHPK3PXP"));
-    // Once that code runs out, dots again; nothing asks by itself, the eye asks again.
+    // Once that code runs out the next one shows, without asking again; leaving the app
+    // hides it, and the eye asks again.
     controller.codes_run_out();
+    assert!(!app.get_d_code_hidden());
+    assert_eq!(system.asked(), 1);
+    controller.left_app();
     assert!(app.get_d_code_hidden());
     assert_eq!(app.get_d_code(), DOTS);
-    assert_eq!(system.asked(), 1);
     app.invoke_toggle_code();
     assert_eq!(system.asked(), 2);
     controller.person_checked(Ok(()));
@@ -3903,18 +3910,17 @@ fn one_time_codes_show_after_the_phone_asks_until_they_run_out() {
     assert_eq!(system.asked(), 5);
     app.invoke_close_item();
 
-    // A counter-based code runs out with Next: the new one is dots again.
+    // A counter-based code moves on with Next: the new one shows too, without asking again.
     phone.open_item("Bank");
     app.invoke_toggle_code();
     controller.person_checked(Ok(()));
     let first = app.get_d_code();
     assert_ne!(first, DOTS);
+    let asked = system.asked();
     app.invoke_next_code();
-    assert!(app.get_d_code_hidden());
-    assert_eq!(app.get_d_code(), DOTS);
-    app.invoke_toggle_code();
-    controller.person_checked(Ok(()));
+    assert!(!app.get_d_code_hidden());
     assert_ne!(app.get_d_code(), first, "the next code");
+    assert_eq!(system.asked(), asked);
     app.invoke_close_item();
 
     // The Codes page: every row dots with an eye; showing one asks for that one only.
@@ -3929,7 +3935,7 @@ fn one_time_codes_show_after_the_phone_asks_until_they_run_out() {
         "behind the item lock: as before"
     );
     app.invoke_toggle_code_at(code_index(app, "Mail"));
-    assert_eq!(system.asked(), 8);
+    assert_eq!(system.asked(), 7);
     assert!(code_row(app, "Mail").hidden);
     controller.person_checked(Ok(()));
     let mail = code_row(app, "Mail");
@@ -3942,17 +3948,19 @@ fn one_time_codes_show_after_the_phone_asks_until_they_run_out() {
     assert!(code_row(app, "Bank").hidden);
     app.invoke_toggle_code_at(code_index(app, "Mail"));
     assert!(code_row(app, "Mail").hidden);
-    assert_eq!(system.asked(), 9);
-    // Shown again, then its code runs out: dots.
+    assert_eq!(system.asked(), 8);
+    // Shown again, then its code runs out: the next one shows; leaving the app hides it.
     app.invoke_toggle_code_at(code_index(app, "Mail"));
     controller.person_checked(Ok(()));
     assert!(!code_row(app, "Mail").hidden);
     controller.codes_run_out();
+    assert!(!code_row(app, "Mail").hidden);
+    controller.left_app();
     assert!(code_row(app, "Mail").hidden);
     // Copying asks as before, shown or not.
     app.set_notice_code(0);
     app.invoke_copy_code(code_index(app, "Mail"));
-    assert_eq!((system.asked(), app.get_notice_code()), (11, 0));
+    assert_eq!((system.asked(), app.get_notice_code()), (10, 0));
     controller.person_checked(Ok(()));
     assert_eq!(app.get_notice_code(), 5);
     // Locking hides every code.

@@ -290,6 +290,7 @@ impl Controller {
     pub(super) fn link_from_page(&self) {
         self.use_of_item(Use::Edit);
         if self.app().get_page() == Page::Editor {
+            self.app().set_ed_link_folded(false);
             self.app().set_ed_link_open(true);
             self.link_search("");
         }
@@ -406,9 +407,14 @@ impl Controller {
         self.show_edit_fields();
     }
 
-    /// A new item turned into another kind: an identity gets its details (and loses them, left
-    /// empty, when it turns into something else).
+    /// A new item turned into another kind: what was typed in its password field goes (it means
+    /// something else in each kind); an identity gets its details (and loses them, left empty,
+    /// when it turns into something else).
     pub(super) fn editor_kind_changed(&self) {
+        // A secret typed for one kind never moves into another's field: the item's password
+        // field is a login's password and a card's PIN.
+        self.clear_fields(&[super::field::ITEM_PASSWORD]);
+        self.app().set_ed_password(SharedString::new());
         let identity = self.app().get_ed_kind() == editor::IDENTITY;
         let laid_out = self.state.borrow().id_layout;
         if identity == laid_out {

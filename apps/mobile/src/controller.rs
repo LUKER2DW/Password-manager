@@ -3272,7 +3272,7 @@ impl Controller {
         app.set_ed_glyph_color(0);
         app.set_ed_glyph_bg(0);
         app.set_ed_counter(false);
-        app.set_ed_code_more(false);
+        app.set_ed_link_folded(true);
         app.set_ed_card_mark(0);
         app.set_ed_cep_busy(false);
         app.set_ed_card_number_shown(false);
