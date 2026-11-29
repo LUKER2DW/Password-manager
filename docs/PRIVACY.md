@@ -42,9 +42,13 @@ Links the app opens (a release page, a website) open in your browser when you cl
 | The leak check and the leak watch, as on the desktop | Have I Been Pwned | When you ask; once a day with the leak watch on | Off until you ask; the leak watch is off by default |
 | Website icons, as on the desktop | Each website itself | While website icons are on | Off by default (**Settings → Appearance**) |
 | Your vault, sealed | Your own folder, WebDAV host or sync server | When the vault opens, after each save and every few minutes | Off until you set sync up |
+| One HTTPS request for a website's public list of apps, `https://<site>/.well-known/assetlinks.json`: the site's name is in the address, nothing of your vault, your logins or your device goes with it | That website itself | When an app (not a browser) asks to fill a login or use a passkey for that website and you tap its field or its sign-in; the answer is kept on the phone a day (yes) or an hour (no) | Only then: a browser's pages, and apps that name no website, ask nothing |
 
 Filling logins and passkeys into other apps and websites happens on the phone, between the app
-and Android: nothing is sent for it.
+and Android: nothing is sent for it, but for the check above. That check is how the site says
+which apps may use its sign-ins (Digital Asset Links): without it, an app could name any
+website and be handed its login. The site sees the request as any visit (the phone's address
+and the time); it learns that some app on the phone asked for its sign-in, not which login.
 
 ## The browser extension
 
@@ -65,12 +69,13 @@ downloads its manifest and the new phone app when there is one.
 
 It syncs when you ask it to (`vault sync`), to the place you set up, and sends nothing else.
 
-## What GitHub, Have I Been Pwned and ViaCEP see
+## What GitHub, Have I Been Pwned, ViaCEP and the sites asked about apps see
 
 Each request shows them the address it comes from and its time, as any website sees. An update
 check carries nothing about you, your vault or your device: a general program name and no
 version, cookie or identifier. The leak check carries the five characters above, an address
-lookup the CEP you typed. Their own privacy policies apply to what they keep.
+lookup the CEP you typed, and a site's list of apps only its own address. Their own privacy
+policies apply to what they keep.
 
 ## Questions
 

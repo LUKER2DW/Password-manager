@@ -1451,6 +1451,32 @@ its update service, what's new after an update) are a delegated batch of their o
   the app's device-protected folder or `/proc` is refused, as one into its own folder was.
 - ✅ U66. `check-manifest.ps1` refuses a debuggable or test-only APK.
 
+The maintainer's answers to the Android review (2026-11-29).
+
+- 🚧 U67. Autofill's offers in the keyboard's bar (Android 11 on): when the keyboard asks
+  (`InlineSuggestionsRequest`), each offer is also an inline suggestion drawn with AndroidX
+  Autofill's template (`androidx.autofill:autofill:1.3.0`, Apache-2.0, adds nothing to the
+  manifest), the same titles and usernames as the dropdown, the unlock step while locked, the
+  confirmation before anything is filled. A keyboard that draws none of its styles gets the
+  dropdown. Left: hand tests with Gboard and another keyboard.
+- 🚧 U68. Digital Asset Links for apps that name a website: an app's web domain (autofill) or
+  a passkey request's relying party counts only when
+  `https://<site>/.well-known/assetlinks.json` lists the app for
+  `delegate_permission/common.get_login_creds` with its package and a certificate Android
+  proved (`vault_mobile::asset_links`, the fetch in `vault_platform::asset_links`: HTTPS, no
+  redirect, JSON, 128 KiB, 10 s). Asked when the field or the sign-in is tapped, off the UI
+  thread; kept in the app's folder a day for yes, an hour for no; fail closed. The app then
+  gets the site's logins and passkeys besides its own; what it saves stays the app's.
+  PRIVACY.md, THREAT_MODEL.md. Left: hand tests with an app whose site lists it.
+- 🚧 U69. One-time codes in autofill: a code's field (Android's `smsOTPCode` /
+  `2faAppOTPCode` / `emailOTPCode` hints, HTML's `one-time-code`, or names such as otp, 2fa,
+  "verification code", and "code" alone in a form that signs in; never a postal, promotion
+  or card code) offers the logins for that place with a time-based code (their own, or the
+  authenticator linked into them), by the same rules as the login: none behind the item lock,
+  the phone's check before the code is made and filled, never put on the clipboard. A
+  counter-based code isn't offered (each use moves its counter, which only the app saves).
+  Left: hand tests (a site's code step, an app's).
+
 ## Engineering practices
 
 - Tests: unit + known-answer vectors + property tests (`proptest`) + fuzzing (`cargo-fuzz`).

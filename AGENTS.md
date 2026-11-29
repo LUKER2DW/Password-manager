@@ -127,7 +127,7 @@ screen-capture blocking (`screen.rs`), typed secrets (`secure_buffer.rs`) kept i
 locked in RAM, and the Windows key shield (`secure_memory.rs`), the global allocator that wipes
 every block it frees (`wiping_alloc.rs`),
 the leak check and the leak watch's sealed memory (`leak_check.rs`), a Brazilian address
-found from its CEP on a click (`postal_code.rs`, ViaCEP), a site's certificate checked against Windows'
+found from its CEP on a click (`postal_code.rs`, ViaCEP), a website's Digital Asset Links file fetched for the phone (`asset_links.rs`), a site's certificate checked against Windows'
 trust store before the extension fills there (`site_check.rs`),
 Windows Hello quick unlock (`quick_unlock.rs`), the master password typed away from the
 normal desktop (`secure_desktop.rs`: Windows' own secure screen where its policy puts the
@@ -323,7 +323,9 @@ hidden, removed; a hidden one typed in the secure field), `folders.rs`, `health.
 (password health), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
 for other apps from the open vault), `security.rs` (the security log on the phone). `prefs.rs` is the
 phone's own settings file, `bio.rs` a vault's fingerprint unlock file, `autofill.rs` which
-logins belong to the app or site asking (and the drop box for logins saved while locked),
+logins belong to the app or site asking (and the drop box for logins saved while locked,
+the one-time code offered to a code's field), `asset_links.rs` whether a site lists an app for
+its sign-ins (Digital Asset Links, kept a day or an hour),
 `passkeys.rs` which passkeys answer a browser's page or an app through Android's Credential
 Manager and what they answer, and
 `system.rs` the `System` trait: what only Android does, implemented by the Android crate. The controller reaches the system only through
@@ -518,7 +520,10 @@ The APK and the browser build have their own scripts, `apps/mobile-android/build
    (setting, off by default), the leak check (button; k-anonymous, 5 hex chars of SHA-1,
    padded) and the leak watch (the same check once a day; setting, off by default), an icon
    site or picture link chosen for an item or folder, a Brazilian CEP looked up on a click
-   (`vault_platform::postal_code`, the eight digits only), the certificate of the site the
+   (`vault_platform::postal_code`, the eight digits only), a website's Digital Asset Links
+   file when an app on the phone asks to fill a login or use a passkey for that site (one
+   HTTPS GET of `/.well-known/assetlinks.json`, nothing of the vault, the answer kept a day or
+   an hour; `vault_platform::asset_links`, `vault_mobile::asset_links`), the certificate of the site the
    browser extension is on, checked once per site and run against Windows' trust store before
    a fill (`vault_platform::site_check`; a setting, on by default), sync to a place the person set up
    (sealed copies only), the apps' updates (GitHub's release list, one anonymous request:

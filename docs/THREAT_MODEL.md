@@ -780,12 +780,31 @@ On top of that:
   Credential Manager lets any app send one) is ignored, since its client data could name the
   site's origin; only a browser this app lists, given the page's origin by Android, has its
   hash signed (M11 U63). Nor does an app replace a passkey already in the vault: it could name
-  any site and account, and the site's own passkey would be gone; its passkey goes in beside. Residual risk: a site that doesn't
-  check the origin of an answer (a broken site) would take such an answer; Digital Asset Links
-  can't be checked offline. With the vault locked, the fingerprint opens the vault file for
+  any site and account, and the site's own passkey would be gone; its passkey goes in beside.
+  Before any of that, an app gets or makes a passkey for a site only when the site's Digital
+  Asset Links file lists it (below), so a site that doesn't check the origin of an answer (a
+  broken site) is no longer reached by an app it never named (M11 U68). With the vault locked, the fingerprint opens the vault file for
   that one request: the passkeys it finds stay in the app's memory for a minute at most, for
   that caller only, and a passkey made then is written into the vault file only if the file is
   still the one read. Passkeys behind the item lock are never offered.
+- **Apps that name a website** (autofill and passkeys on the phone, M11 U68): a web domain in
+  an app's fields, or a passkey request's relying party, is only the app's word. It counts
+  when the site's own `https://<site>/.well-known/assetlinks.json` lists the app with the
+  relation `delegate_permission/common.get_login_creds` (`handle_all_urls` is not enough),
+  its package name and the SHA-256 of a certificate Android proved the app is signed with
+  (`vault_mobile::asset_links`). The file is fetched over HTTPS only, with no redirect
+  followed, as JSON, 128 KiB and 10 seconds at most (`vault_platform::asset_links`), and read
+  strictly: anything else, an `include` of another file among them, lists nobody. It is
+  fetched when the person taps a field or a sign-in in that app (the autofill service's or
+  the passkey provider's own thread), and the answer is kept in the app's private folder, a
+  yes for 24 hours and a no or a failure for one hour; every later question of that request
+  reads only what was kept. Fail closed: no network, no file, bad JSON or no match, and the
+  app gets only its own logins, as before. A login saved from such an app is saved for the
+  app, and changes only the app's own logins. Residual risks: whoever controls the site's
+  HTTPS (its host, a mis-issued certificate) can list any app; an app on the phone chooses
+  which site the phone asks, so it can make the phone send one GET to a site of its choice
+  (no cookie, nothing of the vault); the answer kept for a day means an app the site stops
+  listing keeps its logins up to a day.
 - **Previews of attached files on the phone**: pictures and text are decoded in the app's own
   memory. A PDF is drawn by Android's renderer, which needs a file: the decrypted PDF sits in
   the app's private cache (closed to other apps) while its pages are drawn, then is overwritten
