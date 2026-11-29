@@ -15,8 +15,12 @@
 //! - Only logins offer passkeys, and none behind the item lock.
 //! - Nothing is signed or made before the person confirms with a fingerprint or the phone's
 //!   lock (the Java side asks first).
-//! - The client data is written here from the caller's origin, or, when a browser sends its
-//!   hash (it writes the client data itself), that hash is signed.
+//! - The client data is written here from the caller's origin, or, when a browser this app
+//!   lists sends its hash (it writes the client data itself), that hash is signed. A hash from
+//!   any other app is ignored: what it hashed can't be seen, and it could name any site's
+//!   origin, so signing it would hand the app an answer that site takes.
+//! - An app (no page) never replaces a passkey already in the vault: it could name any site
+//!   and account, and the site's own passkey would be gone. Its passkey goes in beside.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -308,8 +312,10 @@ struct ClientData<'a> {
 }
 
 /// The client data for `caller` and its hash: the one a browser sent (it writes the client
-/// data itself), or that of the client data written here. `None` for a challenge that isn't
-/// base64url, is empty or too long, or a hash that isn't 32 bytes.
+/// data itself), or that of the client data written here. Only a page's browser, known by its
+/// certificate and given the page's origin by Android, may send the hash; one an app sends is
+/// ignored (its client data could name another site's origin). `None` for a challenge that
+/// isn't base64url, is empty or too long, or a browser's hash that isn't 32 bytes.
 fn client_data(
     caller: &Caller,
     kind: &str,
@@ -328,9 +334,9 @@ fn client_data(
         },
     })
     .ok()?;
-    let hash = match sent_hash {
-        Some(hash) => <[u8; 32]>::try_from(hash).ok()?,
-        None => Sha256::digest(&text).into(),
+    let hash = match (caller, sent_hash) {
+        (Caller::Page(_), Some(hash)) => <[u8; 32]>::try_from(hash).ok()?,
+        _ => Sha256::digest(&text).into(),
     };
     Some((text, hash))
 }
@@ -404,8 +410,9 @@ pub struct Made {
 
 /// Makes a passkey for `request` (a site's creation options, JSON) and keeps it in the login
 /// for that site and account, a new login when there is none (or when that one is behind the
-/// item lock). A passkey of the same site and account already there is replaced, as an
-/// authenticator does. The vault is changed, not saved: the caller saves it.
+/// item lock). From a page, a passkey of the same site and account already there is replaced,
+/// as an authenticator does; from an app it stays, and the new one goes in beside it. The
+/// vault is changed, not saved: the caller saves it.
 pub fn create(
     vault: &mut Vault,
     caller: &Caller,
@@ -466,8 +473,13 @@ pub fn create(
     let public_key = passkey.spki().map_err(|_| Refusal::BadRequest)?;
     let title = match target {
         Some((id, mut item)) => {
-            item.passkeys
-                .retain(|p| !(p.rp_id == passkey.rp_id && p.user_handle == passkey.user_handle));
+            // A page replaces its account's passkey, as an authenticator does; an app keeps
+            // the one there (it may not be the site's app at all).
+            if matches!(caller, Caller::Page(_)) {
+                item.passkeys.retain(|p| {
+                    !(p.rp_id == passkey.rp_id && p.user_handle == passkey.user_handle)
+                });
+            }
             if item.passkeys.len() >= Passkey::MAX_PER_ITEM {
                 return Err(Refusal::NotKept);
             }
@@ -895,6 +907,104 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_hash_an_app_sends_is_never_signed() {
+        let mut vault = vault();
+        let shop = page("https://shop.example");
+        create(
+            &mut vault,
+            &shop,
+            &create_request("shop.example", "me"),
+            None,
+        )
+        .unwrap();
+        // An app names the site and sends a hash of client data it wrote itself (with the
+        // site's origin in it, say): the answer is over the client data written here.
+        let other = app("com.example.app");
+        let offer = offers_for(&vault, &other, "shop.example").remove(0);
+        let hash = [5u8; 32];
+        let signed = assertion(
+            &vault,
+            &other,
+            &offer.item,
+            &offer.credential,
+            &get_request("shop.example"),
+            Some(&hash),
+        )
+        .unwrap();
+        let signed = decoded(&signed);
+        let client = field(&signed, "clientDataJSON");
+        let named: Value = serde_json::from_slice(&client).unwrap();
+        assert_eq!(named["origin"], other.origin());
+        let mut message = field(&signed, "authenticatorData");
+        message.extend_from_slice(&Sha256::digest(&client));
+        let item = vault
+            .get_item(&ItemId::from_hex(&offer.item).unwrap())
+            .unwrap();
+        let key = item.passkeys[0].public_key().unwrap();
+        assert!(vault_core::passkey::verify(
+            &key,
+            &message,
+            &field(&signed, "signature")
+        ));
+        let mut sent = field(&signed, "authenticatorData");
+        sent.extend_from_slice(&hash);
+        assert!(!vault_core::passkey::verify(
+            &key,
+            &sent,
+            &field(&signed, "signature")
+        ));
+        // Nor is a hash of the wrong length a reason to refuse it: it isn't read.
+        assert!(
+            assertion(
+                &vault,
+                &other,
+                &offer.item,
+                &offer.credential,
+                &get_request("shop.example"),
+                Some(&[5; 31])
+            )
+            .is_some()
+        );
+        // The same when it makes one.
+        let made = create(
+            &mut vault,
+            &other,
+            &create_request("app.example", "me"),
+            Some(&hash),
+        )
+        .unwrap();
+        let client = field(&decoded(&made.answer), "clientDataJSON");
+        let named: Value = serde_json::from_slice(&client).unwrap();
+        assert_eq!(named["origin"], other.origin());
+    }
+
+    #[test]
+    fn an_app_never_replaces_a_passkey_in_the_vault() {
+        let mut vault = vault();
+        let shop = page("https://shop.example");
+        let first = create(
+            &mut vault,
+            &shop,
+            &create_request("shop.example", "me"),
+            None,
+        )
+        .unwrap();
+        let credential = decoded(&first.answer)["id"].as_str().unwrap().to_owned();
+        // Another app makes one for the same site and account: the page's stays, beside it.
+        create(
+            &mut vault,
+            &app("com.example.app"),
+            &create_request("shop.example", "me"),
+            None,
+        )
+        .unwrap();
+        let found = offers_for(&vault, &shop, "shop.example");
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().any(|offer| offer.credential == credential));
+        assert_eq!(vault.item_ids().count(), 1);
     }
 
     #[test]
