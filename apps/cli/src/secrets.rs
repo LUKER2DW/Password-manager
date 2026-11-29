@@ -5,7 +5,7 @@
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -13,8 +13,8 @@ use vault_platform::cli_link::Reference;
 use zeroize::Zeroizing;
 
 use crate::{
-    clipboard, commands::Context, prompt::Prompter, reader::Reader, reader::parse_reference,
-    through_app::shown,
+    clipboard, commands::Context, masking, prompt::Prompter, reader::Reader,
+    reader::parse_reference, through_app::shown,
 };
 
 /// `vault read vault://<item>/<field>`: the value alone on standard output, for `$(…)`.
@@ -107,17 +107,29 @@ pub fn parse_env_file(text: &str) -> Result<Vec<(String, String)>> {
     Ok(vars)
 }
 
-/// `vault run [--env NAME=vault://…] [--env-file FILE] -- program args…`: every variable of the
-/// environment, of the `.env` files and of `--env` (later ones win) whose value is a
-/// `vault://` reference holds the secret instead when the program starts. Returns the program's
-/// exit code.
-pub fn run(
-    ctx: &Context,
-    prompter: &mut Prompter,
-    env: Vec<String>,
-    env_files: Vec<PathBuf>,
-    command: Vec<String>,
-) -> Result<i32> {
+/// What `vault run` was asked to do.
+pub struct RunRequest {
+    /// `--env NAME=vault://…`
+    pub env: Vec<String>,
+    pub env_files: Vec<PathBuf>,
+    /// The secrets hidden in the program's output (unless `--no-masking`).
+    pub masking: bool,
+    /// The program and its arguments.
+    pub command: Vec<String>,
+}
+
+/// `vault run [--env NAME=vault://…] [--env-file FILE] [--no-masking] -- program args…`: every
+/// variable of the environment, of the `.env` files and of `--env` (later ones win) whose value
+/// is a `vault://` reference holds the secret instead when the program starts, and each of
+/// those secrets is concealed in what the program prints unless `masking` is off. Returns the
+/// program's exit code.
+pub fn run(ctx: &Context, prompter: &mut Prompter, request: RunRequest) -> Result<i32> {
+    let RunRequest {
+        env,
+        env_files,
+        masking,
+        command,
+    } = request;
     let (program, args) = command
         .split_first()
         .ok_or_else(|| anyhow!("give the program to run after --"))?;
@@ -187,9 +199,46 @@ pub fn run(
     }
     // The vault opened here isn't needed any more: closed before the program runs.
     drop(reader);
-    let status = child
-        .status()
+    // Ctrl+C is the program's to answer: this process stays to pass its output on and its
+    // exit code back.
+    vault_platform::process::outlast_interrupts();
+    let masker = |prompter: &mut Prompter, warn: bool| {
+        if warn {
+            for (name, value) in &wanted {
+                if let Ok(reference) = value {
+                    let at = unique_refs.iter().position(|u| u == reference).unwrap_or(0);
+                    if secrets[at].len() < masking::MIN_LEN {
+                        prompter.warn(format!(
+                            "note: {name} is shorter than {} characters, so the program's output \
+                             isn't masked for it",
+                            masking::MIN_LEN
+                        ));
+                    }
+                }
+            }
+        }
+        masking::Masker::new(secrets.iter().map(|s| s.as_str()))
+    };
+    let (Some(for_out), Some(for_err)) = (
+        masking.then(|| masker(prompter, true)).flatten(),
+        masking.then(|| masker(prompter, false)).flatten(),
+    ) else {
+        let status = child
+            .status()
+            .with_context(|| format!("starting {program}"))?;
+        return Ok(status.code().unwrap_or(1));
+    };
+    child.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut running = child
+        .spawn()
         .with_context(|| format!("starting {program}"))?;
+    let out = running.stdout.take().context("the program's output")?;
+    let err = running.stderr.take().context("the program's errors")?;
+    let out = std::thread::spawn(move || masking::copy(out, std::io::stdout(), for_out));
+    let err = std::thread::spawn(move || masking::copy(err, std::io::stderr(), for_err));
+    let status = running.wait()?;
+    let _ = out.join();
+    let _ = err.join();
     Ok(status.code().unwrap_or(1))
 }
 

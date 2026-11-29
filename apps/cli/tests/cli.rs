@@ -1,9 +1,9 @@
 //! End-to-end test of the `vault` binary in script mode (`--password-stdin`).
 //!
-//! Uses a temporary vault and `VAULT_HOME`, plus the real OS credential store for the Secret
-//! Key (cleaned up with `vault forget`). Windows-only for now: Linux CI has no Secret Service.
+//! Uses a temporary vault and `VAULT_HOME`, and for the Secret Key a credential store of this
+//! run's own (`VAULT_TEST_CREDENTIALS`, a folder), never the computer's. Windows and Linux.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux"))]
 
 use std::{
     io::Write,
@@ -134,10 +134,10 @@ fn full_lifecycle() {
             "--url",
             "https://github.com",
             "--totp",
-            "JBSWY3DPEHPK3PXP",
+            "-",
             "--favorite",
         ],
-        &[MASTER, "gh-item-password-1"],
+        &[MASTER, "JBSWY3DPEHPK3PXP", "gh-item-password-1"],
     );
     let added = env.ok(
         &["add", "Bank", "-u", "me", "--generate", "--length", "32"],
@@ -293,10 +293,14 @@ fn full_lifecycle() {
     env.fails(&["list"], &[MASTER]);
     assert!(env.ok(&["list"], &[NEW_MASTER]).contains("2 item(s)"));
 
-    // delete
+    // delete: to the trash first (out of the list), then for good from there
     env.fails(&["rm", "Bank"], &[NEW_MASTER, "wrong title"]);
-    env.ok(&["rm", "Bank"], &[NEW_MASTER, "Bank"]);
+    let trashed = env.ok(&["rm", "Bank"], &[NEW_MASTER, "Bank"]);
+    assert!(trashed.contains("to the trash"), "{trashed}");
     assert!(env.ok(&["list"], &[NEW_MASTER]).contains("1 item(s)"));
+    let gone = env.ok(&["rm", "Bank", "--permanently", "--yes"], &[NEW_MASTER]);
+    assert!(gone.contains("for good"), "{gone}");
+    env.fails(&["rm", "Bank", "--permanently", "--yes"], &[NEW_MASTER]);
 
     // change master password
     env.ok(&["passwd"], &[NEW_MASTER, MASTER]);
@@ -729,7 +733,7 @@ fn two_devices_sync_through_a_folder() {
     );
 
     // A deletion goes round too.
-    desktop.ok(&["rm", "Phone item", "--yes"], &[MASTER]);
+    desktop.ok(&["rm", "Phone item", "--yes", "--permanently"], &[MASTER]);
     desktop.ok(&["sync"], &[MASTER]);
     let gone = phone.ok(&["sync"], &[MASTER]);
     assert!(gone.contains("1 removed"), "{gone}");
@@ -752,11 +756,7 @@ fn two_devices_sync_through_a_folder() {
     for name in &copies {
         let bytes = std::fs::read(devices.join(name)).unwrap();
         assert!(bytes.starts_with(b"PMVAULT\0"));
-        assert!(
-            !bytes
-                .windows(13)
-                .any(|w| w == b"Desktop item\0"[..13].as_ref())
-        );
+        assert!(!bytes.windows(13).any(|w| w == &b"Desktop item\0"[..]));
     }
 
     phone.ok(&["sync", "--stop"], &[]);

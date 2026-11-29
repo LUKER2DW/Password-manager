@@ -1,7 +1,7 @@
 //! Where the reading commands (`list`, `show`, `read`, `clip`, `totp`, `run`, `inject`) get
 //! what they show: the open desktop app (Windows, each use approved there), this user's agent
-//! (`vault unlock`, Linux and other Unix systems), or the vault opened here with the master
-//! password. Each command opens the vault at most once.
+//! (`vault unlock`), or the vault opened here with the master password. Each command opens the
+//! vault at most once.
 
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -135,8 +135,31 @@ pub fn view(vault: &Vault, id: &ItemId, item: &ItemData) -> ItemView {
 /// title that contains the text when exactly one does (what `vault show mail` means); never
 /// for references, where a guess would hand a script the wrong secret.
 pub fn find(vault: &Vault, query: &str, min_id: usize, loose: bool) -> Result<ItemId> {
+    find_in(&rows(vault)?, query, min_id, loose)
+}
+
+/// [`find`] among every item, in the trash and archived too (`vault rm --permanently`).
+pub fn find_any(vault: &Vault, query: &str) -> Result<ItemId> {
+    let summaries = vault.summaries().map_err(crate::session::explain)?;
+    let rows: Vec<Row> = summaries
+        .iter()
+        .map(|s| Row {
+            id: s.id.to_hex(),
+            kind: kind_name(s.kind).to_owned(),
+            title: s.title.clone(),
+            username: s.username.clone(),
+            url: s.url.clone(),
+            favorite: s.favorite,
+            folder: None,
+            has_totp: s.has_totp,
+            locked: s.locked,
+        })
+        .collect();
+    find_in(&rows, query, 4, true)
+}
+
+fn find_in(rows: &[Row], query: &str, min_id: usize, loose: bool) -> Result<ItemId> {
     let needle = query.trim().to_lowercase();
-    let rows = rows(vault)?;
     if needle.len() >= min_id && needle.chars().all(|c| c.is_ascii_hexdigit()) {
         let by_id: Vec<&Row> = rows.iter().filter(|r| r.id.starts_with(&needle)).collect();
         if let [row] = by_id.as_slice() {
@@ -178,8 +201,7 @@ fn parse_id(hex: &str) -> Result<ItemId> {
 pub enum Reader {
     /// Ask the desktop app first (Windows); opened here if it doesn't answer.
     App,
-    /// This user's agent, at its socket.
-    #[cfg(unix)]
+    /// This user's agent, at its socket (Unix) or pipe (Windows).
     Agent(crate::agent::Client),
     /// The vault opened here.
     Here(Box<Session>),
@@ -187,18 +209,22 @@ pub enum Reader {
 
 impl Reader {
     /// The reader for this command: `--local` and `--password-stdin` open the vault here; else
-    /// the agent when one holds this vault open (Unix), or the desktop app (Windows, for
-    /// references only), else here.
+    /// the desktop app (Windows, for references only) while it answers, then the agent when
+    /// one holds this vault open, else here.
     pub fn choose(ctx: &Context, prompter: &mut Prompter, references: bool) -> Result<Self> {
         if ctx.local || prompter.is_script() {
             return Self::here(ctx, prompter);
         }
-        #[cfg(unix)]
+        if cfg!(windows) && references && !app_left_out() {
+            return Ok(Self::App);
+        }
+        Self::without_app(ctx, prompter)
+    }
+
+    /// The agent when one holds this vault open, else the vault opened here.
+    fn without_app(ctx: &Context, prompter: &mut Prompter) -> Result<Self> {
         if let Some(client) = crate::agent::Client::find(&ctx.path)? {
             return Ok(Self::Agent(client));
-        }
-        if cfg!(windows) && references {
-            return Ok(Self::App);
         }
         Self::here(ctx, prompter)
     }
@@ -211,10 +237,9 @@ impl Reader {
     pub fn rows(&mut self, ctx: &Context, prompter: &mut Prompter) -> Result<Vec<Row>> {
         match self {
             Self::App => {
-                *self = Self::here(ctx, prompter)?;
+                *self = Self::without_app(ctx, prompter)?;
                 self.rows(ctx, prompter)
             }
-            #[cfg(unix)]
             Self::Agent(client) => client.rows(),
             Self::Here(session) => rows(&session.vault),
         }
@@ -229,10 +254,9 @@ impl Reader {
     ) -> Result<ItemView> {
         match self {
             Self::App => {
-                *self = Self::here(ctx, prompter)?;
+                *self = Self::without_app(ctx, prompter)?;
                 self.item(ctx, prompter, query)
             }
-            #[cfg(unix)]
             Self::Agent(client) => client.item(query, prompter),
             Self::Here(session) => {
                 let id = find(&session.vault, query, 4, true)?;
@@ -256,18 +280,23 @@ impl Reader {
                     .iter()
                     .map(|v| Zeroizing::new(v.as_str().to_owned()))
                     .collect()),
-                // The app isn't running, or doesn't listen: opened here instead.
+                // The app isn't running, or doesn't listen: the agent, or opened here, instead.
                 Err(err) if crate::through_app::unreachable(&err) => {
-                    *self = Self::here(ctx, prompter)?;
+                    *self = Self::without_app(ctx, prompter)?;
                     self.values(ctx, prompter, purpose, refs)
                 }
                 Err(err) => Err(err),
             },
-            #[cfg(unix)]
             Self::Agent(client) => client.values(refs, prompter),
             Self::Here(session) => values_here(session, prompter, refs),
         }
     }
+}
+
+/// The tests' switch (debug builds only, as `VAULT_TEST_CREDENTIALS`): the desktop app isn't
+/// asked, so a test run never reaches a copy of the app the computer runs.
+fn app_left_out() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("VAULT_TEST_NO_APP").is_some()
 }
 
 /// [`Reader::values`] from a vault opened here.

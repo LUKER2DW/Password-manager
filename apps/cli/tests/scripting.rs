@@ -1,6 +1,7 @@
 //! The `vault` binary as scripts use it: references (`read`, `run`, `inject`), `--json`, exit
-//! codes, secrets refused as arguments; on Linux also a server with no keyring (the Secret Key
-//! typed, or sealed in a file) and the agent of `vault unlock`.
+//! codes, secrets refused as arguments, the masking of `vault run`, custom fields, completions,
+//! the agent of `vault unlock` (and its changes); on Linux also a server with no keyring (the
+//! Secret Key typed, or sealed in a file).
 //!
 //! Test vaults in temporary folders only (`--vault`, `VAULT_HOME`); the Secret Key goes to the
 //! real OS credential store (on Linux CI, a GNOME Keyring of the job's own) and is removed
@@ -50,6 +51,8 @@ impl Env {
             .args(args)
             .env("VAULT_HOME", &self.home)
             .env("VAULT_TEST_CREDENTIALS", test_credentials())
+            // Never a copy of the desktop app this computer may run.
+            .env("VAULT_TEST_NO_APP", "1")
             .env_remove("VAULT_FILE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -209,7 +212,14 @@ fn run_and_inject_fill_references() {
     let program = ["cmd", "/C", "echo %DB_USER%:%DB_PASSWORD%:%MODE%"];
     #[cfg(not(windows))]
     let program = ["sh", "-c", "echo \"$DB_USER:$DB_PASSWORD:$MODE\""];
-    let mut args = vec!["run", "--env-file", dotenv.to_str().unwrap(), "--"];
+    // Unmasked: the program's output is what is checked (masking has a test of its own).
+    let mut args = vec![
+        "run",
+        "--no-masking",
+        "--env-file",
+        dotenv.to_str().unwrap(),
+        "--",
+    ];
     args.extend(program);
     let printed = env.ok(&args, &[MASTER]);
     assert_eq!(
@@ -259,16 +269,27 @@ fn run_and_inject_fill_references() {
 }
 
 #[test]
-fn secrets_written_as_arguments_are_warned_about() {
+fn secrets_written_as_arguments_are_refused() {
     let env = Env::new();
     env.with_mail();
-    let output = env.run(&["edit", "Mail", "--totp", "JBSWY3DPEHPK3PXP"], &[MASTER]);
-    assert!(output.status.success());
-    let said = String::from_utf8_lossy(&output.stderr);
+    let before = std::fs::read(&env.vault).unwrap();
+    for args in [
+        &["edit", "Mail", "--totp", "JBSWY3DPEHPK3PXP"][..],
+        &["add", "Other", "--totp", "JBSWY3DPEHPK3PXP"][..],
+        &["add", "Other", "--totp", ""][..],
+    ] {
+        let (code, said) = env.fails(args, &[MASTER, "x"]);
+        assert_eq!(code, 2, "{said}");
+        assert!(said.contains("--totp -"), "{said}");
+    }
     assert!(
-        said.contains("WARNING") && said.contains("--totp -"),
-        "{said}"
+        std::fs::read(&env.vault).unwrap() == before,
+        "nothing written"
     );
+    // `--totp ""` on edit removes the code: no secret in it.
+    env.ok(&["edit", "Mail", "--totp", ""], &[MASTER]);
+    let (code, _) = env.fails(&["read", "vault://Mail/totp"], &[MASTER]);
+    assert_eq!(code, 3);
     // No secret flag exists for the master password or an item's password.
     for flag in ["--password=x", "--master-password=x", "--secret-key=x"] {
         let (code, _) = env.fails(&["list", flag], &[MASTER]);
@@ -351,63 +372,279 @@ fn a_server_without_a_keyring() {
     assert!(std::fs::read_dir(&keys).unwrap().next().is_none());
 }
 
-/// `vault unlock`'s agent: later commands need no password, it answers this user only, and
-/// `vault lock` ends it.
-#[cfg(target_os = "linux")]
+/// `vault unlock`'s agent (a socket on Linux, a pipe on Windows): later commands need no
+/// password, it answers reads and `add`, `edit` and `rm` (to the trash) unless `--read-only`,
+/// leaves everything about keys to the master password, and `vault lock` ends it.
 #[test]
 fn an_agent_keeps_the_vault_open_for_a_while() {
-    use std::os::unix::fs::PermissionsExt;
+    #[allow(unused_mut)]
     let mut env = Env::new();
-    let runtime = env.dir.join("runtime");
-    std::fs::create_dir(&runtime).unwrap();
-    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
-    env.vars
-        .push(("XDG_RUNTIME_DIR".into(), runtime.to_str().unwrap().into()));
+    #[cfg(target_os = "linux")]
+    let runtime = {
+        use std::os::unix::fs::PermissionsExt;
+        let runtime = env.dir.join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+        env.vars
+            .push(("XDG_RUNTIME_DIR".into(), runtime.to_str().unwrap().into()));
+        runtime
+    };
     env.with_mail();
+    let quiet = |env: &Env, args: &[&str]| env.run_as(args, &[], false);
 
     // Not unlocked, no terminal: refused as locked (5), nothing to type at.
-    let output = env.run_as(&["read", "vault://Mail/password"], &[], false);
+    let output = quiet(&env, &["read", "vault://Mail/password"]);
     assert_eq!(output.status.code(), Some(5), "{output:?}");
 
     let unlocked = env.ok(&["unlock", "--timeout", "2"], &[MASTER]);
     assert!(unlocked.contains("Unlocked"), "{unlocked}");
-    let socket = std::fs::read_dir(runtime.join("vault"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let mode =
-        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&socket), 0o600);
-    assert_eq!(mode(&runtime.join("vault")), 0o700);
+    #[cfg(target_os = "linux")]
+    let socket = {
+        use std::os::unix::fs::PermissionsExt;
+        let socket = std::fs::read_dir(runtime.join("vault"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&socket), 0o600);
+        assert_eq!(mode(&runtime.join("vault")), 0o700);
+        socket
+    };
 
     // No password, no terminal: the agent answers.
-    let output = env.run_as(&["read", "vault://Mail/password"], &[], false);
+    let output = quiet(&env, &["read", "vault://Mail/password"]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         format!("{ITEM_PASSWORD}\n")
     );
-    let output = env.run_as(&["list", "--json"], &[], false);
+    let output = quiet(&env, &["list", "--json"]);
     assert!(json(&String::from_utf8_lossy(&output.stdout))[0]["title"] == "Mail");
-    let output = env.run_as(&["status", "--json"], &[], false);
+    let output = quiet(&env, &["status", "--json"]);
     let status = json(&String::from_utf8_lossy(&output.stdout));
     assert_eq!(status["unlocked"], true);
+    assert_eq!(status["read_only"], false);
     assert!(status["locks_in_seconds"].as_u64().unwrap() <= 120);
     // A change made with the master password is seen by the agent at once.
     env.ok(
         &["add", "Later", "-u", "second", "--kind", "login"],
         &[MASTER, "later-item-password"],
     );
-    let output = env.run_as(&["read", "vault://Later/username"], &[], false);
+    let output = quiet(&env, &["read", "vault://Later/username"]);
     assert_eq!(String::from_utf8_lossy(&output.stdout), "second\n");
+
+    // Changes through the agent: no password asked.
+    let added = quiet(
+        &env,
+        &[
+            "add",
+            "Agent note",
+            "--kind",
+            "note",
+            "--field",
+            "Region=eu",
+        ],
+    );
+    assert!(added.status.success(), "{added:?}");
+    let edited = quiet(
+        &env,
+        &[
+            "edit",
+            "Agent note",
+            "--title",
+            "Agent notes",
+            "--rename-field",
+            "Region=Zone",
+        ],
+    );
+    assert!(edited.status.success(), "{edited:?}");
+    let output = quiet(&env, &["read", "vault://Agent notes/Zone"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "eu\n");
+    let removed = quiet(&env, &["rm", "Agent notes", "--yes"]);
+    assert!(removed.status.success(), "{removed:?}");
+    assert!(String::from_utf8_lossy(&removed.stdout).contains("trash"));
+    let output = quiet(&env, &["read", "vault://Agent notes/Zone"]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    // What the agent never does: each asks for the master password (none to ask here).
+    for args in [
+        &["rm", "Later", "--yes", "--permanently"][..],
+        &["passwd"][..],
+        &["kit"][..],
+        &["renew-key", "--yes"][..],
+        &["keyfile", "remove"][..],
+    ] {
+        let output = quiet(&env, args);
+        assert_eq!(output.status.code(), Some(5), "{args:?}: {output:?}");
+    }
+    // The vault opened with the master password still works beside the agent.
+    assert!(env.ok(&["list"], &[MASTER]).contains("Later"));
 
     let locked = env.ok(&["lock"], &[]);
     assert!(locked.contains("Locked"), "{locked}");
-    let output = env.run_as(&["read", "vault://Mail/password"], &[], false);
+    let output = quiet(&env, &["read", "vault://Mail/password"]);
     assert_eq!(output.status.code(), Some(5));
+    #[cfg(target_os = "linux")]
     assert!(!socket.exists(), "the socket goes with the agent");
+
+    // --read-only: reads answered, changes ask for the master password.
+    let unlocked = env.ok(&["unlock", "--read-only"], &[MASTER]);
+    assert!(unlocked.contains("reads only"), "{unlocked}");
+    assert!(
+        quiet(&env, &["read", "vault://Mail/password"])
+            .status
+            .success()
+    );
+    let output = quiet(&env, &["status", "--json"]);
+    assert_eq!(
+        json(&String::from_utf8_lossy(&output.stdout))["read_only"],
+        true
+    );
+    let output = quiet(&env, &["edit", "Mail", "--title", "Changed"]);
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    // `vault forget` ends it too.
+    env.ok(&["forget"], &[]);
+    let output = quiet(&env, &["read", "vault://Mail/password"]);
+    assert_eq!(output.status.code(), Some(5));
+}
+
+/// An item's extra fields: added, changed, renamed, hidden and removed; a hidden one's value
+/// typed (here read from standard input), never an argument.
+#[test]
+fn custom_fields_are_edited() {
+    let env = Env::new();
+    env.with_mail();
+    env.ok(
+        &[
+            "edit",
+            "Mail",
+            "--field",
+            "Account=42",
+            "--hidden-field",
+            "Recovery PIN",
+        ],
+        &[MASTER, "4096"],
+    );
+    let read = |reference: &str| env.ok(&["read", reference], &[MASTER]);
+    assert_eq!(read("vault://Mail/Account"), "42\n");
+    assert_eq!(read("vault://Mail/recovery pin"), "4096\n");
+    let shown = json(&env.ok(&["show", "Mail", "--json"], &[MASTER]));
+    let fields = shown["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[1]["sensitive"], true);
+    assert!(
+        !shown.to_string().contains("4096"),
+        "hidden unless --reveal"
+    );
+
+    // A hidden value never comes as an argument; a reserved name is refused.
+    let (code, said) = env.fails(&["edit", "Mail", "--field", "Recovery PIN=1"], &[MASTER]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("--hidden-field"), "{said}");
+    env.fails(&["edit", "Mail", "--field", "password=x"], &[MASTER]);
+    env.fails(
+        &["edit", "Mail", "--rename-field", "Account=notes"],
+        &[MASTER],
+    );
+    let (code, _) = env.fails(&["edit", "Mail", "--remove-field", "Nothing"], &[MASTER]);
+    assert_eq!(code, 3);
+
+    env.ok(
+        &[
+            "edit",
+            "Mail",
+            "--rename-field",
+            "Account=Customer number",
+            "--unhide-field",
+            "Recovery PIN",
+        ],
+        &[MASTER],
+    );
+    let shown = json(&env.ok(&["show", "Mail", "--json"], &[MASTER]));
+    assert_eq!(shown["fields"][0]["name"], "Customer number");
+    assert_eq!(shown["fields"][1]["sensitive"], false);
+    env.ok(
+        &["edit", "Mail", "--remove-field", "customer number"],
+        &[MASTER],
+    );
+    let shown = json(&env.ok(&["show", "Mail", "--json"], &[MASTER]));
+    assert_eq!(shown["fields"].as_array().unwrap().len(), 1);
+    // `vault add` takes them too.
+    env.ok(
+        &[
+            "add",
+            "Server",
+            "--kind",
+            "note",
+            "--hidden-field",
+            "Root token",
+        ],
+        &[MASTER, "test-root-token"],
+    );
+    assert_eq!(read("vault://Server/Root token"), "test-root-token\n");
+}
+
+/// `vault run` hides each secret it gave the program in what the program prints, unless
+/// `--no-masking`.
+#[test]
+fn run_masks_the_secrets_in_the_output() {
+    let env = Env::new();
+    env.with_mail();
+    #[cfg(windows)]
+    let program = [
+        "cmd",
+        "/C",
+        "echo out %DB_PASSWORD% & echo err %DB_PASSWORD% 1>&2",
+    ];
+    #[cfg(not(windows))]
+    let program = [
+        "sh",
+        "-c",
+        "echo out $DB_PASSWORD; echo err $DB_PASSWORD >&2",
+    ];
+    let mut args = vec!["run", "--env", "DB_PASSWORD=vault://Mail/password", "--"];
+    args.extend(program);
+    let output = env.run(&args, &[MASTER]);
+    assert!(output.status.success(), "{output:?}");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(out.contains("out <concealed by vault>"), "{out}");
+    assert!(err.contains("err <concealed by vault>"), "{err}");
+    assert!(!out.contains(ITEM_PASSWORD) && !err.contains(ITEM_PASSWORD));
+
+    let mut args = vec![
+        "run",
+        "--no-masking",
+        "--env",
+        "DB_PASSWORD=vault://Mail/password",
+        "--",
+    ];
+    args.extend(program);
+    let output = env.run(&args, &[MASTER]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains(ITEM_PASSWORD));
+}
+
+/// `vault completions <shell>`: a script for each shell, the hidden agent left out.
+#[test]
+fn completions_for_each_shell() {
+    let env = Env::new();
+    for shell in ["bash", "zsh", "fish", "powershell"] {
+        let script = env.ok(&["completions", shell], &[]);
+        assert!(
+            script.contains("unlock") && script.contains("completions"),
+            "{shell}"
+        );
+        assert!(
+            !script.contains("--minutes"),
+            "{shell}: the hidden agent's options"
+        );
+    }
+    let (code, _) = env.fails(&["completions", "tcsh"], &[]);
+    assert_eq!(code, 2);
 }
 
 /// The credential store these tests share, as the computer's real one was shared before: a

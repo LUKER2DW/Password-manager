@@ -1,10 +1,11 @@
 //! `vault`: command-line client for the password manager.
 
-#[cfg(unix)]
 mod agent;
+mod changes;
 mod clipboard;
 mod commands;
 mod exit;
+mod masking;
 mod prompt;
 mod reader;
 mod sealed_key;
@@ -112,12 +113,16 @@ enum Command {
         field: Option<String>,
     },
     /// Keep the vault open for a while so the next commands don't ask for the master password:
-    /// a small agent of this user's holds it in memory (Linux and other Unix systems). On
-    /// Windows the open desktop app plays that part.
+    /// a small agent of this user's holds it in memory. It answers reads, and `add`, `edit` and
+    /// `rm` (to the trash) unless --read-only. On Windows the open desktop app, when it
+    /// answers, still comes first for references.
     Unlock {
         /// Lock after this many minutes without a command (1 to 480).
         #[arg(long, default_value_t = 10, value_name = "MINUTES")]
         timeout: u64,
+        /// Answer reads only: changes still ask for the master password.
+        #[arg(long)]
+        read_only: bool,
     },
     /// End the agent of `vault unlock` now.
     Lock,
@@ -137,6 +142,8 @@ enum Command {
     Agent {
         #[arg(long)]
         minutes: u64,
+        #[arg(long)]
+        read_only: bool,
     },
     /// Add an item.
     Add(AddArgs),
@@ -144,7 +151,8 @@ enum Command {
     Show(ShowArgs),
     /// Change fields of an item.
     Edit(EditArgs),
-    /// Delete an item.
+    /// Move an item to the trash (the apps restore it within 30 days), or delete it for good
+    /// with --permanently.
     #[command(alias = "remove")]
     Rm {
         /// Item id (prefix) or title.
@@ -152,6 +160,10 @@ enum Command {
         /// Do not ask for confirmation.
         #[arg(long)]
         yes: bool,
+        /// Delete it for good, from every device the vault syncs with (also an item already in
+        /// the trash). Always asks for the master password.
+        #[arg(long)]
+        permanently: bool,
     },
     /// Generate a random password (no vault needed).
     Generate(GenerateArgs),
@@ -219,6 +231,11 @@ enum Command {
         /// its other values are set as they are.
         #[arg(long = "env-file", value_name = "FILE")]
         env_file: Vec<PathBuf>,
+        /// Pass the program's output on as it is: by default each secret it was given is
+        /// replaced by <concealed by vault> in what it prints (and it prints to a pipe, not the
+        /// terminal).
+        #[arg(long)]
+        no_masking: bool,
         /// The program and its arguments, after --.
         #[arg(last = true, required = true, value_name = "PROGRAM")]
         command: Vec<String>,
@@ -244,6 +261,32 @@ enum Command {
     /// WebDAV folder (Nextcloud, a NAS). Each device writes only its own sealed copy there;
     /// the others' copies are merged in. The place is remembered after the first time.
     Sync(SyncArgs),
+    /// Print the shell's completion script (docs/CLI.md says where each shell reads it).
+    Completions {
+        #[arg(value_enum)]
+        shell: ShellArg,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ShellArg {
+    Bash,
+    Zsh,
+    Fish,
+    Powershell,
+}
+
+/// The custom field options of `vault add` and `vault edit`.
+#[derive(Debug, Args)]
+struct FieldSetArgs {
+    /// Add a field, or change a plain one: NAME=VALUE (again for more). Never for a hidden
+    /// value: that is --hidden-field.
+    #[arg(long = "field", value_name = "NAME=VALUE")]
+    field: Vec<String>,
+    /// Add a hidden field, or change one (a plain one becomes hidden): its value is typed at a
+    /// hidden prompt, or read from stdin with --password-stdin, one line each in order.
+    #[arg(long = "hidden-field", value_name = "NAME")]
+    hidden_field: Vec<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -382,12 +425,15 @@ struct AddArgs {
     url: Vec<String>,
     #[arg(long)]
     notes: Option<String>,
-    /// TOTP secret: `-` asks for it without showing it. A value written here stays in the
-    /// shell's history: said loudly.
-    #[arg(long)]
+    /// Add a one-time code: `--totp -` asks for its secret (Base32 or an otpauth:// link) at
+    /// a hidden prompt, or reads it from stdin with --password-stdin. Never the secret itself:
+    /// the shell's history would keep it.
+    #[arg(long, value_name = "-")]
     totp: Option<String>,
     #[arg(long)]
     favorite: bool,
+    #[command(flatten)]
+    fields: FieldSetArgs,
     /// Generate the password instead of typing it.
     #[arg(short, long)]
     generate: bool,
@@ -424,9 +470,24 @@ struct EditArgs {
     url: Vec<String>,
     #[arg(long)]
     notes: Option<String>,
-    /// New TOTP secret: `-` asks for it without showing it; an empty string removes it.
-    #[arg(long)]
+    /// A new one-time code: `--totp -` asks for its secret at a hidden prompt (or reads it from
+    /// stdin with --password-stdin); `--totp ""` removes it. Never the secret itself.
+    #[arg(long, value_name = "-")]
     totp: Option<String>,
+    #[command(flatten)]
+    fields: FieldSetArgs,
+    /// Rename a field: OLD=NEW (again for more).
+    #[arg(long = "rename-field", value_name = "OLD=NEW")]
+    rename_field: Vec<String>,
+    /// Hide a field's value (shown only when asked).
+    #[arg(long = "hide-field", value_name = "NAME")]
+    hide_field: Vec<String>,
+    /// Show a hidden field's value like any other.
+    #[arg(long = "unhide-field", value_name = "NAME")]
+    unhide_field: Vec<String>,
+    /// Remove a field.
+    #[arg(long = "remove-field", value_name = "NAME")]
+    remove_field: Vec<String>,
     #[arg(long)]
     favorite: Option<bool>,
     /// Type a new password.
@@ -546,20 +607,22 @@ fn run() -> Result<i32> {
         quiet: cli.quiet,
         local: cli.local,
     };
-    if let Some(totp) = match &command {
-        Command::Add(args) => args.totp.as_deref(),
-        Command::Edit(args) => args.totp.as_deref(),
+    // A one-time code's secret as an argument would stay in the shell's history and show in
+    // the list of processes: refused before anything is opened.
+    let totp = match &command {
+        Command::Add(args) => args.totp.as_deref().map(|t| (t, false)),
+        Command::Edit(args) => args.totp.as_deref().map(|t| (t, true)),
         _ => None,
-    } && !totp.is_empty()
+    };
+    if let Some((totp, removable)) = totp
         && totp != "-"
+        && !(removable && totp.is_empty())
     {
-        // Kept working for older scripts, but said loudly: the shell's history and the list
-        // of processes now hold the secret.
-        eprintln!(
-            "WARNING: a TOTP secret written on the command line stays in your shell's history \
-             and is visible to other programs while the command runs. Use --totp - to type it \
-             at a hidden prompt."
-        );
+        return Err(exit::usage(
+            "a TOTP secret written on the command line stays in your shell's history and is \
+             visible to other programs while the command runs: use --totp - (it asks at a \
+             hidden prompt, or reads standard input with --password-stdin)",
+        ));
     }
     let done = match command {
         Command::Ui { mouse } => tui::run(&ctx, mouse),
@@ -570,16 +633,34 @@ fn run() -> Result<i32> {
         Command::Clip { item, field } => {
             secrets::clip(&ctx, &mut prompter, &item, field.as_deref())
         }
-        Command::Unlock { timeout } => commands::unlock(&ctx, &mut prompter, timeout),
+        Command::Unlock { timeout, read_only } => {
+            commands::unlock(&ctx, &mut prompter, timeout, read_only)
+        }
         Command::Lock => commands::lock(&ctx),
         Command::Status => commands::status(&ctx),
         Command::Remember { sealed_file } => commands::remember(&ctx, &mut prompter, sealed_file),
-        Command::Agent { minutes } => commands::agent(&ctx, minutes),
+        Command::Agent { minutes, read_only } => commands::agent(&ctx, minutes, read_only),
         Command::Run {
             env,
             env_file,
+            no_masking,
             command,
-        } => return secrets::run(&ctx, &mut prompter, env, env_file, command),
+        } => {
+            return secrets::run(
+                &ctx,
+                &mut prompter,
+                secrets::RunRequest {
+                    env,
+                    env_files: env_file,
+                    masking: !no_masking,
+                    command,
+                },
+            );
+        }
+        Command::Completions { shell } => {
+            completions(shell);
+            Ok(())
+        }
         Command::Inject { input, output } => secrets::inject(&ctx, &mut prompter, input, output),
         Command::GitCredential { .. } => Ok(()),
         Command::Init(args) => commands::init(
@@ -616,6 +697,11 @@ fn run() -> Result<i32> {
                 notes: args.notes,
                 totp: args.totp,
                 favorite: args.favorite,
+                fields: changes::FieldArgs {
+                    set: args.fields.field,
+                    hidden: args.fields.hidden_field,
+                    ..changes::FieldArgs::default()
+                },
                 generate: args
                     .generate
                     .then(|| commands::Recipe::new(args.length, args.words)),
@@ -635,13 +721,25 @@ fn run() -> Result<i32> {
                 notes: args.notes,
                 totp: args.totp,
                 favorite: args.favorite,
+                fields: changes::FieldArgs {
+                    set: args.fields.field,
+                    hidden: args.fields.hidden_field,
+                    rename: args.rename_field,
+                    hide: args.hide_field,
+                    unhide: args.unhide_field,
+                    remove: args.remove_field,
+                },
                 new_password: args.password,
                 generate: args
                     .generate
                     .then(|| commands::Recipe::new(args.length, args.words)),
             },
         ),
-        Command::Rm { item, yes } => commands::remove(&ctx, &mut prompter, &item, yes),
+        Command::Rm {
+            item,
+            yes,
+            permanently,
+        } => commands::remove(&ctx, &mut prompter, &item, yes, permanently),
         Command::Generate(args) => {
             let recipe = match args.words {
                 Some(words) => commands::Recipe::Passphrase(generator::PassphraseOptions {
@@ -731,6 +829,23 @@ fn run() -> Result<i32> {
         ),
     };
     done.map(|()| exit::OK)
+}
+
+/// `vault completions <shell>`: the script on standard output.
+fn completions(shell: ShellArg) {
+    use clap_complete::Shell;
+    let shell = match shell {
+        ShellArg::Bash => Shell::Bash,
+        ShellArg::Zsh => Shell::Zsh,
+        ShellArg::Fish => Shell::Fish,
+        ShellArg::Powershell => Shell::PowerShell,
+    };
+    // The hidden agent left out: a person never types it.
+    let full = <Cli as clap::CommandFactory>::command();
+    let mut command = clap::Command::new("vault")
+        .args(full.get_arguments().cloned())
+        .subcommands(full.get_subcommands().filter(|c| !c.is_hide_set()).cloned());
+    clap_complete::generate(shell, &mut command, "vault", &mut std::io::stdout());
 }
 
 impl From<KindArg> for vault_core::ItemKind {

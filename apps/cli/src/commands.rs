@@ -10,10 +10,15 @@ use vault_core::{
     storage,
     totp::Totp,
 };
-use vault_platform::secret_store::{self, Kept};
+use vault_platform::{
+    cli_link::Secret,
+    secret_store::{self, Kept},
+};
 use zeroize::Zeroizing;
 
 use crate::{
+    agent,
+    changes::{self, Changes, FieldArgs},
     clipboard, exit,
     prompt::Prompter,
     reader::{self, Reader},
@@ -119,6 +124,7 @@ pub struct NewItem {
     pub notes: Option<String>,
     pub totp: Option<String>,
     pub favorite: bool,
+    pub fields: FieldArgs,
     /// Generate the password with this recipe instead of prompting.
     pub generate: Option<Recipe>,
 }
@@ -131,8 +137,68 @@ pub struct ItemChanges {
     pub notes: Option<String>,
     pub totp: Option<String>,
     pub favorite: Option<bool>,
+    pub fields: FieldArgs,
     pub new_password: bool,
     pub generate: Option<Recipe>,
+}
+
+/// Where a change is made: the agent of `vault unlock` when one holds the vault open and takes
+/// changes, else the vault opened here with the master password.
+enum Writer {
+    Agent(agent::Client),
+    Here(Box<Session>),
+}
+
+impl Writer {
+    fn choose(ctx: &Context, prompter: &mut Prompter) -> Result<Self> {
+        if !ctx.local
+            && !prompter.is_script()
+            && let Some(client) = agent::Client::find(&ctx.path)?
+        {
+            if !client.status()?.read_only {
+                return Ok(Self::Agent(client));
+            }
+            prompter.note(
+                "The agent answers reads only (`vault unlock --read-only`): this change asks for \
+                 the master password.",
+            );
+        }
+        Ok(Self::Here(Box::new(ctx.unlock(prompter)?)))
+    }
+}
+
+/// The one-time code's secret (`--totp -` typed, or `--totp ""` to remove it), the password
+/// (generated, or typed when `ask_password` names the prompt) and the hidden fields' values,
+/// asked in that order.
+fn gather(
+    prompter: &mut Prompter,
+    changes: &mut Changes,
+    totp: Option<String>,
+    password: Option<&Recipe>,
+    ask_password: Option<&str>,
+    fields: &FieldArgs,
+) -> Result<()> {
+    if let Some(totp) = totp {
+        let totp = typed_totp(prompter, totp)?;
+        if !totp.is_empty() {
+            Totp::parse(&totp).map_err(explain)?;
+        }
+        changes.totp = Some(Secret::new(&totp));
+    }
+    if let Some(recipe) = password {
+        changes.password = Some(Secret::new(&recipe.make()?));
+    } else if let Some(label) = ask_password {
+        let typed = if label.starts_with("New") {
+            prompter.new_secret(label)?
+        } else {
+            prompter.secret(label)?
+        };
+        changes.password = Some(Secret::new(&typed));
+    }
+    changes.fields = changes::field_edits(fields, |name| {
+        prompter.secret(&format!("Value of the hidden field \"{name}\""))
+    })?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -357,40 +423,51 @@ pub fn list(ctx: &Context, prompter: &mut Prompter, search: Option<&str>) -> Res
 }
 
 pub fn add(ctx: &Context, prompter: &mut Prompter, new: NewItem) -> Result<()> {
-    let mut session = ctx.unlock(prompter)?;
-    let mut item = ItemData::new(new.kind, &new.title);
-    item.username = new.username.unwrap_or_default();
-    item.urls = new.urls;
-    item.notes = new.notes.unwrap_or_default();
-    item.favorite = new.favorite;
-    if let Some(totp) = new.totp {
-        let mut totp = typed_totp(prompter, totp)?;
-        Totp::parse(&totp).map_err(explain)?;
-        item.totp = std::mem::take(&mut *totp);
-    }
-    let generated = match &new.generate {
-        Some(recipe) => {
-            item.password = recipe.make()?.to_string();
-            true
-        }
-        None if new.kind == ItemKind::Login => {
-            item.password = prompter
-                .secret("Password for the item (empty for none)")?
-                .to_string();
-            false
-        }
-        None => false,
+    // Wrong field options are refused before anything is opened or typed.
+    changes::field_edits(&new.fields, |_| Ok(Zeroizing::new(String::new())))?;
+    let mut writer = Writer::choose(ctx, prompter)?;
+    let mut changes = Changes {
+        username: new.username,
+        urls: (!new.urls.is_empty()).then_some(new.urls),
+        notes: new.notes,
+        favorite: Some(new.favorite),
+        ..Changes::default()
     };
-    // No item lock check to add: the new item is sealed the next time the lock opens.
-    let id = session.vault.add_item(&item).map_err(explain)?;
-    session.save()?;
-    say!(ctx, "Added {} ({})", item.title, &id.to_hex()[..8]);
-    if generated {
+    let ask = (new.generate.is_none() && new.kind == ItemKind::Login)
+        .then_some("Password for the item (empty for none)");
+    gather(
+        prompter,
+        &mut changes,
+        new.totp,
+        new.generate.as_ref(),
+        ask,
+        &new.fields,
+    )?;
+    let generated = new.generate.is_some().then(|| {
+        changes
+            .password
+            .as_ref()
+            .map_or(0, |p| p.as_str().chars().count())
+    });
+    let (id, title) = match &mut writer {
+        Writer::Agent(client) => {
+            client.add(prompter, reader::kind_name(new.kind), &new.title, changes)?
+        }
+        Writer::Here(session) => {
+            let mut item = ItemData::new(new.kind, &new.title);
+            changes::apply(&mut item, &changes)?;
+            // No item lock check to add: the new item is sealed the next time the lock opens.
+            let id = session.vault.add_item(&item).map_err(explain)?;
+            session.save()?;
+            (id.to_hex(), item.title.clone())
+        }
+    };
+    say!(ctx, "Added {} ({})", title, &id[..8]);
+    if let Some(length) = generated {
         say!(
             ctx,
-            "A {}-character password was generated; use `vault show {} --copy` to use it.",
-            item.password.chars().count(),
-            &id.to_hex()[..8]
+            "A {length}-character password was generated; use `vault show {} --copy` to use it.",
+            &id[..8]
         );
     }
     Ok(())
@@ -524,66 +601,109 @@ fn typed_totp(prompter: &mut Prompter, given: String) -> Result<Zeroizing<String
     Ok(typed)
 }
 
-pub fn edit(ctx: &Context, prompter: &mut Prompter, changes: ItemChanges) -> Result<()> {
-    let mut session = ctx.unlock(prompter)?;
-    let id = reader::find(&session.vault, &changes.item, 4, true)?;
-    let mut item = session.open_item(&id, prompter)?;
-
-    if let Some(title) = changes.title {
-        item.title = title;
-    }
-    if let Some(username) = changes.username {
-        item.username = username;
-    }
-    if !changes.urls.is_empty() {
-        item.urls = changes.urls;
-    }
-    if let Some(notes) = changes.notes {
-        item.notes = notes;
-    }
-    if let Some(totp) = changes.totp {
-        let mut totp = typed_totp(prompter, totp)?;
-        if !totp.is_empty() {
-            Totp::parse(&totp).map_err(explain)?;
+pub fn edit(ctx: &Context, prompter: &mut Prompter, edits: ItemChanges) -> Result<()> {
+    // Wrong field options are refused before anything is opened or typed.
+    changes::field_edits(&edits.fields, |_| Ok(Zeroizing::new(String::new())))?;
+    let mut changes = Changes {
+        title: edits.title,
+        username: edits.username,
+        urls: (!edits.urls.is_empty()).then_some(edits.urls),
+        notes: edits.notes,
+        favorite: edits.favorite,
+        ..Changes::default()
+    };
+    let ask = edits.new_password.then_some("New password for the item");
+    let title = match Writer::choose(ctx, prompter)? {
+        Writer::Agent(client) => {
+            gather(
+                prompter,
+                &mut changes,
+                edits.totp,
+                edits.generate.as_ref(),
+                ask,
+                &edits.fields,
+            )?;
+            client.edit(prompter, &edits.item, changes)?.1
         }
-        item.totp = std::mem::take(&mut *totp);
-    }
-    if let Some(favorite) = changes.favorite {
-        item.favorite = favorite;
-    }
-    if let Some(recipe) = &changes.generate {
-        item.password = recipe.make()?.to_string();
-    } else if changes.new_password {
-        item.password = prompter
-            .new_secret("New password for the item")?
-            .to_string();
-    }
-    item.touch();
-    session.vault.update_item(&id, &item).map_err(explain)?;
-    session.save()?;
-    say!(ctx, "Updated {}", item.title);
+        Writer::Here(mut session) => {
+            let id = reader::find(&session.vault, &edits.item, 4, true)?;
+            let mut item = session.open_item(&id, prompter)?;
+            gather(
+                prompter,
+                &mut changes,
+                edits.totp,
+                edits.generate.as_ref(),
+                ask,
+                &edits.fields,
+            )?;
+            changes::apply(&mut item, &changes)?;
+            item.touch();
+            session.vault.update_item(&id, &item).map_err(explain)?;
+            session.save()?;
+            item.title.clone()
+        }
+    };
+    say!(ctx, "Updated {title}");
     Ok(())
 }
 
-pub fn remove(ctx: &Context, prompter: &mut Prompter, query: &str, yes: bool) -> Result<()> {
-    let mut session = ctx.unlock(prompter)?;
-    let id = reader::find(&session.vault, query, 4, true)?;
-    // Behind the item lock, deleting asks for its PIN or password like showing does: the
-    // deletion goes to every device the vault syncs with. Nothing is changed before it passes.
-    let item = session.open_item(&id, prompter)?;
-    if !yes {
-        let answer = prompter.line(&format!("Type the title \"{}\" to delete it", item.title))?;
-        if answer != item.title {
-            bail!("not deleted (title did not match)");
+/// `vault rm`: to the trash (through the agent too), or with `permanently` deleted for good
+/// with the master password (an item in the trash too).
+pub fn remove(
+    ctx: &Context,
+    prompter: &mut Prompter,
+    query: &str,
+    yes: bool,
+    permanently: bool,
+) -> Result<()> {
+    let confirm = |prompter: &mut Prompter, title: &str| -> Result<()> {
+        if !yes {
+            let answer = prompter.line(&format!("Type the title \"{title}\" to delete it"))?;
+            if answer != title {
+                bail!("not deleted (title did not match)");
+            }
         }
+        Ok(())
+    };
+    if permanently {
+        let mut session = ctx.unlock(prompter)?;
+        let id = reader::find_any(&session.vault, query)?;
+        // Behind the item lock, deleting asks for its PIN or password like showing does: the
+        // deletion goes to every device the vault syncs with. Nothing is changed before it
+        // passes.
+        let item = session.open_item(&id, prompter)?;
+        confirm(prompter, &item.title)?;
+        session.vault.remove_item(&id).map_err(explain)?;
+        session.save()?;
+        say!(
+            ctx,
+            "Deleted {} for good. The previous file is kept as {}.",
+            item.title,
+            storage::backup_path(&session.path).display()
+        );
+        return Ok(());
     }
-    session.vault.remove_item(&id).map_err(explain)?;
-    session.save()?;
+    let title = match Writer::choose(ctx, prompter)? {
+        Writer::Agent(client) => {
+            let (id, title) = client.name(query)?;
+            confirm(prompter, &title)?;
+            client.trash(prompter, &id)?;
+            title
+        }
+        Writer::Here(mut session) => {
+            let id = reader::find(&session.vault, query, 4, true)?;
+            // The trash syncs as any change: behind the item lock it asks for it too.
+            let item = session.open_item(&id, prompter)?;
+            confirm(prompter, &item.title)?;
+            session.vault.trash_item(&id).map_err(explain)?;
+            session.save()?;
+            item.title.clone()
+        }
+    };
     say!(
         ctx,
-        "Deleted {}. The previous file is kept as {}.",
-        item.title,
-        storage::backup_path(&session.path).display()
+        "Moved {title} to the trash: the apps restore it for 30 days, then it is deleted for good \
+         (`vault rm --permanently` deletes it now)."
     );
     Ok(())
 }
@@ -1038,8 +1158,7 @@ pub fn forget(ctx: &Context) -> Result<()> {
     } else {
         say!(ctx, "This device did not have the Secret Key stored.");
     }
-    #[cfg(unix)]
-    if crate::agent::lock(&ctx.path)? {
+    if agent::lock(&ctx.path)? {
         say!(ctx, "The agent of `vault unlock` was ended too.");
     }
     Ok(())
@@ -1085,77 +1204,57 @@ pub fn remember(ctx: &Context, prompter: &mut Prompter, sealed_file: bool) -> Re
     Ok(())
 }
 
-/// `vault unlock`: Linux and other Unix systems start the agent; Windows leaves it to the app.
-pub fn unlock(ctx: &Context, prompter: &mut Prompter, minutes: u64) -> Result<()> {
-    #[cfg(unix)]
-    {
-        crate::agent::unlock(&ctx.path, || ctx.unlock(prompter), minutes)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (prompter, minutes);
-        let _ = ctx;
-        bail!(
-            "on Windows the open desktop app keeps the vault unlocked for commands: unlock it \
-             there and turn on Settings → Security → \"The vault command\". `vault read`, `run`, \
-             `inject` and `clip` then ask it (each use approved in the app); without it they ask \
-             for the master password"
-        )
-    }
+/// `vault unlock`: starts the agent.
+pub fn unlock(ctx: &Context, prompter: &mut Prompter, minutes: u64, read_only: bool) -> Result<()> {
+    agent::unlock(&ctx.path, || ctx.unlock(prompter), minutes, read_only)
 }
 
 /// `vault lock`: ends the agent.
 pub fn lock(ctx: &Context) -> Result<()> {
-    #[cfg(unix)]
-    {
-        if crate::agent::lock(&ctx.path)? {
-            say!(ctx, "Locked: the agent ended.");
-        } else {
-            say!(ctx, "Nothing to lock: no agent holds this vault open.");
-        }
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
+    if agent::lock(&ctx.path)? {
+        say!(ctx, "Locked: the agent ended.");
+    } else if cfg!(windows) {
         say!(
             ctx,
-            "Nothing to lock here: the command keeps nothing open on Windows (lock the desktop app \
-             itself)."
+            "Nothing to lock: no agent holds this vault open (the desktop app locks by itself)."
         );
-        Ok(())
+    } else {
+        say!(ctx, "Nothing to lock: no agent holds this vault open.");
     }
+    Ok(())
 }
 
 /// `vault status`: what answers commands without a password, and how the Secret Key is kept.
 pub fn status(ctx: &Context) -> Result<()> {
-    #[cfg(unix)]
-    let agent = match crate::agent::Client::find(&ctx.path)? {
-        Some(client) => Some(client.status()?.1),
+    let agent = match agent::Client::find(&ctx.path)? {
+        Some(client) => Some(client.status()?),
         None => None,
     };
-    #[cfg(not(unix))]
-    let agent: Option<u64> = None;
     let keyring = secret_store::reachable();
     if ctx.json {
         return print_json(&serde_json::json!({
             "vault": ctx.path.display().to_string(),
             "unlocked": agent.is_some(),
-            "locks_in_seconds": agent,
+            "locks_in_seconds": agent.as_ref().map(|a| a.idle_left),
+            "read_only": agent.as_ref().map(|a| a.read_only),
             "keyring": keyring,
             "desktop_app": cfg!(windows),
         }));
     }
     println!("Vault:    {}", ctx.path.display());
-    match agent {
-        Some(left) => println!(
-            "Unlocked: yes, by the agent; it locks after {} min without use",
-            left.div_ceil(60)
-        ),
-        None if cfg!(windows) => println!(
-            "Unlocked: commands ask the desktop app when it runs with \"The vault command\" on, \
-             else the master password"
+    match &agent {
+        Some(agent) => println!(
+            "Unlocked: yes, by the agent{}; it locks after {} min without use",
+            if agent.read_only { " (reads only)" } else { "" },
+            agent.idle_left.div_ceil(60)
         ),
         None => println!("Unlocked: no (`vault unlock` keeps it open for a while)"),
+    }
+    if cfg!(windows) {
+        println!(
+            "App:      references ask the desktop app first when it runs with \"The vault \
+             command\" on"
+        );
     }
     println!(
         "Keyring:  {}",
@@ -1168,17 +1267,9 @@ pub fn status(ctx: &Context) -> Result<()> {
     Ok(())
 }
 
-/// `vault agent`: the process `vault unlock` starts (Unix).
-pub fn agent(ctx: &Context, minutes: u64) -> Result<()> {
-    #[cfg(unix)]
-    {
-        crate::agent::serve(&ctx.path, minutes)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (ctx, minutes);
-        bail!("there is no agent on this system")
-    }
+/// `vault agent`: the process `vault unlock` starts.
+pub fn agent(ctx: &Context, minutes: u64, read_only: bool) -> Result<()> {
+    agent::serve(&ctx.path, minutes, read_only)
 }
 
 /// What `vault sync` was asked to do.

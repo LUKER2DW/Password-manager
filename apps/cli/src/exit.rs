@@ -18,6 +18,7 @@ pub const LOCKED: i32 = 5;
 /// A failure with its own exit code, somewhere in an error's chain.
 #[derive(Debug)]
 pub enum Failure {
+    Usage(String),
     NotFound(String),
     Denied(String),
     Locked(String),
@@ -26,12 +27,19 @@ pub enum Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotFound(text) | Self::Denied(text) | Self::Locked(text) => f.write_str(text),
+            Self::Usage(text) | Self::NotFound(text) | Self::Denied(text) | Self::Locked(text) => {
+                f.write_str(text)
+            }
         }
     }
 }
 
 impl std::error::Error for Failure {}
+
+/// The command line was wrong, in a way clap can't tell (exit code 2).
+pub fn usage(text: impl Into<String>) -> anyhow::Error {
+    Failure::Usage(text.into()).into()
+}
 
 pub fn not_found(text: impl Into<String>) -> anyhow::Error {
     Failure::NotFound(text.into()).into()
@@ -51,6 +59,7 @@ pub fn code_of(error: &anyhow::Error) -> i32 {
         .chain()
         .find_map(|cause| cause.downcast_ref::<Failure>())
     {
+        Some(Failure::Usage(_)) => USAGE,
         Some(Failure::NotFound(_)) => NOT_FOUND,
         Some(Failure::Denied(_)) => DENIED,
         Some(Failure::Locked(_)) => LOCKED,
@@ -72,6 +81,7 @@ mod tests {
         assert_eq!(code_of(&wrapped), NOT_FOUND);
         assert_eq!(code_of(&denied("wrong")), DENIED);
         assert_eq!(code_of(&locked("locked")), LOCKED);
+        assert_eq!(code_of(&usage("wrong")), USAGE);
         assert_eq!((OK, USAGE), (0, 2));
     }
 }
