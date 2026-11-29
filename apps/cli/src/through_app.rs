@@ -147,9 +147,16 @@ mod tests {
 
     #[test]
     fn commands_are_shown_short() {
+        // The program by its file name only, as this system writes paths.
+        #[cfg(windows)]
         assert_eq!(
             shown(r"C:\tools\cargo.exe", &["publish".into()]),
             "cargo.exe publish"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            shown("/usr/local/bin/cargo", &["publish".into()]),
+            "cargo publish"
         );
         let long: Vec<String> = (0..100).map(|i| i.to_string()).collect();
         assert!(shown("x", &long).chars().count() <= 120);
