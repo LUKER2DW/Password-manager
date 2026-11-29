@@ -4077,6 +4077,26 @@ msgid "The secure desktop couldn't be shown ({}). Type the master password in th
 msgstr "A área de trabalho segura não pôde ser mostrada ({}). Digite a senha mestra no campo."
 
 msgctxt "Messages"
+msgid "The screen left the secure desktop before you pressed Enter: another program switched it, or Ctrl+Alt+Del was pressed. Nothing typed there was kept. If a prompt that looked like it came back on its own, don't trust it."
+msgstr "A tela saiu da área de trabalho segura antes de você apertar Enter: outro programa a trocou, ou Ctrl+Alt+Del foi apertado. Nada do que foi digitado lá foi guardado. Se um aviso parecido com ela voltou sozinho, não confie nele."
+
+msgctxt "Messages"
+msgid "Caps Lock is on"
+msgstr "O Caps Lock está ligado"
+
+msgctxt "Messages"
+msgid "Unlock Vault"
+msgstr "Destrancar o Vault"
+
+msgctxt "Messages"
+msgid "Type the master password of your vault. The name above isn't used."
+msgstr "Digite a senha mestra do seu cofre. O nome acima não é usado."
+
+msgctxt "Messages"
+msgid "Type the master password of {}. The name above isn't used."
+msgstr "Digite a senha mestra de {}. O nome acima não é usado."
+
+msgctxt "Messages"
 msgid "A copy from a device not in this vault's list was not used. It may be an older copy put back, or come from a device that was removed."
 msgstr "Uma cópia de um aparelho que não está na lista deste cofre não foi usada. Pode ser uma cópia antiga recolocada, ou vir de um aparelho que foi removido."
 

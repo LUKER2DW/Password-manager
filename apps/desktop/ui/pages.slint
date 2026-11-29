@@ -4495,7 +4495,7 @@ export component SettingsPage inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 Hint {
-                                    text: @tr("The unlock screen gets a link that switches to a desktop of its own, as Windows does for its own password prompts, with only a small window to type the master password in. Programs on your normal desktop can't record those keys or that screen there. It doesn't stop a program that already runs as you from joining that desktop, nor anything deeper in Windows. Screen readers, the on-screen keyboard and other input tools don't work there: the normal field stays. Esc, or two minutes, brings your desktop back.");
+                                    text: @tr("The unlock screen gets a button that switches to a desktop of its own, with only a small window to type the master password in. Other programs can't open that desktop, hook it, record its keys or capture its screen, and if one switches away, the prompt ends and says so. Where Windows' policy \"Require trusted path for credential entry\" is on, Windows' own secure screen asks instead, after Ctrl+Alt+Del: the strongest, since no program of yours can reach it or imitate it. Neither stops an administrator or anything deeper in Windows. Screen readers, the on-screen keyboard and other input tools don't work there: the normal field stays. Esc, or two minutes, brings your desktop back.");
                                 }
                             }
                         }

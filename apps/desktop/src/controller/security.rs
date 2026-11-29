@@ -197,10 +197,11 @@ impl Controller {
         self.show_security_log();
     }
 
-    /// The unlock screen's "Type it on a secure desktop": the master password typed in a
-    /// window on a desktop of its own (`vault_platform::secure_desktop`), off the UI thread,
-    /// then put in the master password's field and the vault unlocked with it. Never in the
-    /// headless tests: they don't switch the real desktop.
+    /// The unlock screen's "On a secure desktop": the master password typed on Windows' own
+    /// secure screen where the policy puts its prompt there, else in a window on the app's own
+    /// desktop (`vault_platform::secure_desktop`), off the UI thread, then put in the master
+    /// password's field and the vault unlocked with it. Never in the headless tests: they
+    /// don't switch the real desktop.
     pub(super) fn secure_unlock(&self) {
         let app = self.app();
         if app.get_busy() || self.state.borrow().runner == super::Runner::Inline {
@@ -212,10 +213,15 @@ impl Controller {
             use vault_platform::secure_desktop::{self, PromptWords};
 
             let messages = app.global::<crate::ui::Messages>();
+            // The vault as the title bar names it while locked: its file's name.
+            let vault = app.get_vault_stem();
             let words = PromptWords {
                 title: messages.invoke_secure_prompt(0).into(),
                 lead: messages.invoke_secure_prompt(1).into(),
                 keys: messages.invoke_secure_prompt(2).into(),
+                caps: messages.invoke_secure_prompt(3).into(),
+                windows_caption: messages.invoke_secure_prompt(4).into(),
+                windows_message: messages.invoke_secure_prompt_message(vault).into(),
             };
             self.set_error(super::error::NONE, "");
             // Windows shows this window's last frame when it switches back: every eye is
@@ -259,6 +265,7 @@ impl Controller {
                 self.unlock();
             }
             Ok(Prompted::Cancelled) => {}
+            Ok(Prompted::SwitchedAway) => self.set_error(super::error::SECURE_DESKTOP_LEFT, ""),
             Err(why) => self.set_error(super::error::SECURE_DESKTOP, &why),
         }
     }

@@ -5453,6 +5453,26 @@ msgid "Enter unlocks · Esc goes back without unlocking · after 2 minutes it go
 msgstr "Enter destranca · Esc volta sem destrancar · depois de 2 minutos volta sozinho"
 
 msgctxt "Messages"
+msgid "Caps Lock is on"
+msgstr "O Caps Lock está ligado"
+
+msgctxt "Messages"
+msgid "The screen left the secure desktop before you pressed Enter: another program switched it, or Ctrl+Alt+Del was pressed. Nothing typed there was kept. If a prompt that looked like it came back on its own, don't trust it."
+msgstr "A tela saiu da área de trabalho segura antes de você apertar Enter: outro programa a trocou, ou Ctrl+Alt+Del foi apertado. Nada do que foi digitado lá foi guardado. Se um aviso parecido com ela voltou sozinho, não confie nele."
+
+msgctxt "Messages"
+msgid "Unlock Vault"
+msgstr "Destrancar o Vault"
+
+msgctxt "Messages"
+msgid "Type the master password of your vault. The name above isn't used."
+msgstr "Digite a senha mestra do seu cofre. O nome acima não é usado."
+
+msgctxt "Messages"
+msgid "Type the master password of {}. The name above isn't used."
+msgstr "Digite a senha mestra de {}. O nome acima não é usado."
+
+msgctxt "Messages"
 msgid "An entry that couldn't be read: it was altered, or written with another key"
 msgstr "Um registro que não pôde ser lido: foi alterado, ou escrito com outra chave"
 
@@ -5625,8 +5645,8 @@ msgid "Offer to type it on a secure desktop"
 msgstr "Oferecer digitá-la numa área de trabalho segura"
 
 msgctxt "SettingsPage"
-msgid "The unlock screen gets a link that switches to a desktop of its own, as Windows does for its own password prompts, with only a small window to type the master password in. Programs on your normal desktop can't record those keys or that screen there. It doesn't stop a program that already runs as you from joining that desktop, nor anything deeper in Windows. Screen readers, the on-screen keyboard and other input tools don't work there: the normal field stays. Esc, or two minutes, brings your desktop back."
-msgstr "A tela de destrancar ganha um link que muda para uma área de trabalho só do app, como o Windows faz nos próprios pedidos de senha, com apenas uma janela pequena para digitar a senha mestra. Programas na sua área de trabalho normal não conseguem gravar essas teclas nem essa tela ali. Não impede um programa que já roda como você de entrar nessa área de trabalho, nem nada mais fundo no Windows. Leitores de tela, o teclado virtual e outras ferramentas de digitação não funcionam ali: o campo normal continua. Esc, ou dois minutos, traz sua área de trabalho de volta."
+msgid "The unlock screen gets a button that switches to a desktop of its own, with only a small window to type the master password in. Other programs can't open that desktop, hook it, record its keys or capture its screen, and if one switches away, the prompt ends and says so. Where Windows' policy \"Require trusted path for credential entry\" is on, Windows' own secure screen asks instead, after Ctrl+Alt+Del: the strongest, since no program of yours can reach it or imitate it. Neither stops an administrator or anything deeper in Windows. Screen readers, the on-screen keyboard and other input tools don't work there: the normal field stays. Esc, or two minutes, brings your desktop back."
+msgstr "A tela de destrancar ganha um botão que muda para uma área de trabalho só do app, com apenas uma janela pequena para digitar a senha mestra. Outros programas não conseguem abrir essa área de trabalho, se enganchar nela, gravar suas teclas nem capturar sua tela, e se algum trocar de área de trabalho, o pedido acaba e avisa. Onde a política do Windows \"Exigir caminho confiável para entrada de credenciais\" está ligada, quem pede é a tela segura do próprio Windows, depois do Ctrl+Alt+Del: a mais forte, já que nenhum programa seu consegue alcançá-la nem imitá-la. Nenhuma das duas impede um administrador ou algo mais fundo no Windows. Leitores de tela, o teclado virtual e outras ferramentas de digitação não funcionam lá: o campo normal continua. Esc, ou dois minutos, traz sua área de trabalho de volta."
 
 msgctxt "SettingsPage"
 msgid "Security log"

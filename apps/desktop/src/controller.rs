@@ -238,6 +238,9 @@ mod error {
     pub const BAD_EXPIRY: i32 = 94;
     /// The secure desktop couldn't be shown (detail: what Windows said).
     pub const SECURE_DESKTOP: i32 = 95;
+    /// The screen left the secure desktop before Enter (another program switched desktops,
+    /// or Ctrl+Alt+Del): nothing typed was kept.
+    pub const SECURE_DESKTOP_LEFT: i32 = 240;
     /// Authenticator → From a QR picture…: no QR code holding a key in the picture, or the
     /// picture couldn't be read (the detail says why).
     pub const NO_QR_KEY: i32 = 140;
