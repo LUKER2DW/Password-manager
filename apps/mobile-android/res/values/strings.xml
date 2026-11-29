@@ -24,7 +24,7 @@
     <string name="autofill_link_yes">Link</string>
     <string name="autofill_link_update">Link and update the password</string>
     <string name="autofill_link_no">Keep them apart</string>
-    <string name="autofill_linked">Linked: the app now uses the website's login.</string>
+    <string name="autofill_linked">Linked: the app now uses the website\'s login.</string>
     <string name="autofill_not_linked">Not linked: the logins changed meanwhile, or the vault is locked. Both logins are kept.</string>
     <string name="passkey_label">Vault</string>
     <string name="passkey_account">Vault</string>
