@@ -267,8 +267,12 @@ mod windows_hello {
         }
     }
 
-    /// The Windows Hello dialog can open behind the app window when a desktop app asks for it;
-    /// while waiting, keep bringing it to the front.
+    /// The Windows Hello dialog can open behind other windows when a desktop app asks for it
+    /// (always so when the app asks for the browser extension: the browser is in front); while
+    /// waiting, keep bringing it to the front until it is there. Windows lets a program do that
+    /// only while it may set the foreground itself: the app in front, or one given the right by
+    /// the program in front (the extension's native host hands it on before each request,
+    /// `browser_link::request`). The right is handed on to the dialog's own process too.
     struct PromptFocus(Arc<AtomicBool>);
 
     impl PromptFocus {
@@ -278,10 +282,12 @@ mod windows_hello {
             let flag = done.clone();
             std::thread::spawn(move || {
                 use windows_sys::Win32::UI::WindowsAndMessaging::{
-                    FindWindowW, SetForegroundWindow,
+                    AllowSetForegroundWindow, BringWindowToTop, FindWindowW, GetForegroundWindow,
+                    GetWindowThreadProcessId, SetForegroundWindow,
                 };
                 let class: Vec<u16> = "Credential Dialog Xaml Host\0".encode_utf16().collect();
-                for _ in 0..40 {
+                // About eight seconds: the dialog may take a moment to appear.
+                for _ in 0..80 {
                     if flag.load(Ordering::Relaxed) {
                         return;
                     }
@@ -290,9 +296,19 @@ mod windows_hello {
                     let hwnd = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
                     if !hwnd.is_null() {
                         // SAFETY: `hwnd` was just returned by FindWindowW; a stale handle only
-                        // makes the call fail.
-                        unsafe { SetForegroundWindow(hwnd) };
-                        return;
+                        // makes these calls fail. `pid` is a valid output for the call.
+                        unsafe {
+                            if GetForegroundWindow() == hwnd {
+                                return;
+                            }
+                            let mut pid = 0u32;
+                            GetWindowThreadProcessId(hwnd, &mut pid);
+                            if pid != 0 {
+                                AllowSetForegroundWindow(pid);
+                            }
+                            BringWindowToTop(hwnd);
+                            SetForegroundWindow(hwnd);
+                        }
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }

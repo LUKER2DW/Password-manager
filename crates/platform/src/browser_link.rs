@@ -680,6 +680,16 @@ mod imp {
         if !(known && process_image(pid).is_some_and(|image| accept(&image))) {
             bail!("the pipe belongs to another program");
         }
+        // The caller was started by the program in front (a browser starting its native host,
+        // a terminal running `vault`), so Windows lets it hand that right on: the app may then
+        // bring a window of its own forward for this request (the Windows Hello prompt it
+        // asks for, `quick_unlock.rs`), which Windows otherwise opens behind the browser. Only
+        // to the program just checked to be the app; it lasts until the person's next input.
+        // SAFETY: a plain call with a process id; it fails harmlessly when the right isn't ours.
+        #[allow(unsafe_code)]
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
+        }
         write_frame(&pipe, message)?;
         read_frame(&pipe)?.ok_or_else(|| anyhow!("the app hung up"))
     }
