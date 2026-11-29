@@ -488,6 +488,12 @@ fn main() {
     );
     app.invoke_save_item();
     camera.shot("item-card", "A card: drawn as one, then its rows");
+    app.invoke_toggle_card_code();
+    camera.shot(
+        "item-card-code",
+        "A card's security code shown with its own eye: the card turns to its back",
+    );
+    app.invoke_toggle_card_code();
     app.invoke_edit_item();
     camera.shot_scrolled("editor-card-end", "A card's editor: notes and its options");
     app.invoke_cancel_edit();
@@ -556,6 +562,8 @@ fn main() {
     app.set_ed_ssh_host("192.168.100.1".into());
     app.set_ed_ssh_port("22".into());
     app.invoke_ed_ssh_generate();
+    // On Android the system makes RSA keys too.
+    app.set_can_make_rsa(true);
     camera.shot("editor-ssh", "An SSH key: where it connects, then the key");
     camera.shot_scrolled(
         "editor-ssh-end",
@@ -710,7 +718,8 @@ fn main() {
         line(2, "2026-11-27 21:12", "", "", "password"),
         line(1, "2026-11-27 08:03", "", "", "device"),
     ])));
-    app.set_security_log_more(4);
+    app.set_security_log_pages(2);
+    app.set_check_lasts(1);
     tall(&mut camera, 2.35);
     camera.shot(
         "settings-security",
@@ -1004,6 +1013,14 @@ fn main() {
         "recover",
         "Forgot the master password: the kit's three parts, then a new one",
     );
+    type_secret(&app, 12, "A0-ABCDEFG-HJKMNPQ-RS");
+    app.global::<Secrets>().invoke_toggle_shown(12);
+    camera.shot(
+        "recover-part-shown",
+        "A recovery part shown with its eye, in the kit's boxes (demo value)",
+    );
+    app.global::<Secrets>().invoke_toggle_shown(12);
+    type_secret(&app, 12, "");
     app.invoke_recover();
     camera.shot("recover-wrong", "Recovery: what is missing, in words");
     app.set_recovered_key("S0-ABCDEFG-HJKMNPQ-RSTVWXY-Z012345".into());

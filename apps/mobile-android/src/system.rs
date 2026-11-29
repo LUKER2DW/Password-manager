@@ -1,8 +1,9 @@
 //! What only Android does, for the controller (`vault_mobile::System`), through the activity
 //! (`java/org/passwordvault/phone/VaultActivity.java` and `Biometrics.java`): fingerprint
 //! unlock, the check before each use of a secret, keeping the app out of screenshots,
-//! Android's autofill settings, installing an update. Answers that need the person come back to the native methods at the end of this
-//! file, and go on to the controller on the UI thread.
+//! Android's autofill settings, installing an update, an RSA key for the SSH key editor, the
+//! clipboard's alarm. Answers that need the person (or take a while) come back to the native
+//! methods at the end of this file, and go on to the controller on the UI thread.
 
 use jni::{
     JNIEnv,
@@ -11,7 +12,7 @@ use jni::{
 };
 use vault_mobile::{
     PromptWords, System,
-    system::{PageBudget, PdfPage, PdfPages},
+    system::{PageBudget, PdfPage, PdfPages, RsaNumbers},
 };
 use zeroize::Zeroizing;
 
@@ -227,6 +228,58 @@ impl System for AndroidSystem {
     fn scan_code(&self, purpose: i32) -> Result<(), String> {
         crate::scan::scan(purpose)
     }
+
+    fn makes_rsa(&self) -> bool {
+        true
+    }
+
+    fn make_rsa_key(&self) -> Result<(), String> {
+        with_activity(|env, activity| {
+            env.call_method(activity, "makeRsaKey", "()V", &[])
+                .map(|_| ())
+        })
+    }
+
+    fn clear_clipboard_later(&self, seconds: Option<u32>) {
+        let seconds = seconds.map_or(-1, |s| jint::try_from(s).unwrap_or(jint::MAX));
+        let _ = with_activity(|env, activity| {
+            env.call_method(
+                activity,
+                "clearClipboardLater",
+                "(I)V",
+                &[JValue::Int(seconds)],
+            )
+            .map(|_| ())
+        });
+    }
+}
+
+/// `VaultActivity.rsaMade`: an RSA key's numbers, made by Android's own generator, or why not.
+/// Java's arrays are wiped on its side once this returns; the copies here wipe themselves.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_VaultActivity_rsaMade<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    n: JByteArray<'local>,
+    e: JByteArray<'local>,
+    d: JByteArray<'local>,
+    p: JByteArray<'local>,
+    q: JByteArray<'local>,
+    error: JString<'local>,
+) {
+    let mut number = |value: &JByteArray| bytes(&mut env, value).map(Zeroizing::new);
+    let numbers = (|| {
+        Some(RsaNumbers {
+            n: number(&n)?,
+            e: number(&e)?,
+            d: number(&d)?,
+            p: number(&p)?,
+            q: number(&q)?,
+        })
+    })();
+    let error = string(&mut env, &error).unwrap_or_default();
+    on_ui(move |controller| controller.rsa_key_made(numbers.ok_or(error)));
 }
 
 /// The first pages of a PDF, each measured, held to the budget and only then drawn; `None` when

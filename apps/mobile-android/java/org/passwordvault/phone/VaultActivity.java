@@ -18,19 +18,26 @@ import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.spec.RSAKeyGenParameterSpec;
 import java.util.Arrays;
 import java.util.Locale;
 
 /**
  * The app's activity: Android's NativeActivity, which runs the app (a Rust library, see
  * apps/mobile-android/src/lib.rs), plus what native code can't do on its own: the system's file
- * picker and "save as", Google's code scanner for a QR code, fingerprint unlock (Biometrics) and
+ * picker and "save as", a vault file another app opens with this one (a file manager's tap on
+ * a .vault file), Google's code scanner for a QR code, fingerprint unlock (Biometrics) and
  * the check before each use of a secret, keeping the screens out of screenshots, Android's
- * autofill settings, installing an update, and telling the app when it leaves the screen and
- * comes back.
+ * autofill settings, installing an update, an RSA key for the SSH key editor, the clipboard's
+ * alarm (ClipboardClear), and telling the app when it leaves the screen and comes back.
  *
  * Files are read and written here, through the content resolver, off the main thread; what was
  * read (or read back after saving) goes to the app as bytes. Nothing here sees a password or the
@@ -87,6 +94,124 @@ public class VaultActivity extends NativeActivity {
             away = true;
             startActivityForResult(intent, SAVE);
         });
+    }
+
+    // ---- a vault file opened with this app ----
+
+    /** A .vault file another app asked this one to open, waiting for the app to be ready. */
+    private Uri pendingView;
+    /** The app is ready for a vault file ({@link #viewReady}). */
+    private boolean viewReady;
+
+    /** The file a VIEW intent brings, or null for any other intent. */
+    private static Uri viewed(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+            return null;
+        }
+        Uri uri = intent.getData();
+        if (uri == null || uri.getScheme() == null) {
+            return null;
+        }
+        String scheme = uri.getScheme();
+        return scheme.equalsIgnoreCase("content") || scheme.equalsIgnoreCase("file") ? uri : null;
+    }
+
+    /** The app's screens are up: a file that came with the start is read now. */
+    public void viewReady() {
+        runOnUiThread(() -> {
+            viewReady = true;
+            Uri uri = pendingView;
+            pendingView = null;
+            if (uri != null) {
+                readBrought(uri);
+            }
+        });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        Uri uri = viewed(intent);
+        if (uri == null) {
+            return;
+        }
+        if (viewReady) {
+            readBrought(uri);
+        } else {
+            pendingView = uri;
+        }
+    }
+
+    /**
+     * Reads a vault file another app handed over, off the main thread, and gives it to the app
+     * as the picker's file would be ({@link #brought}): the app opens it the same way, asking
+     * for its master password. A file:// path into this app's own folder is refused: another
+     * app could name one to have this app read its own files.
+     */
+    private void readBrought(Uri uri) {
+        new Thread(() -> {
+            try {
+                if ("file".equalsIgnoreCase(uri.getScheme())) {
+                    String path = new File(uri.getPath() == null ? "" : uri.getPath()).getCanonicalPath();
+                    String own = getDataDir().getCanonicalPath();
+                    if (path.equals(own) || path.startsWith(own + File.separator)) {
+                        throw new Exception("not a file this app opens");
+                    }
+                }
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    brought(displayName(uri), readAll(in), null);
+                }
+            } catch (Exception e) {
+                brought(null, null, String.valueOf(e.getMessage()));
+            }
+        }).start();
+    }
+
+    // ---- SSH keys ----
+
+    /**
+     * Makes an RSA 4096 key for the SSH key editor, off the main thread, with Android's own
+     * software provider (not the Keystore: the key has to leave the generator to be kept in the
+     * vault). Its numbers go to the app ({@link #rsaMade}), which checks them and writes the
+     * key; the byte arrays are wiped here once handed over. The generator's BigIntegers can't
+     * be wiped (Java gives no way to), and the key object has no destroy: they are left to the
+     * garbage collector, as any key Java makes.
+     */
+    public void makeRsaKey() {
+        new Thread(() -> {
+            byte[][] numbers = null;
+            try {
+                KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+                generator.initialize(new RSAKeyGenParameterSpec(4096, RSAKeyGenParameterSpec.F4),
+                        new SecureRandom());
+                KeyPair pair = generator.generateKeyPair();
+                RSAPrivateCrtKey key = (RSAPrivateCrtKey) pair.getPrivate();
+                numbers = new byte[][] {
+                    key.getModulus().toByteArray(),
+                    key.getPublicExponent().toByteArray(),
+                    key.getPrivateExponent().toByteArray(),
+                    key.getPrimeP().toByteArray(),
+                    key.getPrimeQ().toByteArray(),
+                };
+                rsaMade(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], null);
+            } catch (Exception | OutOfMemoryError e) {
+                rsaMade(null, null, null, null, null, String.valueOf(e.getMessage()));
+            } finally {
+                if (numbers != null) {
+                    for (byte[] number : numbers) {
+                        Arrays.fill(number, (byte) 0);
+                    }
+                }
+            }
+        }).start();
+    }
+
+    // ---- the clipboard ----
+
+    /** Android clears the clipboard after {@code seconds} (below zero: the alarm goes). */
+    public void clearClipboardLater(int seconds) {
+        ClipboardClear.schedule(this, seconds);
     }
 
     /** Back at the app's first screen: to the background, as Home does, instead of closing. */
@@ -162,6 +287,11 @@ public class VaultActivity extends NativeActivity {
         // A preview's file left behind by an earlier run (an older version of the app kept it
         // there while drawing).
         PdfPreview.cleanUp(getCacheDir());
+        // Started to open a .vault file: read once the app is ready (not again when Android
+        // makes the activity anew with its saved state).
+        if (state == null) {
+            pendingView = viewed(getIntent());
+        }
     }
 
     /**
@@ -500,6 +630,12 @@ public class VaultActivity extends NativeActivity {
 
     /** A file was chosen and read ({@code data}), or not ({@code data} null: cancelled, or {@code error}). */
     private static native void opened(String name, byte[] data, String error);
+
+    /** A vault file another app opened with this one was read ({@code data}), or not ({@code error}). */
+    private static native void brought(String name, byte[] data, String error);
+
+    /** An RSA key's numbers, big-endian, or none and why ({@code error}). */
+    private static native void rsaMade(byte[] n, byte[] e, byte[] d, byte[] p, byte[] q, String error);
 
     /** A QR code's text, or none: cancelled, or {@code error} ("unavailable": no Play services). */
     private static native void scanned(int purpose, String text, String error);

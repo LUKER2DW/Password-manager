@@ -67,6 +67,29 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A .vault file tapped in a file manager (or another app's "open with") opens
+                 here, as the app's own "Open a vault file" would: the activity reads it through
+                 the content resolver and the app asks for its master password. File managers
+                 call a file they don't know application/octet-stream, so the name's .vault
+                 decides; a provider that names the type application/x-vault needs no name.
+                 Not BROWSABLE: a web page can't hand the app a file. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-vault" />
+                <data android:pathSuffix=".vault" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/x-vault" />
+            </intent-filter>
         </activity>
 
         <!-- The screen that asks for the fingerprint before a fill. -->
@@ -107,6 +130,13 @@
              given leads here. -->
         <receiver
             android:name="org.passwordvault.phone.InstallReceiver"
+            android:exported="false" />
+
+        <!-- The alarm that takes a copied secret back from the clipboard while the app is in
+             the background (ClipboardClear.java): not exported, so only the PendingIntent the
+             app gave the alarm leads here. -->
+        <receiver
+            android:name="org.passwordvault.phone.ClipboardClear"
             android:exported="false" />
 
         <service

@@ -37,7 +37,7 @@ use vault_core::Vault;
 
 use super::Controller;
 
-/// Lines shown at first, and added by each "Show older".
+/// Lines on a page of the log (‹ › turn the pages).
 const PAGE: usize = 10;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -96,11 +96,10 @@ mod log {
                     site: SharedString::from(event.site.as_str()),
                     title: SharedString::from(event.title.as_str()),
                     detail: SharedString::from(event.detail.as_str()),
-                    // On the phone everything is its own doing but what sync brought.
-                    source: match event.kind {
-                        super::kind::DEVICE_JOINED | super::kind::DEVICE_REMOVED => 3,
-                        _ => 0,
-                    },
+                    // Its tag, as on the desktop: this app, the phone's autofill and passkeys,
+                    // or what sync brought.
+                    source: view::security_source(event.kind, &event.detail),
+                    // The device that wrote it: its name and its address on the network.
                     place: SharedString::from(event.place.as_str()),
                 },
                 Line::Unreadable => SecurityLine::default(),
@@ -199,7 +198,8 @@ impl Controller {
         log::remove(&self.folder(), vault_id);
     }
 
-    /// Settings, Security: the newest lines, up to the number asked for.
+    /// Settings, Security: the page of the log asked for, newest first, and how many pages
+    /// there are.
     pub(super) fn publish_security_log(&self) {
         let offset = self.system().utc_offset_minutes();
         let lines = {
@@ -209,18 +209,33 @@ impl Controller {
                 None => Vec::new(),
             }
         };
-        let shown = self.state.borrow().security_log_shown.max(PAGE);
+        let pages = lines.len().div_ceil(PAGE).max(1);
+        let page = {
+            let mut state = self.state.borrow_mut();
+            state.security_log_page = state.security_log_page.min(pages - 1);
+            state.security_log_page
+        };
         let app = self.app();
-        app.set_security_log_more(i32::try_from(lines.len().saturating_sub(shown)).unwrap_or(0));
+        app.set_security_log_page(i32::try_from(page).unwrap_or(0));
+        app.set_security_log_pages(i32::try_from(pages).unwrap_or(1));
         app.set_security_log(ModelRc::new(VecModel::from(
-            lines.into_iter().take(shown).collect::<Vec<_>>(),
+            lines
+                .into_iter()
+                .skip(page * PAGE)
+                .take(PAGE)
+                .collect::<Vec<_>>(),
         )));
     }
 
-    pub(super) fn security_log_more(&self) {
+    /// ‹ (-1, newer) or › (1, older) on the log's pages.
+    pub(super) fn security_log_turn(&self, by: i32) {
         {
             let mut state = self.state.borrow_mut();
-            state.security_log_shown = state.security_log_shown.max(PAGE) + PAGE;
+            state.security_log_page = if by < 0 {
+                state.security_log_page.saturating_sub(1)
+            } else {
+                state.security_log_page + 1
+            };
         }
         self.publish_security_log();
     }
@@ -232,7 +247,7 @@ impl Controller {
                 log::clear(&self.folder(), vault, now());
             }
         }
-        self.state.borrow_mut().security_log_shown = PAGE;
+        self.state.borrow_mut().security_log_page = 0;
         self.publish_security_log();
     }
 }

@@ -101,6 +101,7 @@ impl Controller {
         }
         self.apply_language(&language);
         self.app().set_can_scan(self.system().scans_codes());
+        self.app().set_can_make_rsa(self.system().makes_rsa());
         self.refresh_autofill();
         self.refresh_security();
         if self.app().get_screen() == Screen::Unlock {

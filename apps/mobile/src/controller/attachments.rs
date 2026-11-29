@@ -203,15 +203,59 @@ impl Controller {
         );
     }
 
-    /// A new key of the type chosen (Ed25519, ECDSA P-256 or P-384) for the edited item, with
-    /// the user field as its comment.
+    /// A new key of the type chosen (Ed25519, ECDSA P-256 or P-384, or RSA 4096 made by the
+    /// system: Android's own generator) for the edited item, with the user field as its
+    /// comment. An RSA key takes a few seconds: the system makes it off the app's thread and
+    /// its numbers come back to [`Controller::rsa_key_made`].
     pub(super) fn ssh_generate(&self) {
         let app = self.app();
+        if app.get_ed_ssh_making() {
+            return;
+        }
         let comment = app.get_ed_username().trim().to_owned();
         let kind = ssh::NewKey::from_index(app.get_ed_ssh_new_type());
+        if kind == ssh::NewKey::Rsa4096 {
+            if !self.system().makes_rsa() {
+                return self.set_error(error::NOT_SAVED, "");
+            }
+            app.set_ed_ssh_making(true);
+            self.set_error(error::NONE, "");
+            if let Err(detail) = self.system().make_rsa_key() {
+                app.set_ed_ssh_making(false);
+                self.set_error(error::NOT_SAVED, &detail);
+            }
+            return;
+        }
         match ssh::generate(kind, &comment) {
             Ok(pair) => self.take_key(pair),
             Err(err) => self.set_error(error::NOT_SAVED, &err.to_string()),
+        }
+    }
+
+    /// The system's answer to [`crate::System::make_rsa_key`]: the new key's numbers, checked
+    /// by `vault_core::ssh::from_rsa_numbers` (the primes multiply to the modulus, the private
+    /// exponent inverts the public one, 4096 bits) before the key goes into the editor, if it
+    /// is still open on an SSH key; or why the system couldn't make one.
+    pub fn rsa_key_made(&self, made: Result<crate::system::RsaNumbers, String>) {
+        let app = self.app();
+        if !app.get_ed_ssh_making() {
+            return;
+        }
+        app.set_ed_ssh_making(false);
+        if app.get_page() != crate::ui::Page::Editor || app.get_ed_kind() != super::editor::SSH {
+            return;
+        }
+        let numbers = match made {
+            Ok(numbers) => numbers,
+            Err(detail) => return self.set_error(error::NOT_SAVED, &detail),
+        };
+        let comment = app.get_ed_username().trim().to_owned();
+        let pair = ssh::from_rsa_numbers(
+            &numbers.n, &numbers.e, &numbers.d, &numbers.p, &numbers.q, &comment,
+        );
+        match pair {
+            Ok(pair) if pair.key_type == ssh::NewKey::Rsa4096.name() => self.take_key(pair),
+            Ok(_) | Err(_) => self.set_error(error::NOT_A_KEY, ""),
         }
     }
 

@@ -91,5 +91,7 @@ fn android_main(app: slint::android::AndroidApp) {
         }
     });
     window.on_leave(shell::leave);
+    // A .vault file the app was started to open (a file manager's tap) comes in now.
+    shell::view_ready();
     let _ = window.run();
 }

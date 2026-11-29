@@ -4712,3 +4712,417 @@ fn a_cards_and_an_identitys_own_details_stay_out_of_the_extra_fields() {
             .any(|f| f.name == "Chess club" && f.value == "Chess test")
     );
 }
+
+// ---- the maintainer's phone round (M11 U40 on) ----
+
+/// A card with its number, security code and PIN.
+fn card_vault(vault: &mut Vault, _: &SecretKey) {
+    let mut visa = ItemData::new(ItemKind::Card, "Visa");
+    visa.password = "9135".into();
+    for (name, value) in [
+        (vault_core::card::NUMBER, "4111111111111111"),
+        (vault_core::card::SECURITY_CODE, "737"),
+    ] {
+        visa.custom_fields.push(vault_core::CustomField {
+            name: name.into(),
+            value: value.into(),
+            sensitive: true,
+        });
+    }
+    vault.add_item(&visa).unwrap();
+}
+
+#[test]
+fn a_cards_number_code_and_pin_each_have_their_own_eye() {
+    let phone = Phone::open(card_vault);
+    let (app, controller) = (&phone.app, &phone.controller);
+    let system = CheckingSystem::with_screen_lock(true);
+    controller.set_system(system.clone());
+    phone.open_item("Visa");
+
+    // The number's eye shows the number only: the code stays hidden, the card on its front.
+    app.invoke_toggle_card();
+    assert_eq!(system.asked.borrow()[0], "Show the card's number");
+    controller.person_checked(Ok(()));
+    assert!(app.get_d_card_shown() && app.get_d_card().contains("4111 1111"));
+    assert!(!app.get_d_card_code_shown());
+    assert_eq!(app.get_d_card_code(), "");
+    assert_eq!(app.get_d_password(), "");
+
+    // The code's own eye asks again, and shows the code only.
+    app.invoke_toggle_card_code();
+    assert_eq!(system.asked(), 2);
+    assert_eq!(system.asked.borrow()[1], "Show the security code");
+    assert_eq!(app.get_d_card_code(), "", "nothing before the answer");
+    controller.person_checked(Ok(()));
+    assert!(app.get_d_card_code_shown());
+    assert_eq!(app.get_d_card_code(), "737");
+    // Each hides on its own, without asking.
+    app.invoke_toggle_card();
+    assert!(!app.get_d_card_shown() && !app.get_d_card().contains("4111 1111"));
+    assert_eq!(app.get_d_card_code(), "737");
+    app.invoke_toggle_card_code();
+    assert_eq!(app.get_d_card_code(), "");
+    assert_eq!(system.asked(), 2);
+
+    // The PIN has its own eye too.
+    app.invoke_toggle_password();
+    assert_eq!(system.asked.borrow()[2], "Show the card's PIN");
+    controller.person_checked(Ok(()));
+    assert_eq!(app.get_d_password(), "9135");
+    assert!(!app.get_d_card_shown() && !app.get_d_card_code_shown());
+}
+
+#[test]
+fn one_right_answer_lasts_the_time_chosen() {
+    let phone = Phone::open(card_vault);
+    let (app, controller) = (&phone.app, &phone.controller);
+    let system = CheckingSystem::with_screen_lock(true);
+    controller.set_system(system.clone());
+    // One use by default: each use asks.
+    assert_eq!(app.get_check_lasts(), 0);
+    phone.open_item("Visa");
+    app.invoke_toggle_card();
+    controller.person_checked(Ok(()));
+    app.invoke_toggle_card_code();
+    assert_eq!(system.asked(), 2, "one use: asked again");
+    controller.person_checked(Ok(()));
+
+    // A minute: the uses after a right answer don't ask, within that minute.
+    app.invoke_check_lasts_changed(1);
+    assert_eq!(app.get_check_lasts(), 1);
+    assert_eq!(
+        crate::prefs::Prefs::load(&crate::prefs::path_for(&phone.path)).check_lasts,
+        60,
+        "kept in the phone's settings"
+    );
+    // The answer just given counts from now on too.
+    app.invoke_toggle_password();
+    assert_eq!(system.asked(), 2);
+    assert_eq!(app.get_d_password(), "9135", "shown without asking");
+    app.invoke_toggle_card();
+    app.invoke_toggle_card();
+    assert!(app.get_d_card_shown(), "shown without asking");
+    app.invoke_toggle_card_code();
+    app.invoke_toggle_card_code();
+    assert_eq!(app.get_d_card_code(), "737");
+    assert_eq!(system.asked(), 2);
+
+    // Shorter again: the answer given no longer counts.
+    app.invoke_check_lasts_changed(0);
+    app.invoke_toggle_card_code();
+    app.invoke_toggle_card_code();
+    assert_eq!(system.asked(), 3);
+    assert_eq!(app.get_d_card_code(), "", "waits for the answer");
+    controller.person_checked(Ok(()));
+
+    // A lock forgets it too.
+    app.invoke_check_lasts_changed(2);
+    app.invoke_close_item();
+    phone.app.invoke_lock_now();
+    phone.unlock(PASSWORD);
+    phone.open_item("Visa");
+    app.invoke_toggle_card();
+    assert_eq!(system.asked(), 4, "a new session asks first");
+}
+
+/// A 4096-bit RSA test key's numbers, as Android's generator would hand them over.
+fn rsa_numbers() -> crate::system::RsaNumbers {
+    let bytes = |hex: &str| {
+        Zeroizing::new(
+            (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect::<Vec<u8>>(),
+        )
+    };
+    crate::system::RsaNumbers {
+        n: bytes(RSA_N),
+        e: bytes(RSA_E),
+        d: bytes(RSA_D),
+        p: bytes(RSA_P),
+        q: bytes(RSA_Q),
+    }
+}
+
+/// A system that makes RSA keys: it only counts the requests; the test answers them.
+#[derive(Default)]
+struct RsaSystem {
+    asked: Cell<u32>,
+}
+
+impl System for RsaSystem {
+    fn makes_rsa(&self) -> bool {
+        true
+    }
+
+    fn make_rsa_key(&self) -> Result<(), String> {
+        self.asked.set(self.asked.get() + 1);
+        Ok(())
+    }
+}
+
+#[test]
+fn an_rsa_key_comes_from_the_system_and_is_checked() {
+    let phone = Phone::open(|_, _| {});
+    let (app, controller) = (&phone.app, &phone.controller);
+    // Without a system that makes them, RSA isn't offered.
+    assert!(!app.get_can_make_rsa());
+    let system = Rc::new(RsaSystem::default());
+    controller.set_system(system.clone());
+    assert!(app.get_can_make_rsa());
+
+    app.invoke_new_item();
+    app.set_ed_kind(4);
+    app.set_ed_title("Old server".into());
+    app.set_ed_username("me@phone".into());
+    app.set_ed_ssh_new_type(3);
+    app.invoke_ed_ssh_generate();
+    assert_eq!(system.asked.get(), 1);
+    assert!(app.get_ed_ssh_making() && !app.get_ed_ssh_has_key());
+    // Pressed again while it is made: nothing more is asked.
+    app.invoke_ed_ssh_generate();
+    assert_eq!(system.asked.get(), 1);
+
+    // The system couldn't: said why.
+    controller.rsa_key_made(Err("no provider".into()));
+    assert!(!app.get_ed_ssh_making() && !app.get_ed_ssh_has_key());
+    assert_eq!(app.get_error_detail(), "no provider");
+
+    // Numbers that don't make a key (a prime changed) are refused.
+    app.invoke_ed_ssh_generate();
+    let mut wrong = rsa_numbers();
+    wrong.p[0] ^= 1;
+    controller.rsa_key_made(Ok(wrong));
+    assert!(!app.get_ed_ssh_has_key());
+    assert_ne!(app.get_error_code(), 0);
+
+    // A key that comes once the editor closed goes nowhere.
+    app.invoke_ed_ssh_generate();
+    app.invoke_cancel_edit();
+    controller.rsa_key_made(Ok(rsa_numbers()));
+    app.invoke_new_item();
+    app.set_ed_kind(4);
+    assert!(!app.get_ed_ssh_has_key());
+
+    // The right numbers: the key, checked and written in OpenSSH's form, saved with the item.
+    app.set_ed_title("Old server".into());
+    app.set_ed_username("me@phone".into());
+    app.set_ed_ssh_new_type(3);
+    app.invoke_ed_ssh_generate();
+    controller.rsa_key_made(Ok(rsa_numbers()));
+    assert!(!app.get_ed_ssh_making());
+    assert!(app.get_ed_ssh_has_key(), "{}", app.get_error_code());
+    assert_eq!(app.get_ed_ssh_type(), "RSA 4096");
+    assert!(app.get_ed_ssh_public().starts_with("ssh-rsa "));
+    assert!(app.get_ed_ssh_public().ends_with(" me@phone"));
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    let file = phone.file();
+    let item = file
+        .summaries()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.title == "Old server")
+        .map(|s| file.get_item(&s.id).unwrap())
+        .unwrap();
+    assert_eq!(item.kind, ItemKind::SshKey);
+    assert!(
+        vault_core::ssh::public_key_of(&item.password)
+            .unwrap()
+            .starts_with("ssh-rsa ")
+    );
+}
+
+#[test]
+fn an_authenticator_keeps_notes_and_the_names_its_link_gives() {
+    let phone = Phone::open(|_, _| {});
+    let app = &phone.app;
+    let words = app.global::<crate::ui::Messages>();
+    let (issuer, account) = (
+        words.invoke_code_note_label(0).to_string(),
+        words.invoke_code_note_label(1).to_string(),
+    );
+    app.invoke_new_code();
+    assert_eq!(app.get_ed_kind(), 3);
+    app.set_ed_notes("Backup codes in the drawer".into());
+    type_secret(
+        app,
+        15,
+        "otpauth://totp/Example%20Mail:me%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Example%20Mail",
+    );
+    assert_eq!(
+        app.get_ed_notes(),
+        format!("Backup codes in the drawer\n{issuer}: Example Mail\n{account}: me@example.com")
+    );
+    // Another link: its names take the place of the first one's, not added under them.
+    type_secret(
+        app,
+        15,
+        "otpauth://totp/Shop:buyer%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Shop",
+    );
+    assert_eq!(
+        app.get_ed_notes(),
+        format!("Backup codes in the drawer\n{issuer}: Shop\n{account}: buyer@example.com")
+    );
+    // A bare key names nobody: the lines go, the person's own text stays.
+    type_secret(app, 15, "GEZDGNBVGY3TQOJQ");
+    assert_eq!(app.get_ed_notes(), "Backup codes in the drawer");
+    type_secret(
+        app,
+        15,
+        "otpauth://totp/Shop:buyer%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Shop",
+    );
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_code());
+    // Its page shows the notes, and the editor has them.
+    assert!(app.get_d_code_only());
+    assert!(app.get_d_notes().contains("Backup codes in the drawer"));
+    assert!(app.get_d_notes().contains(&format!("{issuer}: Shop")));
+    app.invoke_edit_item();
+    assert_eq!((app.get_page(), app.get_ed_kind()), (Page::Editor, 3));
+    assert!(app.get_ed_notes().contains("Backup codes in the drawer"));
+}
+
+#[test]
+fn a_recovery_part_shows_in_the_kits_boxes_with_its_eye() {
+    let phone = Phone::brought(|_, _| {});
+    let app = &phone.app;
+    let secrets = app.global::<Secrets>();
+    type_secret(app, 12, "a0-abcdefg hjkmnpq");
+    assert_eq!(
+        secrets.get_shown_cells().row_data(12).unwrap().row_count(),
+        0
+    );
+    secrets.invoke_toggle_shown(12);
+    let cells: Vec<String> = secrets
+        .get_shown_cells()
+        .row_data(12)
+        .unwrap()
+        .iter()
+        .map(|c| c.to_string())
+        .collect();
+    assert_eq!(cells[..4], ["A", "0", "-", "A"]);
+    assert_eq!(cells[10..12], ["-", "H"]);
+    assert_eq!(cells.len(), 2 + vault_core::RecoveryPart::GROUPS * 8);
+    assert!(cells.last().unwrap().is_empty(), "not typed yet");
+    secrets.invoke_toggle_shown(12);
+    assert_eq!(
+        secrets.get_shown_cells().row_data(12).unwrap().row_count(),
+        0
+    );
+}
+
+#[test]
+fn the_security_log_has_pages_tags_and_the_device() {
+    let phone = Phone::open(|_, _| {});
+    let app = &phone.app;
+    let line = app.get_security_log().row_data(0).unwrap();
+    assert_eq!((line.kind, line.source), (1, 0), "an unlock, by this app");
+    assert!(!line.place.is_empty(), "the device that wrote it");
+    assert_eq!(app.get_security_log_pages(), 1);
+    for _ in 0..12 {
+        app.invoke_lock_now();
+        phone.unlock(PASSWORD);
+    }
+    // 13 unlocks: two pages, ten lines and three.
+    assert_eq!(app.get_security_log_pages(), 2);
+    assert_eq!(app.get_security_log_page(), 0);
+    assert_eq!(app.get_security_log().row_count(), 10);
+    app.invoke_security_log_turn(1);
+    assert_eq!(app.get_security_log_page(), 1);
+    assert_eq!(app.get_security_log().row_count(), 3);
+    app.invoke_security_log_turn(1);
+    assert_eq!(app.get_security_log_page(), 1, "no page past the last");
+    app.invoke_security_log_turn(-1);
+    assert_eq!(app.get_security_log().row_count(), 10);
+    app.invoke_security_log_turn(-1);
+    assert_eq!(app.get_security_log_page(), 0);
+}
+
+/// A system that keeps the clipboard's alarm: the seconds asked for last, `Some(None)` once
+/// called off.
+#[derive(Default)]
+struct AlarmSystem {
+    alarm: RefCell<Vec<Option<u32>>>,
+}
+
+impl System for AlarmSystem {
+    fn clear_clipboard_later(&self, seconds: Option<u32>) {
+        self.alarm.borrow_mut().push(seconds);
+    }
+}
+
+#[test]
+fn a_copied_secret_leaves_the_clipboard_even_from_the_background() {
+    let phone = Phone::open(card_vault);
+    let (app, controller) = (&phone.app, &phone.controller);
+    let system = Rc::new(AlarmSystem::default());
+    controller.set_system(system.clone());
+    phone.open_item("Visa");
+    app.invoke_copy(1);
+    assert_eq!(app.get_notice_code(), 1, "the PIN copied");
+    // The system's alarm is set for the seconds Settings says, in case the app is frozen.
+    assert_eq!(*system.alarm.borrow(), [Some(30)]);
+    assert_eq!(
+        crate::platform::clipboard::paste_text()
+            .as_deref()
+            .map(String::as_str),
+        Some("9135")
+    );
+    // Its time is up: the app takes it back itself, and the alarm has nothing left to do.
+    controller.copy_runs_out();
+    assert_eq!(*system.alarm.borrow(), [Some(30), None]);
+    assert_ne!(
+        crate::platform::clipboard::paste_text()
+            .as_deref()
+            .map(String::as_str),
+        Some("9135")
+    );
+}
+
+/// A 4096-bit RSA test key's numbers (hex, big-endian), made once with OpenSSL for these tests
+/// only: what Android's generator hands the app.
+const RSA_N: &str = concat!(
+    "c7672cfcf67fd3466a71a3eaa8a96089076f3661da6ba3280d42c4c9b0c4ff661fcba22407398454d551281f6707cc6e",
+    "711f193e273599b9393827896c5308550dd4ad8f3f74099090c65466556919b10f78f25a80c78dc0001346f6f68c624e",
+    "08ac77e0a4c4be521aaa04ed3b8c214fbbbc0b2bd4c252aa88a6d4a9ad67cde119ccd5724c93112ecf2faca09cdab31a",
+    "b70aca20149f1fae6c3a3b600b4184b47e7be02d30668cc150be83c5e5b50d2f05c991f58fd5d0be11f21d9a9d466ac8",
+    "86df79be8f9bb1ce75e72c16f595864ec540fd0600cc2b221203b915b09acced4190324286d61e4f370708f63bdb9448",
+    "5e932e8b39f70db17079dee3a7155665c6b7df11f9ba2a8eefcd2b3767e77593dba0fec86bcc40a48eb9f82d18e543a2",
+    "1c34a57a48bf60e3207e6008a539322af9a3f82481a5a9d6b06ef5cb5a072ee151d9c20ebe667cdf9769f869f30aa4dc",
+    "e962c947d8f57bdf4f888ebef4e7de1b7eea7f7a4fbbe2df1584e49d41eda34fcbc572699860494604cfedb597dbcbea",
+    "036a3e2625d39073a72b5f9a4504a82886121ada529bb1937967abdb37a6008a755f24a8887dde7098f00e2f2e5823f9",
+    "df1e4926a455c56600cd59839ace90ade9438ae7f9af2c3c79902a18c410917b17361fefa8a7b6660547b07b30674334",
+    "f8371f5444f17f6f5b82ac6ba1a2a11b0868a1250cc61ed48739a97c25be50c1",
+);
+const RSA_E: &str = "010001";
+const RSA_D: &str = concat!(
+    "0f9973bc8a702f9017adb23c1e5bb9d09e8345c6dbf685ba116782cba08798cf5d7769c4d5c7db2163dac87fc468a8c6",
+    "8f14f6bd9505ad73ff14f48adcad963e4929b5363aa99241fc017802d575b66bd2a10c9ca5ec769b69a6186c239791ed",
+    "36e27f3254d18b6e12e5f022bb00d86e4b6a87993338cc8cc8c9fc6315ccc41f730c423a81e1137c0cfb56ceedd67222",
+    "89e54f30b94c458738b24988d6f8963024a0fe45aabeab0e4889cef741642b96dd260ac4222f80f80da15a4d8936440e",
+    "51f6d3a863c5b3604a7afe490187640d6f8309085a319ec238948ffb3168bad568c6a617ec427df686808763f404d691",
+    "decc36dcef78f35a49494f7591d1aa838251a3220d0dfdb8dccaef4fe028708dfff4d5959bb5ffd1e2d8bc0508cc6d0f",
+    "a46a1037ce4a1438dde32dddb5110e4e5b8b9900df38ae0109a1c476b82a65b40fa68ade0ef076263b4fc5aa3cc506e6",
+    "53ead388c349e1e615a833c652de0aecb7d7cd411c832eaf83c9ba0241761b7c9f31517d625081bfd2350fe09c66203e",
+    "5e1d2b3c61aed3ff4b96b6269d5e248ac29b63d427c11ff3e2ebeccd8626d96e9a2b35d485402ccca39ba4171c3be3fe",
+    "4d32f8cfbabc7fcfefd3c3560e870727138031735590c37eb5ce4863b90535f4b6ce14d6edf17404514c098e70b10841",
+    "e25218a7a2c8f08e16f0215526fee9818c93950a7937a916b9f137d6c53e9cd1",
+);
+const RSA_P: &str = concat!(
+    "f5b3ec632b821d3fe31b3ef6a9c9c069193dd88dcd2b49f1efaf170d3604bcd66690b387763cc166451fd2efe93ff378",
+    "08e85de83bd73d605b842904374baefc8a65d46ed2a35d497dd31912f3c23837e2b13412080d69d08bb3fdd4196e358a",
+    "0c32775518d02960748ba8441eaed60602297ae7c1c8fa1e5ccf0fe9bc613d1b7c143e3e76f1b72faa66217e9a3c4708",
+    "c9044439808cd3d9044d94e8357ad6a0818bdb00e1878093ec5ead7fcd23361508eef269783c8f58238f195ac77e91ef",
+    "e28b62e7949dab6ba94aeadbeeee90e6b9348ad971ecb32f1fa863941dac95d56c58489e564376a03fc00df659cb3da8",
+    "40b55e9079dfec3e7e15854d8db485dd",
+);
+const RSA_Q: &str = concat!(
+    "cfc283ccce1df2e6f75598070c4b1c277cfd8fa9a72fcab6aeb0a8d027829ca9951980b5baff86d2fbd29ad56135a4c9",
+    "ea97ec7fde7854825560559dcf8a52c84ce3e6346d7579a0e98140ce5cbdee265bc5089f7afde1a0236f6ec9abac1993",
+    "5b6cbadafa49fc5e4ca0779e383f9a78a3b6cbc826e300a5562bcdaf4857d2bd3c031871a608a95ff846ba858be318ed",
+    "7325c8ab86d8cdffd1a28453c747cb9ec6725eca19ded8a746d7cbe6a350fac44584df1147a63dac041ae40b5f5de45f",
+    "85d504ec524a05dc2ed76ff881668f49c7f8b6573c5a8be3985c3310677d5d16514d3066c4c223d21468c73cfdbd4c8e",
+    "7cf224ab214c3e26a2ef065f92a06235",
+);

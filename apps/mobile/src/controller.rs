@@ -371,6 +371,20 @@ fn system_edit(buffer: &mut SecretBuffer, text: &str, cursor: usize) -> usize {
 /// The list's filter for the items in the trash (format v11).
 const TRASH_FILTER: i32 = 7;
 const NOTICE_FOR: Duration = Duration::from_secs(3);
+
+/// How long until just after the clock's next whole second: when a one-time code changes.
+/// A few milliseconds past it, so that a timer woken a little early still reads the new second.
+fn until_next_second() -> Duration {
+    let into = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_millis());
+    next_second_after(into)
+}
+
+/// [`until_next_second`] from the milliseconds already gone of the current second.
+fn next_second_after(millis_into_second: u32) -> Duration {
+    Duration::from_millis(u64::from(1000 - millis_into_second.min(999)) + 15)
+}
 const LOCK_CHOICES: [Duration; 3] = [
     Duration::from_secs(60),
     Duration::from_secs(5 * 60),
@@ -516,8 +530,8 @@ type HeldJob = Box<dyn FnOnce(&Controller)>;
 struct State {
     /// Slow work (password hashing) runs inline: headless tests and screenshots.
     inline: bool,
-    /// How many lines of the security log Settings shows (more with "Show older").
-    security_log_shown: usize,
+    /// The page of the security log Settings shows (0 the newest; ‹ › turn it).
+    security_log_page: usize,
     /// How the unlock under way is made, when not as `Opened::by_password` says (a recovery).
     unlock_how: Option<&'static str>,
     /// The phone's copy of the vault file.
@@ -557,13 +571,22 @@ struct State {
     /// The master password was just checked for an item the lock covers (no extra encryption).
     master_checked: bool,
     show_password: bool,
-    /// The card's full number and security code are on screen (asked for with the eye).
+    /// The card's full number is on screen (asked for with its eye).
     show_card: bool,
+    /// The card's security code is on screen (its own eye): the card drawn turns to its back.
+    show_card_code: bool,
     /// A secure note's text is on screen (asked for, when every use asks).
     show_note: bool,
     /// A use of a secret waiting for the phone's check, or the item lock's in its place
     /// (Settings → Ask for the fingerprint or screen lock every time).
     each_use: Option<each_use::Waiting>,
+    /// When a use's check last passed, and in which session: with "One right answer lasts" a
+    /// minute or five, the uses within that time don't ask again (`Prefs::check_lasts`).
+    checked_at: Option<(Instant, u64)>,
+    /// The "Issuer: …" and "Account: …" lines the editor wrote into an authenticator's notes
+    /// from its setup key's link, so that a key edited again replaces them instead of adding
+    /// more.
+    code_note_lines: Vec<String>,
     /// Whether the system can check the person, as last asked (`System::checks_person`:
     /// asked again when the app comes back to the screen).
     person_check: Option<bool>,
@@ -726,7 +749,7 @@ impl Controller {
             icons: RefCell::default(),
             state: RefCell::new(State {
                 inline,
-                security_log_shown: 0,
+                security_log_page: 0,
                 unlock_how: None,
                 prefs: prefs.clone(),
                 path,
@@ -752,8 +775,11 @@ impl Controller {
                 master_checked: false,
                 show_password: false,
                 show_card: false,
+                show_card_code: false,
                 show_note: false,
                 each_use: None,
+                checked_at: None,
+                code_note_lines: Vec::new(),
                 person_check: None,
                 codes_shown: Vec::new(),
                 confirm_delete: false,
@@ -826,6 +852,7 @@ impl Controller {
         app.set_lock_on_leave(prefs.lock_on_leave);
         app.set_allow_capture(prefs.allow_capture);
         app.set_ask_each_use(prefs.ask_each_use);
+        app.set_check_lasts(each_use::check_lasts_choice(prefs.check_lasts));
         app.set_leak_watch(prefs.leak_watch);
         app.set_update_source(i32::from(
             prefs.update_source.min(prefs::UPDATES_FROM_SERVER),
@@ -1016,6 +1043,16 @@ impl Controller {
                 c.use_of_item(Use::ShowCard);
             }
         });
+        on!(on_toggle_card_code, |c| {
+            if c.state.borrow().show_card_code {
+                c.state.borrow_mut().show_card_code = false;
+                c.show_item();
+            } else {
+                c.use_of_item(Use::ShowCardCode);
+            }
+        });
+        on!(on_check_lasts_changed, |c, choice| c
+            .check_lasts_changed(choice));
         on!(on_next_code, |c| {
             let selected = c.state.borrow().selected;
             if let Some(id) = selected {
@@ -1076,7 +1113,7 @@ impl Controller {
         on!(on_gen_history_delete, |c, index| c
             .delete_generated_entry(index));
         on!(on_gen_history_clear, |c| c.clear_generated());
-        on!(on_security_log_show_more, |c| c.security_log_more());
+        on!(on_security_log_turn, |c, by| c.security_log_turn(by));
         on!(on_security_log_clear, |c| c.clear_security_log());
         on!(on_import_retry, |c| c.import_retry());
         on!(on_use_checked, |c| c.use_lock_checked());
@@ -1231,10 +1268,19 @@ impl Controller {
 
         // Once a second: codes move on, a copied secret leaves the clipboard, a notice goes
         // away, an idle vault locks.
+        self.tick_next_second();
+    }
+
+    /// Runs `every_second` just after the clock's next whole second, then again after each
+    /// one: a code changes on screen when it changes (a timer started at any moment and
+    /// repeated every second showed it up to a second late, and a repeated timer drifts
+    /// further behind with each late wake-up of the phone's event loop).
+    fn tick_next_second(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.tick
-            .start(TimerMode::Repeated, Duration::from_secs(1), move || {
+            .start(TimerMode::SingleShot, until_next_second(), move || {
                 if let Some(c) = weak.upgrade() {
+                    c.tick_next_second();
                     c.every_second();
                 }
             });
@@ -1327,8 +1373,18 @@ impl Controller {
             .collect();
         let cells: Vec<ModelRc<SharedString>> = (0..field::COUNT)
             .map(|index| {
-                if state.showing[index] && index == field::SECRET_KEY {
-                    let cells = view::key_cells(state.secrets[index].as_str(), 4, 7);
+                // The Secret Key and the kit's recovery parts, shown one character to a box as
+                // the kit prints them, so a typo is found without typing it all again.
+                let groups = match index {
+                    field::SECRET_KEY => Some((4, 7)),
+                    field::PART_A | field::PART_B | field::PART_C => Some((
+                        vault_core::RecoveryPart::GROUPS,
+                        vault_core::RecoveryPart::GROUP_LEN,
+                    )),
+                    _ => None,
+                };
+                if let Some((groups, group_len)) = groups.filter(|_| state.showing[index]) {
+                    let cells = view::key_cells(state.secrets[index].as_str(), groups, group_len);
                     ModelRc::new(VecModel::from(
                         cells
                             .iter()
@@ -1426,6 +1482,15 @@ impl Controller {
     #[cfg(test)]
     pub(crate) fn hold_jobs(&self) {
         self.state.borrow_mut().hold_jobs = true;
+    }
+
+    /// The tests: the copied secret's seconds are up, and the next second's tick comes.
+    #[cfg(test)]
+    pub(crate) fn copy_runs_out(&self) {
+        if let Some((_, until)) = self.state.borrow_mut().copied.as_mut() {
+            *until = Instant::now();
+        }
+        self.every_second();
     }
 
     /// The tests: whether the phone's keystore refuses to keep Secret Keys from now on.
@@ -2085,7 +2150,7 @@ impl Controller {
                 self.log_unlocked(vault, how);
             }
         }
-        self.state.borrow_mut().security_log_shown = 0;
+        self.state.borrow_mut().security_log_page = 0;
         self.enter_vault();
         self.tell_failed_unlocks(&id);
         self.publish_security_log();
@@ -2220,8 +2285,7 @@ impl Controller {
     pub(crate) fn after_guard_changed(&self) {
         let copied = self.state.borrow_mut().copied.take();
         if let Some((value, _)) = copied {
-            // Only if it is still ours: something copied since stays.
-            clipboard::clear_if(&value);
+            self.take_back_copy(&value);
         }
         let guarded = |state: &State, id: Option<ItemId>| match (state.vault.as_ref(), id) {
             (Some(vault), Some(id)) => vault
@@ -2234,8 +2298,10 @@ impl Controller {
             let mut state = self.state.borrow_mut();
             state.show_password = false;
             state.show_card = false;
+            state.show_card_code = false;
             state.show_note = false;
             state.each_use = None;
+            state.checked_at = None;
             state.codes_shown.clear();
             state.master_checked = false;
             if let Some(vault) = state.vault.as_mut() {
@@ -2319,8 +2385,10 @@ impl Controller {
             state.master_checked = false;
             state.show_password = false;
             state.show_card = false;
+            state.show_card_code = false;
             state.show_note = false;
             state.each_use = None;
+            state.checked_at = None;
             state.codes_shown.clear();
             state.generated = Zeroizing::new(String::new());
             state.leaked.clear();
@@ -2696,6 +2764,7 @@ impl Controller {
             state.selected = Some(id);
             state.show_password = false;
             state.show_card = false;
+            state.show_card_code = false;
             state.show_note = false;
             state.each_use = None;
             state.shown_fields.clear();
@@ -2797,7 +2866,8 @@ impl Controller {
             .map(|details| details.security_code.clone())
             .unwrap_or_default();
         app.set_d_has_card_code(!code.is_empty());
-        app.set_d_card_code(if state.show_card {
+        app.set_d_card_code_shown(state.show_card_code);
+        app.set_d_card_code(if state.show_card_code {
             code.as_str().into()
         } else {
             SharedString::new()
@@ -2889,6 +2959,7 @@ impl Controller {
             state.codes_shown.retain(|(id, _)| Some(*id) != left);
             state.show_password = false;
             state.show_card = false;
+            state.show_card_code = false;
             state.show_note = false;
             state.shown_fields.clear();
             state.show_setup_key = false;
@@ -2997,6 +3068,7 @@ impl Controller {
             if shows {
                 state.show_password = !ssh;
                 state.show_card = true;
+                state.show_card_code = true;
                 state.show_note = true;
             }
         }
@@ -3044,7 +3116,18 @@ impl Controller {
             Zeroizing::new(value.to_owned()),
             Instant::now() + Duration::from_secs(u64::from(seconds)),
         ));
+        // Android may freeze the app in the background before its own timer fires: the
+        // system's alarm clears the clipboard then.
+        self.system().clear_clipboard_later(Some(seconds));
         self.notify(code, &seconds.to_string());
+    }
+
+    /// A copied secret's time is up: it leaves the clipboard unless something else is visibly
+    /// there now (on Android a clipboard the app may not read in the background is cleared
+    /// too), and the system's alarm has nothing left to do.
+    fn take_back_copy(&self, value: &str) {
+        clipboard::clear_if(value);
+        self.system().clear_clipboard_later(None);
     }
 
     /// The item page's copy buttons: a secret (the password, the code, the card's number or
@@ -3303,6 +3386,9 @@ impl Controller {
         self.clear_editor();
         self.set_error(error::NONE, "");
         let app = self.app();
+        // A key still being made for an editor opened before goes nowhere.
+        app.set_ed_ssh_making(false);
+        self.state.borrow_mut().code_note_lines.clear();
         app.set_ed_new(item.is_none());
         app.set_ed_kind(item.as_ref().map_or(editor::LOGIN, editor_kind));
         {
@@ -3587,6 +3673,7 @@ impl Controller {
             state.editing = Some(id);
             state.show_password = false;
             state.show_card = false;
+            state.show_card_code = false;
             state.show_note = false;
         }
         self.close_editor();
@@ -3940,8 +4027,7 @@ impl Controller {
             (expired, notice_over, idle)
         };
         if let Some(value) = expired_copy {
-            // Only if it is still ours: something copied since stays.
-            clipboard::clear_if(&value);
+            self.take_back_copy(&value);
         }
         if notice_over {
             self.app().set_notice_code(0);
@@ -4022,5 +4108,21 @@ impl Controller {
     pub fn is_unlocked(&self) -> bool {
         let state = self.state.borrow();
         state.vault.is_some() || state.lent
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    #[test]
+    fn the_tick_comes_just_after_each_whole_second() {
+        // Just after a second began: almost a whole second; just before the next: at once.
+        assert_eq!(next_second_after(0), Duration::from_millis(1015));
+        assert_eq!(next_second_after(400), Duration::from_millis(615));
+        assert_eq!(next_second_after(999), Duration::from_millis(16));
+        // A clock that says more (it can't) waits as at the end of a second, never forever.
+        assert_eq!(next_second_after(5000), Duration::from_millis(16));
+        assert!(until_next_second() <= Duration::from_millis(1015));
     }
 }

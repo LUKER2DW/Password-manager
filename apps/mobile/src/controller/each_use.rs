@@ -1,8 +1,11 @@
 //! Settings → Security → "Ask for the fingerprint or screen lock every time" (on by default):
-//! each use of a secret asks the phone's own check first, in that very action, and nothing is
-//! remembered between two uses. A use is showing or copying a password (a card's PIN, an SSH
+//! each use of a secret asks the phone's own check first, in that very action. "One right
+//! answer lasts" (one use by default, a minute or five, as the desktop's item lock) says how
+//! long a passed check stands for the uses after it, in the same session; with one use nothing
+//! is remembered between two uses. A use is showing or copying a password (a card's PIN, an SSH
 //! private key), showing or copying a one-time code (shown only until that code runs out),
-//! showing or copying a card's number or security code, showing a secure note, viewing or
+//! showing or copying a card's number or its security code (each with its own eye), showing a
+//! secure note, viewing or
 //! saving an attached file, opening an item in the editor (which shows every field), showing
 //! a hidden field in the editor (its eye, or "Hidden" turned off), and showing or copying the
 //! generator's history.
@@ -20,19 +23,31 @@
 //! the visit. With this setting it also shows them (the password, the card's number), so that
 //! one action never asks twice: every later use asks the phone again.
 
+use std::time::Duration;
+
 use slint::{ComponentHandle, Model};
 use vault_core::{GuardCheck, ItemId, ItemKind, Vault, totp::Totp};
 
-use super::{Controller, error, field, fingerprint, grouped, notice, sheet};
-use crate::{system::PromptWords, ui::Words, view};
+use super::{Controller, Instant, error, field, fingerprint, grouped, notice, sheet};
+use crate::{prefs::CHECK_LASTS, system::PromptWords, ui::Words, view};
+
+/// Settings' choice for "One right answer lasts" (0 one use, 1 a minute, 2 five minutes).
+pub(super) fn check_lasts_choice(seconds: u32) -> i32 {
+    CHECK_LASTS
+        .iter()
+        .position(|&s| s == seconds)
+        .and_then(|i| i32::try_from(i).ok())
+        .unwrap_or(0)
+}
 
 /// One use of a secret that asks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Use {
     /// The item page's eye on the password (a card's PIN, an SSH private key).
     ShowPassword,
-    /// The card's number and security code.
+    /// The card's number, and its security code (each its own eye).
     ShowCard,
+    ShowCardCode,
     /// A secure note's text.
     ShowNote,
     /// The open item's one-time code, and one on the Codes page: shown until that code runs
@@ -88,6 +103,7 @@ impl Use {
             Self::Copy(1) => 2,
             Self::Copy(2) | Self::CopyCode(_) => 3,
             Self::ShowCard => 4,
+            Self::ShowCardCode => 18,
             Self::Copy(5) => 5,
             Self::Copy(6) => 6,
             Self::ShowNote => 7,
@@ -282,7 +298,14 @@ impl Controller {
     /// Does `act` now, or once the check it needs has passed. Nothing is remembered: the
     /// next use asks again.
     pub(super) fn ask_first(&self, act: Use) {
-        match self.asks_for(act) {
+        let asks = self.asks_for(act);
+        if matches!(asks, Ask::Phone | Ask::ItemLock(_))
+            && !self.private_key_use(act)
+            && self.check_still_counts()
+        {
+            return self.use_now(act);
+        }
+        match asks {
             Ask::Nothing => self.use_now(act),
             Ask::Phone => {
                 self.wait_for_check(act);
@@ -335,6 +358,39 @@ impl Controller {
         }
     }
 
+    /// Whether a check passed recently enough to stand for this use too ("One right answer
+    /// lasts" a minute or five, in the same session): never with one use.
+    fn check_still_counts(&self) -> bool {
+        let state = self.state.borrow();
+        let lasts = Duration::from_secs(u64::from(state.prefs.check_lasts));
+        !lasts.is_zero()
+            && state
+                .checked_at
+                .is_some_and(|(at, session)| session == state.session && at.elapsed() < lasts)
+    }
+
+    /// A use's check passed: with "One right answer lasts" a minute or five, the uses after it
+    /// within that time don't ask.
+    fn check_passed(&self) {
+        let mut state = self.state.borrow_mut();
+        state.checked_at = Some((Instant::now(), state.session));
+    }
+
+    /// Settings → Security → "One right answer lasts" (0 one use, 1 a minute, 2 five minutes).
+    /// A shorter time forgets the check that passed.
+    pub(super) fn check_lasts_changed(&self, choice: i32) {
+        let seconds = usize::try_from(choice)
+            .ok()
+            .and_then(|i| CHECK_LASTS.get(i).copied())
+            .unwrap_or(0);
+        let before = self.state.borrow().prefs.check_lasts;
+        self.change_prefs(|prefs| prefs.check_lasts = seconds);
+        if seconds < before {
+            self.state.borrow_mut().checked_at = None;
+        }
+        self.app().set_check_lasts(check_lasts_choice(seconds));
+    }
+
     fn wait_for_check(&self, act: Use) {
         let mut state = self.state.borrow_mut();
         let item = if act.on_item_page() {
@@ -355,6 +411,7 @@ impl Controller {
         match answer {
             Ok(()) => {
                 if self.still_for(&waiting) {
+                    self.check_passed();
                     self.use_now(waiting.act);
                 }
             }
@@ -426,6 +483,7 @@ impl Controller {
         if let Some(waiting) = waiting
             && self.still_for(&waiting)
         {
+            self.check_passed();
             self.use_now(waiting.act);
         }
         if !keeps_open {
@@ -451,6 +509,10 @@ impl Controller {
             }
             Use::ShowCard => {
                 self.state.borrow_mut().show_card = true;
+                self.show_item();
+            }
+            Use::ShowCardCode => {
+                self.state.borrow_mut().show_card_code = true;
                 self.show_item();
             }
             Use::ShowNote => {

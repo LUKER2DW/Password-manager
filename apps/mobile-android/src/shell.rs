@@ -179,6 +179,35 @@ pub extern "system" fn Java_org_passwordvault_phone_VaultActivity_opened<'local>
     });
 }
 
+/// `VaultActivity.brought`: a .vault file another app opened with this one (a file manager's
+/// tap) was read: it goes where the picker's vault file goes, or why it couldn't be read.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_VaultActivity_brought<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    _name: JString<'local>,
+    data: JByteArray<'local>,
+    error: JString<'local>,
+) {
+    let data = bytes(&mut env, &data);
+    let error = string(&mut env, &error);
+    on_ui(move |controller| match (data, error) {
+        (Some(bytes), _) => controller.bring_vault(bytes),
+        (None, Some(error)) => controller.file_failed(&error),
+        (None, None) => {}
+    });
+}
+
+/// The app's screens and controller are up: a .vault file the app was started with is read
+/// now (`VaultActivity.viewReady`), and later ones as they come.
+pub(crate) fn view_ready() {
+    let _ = with_activity(|env, activity| {
+        env.call_method(activity, "viewReady", "()V", &[])
+            .map(|_| ())
+    });
+}
+
 /// `VaultActivity.saved`: a copy was saved and read back, or not (or the picker was
 /// cancelled). A copy that doesn't pass the controller's check is deleted.
 #[allow(unsafe_code)]

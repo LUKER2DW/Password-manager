@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use vault_core::{
     CustomField, ItemData, ItemId, ItemKind, ItemSummary, health, identity, ssh,
     totp::{Totp, TotpAlgorithm},
@@ -353,8 +353,56 @@ impl Controller {
         if app.get_ed_username().trim().is_empty() && app.get_ed_kind() == editor::AUTHENTICATOR {
             app.set_ed_username(names.account.as_str().into());
         }
+        self.note_code_names(&names);
         self.editor_site_icon();
         self.tick_editor_code();
+    }
+
+    /// An authenticator's notes keep whose code it is, as its link named them (scanned,
+    /// pasted or typed): the service (issuer) and the account, one line each, in the person's
+    /// language (the desktop's words, `Messages.code-note-label`). A login linked to it shows
+    /// its own title and username instead, so these stay with the code. The lines written for
+    /// the key as it was before are taken out first (a link typed by hand names its issuer a
+    /// letter at a time), and a line already in the notes isn't added twice.
+    pub(super) fn note_code_names(&self, names: &vault_core::totp::TotpNames) {
+        let app = self.app();
+        if app.get_ed_kind() != editor::AUTHENTICATOR {
+            return;
+        }
+        let words = app.global::<crate::ui::Messages>();
+        let lines: Vec<String> = [
+            (words.invoke_code_note_label(0), names.issuer.as_str()),
+            (words.invoke_code_note_label(1), names.account.as_str()),
+        ]
+        .iter()
+        .map(|(label, value)| view::code_note_line(label, value))
+        .filter(|line| !line.is_empty())
+        .collect();
+        let before = std::mem::take(&mut self.state.borrow_mut().code_note_lines);
+        let old = app.get_ed_notes().to_string();
+        let mut kept: Vec<&str> = old
+            .lines()
+            .filter(|line| !before.iter().any(|written| written == line.trim()))
+            .collect();
+        while kept.last().is_some_and(|line| line.trim().is_empty()) {
+            kept.pop();
+        }
+        let mut notes = kept.join("\n");
+        let mut written = Vec::new();
+        for line in lines {
+            if notes.lines().any(|existing| existing.trim() == line) {
+                continue;
+            }
+            if !notes.is_empty() {
+                notes.push('\n');
+            }
+            notes.push_str(&line);
+            written.push(line);
+        }
+        self.state.borrow_mut().code_note_lines = written;
+        if notes != old {
+            app.set_ed_notes(notes.into());
+        }
     }
 
     /// The code the editor's setup key makes now, with its seconds and settings (nothing
@@ -966,6 +1014,7 @@ impl Controller {
             state.editing = Some(login_id);
             state.show_password = false;
             state.show_card = false;
+            state.show_card_code = false;
             state.show_note = false;
         }
         self.close_editor();

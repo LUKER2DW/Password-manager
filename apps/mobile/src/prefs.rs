@@ -32,8 +32,13 @@ pub struct Prefs {
     /// Every time a password, a one-time code, a card's number or code, a secure note or an
     /// attached file is shown or copied (or an item opened for editing), the phone's own check
     /// asks first: a fingerprint, a face or the screen lock (`System::check_person`), with
-    /// nothing remembered between two uses. On until turned off.
+    /// nothing remembered between two uses unless [`Prefs::check_lasts`] says otherwise. On
+    /// until turned off.
     pub ask_each_use: bool,
+    /// How long one passed check lasts for the uses after it, in seconds: 0 one use (the
+    /// default: every use asks), 60 or 300 (`CHECK_LASTS`). An SSH private key asks every time
+    /// whatever this says.
+    pub check_lasts: u32,
     /// The app's language: "" follows the phone, else a catalogue's tag ("en", "pt-BR").
     pub language: String,
     /// The vaults this phone keeps, each a file next to this one, in the order they came.
@@ -69,6 +74,9 @@ pub struct Prefs {
     /// until chosen.
     pub remove_after_failures: std::collections::BTreeSet<String>,
 }
+
+/// Settings → Security → "One right answer lasts": one use, a minute, five minutes (seconds).
+pub const CHECK_LASTS: [u32; 3] = [0, 60, 300];
 
 /// Failed unlocks in a row after which this phone's copy goes, for a vault that chose it.
 pub const REMOVE_AFTER_FAILURES: u32 = 10;
@@ -128,6 +136,7 @@ impl Default for Prefs {
             lock_on_leave: false,
             allow_capture: false,
             ask_each_use: true,
+            check_lasts: 0,
             language: String::new(),
             vaults: Vec::new(),
             current: String::new(),

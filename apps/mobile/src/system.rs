@@ -6,6 +6,8 @@
 //! Answers that need the person (a fingerprint, a confirmation) come back later, to the
 //! controller's `biometric_*` methods and `person_checked`.
 
+use zeroize::Zeroizing;
+
 /// The words the system's own prompts show, translated by the screens (`@tr`).
 #[derive(Debug, Clone, Default)]
 pub struct PromptWords {
@@ -135,6 +137,26 @@ impl PdfPages {
     }
 }
 
+/// An RSA key's numbers, big-endian, as the system made them (`System::make_rsa_key`):
+/// modulus, public exponent, private exponent and the two primes. Wiped when dropped.
+#[derive(Clone, Default)]
+pub struct RsaNumbers {
+    pub n: Zeroizing<Vec<u8>>,
+    pub e: Zeroizing<Vec<u8>>,
+    pub d: Zeroizing<Vec<u8>>,
+    pub p: Zeroizing<Vec<u8>>,
+    pub q: Zeroizing<Vec<u8>>,
+}
+
+impl std::fmt::Debug for RsaNumbers {
+    /// Only the modulus' size: the rest is the private key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RsaNumbers")
+            .field("bits", &(self.n.len() * 8))
+            .finish_non_exhaustive()
+    }
+}
+
 pub trait System {
     /// Strong biometrics (Android's Class 3: a fingerprint, or a face where it is as strong)
     /// are set up, so a key can be kept that only they release.
@@ -250,6 +272,24 @@ pub trait System {
     fn scan_code(&self, _purpose: i32) -> Result<(), String> {
         Err("no camera here".into())
     }
+
+    /// Whether the system makes RSA keys for the SSH key editor (Android's own generator).
+    fn makes_rsa(&self) -> bool {
+        false
+    }
+
+    /// Makes an RSA 4096 key off the app's thread, in software (the key must leave the
+    /// generator: a Keystore key never does). Its numbers come back to the controller's
+    /// `rsa_key_made`, which checks them (`vault_core::ssh::from_rsa_numbers`).
+    fn make_rsa_key(&self) -> Result<(), String> {
+        Err("RSA keys are made on a phone or on Windows".into())
+    }
+
+    /// A secret was just copied: the system clears the clipboard after `seconds` (`None`:
+    /// nothing to clear any more), even if the app can't run by then. Android freezes an app
+    /// in the background, and a frozen app's own timer doesn't fire; an alarm left with the
+    /// system does. Elsewhere the app's own timer is enough.
+    fn clear_clipboard_later(&self, _seconds: Option<u32>) {}
 }
 
 /// No system services: a computer's window, the web preview, most tests.

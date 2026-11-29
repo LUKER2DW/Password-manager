@@ -13,7 +13,7 @@ import { StrengthMeter } from "../../desktop/ui/strength.slint";
 import { CardFace } from "../../desktop/ui/card.slint";
 import { EditField, ExportCounts, Messages, SecurityLine } from "../../desktop/ui/model.slint";
 
-export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine }
+export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine, Messages }
 
 // The phone opens a vault made on the computer; it never makes one.
 export enum Screen { start, unlock, vault, recover }
@@ -331,6 +331,7 @@ export global Words {
         if (what == 4) { return @tr("Show the card's number"); }
         if (what == 5) { return @tr("Copy the card number"); }
         if (what == 6) { return @tr("Copy the security code"); }
+        if (what == 18) { return @tr("Show the security code"); }
         if (what == 7) { return @tr("Show the note"); }
         if (what == 8) { return @tr("Edit this item"); }
         if (what == 9) { return @tr("Show the file"); }
@@ -577,12 +578,32 @@ component Scroller inherits Rectangle {
             height: root.page;
             // Inside the scroll, so a drag up or down scrolls at once and only a sideways one
             // is a swipe.
+            // Once the drag is a swipe it holds the scroll still (Gesture.holding) until the
+            // finger lets go, so a little drift up or down doesn't hand it back to the scroll.
             side := SwipeGestureHandler {
                 enabled: root.swipes;
-                property <bool> may: !Gesture.holding && (root.swipe-above == 0px || self.pressed-position.y < root.swipe-above);
+                // Whether this swipe holds the scroll (and so may let it go again).
+                property <bool> holds;
+                property <bool> may: (!Gesture.holding || self.holds) && (root.swipe-above == 0px || self.pressed-position.y < root.swipe-above);
                 handle-swipe-left: self.may;
                 handle-swipe-right: self.may;
+                moved => {
+                    if (self.swiping && !Gesture.holding) {
+                        self.holds = true;
+                        Gesture.holding = true;
+                    }
+                }
+                cancelled => {
+                    if (self.holds) {
+                        self.holds = false;
+                        Gesture.holding = false;
+                    }
+                }
                 swiped => {
+                    if (self.holds) {
+                        self.holds = false;
+                        Gesture.holding = false;
+                    }
                     let dx = self.current-position.x - self.pressed-position.x;
                     if (dx < -72px) { root.swiped-side(1); }
                     if (dx > 72px) { root.swiped-side(-1); }
@@ -2487,6 +2508,9 @@ export component PhoneWindow inherits Window {
     // The camera reads the QR code the computer shows (a phone with one); the purpose says
     // where its line goes: 0 the start screen, 1 Settings, Sync.
     in property <bool> can-scan;
+    // The system makes RSA keys for the SSH key editor (Android); one is being made.
+    in property <bool> can-make-rsa;
+    in-out property <bool> ed-ssh-making;
     callback scan-invite(int);
     // The app's own keyboard for secret fields (on a phone; a computer has a real one).
     in property <bool> drawn-keyboard;
@@ -2557,12 +2581,25 @@ export component PhoneWindow inherits Window {
     in property <string> d-edited;
     in property <bool> d-card-shown;
     in property <bool> d-has-card-code;
+    // The security code, shown with its own eye (the card drawn turns to its back).
+    in property <bool> d-card-code-shown;
     in property <string> d-card-code;
+    // A moment after the security code is copied the card shows its back too.
+    property <bool> cvv-flip;
+    cvv-timer := Timer {
+        interval: 2500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.cvv-flip = false;
+        }
+    }
     in property <bool> d-counter-based;
     // A secure note whose text shows only once asked for (every use asks).
     in property <bool> d-note-waits;
     callback show-note();
     callback toggle-card();
+    callback toggle-card-code();
     callback next-code();
     callback open-website();
     // A file's preview: 0 none, 1 a picture, 2 text, 3 a PDF's pages.
@@ -2919,6 +2956,9 @@ export component PhoneWindow inherits Window {
     in-out property <bool> ask-each-use: true;
     callback ask-each-use-changed(bool);
     in property <int> ask-each-use-state;
+    // "One right answer lasts": 0 one use, 1 a minute, 2 five minutes (the phone's prefs).
+    in-out property <int> check-lasts;
+    callback check-lasts-changed(int);
     // The sheet that asks the item lock's PIN (2) or password (3) for one use, on a phone with
     // no screen lock (`ask(20)`), and the use it is for (Words.use-title).
     in property <int> use-check: 2;
@@ -2975,8 +3015,10 @@ export component PhoneWindow inherits Window {
     // Settings, Security: the security log, newest first, and how many older lines aren't
     // shown yet.
     in property <[SecurityLine]> security-log;
-    in property <int> security-log-more;
-    callback security-log-show-more();
+    // The page of the log shown (0 the newest) and how many there are; ‹ › turn it.
+    in property <int> security-log-page;
+    in property <int> security-log-pages: 1;
+    callback security-log-turn(int);
     callback security-log-clear();
     in-out property <int> sync-removing: -1;
     in-out property <bool> sync-explained;
@@ -3732,6 +3774,7 @@ export component PhoneWindow inherits Window {
                             field: slot;
                             label: index == 0 ? @tr("A recovery part") : index == 1 ? @tr("Another recovery part") : @tr("The third recovery part");
                             icon: "note";
+                            eye: true;
                             cells: true;
                             placeholder: "A0-…";
                             error: (root.error-code >= 36 && root.error-code <= 38) || root.error-code == 40;
@@ -4141,7 +4184,12 @@ export component PhoneWindow inherits Window {
                                         // left; to the left, Copy on the right. Let go past
                                         // `reach` and that happens.
                                         property <length> reach: 64px;
-                                        property <length> dx: swipe.swiping ? swipe.current-position.x - swipe.pressed-position.x : 0px;
+                                        // From where the drag became a swipe (8 px out), so the
+                                        // card starts moving under the finger without a jump.
+                                        property <length> raw-dx: swipe.current-position.x - swipe.pressed-position.x;
+                                        property <length> dx: !swipe.swiping ? 0px
+                                            : self.raw-dx > 8px ? self.raw-dx - 8px
+                                            : self.raw-dx < -8px ? self.raw-dx + 8px : 0px;
                                         property <length> pull: Math.abs(self.dx / 1px) * 1px;
                                         property <length> slide: (self.dx > 0px ? 1 : -1)
                                             * (self.pull <= self.reach ? self.pull : self.reach + (self.pull - self.reach) * 0.35);
@@ -4155,13 +4203,25 @@ export component PhoneWindow inherits Window {
                                             : root.code-drag < index && index <= root.code-drop ? -root.code-row
                                             : root.code-drop <= index && index < root.code-drag ? root.code-row
                                             : 0px;
+                                        // As soon as the drag is clearly sideways (8 px, more across
+                                        // than down) it is the card's until the finger lets go: it
+                                        // holds the page's scroll (Gesture.holding), which would
+                                        // otherwise take the drag back the moment the finger drifts
+                                        // 8 px up or down in the first half second.
                                         swipe := SwipeGestureHandler {
                                             width: parent.width;
                                             height: parent.height;
                                             enabled: root.code-drag < 0;
                                             handle-swipe-right: true;
                                             handle-swipe-left: true;
+                                            moved => {
+                                                if (self.swiping && !Gesture.holding) { Gesture.holding = true; }
+                                            }
+                                            cancelled => {
+                                                if (root.code-drag < 0) { Gesture.holding = false; }
+                                            }
                                             swiped => {
+                                                if (root.code-drag < 0) { Gesture.holding = false; }
                                                 if (slot.armed) {
                                                     if (slot.to-edit) {
                                                         root.edit-code(index);
@@ -4771,7 +4831,8 @@ export component PhoneWindow inherits Window {
                                         Section {
                                             title: @tr("Each password");
                                             note: !root.ask-each-use ? @tr("Off: a password, a code or a card shows and copies with a tap while the vault is open.")
-                                                : root.ask-each-use-state == 0 ? @tr("Before a password, a one-time code, a card's number or code, a secure note or a file shows or is copied, and before an item opens in the editor, the phone asks for your fingerprint, face or screen lock. Each time: nothing is remembered in between.")
+                                                : root.ask-each-use-state == 0 && root.check-lasts == 0 ? @tr("Before a password, a one-time code, a card's number or code, a secure note or a file shows or is copied, and before an item opens in the editor, the phone asks for your fingerprint, face or screen lock. Each time: nothing is remembered in between.")
+                                                : root.ask-each-use-state == 0 ? @tr("Before a password, a one-time code, a card's number or code, a secure note or a file shows or is copied, and before an item opens in the editor, the phone asks for your fingerprint, face or screen lock. One right answer lasts for the uses after it, for the time chosen below; an SSH private key asks every time.")
                                                 : root.ask-each-use-state == 1 ? @tr("This phone has no screen lock, so the item PIN is asked each time instead. Set a screen lock in Android's settings to use the fingerprint.")
                                                 : root.ask-each-use-state == 2 ? @tr("This phone has no screen lock, so the item password is asked each time instead. Set a screen lock in Android's settings to use the fingerprint.")
                                                 : root.ask-each-use-state == 3 ? @tr("This phone has no screen lock, so nothing can ask for you: passwords, codes and cards don't show or copy until you set one in Android's settings, or turn this off.")
@@ -4783,6 +4844,18 @@ export component PhoneWindow inherits Window {
                                                 switch: true;
                                                 checked <=> root.ask-each-use;
                                                 toggled(on) => { root.ask-each-use-changed(on); }
+                                            }
+                                            if root.ask-each-use && root.ask-each-use-state <= 2: RowRule { }
+                                            if root.ask-each-use && root.ask-each-use-state <= 2: VerticalLayout {
+                                                padding-top: 12px;
+                                                padding-bottom: 12px;
+                                                spacing: 8px;
+                                                Text { text: @tr("One right answer lasts"); font-size: Theme.body; color: Theme.ink; }
+                                                Choice {
+                                                    options: [@tr("One use"), @tr("1 minute"), @tr("5 minutes")];
+                                                    selected <=> root.check-lasts;
+                                                    changed(index) => { root.check-lasts-changed(index); }
+                                                }
                                             }
                                         }
                                         Section {
@@ -4855,21 +4928,43 @@ export component PhoneWindow inherits Window {
                                                 icon: "history";
                                                 text: @tr("Nothing yet");
                                             }
+                                            // Each line: what happened, when and to what, then where it
+                                            // came from (its tag, as on the computer) and the device.
                                             for line[index] in root.security-log: VerticalLayout {
                                                 if index > 0: RowRule { }
                                                 SetRow {
-                                                    icon: "history";
+                                                    icon: Messages.security-source-icon(line.source);
                                                     text: Messages.security-event(line.kind, line.detail);
-                                                    detail: line.site != "" || line.title != "" ? line.at + " · " + Messages.security-where(line.site, line.title) : line.at;
+                                                    detail: (line.site != "" || line.title != "" ? line.at + " · " + Messages.security-where(line.site, line.title) : line.at)
+                                                        + "\n" + Messages.security-source(line.source) + (line.place != "" ? " · " + line.place : "");
                                                     danger: line.kind == 0 || line.kind == 2 || line.kind == 14;
                                                 }
                                             }
-                                            if root.security-log-more > 0: RowRule { }
-                                            if root.security-log-more > 0: SetRow {
-                                                icon: "history";
-                                                text: @tr("Show older ({})", root.security-log-more);
-                                                chevron: true;
-                                                clicked => { root.security-log-show-more(); }
+                                            // Pages of the log, newest first.
+                                            if root.security-log-pages > 1: RowRule { }
+                                            if root.security-log-pages > 1: HorizontalLayout {
+                                                padding-top: 6px;
+                                                padding-bottom: 6px;
+                                                spacing: 8px;
+                                                alignment: center;
+                                                RowButton {
+                                                    icon: "chevron-left";
+                                                    label: @tr("Newer");
+                                                    enabled: root.security-log-page > 0;
+                                                    clicked => { root.security-log-turn(-1); }
+                                                }
+                                                Text {
+                                                    text: @tr("Page {} of {}", root.security-log-page + 1, root.security-log-pages);
+                                                    font-size: Theme.small;
+                                                    color: Theme.graphite;
+                                                    vertical-alignment: center;
+                                                }
+                                                RowButton {
+                                                    icon: "chevron-right";
+                                                    label: @tr("Older");
+                                                    enabled: root.security-log-page + 1 < root.security-log-pages;
+                                                    clicked => { root.security-log-turn(1); }
+                                                }
                                             }
                                             RowRule { }
                                             SetRow {
@@ -6330,8 +6425,10 @@ export component PhoneWindow inherits Window {
                                 number: root.d-card;
                                 name: root.d-username;
                                 expiry: root.d-card-expiry;
-                                cvv: root.d-card-shown ? root.d-card-code : "";
+                                cvv: root.d-card-code-shown ? root.d-card-code : "";
+                                back: (root.d-card-code-shown && root.d-card-code != "") || root.cvv-flip;
                             }
+
                         }
 
                         // ---- a code with no login: its code and setup key, in one box ----
@@ -6404,7 +6501,7 @@ export component PhoneWindow inherits Window {
                                 mono: true;
                                 VerticalLayout {
                                     alignment: center;
-                                    RowButton { icon: root.d-card-shown ? "eye-off" : "eye"; label: @tr("Show the card number"); clicked => { root.toggle-card(); } }
+                                    RowButton { icon: root.d-card-shown ? "eye-off" : "eye"; label: root.d-card-shown ? @tr("Hide the card number") : @tr("Show the card number"); clicked => { root.toggle-card(); } }
                                 }
                                 VerticalLayout {
                                     alignment: center;
@@ -6427,10 +6524,24 @@ export component PhoneWindow inherits Window {
                                     label: @tr("CVV");
                                     value: root.d-card-code;
                                     mono: true;
-                                    hidden: !root.d-card-shown;
+                                    hidden: !root.d-card-code-shown;
+                                    if root.d-has-card-code: VerticalLayout {
+                                        alignment: center;
+                                        RowButton { icon: root.d-card-code-shown ? "eye-off" : "eye"; label: root.d-card-code-shown ? @tr("Hide the CVV") : @tr("Show the CVV"); clicked => { root.toggle-card-code(); } }
+                                    }
                                     VerticalLayout {
                                         alignment: center;
-                                        RowButton { icon: "copy"; label: @tr("Copy the CVV"); enabled: root.d-has-card-code; clicked => { root.copy(6); } }
+                                        RowButton {
+                                            icon: "copy";
+                                            label: @tr("Copy the CVV");
+                                            enabled: root.d-has-card-code;
+                                            clicked => {
+                                                root.copy(6);
+                                                root.cvv-flip = true;
+                                                cvv-timer.running = true;
+                                                cvv-timer.restart();
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -6445,13 +6556,14 @@ export component PhoneWindow inherits Window {
                                     alignment: center;
                                     RowButton {
                                         icon: root.d-password != "" ? "eye-off" : "eye";
-                                        label: root.d-password != "" ? @tr("Hide the password") : @tr("Show the password");
+                                        label: root.d-kind == 1 ? (root.d-password != "" ? @tr("Hide the PIN") : @tr("Show the PIN"))
+                                            : root.d-password != "" ? @tr("Hide the password") : @tr("Show the password");
                                         clicked => { root.toggle-password(); }
                                     }
                                 }
                                 VerticalLayout {
                                     alignment: center;
-                                    RowButton { icon: "copy"; label: @tr("Copy the password"); clicked => { root.copy(1); } }
+                                    RowButton { icon: "copy"; label: root.d-kind == 1 ? @tr("Copy the PIN") : @tr("Copy the password"); clicked => { root.copy(1); } }
                                 }
                             }
                             // The one-time code: a tap copies it.
@@ -7304,7 +7416,8 @@ export component PhoneWindow inherits Window {
                             icon: "key";
                             aside: root.ed-ssh-type;
                             Choice {
-                                options: ["Ed25519", "ECDSA P-256", "ECDSA P-384"];
+                                // Four don't fit a phone's line with ECDSA's name in each: the curves alone then.
+                                options: root.can-make-rsa ? ["Ed25519", "P-256", "P-384", "RSA 4096"] : ["Ed25519", "ECDSA P-256", "ECDSA P-384"];
                                 selected <=> root.ed-ssh-new-type;
                             }
                             HorizontalLayout {
@@ -7313,13 +7426,16 @@ export component PhoneWindow inherits Window {
                                     horizontal-stretch: 1;
                                     icon: "sparkle";
                                     outlined: true;
-                                    text: @tr("Make a new key");
+                                    enabled: !root.ed-ssh-making;
+                                    text: root.ed-ssh-making ? @tr("Making the key…") : @tr("Make a new key");
                                     clicked => { root.ed-ssh-generate(); }
                                 }
                                 if root.can-pick-file: QuietButton { horizontal-stretch: 1; icon: "folder"; outlined: true; text: @tr("Import a file"); clicked => { root.pick-file(2); } }
                             }
                             Text {
-                                text: @tr("Ed25519 is short, fast and taken by most servers. Choose ECDSA for a server that asks for it. An RSA key, or any key you already have, can be imported or pasted.");
+                                text: root.can-make-rsa
+                                    ? @tr("Ed25519 is short, fast and taken by most servers. Choose ECDSA (P-256 or P-384) for a server that asks for it, and RSA 4096 for an older one: it takes a few seconds to make. Any key you already have can be imported or pasted.")
+                                    : @tr("Ed25519 is short, fast and taken by most servers. Choose ECDSA for a server that asks for it. An RSA key, or any key you already have, can be imported or pasted.");
                                 font-size: Theme.small;
                                 color: Theme.graphite;
                                 wrap: word-wrap;
@@ -7379,6 +7495,18 @@ export component PhoneWindow inherits Window {
                                 label: @tr("Fingerprint");
                                 text: root.ed-ssh-fingerprint;
                                 copy => { root.ed-ssh-copy(1); }
+                            }
+                        }
+
+                        // ---- an authenticator's notes (whose code it is, written from its link) ----
+                        if root.ed-kind == 3: EditCard {
+                            heading: @tr("Notes");
+                            icon: "note";
+                            NotesField {
+                                label: "";
+                                field-height: 96px;
+                                placeholder: @tr("Who this code is for, where it is used");
+                                text <=> root.ed-notes;
                             }
                         }
 

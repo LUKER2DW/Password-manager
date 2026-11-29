@@ -5199,3 +5199,67 @@ msgstr "Emissor"
 msgctxt "Messages"
 msgid "Account"
 msgstr "Conta"
+
+msgctxt "Words"
+msgid "Show the security code"
+msgstr "Mostrar o código de segurança"
+
+msgctxt "PhoneWindow"
+msgid "Before a password, a one-time code, a card's number or code, a secure note or a file shows or is copied, and before an item opens in the editor, the phone asks for your fingerprint, face or screen lock. One right answer lasts for the uses after it, for the time chosen below; an SSH private key asks every time."
+msgstr "Antes que uma senha, um código de uso único, o número ou o código de um cartão, uma nota segura ou um arquivo apareça ou seja copiado, e antes que um item abra no editor, o celular pede sua digital, rosto ou bloqueio de tela. Uma resposta certa vale para os usos seguintes pelo tempo escolhido abaixo; uma chave privada SSH pede toda vez."
+
+msgctxt "PhoneWindow"
+msgid "One right answer lasts"
+msgstr "Uma resposta certa vale por"
+
+msgctxt "PhoneWindow"
+msgid "One use"
+msgstr "Um uso"
+
+msgctxt "PhoneWindow"
+msgid "Newer"
+msgstr "Mais recentes"
+
+msgctxt "PhoneWindow"
+msgid "Page {} of {}"
+msgstr "Página {} de {}"
+
+msgctxt "PhoneWindow"
+msgid "Older"
+msgstr "Mais antigas"
+
+msgctxt "PhoneWindow"
+msgid "Hide the card number"
+msgstr "Ocultar o número do cartão"
+
+msgctxt "PhoneWindow"
+msgid "Hide the CVV"
+msgstr "Ocultar o CVV"
+
+msgctxt "PhoneWindow"
+msgid "Show the CVV"
+msgstr "Mostrar o CVV"
+
+msgctxt "PhoneWindow"
+msgid "Hide the PIN"
+msgstr "Ocultar o PIN"
+
+msgctxt "PhoneWindow"
+msgid "Show the PIN"
+msgstr "Mostrar o PIN"
+
+msgctxt "PhoneWindow"
+msgid "Copy the PIN"
+msgstr "Copiar o PIN"
+
+msgctxt "PhoneWindow"
+msgid "Making the key…"
+msgstr "Criando a chave…"
+
+msgctxt "PhoneWindow"
+msgid "Who this code is for, where it is used"
+msgstr "De quem é este código, onde é usado"
+
+msgctxt "PhoneWindow"
+msgid "Ed25519 is short, fast and taken by most servers. Choose ECDSA (P-256 or P-384) for a server that asks for it, and RSA 4096 for an older one: it takes a few seconds to make. Any key you already have can be imported or pasted."
+msgstr "Ed25519 é curta, rápida e aceita pela maioria dos servidores. Escolha ECDSA (P-256 ou P-384) para um servidor que a pede, e RSA 4096 para um mais antigo: leva alguns segundos para criar. Qualquer chave que você já tenha pode ser importada ou colada."

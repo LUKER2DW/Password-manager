@@ -2,7 +2,9 @@
 # libraries' own. The protections the app's manifest sets are in it (no backup and no copy to a
 # new phone, no task affinity, other apps' overlays hidden, Android 12 at least, no plain http),
 # it asks for no permission but those listed here, and no part of it is open to other apps but
-# the launcher screen and the two services only Android may bind to. A library that adds a
+# the launcher screen and the two services only Android may bind to. The launcher screen
+# answers nothing but the launcher and a .vault file to open (VIEW of content:// or file://
+# data, never from a web page). A library that adds a
 # permission or an exported component on its next version stops the build here, until that is
 # looked at and written down below.
 #   check-manifest.ps1 -Apk <apk> [-Sdk <Android SDK folder>]
@@ -83,6 +85,30 @@ foreach ($kind in @("activity", "activity-alias", "service", "receiver", "provid
             $problems += "$kind $name is open to other apps without $($open[$name])"
         }
     }
+}
+
+# What the launcher screen answers: MAIN from the launcher, and VIEW of a vault file (content://
+# or file:// only, not BROWSABLE: a web page can't hand it a file). The activity reads such a
+# file as the picker's and opens it only with its master password (VaultActivity.java).
+$activity = $app.SelectNodes("activity") | Where-Object { $_.GetAttribute("name", $android) -eq "org.passwordvault.phone.VaultActivity" }
+foreach ($filter in @($activity.SelectNodes("intent-filter"))) {
+    $actions = @($filter.SelectNodes("action") | ForEach-Object { $_.GetAttribute("name", $android) })
+    $categories = @($filter.SelectNodes("category") | ForEach-Object { $_.GetAttribute("name", $android) })
+    $schemes = @($filter.SelectNodes("data") | ForEach-Object { $_.GetAttribute("scheme", $android) } | Where-Object { $_ })
+    if ($actions -contains "android.intent.action.MAIN") {
+        if ($actions.Count -ne 1 -or $schemes.Count -ne 0) { $problems += "the launcher's intent filter takes more than MAIN" }
+        continue
+    }
+    if ($actions.Count -ne 1 -or $actions[0] -ne "android.intent.action.VIEW") {
+        $problems += "VaultActivity answers $($actions -join ', ')"
+    }
+    if ($categories -contains "android.intent.category.BROWSABLE") {
+        $problems += "VaultActivity takes files from web pages (BROWSABLE)"
+    }
+    foreach ($scheme in $schemes) {
+        if ($scheme -ne "content" -and $scheme -ne "file") { $problems += "VaultActivity opens $scheme links" }
+    }
+    if ($schemes.Count -eq 0) { $problems += "a VIEW filter of VaultActivity names no scheme" }
 }
 
 if ($problems) {
