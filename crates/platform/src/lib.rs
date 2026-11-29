@@ -43,6 +43,8 @@ pub mod security_log;
 pub mod self_update;
 pub mod session_watch;
 pub mod single_instance;
+#[cfg(windows)]
+pub mod site_check;
 pub mod ssh_agent;
 pub mod ssh_keys;
 pub mod sync;

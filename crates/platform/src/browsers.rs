@@ -168,12 +168,81 @@ impl Browser {
 
     /// Starts the browser for its extensions page: on the page itself where it allows that
     /// ([`Browser::opens_extensions_page`]), else on a new tab of its open window (`about:blank`,
-    /// which every browser takes), where the person pastes the page's address.
+    /// which every browser takes), into whose address bar the page's address is then typed
+    /// ([`Browser::type_extensions_address`], on a thread of its own). Where that can't be
+    /// done, the person pastes the address the app copied.
     pub fn open_extensions_page(self) -> anyhow::Result<()> {
         if self.opens_extensions_page() {
             self.open(self.extensions_page())
         } else {
-            self.open("about:blank")
+            self.open("about:blank")?;
+            std::thread::spawn(move || self.type_extensions_address());
+            Ok(())
+        }
+    }
+
+    /// Types the extensions page's address into the new blank tab's address bar (Ctrl+L, the
+    /// address, Enter), as the person would. Only into the window in front once it is this
+    /// browser's own program showing `about:blank`, for at most five seconds, and never while a
+    /// key like Ctrl or Shift is held. Nothing secret is typed. Whether it was typed.
+    pub fn type_extensions_address(self) -> bool {
+        #[cfg(windows)]
+        {
+            use crate::autotype::{Desktop, KeyEvent, Step, System, key_events};
+            const VK_CONTROL: u16 = 0x11;
+            const VK_RETURN: u16 = 0x0D;
+            const VK_L: u16 = 0x4C;
+            let Some(program) = self.program() else {
+                return false;
+            };
+            let desktop = System;
+            let blank_tab = |window: isize| {
+                crate::autotype::describe(window).is_some_and(|(process, title)| {
+                    title.trim_start().starts_with("about:blank")
+                        && crate::browser_link::process_image(process).is_some_and(|image| {
+                            image
+                                .to_string_lossy()
+                                .eq_ignore_ascii_case(&program.to_string_lossy())
+                        })
+                })
+            };
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let window = loop {
+                if let Some(window) = desktop.foreground().filter(|&w| blank_tab(w)) {
+                    break window;
+                }
+                if std::time::Instant::now() > until {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            };
+            // The tab's page settles before its address bar takes keys.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let press = |key: u16, up: bool| KeyEvent::Virtual { key, up };
+            let steps: [Vec<KeyEvent>; 3] = [
+                vec![
+                    press(VK_CONTROL, false),
+                    press(VK_L, false),
+                    press(VK_L, true),
+                    press(VK_CONTROL, true),
+                ],
+                key_events(Step::Text(self.extensions_page())),
+                vec![press(VK_RETURN, false), press(VK_RETURN, true)],
+            ];
+            for events in steps {
+                if desktop.foreground() != Some(window) || desktop.modifiers_held() {
+                    return false;
+                }
+                if !desktop.send(&events) {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            true
+        }
+        #[cfg(not(windows))]
+        {
+            false
         }
     }
 

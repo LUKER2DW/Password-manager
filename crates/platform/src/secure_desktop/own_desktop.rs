@@ -19,8 +19,8 @@ use windows_sys::Win32::{
         CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL, DT_NOPREFIX, DT_SINGLELINE,
         DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
         GetStockObject, GetTextFaceW, HDC, HGDIOBJ, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH,
-        PAINTSTRUCT, PS_SOLID, RoundRect, SRCCOPY, ScreenToClient, SelectObject, SetBkMode,
-        SetTextColor, SetViewportOrgEx, TRANSPARENT,
+        PAINTSTRUCT, PS_SOLID, SRCCOPY, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+        SetViewportOrgEx, TRANSPARENT,
     },
     Security::{
         Authorization::{
@@ -831,11 +831,12 @@ const GRAPHITE: COLORREF = rgb(0x7C, 0x7C, 0x7C);
 /// The field's outline.
 const FRAME: COLORREF = rgb(0x44, 0x44, 0x44);
 
-/// Windows' own icon font, for the eye (smooth at any size), and its two glyphs: View and
-/// Hide. Where it is missing, the eye is drawn in lines.
+/// Windows' own icon font, for the eye (smooth at any size), and its View glyph. Hiding is
+/// that eye with a stroke across it, drawn here: the font's own Hide glyph is missing from
+/// Windows 10's copy, which drew an empty box. Where the font is missing, the eye is drawn in
+/// lines.
 const ICONS: &str = "Segoe MDL2 Assets";
 const EYE_OPEN: u16 = 0xE890;
-const EYE_SHUT: u16 = 0xED1A;
 
 /// Every line in Consolas (one width for every character, so a shown l, I and 1 differ).
 const FACE: &str = "Consolas";
@@ -972,26 +973,38 @@ impl Painter {
         self.measure(&mut zero, TYPED, Lines::One, 0).0.max(1)
     }
 
-    /// The field's outline: a box with round corners.
+    /// The field's line: one pixel along the bottom of `area`, its whole width.
     fn frame(&self, area: Area) {
-        let round = self.px(12);
-        // SAFETY: GDI objects made, selected into this paint's DC, selected out and deleted.
+        // SAFETY: a brush made, used and deleted.
         unsafe {
-            let pen = CreatePen(PS_SOLID, self.px(1).max(1), FRAME);
-            let old_pen = SelectObject(self.dc, pen as HGDIOBJ);
-            let old_brush = SelectObject(self.dc, GetStockObject(NULL_BRUSH));
-            RoundRect(
-                self.dc,
-                area.left,
-                area.top,
-                area.right,
-                area.bottom,
-                round,
-                round,
-            );
-            SelectObject(self.dc, old_pen);
-            SelectObject(self.dc, old_brush);
-            DeleteObject(pen as HGDIOBJ);
+            let brush = CreateSolidBrush(FRAME);
+            let line = RECT {
+                left: area.left,
+                top: area.bottom - self.px(1).max(1),
+                right: area.right,
+                bottom: area.bottom,
+            };
+            FillRect(self.dc, &raw const line, brush);
+            DeleteObject(brush as HGDIOBJ);
+        }
+    }
+
+    /// The stroke across the eye while what was typed shows: a gap in the background's colour
+    /// first, then the line, so it reads as crossed out at any size.
+    fn cross(&self, area: Area) {
+        let cx = (area.left + area.right) / 2;
+        let cy = (area.top + area.bottom) / 2;
+        let reach = self.px(9);
+        for (color, width) in [(BACKGROUND, self.px(5)), (GRAPHITE, self.px(2))] {
+            // SAFETY: a pen made, selected into this paint's DC, selected out and deleted.
+            unsafe {
+                let pen = CreatePen(PS_SOLID, width.max(1), color);
+                let old_pen = SelectObject(self.dc, pen as HGDIOBJ);
+                MoveToEx(self.dc, cx - reach, cy + reach, std::ptr::null_mut());
+                LineTo(self.dc, cx + reach, cy - reach);
+                SelectObject(self.dc, old_pen);
+                DeleteObject(pen as HGDIOBJ);
+            }
         }
     }
 
@@ -1022,7 +1035,7 @@ impl Painter {
             if got <= 0 || !String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case(ICONS) {
                 return false;
             }
-            let mut glyph = [if crossed { EYE_SHUT } else { EYE_OPEN }];
+            let mut glyph = [EYE_OPEN];
             let mut rect = RECT {
                 left: area.left,
                 top: area.top,
@@ -1043,6 +1056,9 @@ impl Painter {
             true
         });
         if drawn {
+            if crossed {
+                self.cross(area);
+            }
             return;
         }
         let cx = (area.left + area.right) / 2;

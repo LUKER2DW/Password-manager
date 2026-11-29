@@ -244,6 +244,10 @@ pub struct Settings {
     pub browser_warnings: bool,
     /// A notice in the app for every login the extension fills. On by default.
     pub browser_fill_notices: bool,
+    /// Before the extension fills a login or a card, the app checks the site's certificate
+    /// against Windows' trust store (one request to that site, `site_check.rs`): one Windows
+    /// refuses (self-signed, expired) makes the extension warn and ask again. On by default.
+    pub browser_check_certificates: bool,
     /// Every password, one-time code or passkey the browser extension uses asks for Windows
     /// Hello or the item lock's PIN or password first, in that very request, not only the
     /// logins behind the item lock. On by default.
@@ -348,6 +352,7 @@ impl Default for Settings {
             browser_passkeys: true,
             browser_warnings: true,
             browser_fill_notices: true,
+            browser_check_certificates: true,
             browser_always_asks: true,
             browser_whole_vault: false,
             backdrop: true,

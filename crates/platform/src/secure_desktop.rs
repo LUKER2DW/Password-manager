@@ -190,14 +190,14 @@ impl Area {
 
 /// Where each part of the prompt goes: centred lines in the middle of the main screen
 /// (`screen`, in the window's coordinates), at `scale` (DPI, 96 = 100%): the title and what
-/// this is in a column, the field what is typed goes in (a box as wide as the column,
-/// `typed_lines` tall: a long password wraps instead of being cut), Caps Lock's line while it
-/// is on, and the keys.
+/// this is in a column, the field what is typed goes in (a line under it, wider than the
+/// column so a long password fits on it, `typed_lines` tall: a longer one wraps instead of
+/// being cut), Caps Lock's line while it is on, and the keys.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Layout {
     pub title: Area,
     pub lead: Area,
-    /// The field's box.
+    /// The field's room (its line drawn along the bottom).
     pub typed: Area,
     pub caps: Area,
     pub keys: Area,
@@ -214,6 +214,8 @@ pub(crate) fn layout(screen: Area, scale: i32, typed_lines: i32) -> Layout {
     let width = screen.right - screen.left;
     let height = screen.bottom - screen.top;
     let column = px(560).min(width - px(32));
+    // The field: wider than the words above it, as far as a wide screen allows.
+    let across = px(860).min(width - px(32)).max(column);
     let lines = typed_lines.clamp(1, MAX_TYPED_LINES);
     let mut y = screen.top + height / 2 - px(150) - px(16) * (lines - 1);
     let mut row = |across: i32, tall: i32| {
@@ -229,7 +231,7 @@ pub(crate) fn layout(screen: Area, scale: i32, typed_lines: i32) -> Layout {
     };
     let title = row(column, px(44));
     let lead = row(column, px(84));
-    let typed = row(column, px(20) + px(TYPED_LINE) * lines);
+    let typed = row(across, px(20) + px(TYPED_LINE) * lines);
     // The space under the field.
     row(column, px(14));
     let caps = row(column, px(28));
@@ -243,8 +245,8 @@ pub(crate) fn layout(screen: Area, scale: i32, typed_lines: i32) -> Layout {
     }
 }
 
-/// The field's parts: its box, the text inside it from its left, and the eye at its right
-/// end inside it (its clickable square).
+/// The field's parts: its room (the line along its bottom), the text on it from its left, and
+/// the eye at its right end (its clickable square).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Field {
     pub frame: Area,
@@ -641,7 +643,7 @@ mod tests {
             assert!(parts.eye.right < frame.right && parts.eye.right > frame.right - scale / 2);
             assert!(parts.eye.top >= frame.top && parts.eye.bottom <= frame.bottom);
         }
-        // The field is as wide as the words above it: 560 px at 100% on a wide screen.
+        // The field is wider than the words above it: 860 px at 100% on a wide screen.
         let wide = layout(
             Area {
                 left: 0,
@@ -652,7 +654,7 @@ mod tests {
             96,
             1,
         );
-        assert_eq!(wide.typed.right - wide.typed.left, 560);
+        assert_eq!(wide.typed.right - wide.typed.left, 860);
     }
 
     /// Long text wraps onto the field's lines; at most four show, the cursor's among them.

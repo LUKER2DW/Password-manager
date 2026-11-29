@@ -221,6 +221,10 @@ impl Desktop for System {
     }
 }
 
+/// The process and title of a window, for other parts of this crate (the browsers' pages).
+#[cfg(windows)]
+pub(crate) use imp::describe;
+
 #[cfg(windows)]
 mod imp {
     use std::time::{Duration, Instant};
@@ -248,7 +252,7 @@ mod imp {
     }
 
     /// The process and title of `window`, while it is a window.
-    pub(super) fn describe(window: isize) -> Option<(u32, String)> {
+    pub(crate) fn describe(window: isize) -> Option<(u32, String)> {
         let handle = hwnd(window);
         // SAFETY: plain calls on a window handle; Windows checks it (a stale one fails).
         #[allow(unsafe_code)]
