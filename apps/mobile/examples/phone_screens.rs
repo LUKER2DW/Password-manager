@@ -370,6 +370,12 @@ fn main() {
     advance(4000);
 
     camera.shot("vault", "The vault: search, filters, the list");
+    app.set_folders_open(true);
+    camera.shot(
+        "vault-no-folders",
+        "No folders yet: the list offers the first one",
+    );
+    app.set_folders_open(false);
     app.set_search("ex".into());
     app.invoke_search_changed("ex".into());
     camera.shot("search", "Searching");

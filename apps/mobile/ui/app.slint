@@ -1635,10 +1635,14 @@ component Filter inherits Rectangle {
     in property <bool> active;
     callback clicked;
     height: 36px;
-    horizontal-stretch: root.star || root.glyph != "" ? 3 : max(4, root.text.character-count);
-    min-width: 0px;
-    border-radius: 18px;
+    property <bool> icon-only: root.star || root.glyph != "";
+    horizontal-stretch: root.icon-only ? 0 : max(4, root.text.character-count);
+    min-width: root.icon-only ? 40px : 0px;
+    max-width: root.icon-only ? 40px : 1000px;
+    border-radius: Theme.radius;
     background: root.active ? Theme.selected : transparent;
+    border-width: 1px;
+    border-color: root.active ? Theme.graphite : root.icon-only ? Theme.rule : transparent;
     accessible-role: button;
     accessible-label: root.text;
     if root.glyph != "": Glyph {
@@ -1648,8 +1652,8 @@ component Filter inherits Rectangle {
         tint: root.active ? Theme.ink : Theme.graphite;
     }
     if !root.star && root.glyph == "": Text {
-        x: 2px;
-        width: parent.width - 4px;
+        x: 8px;
+        width: parent.width - 16px;
         text: root.text;
         font-size: Theme.body;
         font-weight: root.active ? 600 : 400;
@@ -2914,6 +2918,20 @@ export component PhoneWindow inherits Window {
     in-out property <[bool]> folder-not-parent;
     // The list's folder picker, and the editor's.
     in-out property <bool> folders-open;
+    // From the vault's list of folders: Settings → Folders, on a new folder.
+    function new-folder-from-list() {
+        root.folders-open = false;
+        root.folder-name = "";
+        root.folder-icon = "";
+        root.folder-color = 0;
+        root.folder-icons-open = false;
+        root.folder-parent = -1;
+        root.folder-choosing-parent = false;
+        root.folder-not-parent = [];
+        root.folder-editing = -1;
+        root.place = Place.settings;
+        root.settings-section = 8;
+    }
     in-out property <bool> ed-folders-open;
     callback folder-edit(int);
     callback folder-save();
@@ -3956,12 +3974,11 @@ export component PhoneWindow inherits Window {
                                         edited => { root.search-changed(self.text); }
                                     }
                                 }
+                                // The kinds, each with its whole name.
                                 HorizontalLayout {
-                                    spacing: 2px;
-                                    for name[index] in root.filter-names: Filter {
-                                        text: name;
-                                        star: index == 1;
-                                        glyph: index == 6 ? "fingerprint" : "";
+                                    spacing: 4px;
+                                    for index in [0, 2, 3, 4, 5]: Filter {
+                                        text: root.filter-names[index];
                                         active: root.filter == index;
                                         clicked => {
                                             root.filter = index;
@@ -3971,13 +3988,14 @@ export component PhoneWindow inherits Window {
                                 }
                                 // Folders: one button opens the list of them; in one, its name
                                 // (a tap there opens the list again) and a way out of it.
-                                if root.folders.length > 0: HorizontalLayout {
+                                // Then the folders, and favourites, passkeys and the trash as icons
+                                // at the end of the same line.
+                                HorizontalLayout {
                                     spacing: 8px;
-                                    alignment: start;
                                     Rectangle {
                                         height: 36px;
-                                        width: Math.min(folder-button.preferred-width + 28px, root.width - 2 * root.gutter - (root.folder-filter >= 0 ? 44px : 0px));
-                                        border-radius: 18px;
+                                        width: Math.min(folder-button.preferred-width + 28px, root.width - 2 * root.gutter - (root.folder-filter >= 0 ? 44px : 0px) - 3 * 44px);
+                                        border-radius: Theme.radius;
                                         background: folder-touch.pressed ? Theme.hover : root.folder-filter >= 0 ? Theme.selected : transparent;
                                         border-width: 1px;
                                         border-color: root.folders-open || root.folder-filter >= 0 ? Theme.marker : Theme.rule;
@@ -4021,7 +4039,7 @@ export component PhoneWindow inherits Window {
                                     if root.folder-filter >= 0: Rectangle {
                                         width: 36px;
                                         height: 36px;
-                                        border-radius: 18px;
+                                        border-radius: Theme.radius;
                                         background: leave-touch.pressed ? Theme.hover : transparent;
                                         border-width: 1px;
                                         border-color: Theme.rule;
@@ -4034,6 +4052,17 @@ export component PhoneWindow inherits Window {
                                                 root.folders-open = false;
                                                 root.filter-changed(root.filter);
                                             }
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    for index in [1, 6, 7]: Filter {
+                                        text: root.filter-names[index];
+                                        star: index == 1;
+                                        glyph: index == 6 ? "fingerprint" : index == 7 ? "trash" : "";
+                                        active: root.filter == index;
+                                        clicked => {
+                                            root.filter = index;
+                                            root.filter-changed(index);
                                         }
                                     }
                                 }
@@ -7755,6 +7784,36 @@ export component PhoneWindow inherits Window {
                                     root.folders-open = false;
                                     root.filter-changed(root.filter);
                                 }
+                            }
+                            // None yet: what folders are for, and the first one.
+                            if root.folders.length == 0: VerticalLayout {
+                                padding: 10px;
+                                padding-top: 6px;
+                                spacing: 4px;
+                                Text {
+                                    text: @tr("No folders yet");
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.ink;
+                                }
+                                Text {
+                                    text: @tr("Folders keep items together: work, family, banks.");
+                                    font-size: Theme.small;
+                                    color: Theme.graphite;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            FolderLine {
+                                folder: {
+                                    name: root.folders.length == 0 ? @tr("Create your first folder") : @tr("New folder"),
+                                    label: root.folders.length == 0 ? @tr("Create your first folder") : @tr("New folder"),
+                                    depth: 0,
+                                    icon: "plus",
+                                    color: 0,
+                                    count: -1,
+                                };
+                                counts: false;
+                                clicked => { root.new-folder-from-list(); }
                             }
                         }
                     }
