@@ -303,7 +303,8 @@ PDFs), `icons.rs` (website icons and the preset `glyph:` icons), `each_use.rs` (
 secret asks the phone's check first: a fingerprint, a face or the screen lock, else the item
 lock's PIN; an SSH private key asks every time), `sections.rs` (the item page's details,
 an identity's and an SSH key's sections, the setup key and its live code, the CEP look-up, a
-code linked to a login), `folders.rs`, `health.rs`
+code linked to a login), `extra_fields.rs` (the editor's extra fields: added, renamed,
+hidden, removed; a hidden one typed in the secure field), `folders.rs`, `health.rs`
 (password health), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
 for other apps from the open vault), `security.rs` (the security log on the phone). `prefs.rs` is the
 phone's own settings file, `bio.rs` a vault's fingerprint unlock file, `autofill.rs` which

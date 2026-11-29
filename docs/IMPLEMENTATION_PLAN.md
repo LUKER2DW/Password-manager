@@ -1226,6 +1226,16 @@ password's row; every editor in sections under a large icon tile).
   the QR" (the phone's code scanner) or typed, and the login it is linked to. Number
   fields open the number keyboard (`LineField.digits`); the card's PIN stays a secure field on
   the password keyboard.
+- ✅ U23. The phone's extra fields, as the desktop has them: in the editor's "Notes and more"
+  card (and an identity's "Work and notes"), "+ Add a field" adds a name and a value; each row
+  is renamed, edited, marked "Hidden" with a switch and removed after a question. A hidden one's
+  value is typed in secure field 16, one at a time, and never sits in the screens' model; its
+  eye shows it only after the phone's check (`each_use.rs`, the item lock's PIN without a
+  screen lock), and turning "Hidden" off on one with a value asks first, then that check. Rows
+  keep their order; one with neither name nor value is dropped on save, one with a value only
+  is kept as "Field". A card's details, an SSH key's own fields and an identity's details stay
+  in their own boxes (`controller/extra_fields.rs`). An authenticator item's editor has no
+  such card: its fields are kept as they are.
 
 ## Engineering practices
 
