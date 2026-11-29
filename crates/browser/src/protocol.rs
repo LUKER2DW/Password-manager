@@ -374,6 +374,9 @@ pub enum Request {
         #[serde(default)]
         hello: bool,
     },
+    /// Show login `id` in the desktop app (the extension's window, "Open in Vault"): the app
+    /// comes forward on its page. Nothing of it comes back.
+    ShowItem { id: String },
     /// The extension's window that holds the token named with this request closed: with one
     /// use, the token ends now.
     CloseWindow {},
@@ -797,6 +800,9 @@ pub struct VaultEntry {
     pub locked: bool,
     pub has_password: bool,
     pub has_code: bool,
+    /// Starred in the app (its Favorites).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
 }
 
 /// A generated password, with the id that keeps it (see [`Request::Keep`]). Wiped from

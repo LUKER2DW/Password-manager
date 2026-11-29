@@ -255,6 +255,7 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
                     locked: true,
                     has_password: login.fillable,
                     has_code: false,
+                    favorite: false,
                 })
                 .collect();
             items.sort_by_key(|entry| (entry.title.to_lowercase(), entry.username.to_lowercase()));
@@ -355,7 +356,7 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
         | Request::Icons { .. }
         | Request::PasswordRules { .. } => finish(error(ErrorCode::Locked), None, None),
         // The extension's window is opened by the app itself (`crate::window`), never here.
-        Request::OpenWindow { .. } | Request::CloseWindow {} => {
+        Request::OpenWindow { .. } | Request::CloseWindow {} | Request::ShowItem { .. } => {
             finish(error(ErrorCode::BadRequest), None, None)
         }
     }

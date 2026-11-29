@@ -1186,6 +1186,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                         has_password: sealed
                             .map_or(!item.password.is_empty(), |sealed| sealed.has_password),
                         has_code: sealed.map_or(!item.totp.is_empty(), |sealed| sealed.has_totp),
+                        favorite: item.favorite,
                     }
                 })
                 .collect();

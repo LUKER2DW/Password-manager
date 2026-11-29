@@ -39,7 +39,7 @@ const MAX_OPEN: usize = 8;
 /// (its "Fill there?"), and is left to it.
 pub fn needs_window(kind: &str, request: &[u8]) -> bool {
     match kind {
-        "vault" | "reveal" | "copy" | "icons" | "close_window" => true,
+        "vault" | "reveal" | "copy" | "icons" | "show_item" | "close_window" => true,
         "site_rule" => !card_frame_only(request),
         _ => false,
     }
@@ -195,7 +195,14 @@ mod tests {
 
     #[test]
     fn only_the_windows_own_requests_need_a_token() {
-        for kind in ["vault", "reveal", "copy", "icons", "close_window"] {
+        for kind in [
+            "vault",
+            "reveal",
+            "copy",
+            "icons",
+            "show_item",
+            "close_window",
+        ] {
             assert!(needs_window(kind, b"{}"), "{kind}");
         }
         // What a page's fields and the save card ask, the generator, the lock, the status.
