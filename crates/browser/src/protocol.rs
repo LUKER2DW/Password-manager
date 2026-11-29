@@ -20,11 +20,12 @@ pub use crate::lookalike::Lookalike;
 /// The oldest extension the app answers. Raised when a release fixes a fault in the extension
 /// that must not stay reachable.
 ///
-/// 0.4.7 is the version the sealed link carries until the next release raises every app's
-/// version: the extension of every release up to 0.4.7 signs its requests instead of sealing
-/// them and names no version, and is refused whatever this says ([`asked`]). Every extension
-/// that names a version seals its requests and agrees its key by ECDH.
-pub const MIN_EXTENSION_VERSION: &str = "0.4.7";
+/// 0.5.0: the first release whose extension opens its window only with the token Windows
+/// Hello or the item lock hands out (`window.rs`, M11 U24). The extension of every release up
+/// to 0.4.7 signs its requests instead of sealing them and names no version, and is refused
+/// whatever this says ([`asked`]); an unreleased build calling itself 0.4.7 is refused here.
+/// Every extension that names a version seals its requests and agrees its key by ECDH.
+pub const MIN_EXTENSION_VERSION: &str = "0.5.0";
 
 /// Whether `version` (an extension's, `x.y.z`) is one the app answers.
 pub fn accepted_version(version: &str) -> bool {
@@ -983,7 +984,7 @@ mod tests {
             )
         };
         // The request comes out as it went in, byte for byte (escapes too).
-        for version in [MIN_EXTENSION_VERSION, "0.4.10", "0.5.0", "1.0.0"] {
+        for version in [MIN_EXTENSION_VERSION, "0.5.1", "0.10.0", "1.0.0"] {
             assert_eq!(
                 asked(wrapped(version).as_bytes()),
                 Ok(&request[..]),
@@ -993,6 +994,8 @@ mod tests {
         // Older, no version (an extension from before versions: a bare request), or one that
         // isn't `x.y.z`.
         for version in [
+            "0.4.7",
+            "0.4.10",
             "0.4.6",
             "0.3.99",
             "0.4",
