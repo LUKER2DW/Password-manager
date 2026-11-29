@@ -446,6 +446,11 @@ impl Controller {
                 .browser_windows
                 .admits(window, now_ms())
         {
+            // Locked with nothing kept for the browser: there is nothing to open the window
+            // to, and the window says the vault is locked.
+            if !self.locked_window_has_logins() {
+                return Zeroizing::new(LOCKED.to_vec());
+            }
             return Zeroizing::new(UNVERIFIED.to_vec());
         }
         if kind == "close_window" {
@@ -537,6 +542,21 @@ impl Controller {
         open.or_else(|| self.locked_vault_id())
     }
 
+    /// Open, or locked with logins kept for the browser (filling while locked, on in Settings):
+    /// whether the extension's window has anything to open to.
+    fn locked_window_has_logins(&self) -> bool {
+        if self.state.borrow().session.is_some() {
+            return true;
+        }
+        let Some(id) = self.locked_vault_id() else {
+            return false;
+        };
+        let wanted = self.state.borrow().settings.browser_locked_fill;
+        wanted
+            && quick_unlock::item_lock_enrolled(&id)
+            && super::locked_fill::read_index(&id).is_some()
+    }
+
     /// Whether Windows Hello can verify the person here for the extension's window.
     fn window_hello(&self) -> bool {
         self.state.borrow().quick_available && self.window_hello_inputs().is_some()
@@ -561,6 +581,9 @@ impl Controller {
         let verified = hello && device.is_some();
         drop(device);
         let refused = if self.state.borrow().session.is_none() {
+            if !self.locked_window_has_logins() {
+                return Zeroizing::new(LOCKED.to_vec());
+            }
             if verified {
                 None
             } else if self.window_hello() {
