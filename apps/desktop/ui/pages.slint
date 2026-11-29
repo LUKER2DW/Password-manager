@@ -2,9 +2,9 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
-import { DetailField, ItemRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
+import { DetailField, ItemRow, FolderRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, IconLook, FolderLook } from "icons.slint";
-import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown } from "widgets.slint";
+import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown, MenuCard, MenuEntry, MenuRule } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
 import { StrengthMeter } from "strength.slint";
 import { CardFace } from "card.slint";
@@ -161,6 +161,8 @@ component FieldRow inherits VerticalLayout {
     in property <bool> click-copies: false;
     // The name of the section this row starts (an identity's Person, Documents…).
     in property <string> heading;
+    // A warning under the value, close to it (what is wrong with a password).
+    in property <string> note;
     callback activated();
     callback copy-clicked();
     spacing: 0px;
@@ -184,11 +186,11 @@ component FieldRow inherits VerticalLayout {
     }
     HorizontalLayout {
         padding-top: 9px;
-        padding-bottom: 9px;
+        padding-bottom: root.note != "" ? 0px : 9px;
         padding-left: 12px;
         padding-right: 8px;
         spacing: 12px;
-        min-height: 54px;
+        min-height: root.note != "" ? 45px : 54px;
         HorizontalLayout {
             width: 174px;
             spacing: 10px;
@@ -269,6 +271,18 @@ component FieldRow inherits VerticalLayout {
             }
         }
         @children
+    }
+    if root.note != "": HorizontalLayout {
+        padding-left: 198px;
+        padding-right: 12px;
+        padding-bottom: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.note;
+            font-size: Theme.small;
+            color: Theme.seal;
+            wrap: word-wrap;
+        }
     }
 }
 
@@ -615,6 +629,63 @@ component CardRows inherits Rectangle {
     }
 }
 
+// An item's notes under their heading, hidden until the eye shows them (a note may hold
+// secrets); copied through the app. A secure note's come first on its page.
+component ItemNotes inherits VerticalLayout {
+    in property <string> notes;
+    in property <int> kind;
+    in-out property <bool> shown;
+    in property <length> top: 16px;
+    in property <length> bottom: 0px;
+    callback copy();
+    padding-top: root.top;
+    padding-bottom: root.bottom;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.kind == 2 ? @tr("Note") : @tr("Notes");
+            font-size: Theme.small;
+            color: Theme.graphite;
+            vertical-alignment: center;
+        }
+        EyeButton {
+            open: root.shown;
+            clicked => { root.shown = !root.shown; }
+        }
+        QuietButton {
+            horizontal-stretch: 0;
+            icon: "copy";
+            text: @tr("Copy");
+            clicked => { root.copy(); }
+        }
+    }
+    // The note as typed: its line breaks and blank lines kept, wrapped, selectable.
+    if root.shown: NoteText {
+        text: root.notes;
+        label: @tr("Notes: shown on screen, not read aloud");
+    }
+    if !root.shown: Rectangle {
+        height: 44px;
+        border-radius: Theme.radius;
+        background: Theme.field;
+        border-width: 1px;
+        border-color: Theme.rule;
+        Text {
+            x: 12px;
+            text: @tr("Hidden: the eye shows it");
+            font-size: Theme.body;
+            color: Theme.graphite;
+            vertical-alignment: center;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.shown = true; }
+        }
+    }
+}
+
 export component DetailPage inherits Rectangle {
     in property <bool> has-item;
     in property <string> title;
@@ -709,6 +780,8 @@ export component DetailPage inherits Rectangle {
     in property <bool> template;
     in property <bool> no-browser;
     in property <string> tags;
+    // The tags, one chip each (at most six, then "+n").
+    in property <[string]> tag-list;
     in property <string> expires;
     in property <bool> expired;
     in property <[VersionRow]> versions;
@@ -724,6 +797,9 @@ export component DetailPage inherits Rectangle {
     callback copy-password();
     callback auto-type();
     callback copy-totp();
+    // The one-time code is hidden until its eye shows it (shown until the eye or the lock).
+    in property <bool> code-shown;
+    callback toggle-code();
     callback copy-field(int);
     callback show-codes();
     callback hide-codes();
@@ -762,6 +838,16 @@ export component DetailPage inherits Rectangle {
     callback unlock-item();
     callback unlock-item-hello();
     callback lock-secrets();
+    // Whether the card of facts has a row to show (a note with nothing else has none).
+    property <bool> has-facts: root.locked || (root.kind != 5 && !root.card-face && (
+        root.username != "" || root.has-password || root.history-count > 0 || root.totp-code != ""
+        || root.ssh-command != "" || ((root.kind == 0 || root.kind == 3) && root.urls.length > 0)
+        || root.fields.length > 0 || root.codes-total > 0));
+    // The line under everything: when the password changed and how many versions are kept.
+    property <string> changed-text: root.kind == 0 && root.has-password && root.age-unit >= 0
+        ? @tr("Password changed {}", Messages.ago(root.age-unit, root.age-amount)) : "";
+    property <string> versions-text: root.versions.length > 0
+        ? @tr("{n} earlier version" | "{n} earlier versions" % root.versions.length) : "";
 
     if !root.has-item: VerticalLayout {
         padding: 48px;
@@ -862,7 +948,16 @@ export component DetailPage inherits Rectangle {
                     }
                 }
             }
-            if (root.kind != 5 && !root.card-face) || root.locked: FactCard {
+            // A secure note: the note comes first, its hidden fields under it.
+            if root.kind == 2 && root.notes != "": ItemNotes {
+                notes: root.notes;
+                kind: root.kind;
+                top: 0px;
+                bottom: root.has-facts ? 16px : 0px;
+                shown <=> root.notes-shown;
+                copy => { root.copy-notes(); }
+            }
+            if root.has-facts: FactCard {
 
             if root.username != "" && root.kind != 5 && !root.card-face: FieldRow {
                 label: root.kind == 1 ? @tr("Name on card") : root.kind == 5 ? @tr("Full name") : root.kind == 4 ? @tr("User") : root.username-is-email ? @tr("Email") : @tr("Username");
@@ -894,9 +989,18 @@ export component DetailPage inherits Rectangle {
             if root.has-password && !root.card-face: FieldRow {
                 label: root.kind == 1 ? @tr("PIN") : root.kind == 4 ? @tr("Private key") : @tr("Password");
                 icon: root.kind == 1 ? "pin" : root.kind == 4 ? "terminal" : "key";
-                value: root.revealed-password != "" ? root.revealed-password : "••••••••••••";
+                // A private key is many lines: shown whole under its row.
+                value: root.revealed-password == "" ? "••••••••••••"
+                    : root.kind == 4 ? @tr("Shown below, as the file holds it") : root.revealed-password;
                 secret: true;
-                in-clear: root.revealed-password != "";
+                in-clear: root.revealed-password != "" && root.kind != 4;
+                // What is wrong with the password, right under it: only when something is.
+                note: root.kind != 0 ? ""
+                    : root.weakness != 0 && root.reused-by > 0
+                        ? Messages.weakness(root.weakness) + "\n" + @tr("Also used by {n} other item: a leak at one site opens both." | "Also used by {n} other items: a leak at one site opens them all." % root.reused-by)
+                    : root.weakness != 0 ? Messages.weakness(root.weakness)
+                    : root.reused-by > 0 ? @tr("Also used by {n} other item: a leak at one site opens both." | "Also used by {n} other items: a leak at one site opens them all." % root.reused-by)
+                    : "";
                 // How safe it is, in the row itself so every row keeps one height: four short
                 // bars (the word for screen readers).
                 if root.kind == 0 && root.strength-score > 0: HorizontalLayout {
@@ -936,25 +1040,27 @@ export component DetailPage inherits Rectangle {
                     clicked => { root.copy-password(); }
                 }
             }
-            // What is wrong with the password, under its row: only when something is.
-            if root.has-password && root.kind == 0 && (root.weakness != 0 || root.reused-by > 0): HorizontalLayout {
-                padding-top: 2px;
+            // A private key shown: its lines as the file holds them, in the mono font (never
+            // selected: the Copy button is the way out).
+            if root.kind == 4 && root.has-password && root.revealed-password != "": HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
                 padding-bottom: 12px;
-                padding-left: 198px;
-                VerticalLayout {
-                    spacing: 6px;
-                    horizontal-stretch: 1;
-                    if root.weakness != 0: Text {
-                        text: Messages.weakness(root.weakness);
-                        font-size: Theme.small;
-                        color: Theme.seal;
-                        wrap: word-wrap;
-                    }
-                    if root.reused-by > 0: Text {
-                        text: @tr("Also used by {n} other item: a leak at one site opens both." | "Also used by {n} other items: a leak at one site opens them all." % root.reused-by);
-                        font-size: Theme.small;
-                        color: Theme.seal;
-                        wrap: word-wrap;
+                Rectangle {
+                    border-radius: Theme.radius;
+                    background: Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    VerticalLayout {
+                        padding: 14px;
+                        Text {
+                            text: root.revealed-password;
+                            font-family: Theme.mono-font;
+                            font-size: Theme.small;
+                            color: Theme.ink;
+                            wrap: char-wrap;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -1028,7 +1134,7 @@ export component DetailPage inherits Rectangle {
                 label: @tr("One-time code");
                 icon: "clock";
                 hint: @tr("The code for two-step sign-in, made from the secret saved in this item. It changes every 30 seconds.");
-                value: root.totp-code;
+                value: root.code-shown ? root.totp-code : "••• •••";
                 secret: true;
                 mono: true;
                 large: true;
@@ -1043,6 +1149,10 @@ export component DetailPage inherits Rectangle {
                     font-size: Theme.small;
                     color: root.totp-left <= 5 ? Theme.seal : Theme.faint;
                     vertical-alignment: center;
+                }
+                EyeButton {
+                    open: root.code-shown;
+                    clicked => { root.toggle-code(); }
                 }
                 QuietButton {
                     text: @tr("Copy");
@@ -1464,218 +1574,149 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
-            // Notes in a card of their own under their heading, hidden until the eye shows
-            // them (a note may hold secrets); copied through the app.
-            if root.notes != "": VerticalLayout {
-                padding-top: 16px;
+            // Notes in a card of their own under their heading (a note's come first, above).
+            if root.kind != 2 && root.notes != "": ItemNotes {
+                notes: root.notes;
+                kind: root.kind;
+                shown <=> root.notes-shown;
+                copy => { root.copy-notes(); }
+            }
+
+            Rectangle { height: 22px; }
+            // The tags as chips, and when the password changed and how many earlier versions
+            // are kept, on one quiet line.
+            if root.tag-list.length > 0 || root.expires != "" || root.changed-text != "" || root.versions-text != "": HorizontalLayout {
                 spacing: 6px;
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: root.kind == 2 ? @tr("Note") : @tr("Notes");
-                        font-size: Theme.small;
-                        color: Theme.graphite;
-                        vertical-alignment: center;
-                    }
-                    EyeButton {
-                        open: root.notes-shown;
-                        clicked => { root.notes-shown = !root.notes-shown; }
-                    }
-                    QuietButton {
-                        horizontal-stretch: 0;
-                        icon: "copy";
-                        text: @tr("Copy");
-                        clicked => { root.copy-notes(); }
-                    }
-                }
-                // The note as typed: its line breaks and blank lines kept, wrapped, selectable.
-                if root.notes-shown: NoteText {
-                    text: root.notes;
-                    label: @tr("Notes: shown on screen, not read aloud");
-                }
-                if !root.notes-shown: Rectangle {
-                    height: 44px;
-                    border-radius: Theme.radius;
-                    background: Theme.field;
-                    border-width: 1px;
-                    border-color: Theme.rule;
-                    Text {
-                        x: 12px;
-                        text: @tr("Hidden: the eye shows it");
-                        font-size: Theme.body;
-                        color: Theme.graphite;
-                        vertical-alignment: center;
-                    }
-                    TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.notes-shown = true; }
-                    }
-                }
-            }
-
-            if root.tags != "" || root.expires != "" || root.versions.length > 0: Rectangle { height: 16px; }
-            if root.tags != "": FieldRow {
-                label: @tr("Tags");
-                icon: "list";
-                value: root.tags;
-            }
-            if root.expires != "": FieldRow {
-                label: @tr("Expires");
-                icon: "clock";
-                value: root.expired ? @tr("{} (expired)", root.expires) : root.expires;
-                warning: root.expired;
-            }
-
-            // Earlier versions of the whole item, kept on every change (format v11).
-            if root.versions.length > 0: FieldRow {
-                label: @tr("Earlier versions");
-                icon: "history";
-                value: @tr("{n} earlier version" | "{n} earlier versions" % root.versions.length);
-                EyeButton {
-                    open: root.versions-shown;
-                    clicked => { root.versions-shown = !root.versions-shown; }
-                }
-            }
-            if root.versions-shown && root.versions.length > 0: VerticalLayout {
-                padding-top: 6px;
-                padding-bottom: 10px;
-                spacing: 2px;
-                for version[index] in root.versions: VerticalLayout {
-                  Rectangle {
-                    height: 36px;
-                    border-radius: Theme.radius;
-                    background: version-touch.has-hover || root.open-version == index ? Theme.hover : transparent;
-                    version-touch := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.open-version = root.open-version == index ? -1 : index; }
-                    }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 4px;
-                        spacing: 10px;
-                        Text {
-                            width: 176px;
-                            text: version.date;
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            vertical-alignment: center;
-                        }
-                        // What the next change altered, one word each.
+                padding-bottom: 14px;
+                for tag in root.tag-list: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 24px;
+                        border-radius: 12px;
+                        background: Theme.hover;
                         HorizontalLayout {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            spacing: 6px;
-                            alignment: start;
+                            padding-left: 10px;
+                            padding-right: 10px;
                             Text {
-                                text: @tr("then changed:");
+                                text: tag;
                                 font-size: Theme.small;
-                                color: Theme.faint;
-                                vertical-alignment: center;
-                            }
-                            for change in version.changes: Text {
-                                text: Messages.change-name(change);
-                                font-size: Theme.body;
                                 color: Theme.ink;
                                 vertical-alignment: center;
                             }
                         }
-                        if version.same: Text {
-                            text: @tr("Same as now");
-                            font-size: Theme.small;
-                            color: Theme.faint;
-                            vertical-alignment: center;
-                        }
-                        if !version.same: QuietButton {
-                            text: @tr("Restore");
-                            enabled: !root.locked && !root.trashed;
-                            clicked => { root.restore-version(index); }
-                        }
                     }
-                  }
-                  // What it held, each value marked where the item holds something else now.
-                  if root.open-version == index: VerticalLayout {
-                    padding-left: 10px;
-                    padding-right: 4px;
-                    padding-bottom: 8px;
-                    spacing: 2px;
-                    for value[place] in version.values: HorizontalLayout {
-                        spacing: 10px;
-                        height: 30px;
-                        Text {
-                            width: 176px;
-                            text: value.code == 7 ? value.name : Messages.change-name(value.code);
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            text: value.secret && value.value == "" ? "••••••••" : value.value == "" ? "—" : value.value;
-                            font-size: Theme.body;
-                            color: value.differs ? Theme.ink : Theme.graphite;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            accessible-label: value.secret ? "" : self.text;
-                        }
-                        if value.differs: Text {
-                            text: @tr("not what it holds now");
-                            font-size: Theme.small;
-                            color: Theme.marker;
-                            vertical-alignment: center;
-                        }
-                        if value.secret: EyeButton {
-                            open: root.revealed-version == index && root.revealed-version-value == place;
-                            clicked => { root.reveal-version-value(index, place); }
-                        }
-                    }
-                  }
+                }
+                Rectangle { horizontal-stretch: 1; min-width: 12px; }
+                if root.expires != "": Text {
+                    text: root.expired ? @tr("Expired {}", root.expires) : @tr("Expires {}", root.expires);
+                    font-size: Theme.small;
+                    color: root.expired ? Theme.seal : Theme.graphite;
+                    vertical-alignment: center;
+                }
+                if root.expires != "" && (root.changed-text != "" || root.versions-text != ""): Text {
+                    text: "·";
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.changed-text + (root.changed-text != "" && root.versions-text != "" ? " · " : "") + root.versions-text;
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
                 }
             }
 
-            Rectangle { height: 26px; }
-
+            if !root.confirming-delete: Rule { }
             if !root.confirming-delete && !root.trashed: HorizontalLayout {
-                alignment: start;
-                spacing: 6px;
+                padding-top: 16px;
+                spacing: 8px;
                 if root.guarded-open: QuietButton {
+                    horizontal-stretch: 0;
                     outlined: true;
+                    icon: "lock";
                     text: @tr("Lock");
                     clicked => { root.lock-secrets(); }
                 }
                 if root.template: QuietButton {
+                    horizontal-stretch: 0;
                     outlined: true;
+                    icon: "plus";
                     text: @tr("New item from it");
                     clicked => { root.new-from-template(); }
                 }
                 if root.kind == 0 && root.has-password && !root.locked: QuietButton {
+                    horizontal-stretch: 0;
                     outlined: true;
                     icon: "keyboard";
                     text: @tr("Auto-type");
                     clicked => { root.auto-type(); }
                 }
                 if root.can-change: QuietButton {
+                    horizontal-stretch: 0;
                     outlined: true;
+                    icon: "refresh";
                     text: @tr("Change password");
                     clicked => { root.start-password-change(); }
                 }
-                QuietButton {
+                if root.versions.length > 0: QuietButton {
+                    horizontal-stretch: 0;
                     outlined: true;
-                    text: root.archived ? @tr("Take out of the archive") : @tr("Archive");
-                    clicked => { root.toggle-archive(); }
+                    icon: "history";
+                    text: @tr("Versions");
+                    clicked => { root.versions-shown = !root.versions-shown; }
                 }
-                QuietButton {
-                    outlined: true;
-                    text: @tr("Move to the trash");
-                    tint: Theme.seal;
-                    enabled: !root.locked;
-                    clicked => { root.delete(); }
+                Rectangle { horizontal-stretch: 1; }
+                // Archive and the trash, out of the way.
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: Theme.radius;
+                    background: more-touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("More actions");
+                    Path {
+                        width: 18px;
+                        height: 18px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M5 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2 M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2 M19 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2";
+                        stroke: Theme.graphite;
+                        stroke-width: 2px;
+                        fill: Theme.graphite;
+                    }
+                    more-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { more-menu.show(); }
+                    }
+                    more-menu := PopupWindow {
+                        x: parent.width - 220px;
+                        y: parent.height + 4px;
+                        width: 220px;
+                        close-policy: close-on-click;
+                        MenuCard {
+                            MenuEntry {
+                                text: root.archived ? @tr("Take out of the archive") : @tr("Archive");
+                                icon: "stack";
+                                clicked => { root.toggle-archive(); }
+                            }
+                            MenuRule { }
+                            MenuEntry {
+                                text: @tr("Move to the trash");
+                                icon: "trash";
+                                danger: true;
+                                enabled: !root.locked;
+                                clicked => { root.delete(); }
+                            }
+                        }
+                    }
                 }
             }
             if !root.confirming-delete && root.trashed: HorizontalLayout {
                 alignment: start;
+                padding-top: 16px;
                 spacing: 6px;
                 QuietButton {
                     outlined: true;
@@ -1688,6 +1729,146 @@ export component DetailPage inherits Rectangle {
                     tint: Theme.seal;
                     enabled: !root.locked;
                     clicked => { root.confirming-delete = true; }
+                }
+            }
+            // Earlier versions of the whole item, kept on every change (format v11), opened
+            // by Versions: a card of their own under the actions.
+            if root.versions-shown && root.versions.length > 0: VerticalLayout {
+                padding-top: 16px;
+                Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Glyph { width: 16px; height: 16px; name: "history"; tint: Theme.graphite; }
+                            }
+                            Text {
+                                text: root.versions-text;
+                                font-size: Theme.small;
+                                font-weight: 600;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                            }
+                        }
+                        for version[index] in root.versions: VerticalLayout {
+                            Rectangle {
+                                min-height: 38px;
+                                border-radius: Theme.radius;
+                                background: version-touch.has-hover || root.open-version == index ? Theme.hover : transparent;
+                                version-touch := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.open-version = root.open-version == index ? -1 : index; }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 4px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Glyph {
+                                            width: 14px;
+                                            height: 14px;
+                                            name: root.open-version == index ? "chevron-down" : "chevron-right";
+                                            tint: Theme.graphite;
+                                        }
+                                    }
+                                    Text {
+                                        width: 160px;
+                                        text: version.date;
+                                        font-size: Theme.small;
+                                        color: Theme.graphite;
+                                        vertical-alignment: center;
+                                    }
+                                    // What the next change altered, one word each.
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        spacing: 6px;
+                                        alignment: start;
+                                        Text {
+                                            text: @tr("then changed:");
+                                            font-size: Theme.small;
+                                            color: Theme.faint;
+                                            vertical-alignment: center;
+                                        }
+                                        for change in version.changes: Text {
+                                            text: Messages.change-name(change);
+                                            font-size: Theme.small;
+                                            color: Theme.ink;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if version.same: Text {
+                                        text: @tr("Same as now");
+                                        font-size: Theme.small;
+                                        color: Theme.faint;
+                                        vertical-alignment: center;
+                                    }
+                                    if !version.same: QuietButton {
+                                        text: @tr("Restore");
+                                        enabled: !root.locked && !root.trashed;
+                                        clicked => { root.restore-version(index); }
+                                    }
+                                }
+                            }
+                            // What it held, each value marked where the item holds something
+                            // else now. A long value (a note) wraps onto the lines it needs.
+                            if root.open-version == index: VerticalLayout {
+                                padding-left: 34px;
+                                padding-right: 4px;
+                                padding-top: 4px;
+                                padding-bottom: 10px;
+                                spacing: 0px;
+                                for value[place] in version.values: HorizontalLayout {
+                                    spacing: 10px;
+                                    padding-top: 7px;
+                                    padding-bottom: 7px;
+                                    Text {
+                                        width: 136px;
+                                        text: value.code == 7 ? value.name : Messages.change-name(value.code);
+                                        font-size: Theme.small;
+                                        color: Theme.graphite;
+                                        vertical-alignment: top;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: value.secret && value.value == "" ? "••••••••" : value.value == "" ? "—" : value.value;
+                                        font-size: Theme.body;
+                                        font-family: value.secret && value.value != "" ? Theme.mono-font : Theme.ui-font;
+                                        color: value.differs ? Theme.ink : Theme.graphite;
+                                        vertical-alignment: top;
+                                        wrap: value.secret ? char-wrap : word-wrap;
+                                        accessible-label: value.secret ? "" : self.text;
+                                    }
+                                    if value.differs: Text {
+                                        text: @tr("not what it holds now");
+                                        font-size: Theme.small;
+                                        color: Theme.marker;
+                                        vertical-alignment: top;
+                                    }
+                                    if value.secret: VerticalLayout {
+                                        alignment: start;
+                                        EyeButton {
+                                            open: root.revealed-version == index && root.revealed-version-value == place;
+                                            clicked => { root.reveal-version-value(index, place); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if root.confirming-delete: VerticalLayout {
@@ -2210,6 +2391,7 @@ export component EditorPage inherits Rectangle {
     in-out property <bool> template;
     // "No folder" first, then every folder; `folder` indexes this list.
     in property <[string]> folder-options;
+    in property <[FolderRow]> folder-looks;
     in-out property <int> folder;
     in-out property <string> recovery-codes;
     in-out property <string> card-number;
@@ -2360,6 +2542,7 @@ export component EditorPage inherits Rectangle {
                         icon: "folder";
                         empty-text: @tr("No folder");
                         options: root.folder-options;
+                        folder-looks: root.folder-looks;
                         selected <=> root.folder;
                     }
                 }
@@ -2835,6 +3018,9 @@ export component EditorPage inherits Rectangle {
                                 error: root.error-code == 20;
                                 text <=> root.card-number;
                                 secret: true;
+                                // Shown: its eye hides it again, where the hidden one's eye was.
+                                eye: root.card-number-shown && root.card-number != "";
+                                eye-clicked => { root.card-number-shown = false; }
                                 edited(text) => { root.card-number-edited(text); }
                             }
                             if !root.card-number-shown && root.card-number != "": VerticalLayout {
@@ -2864,14 +3050,6 @@ export component EditorPage inherits Rectangle {
                                         opacity: root.card-number == "" ? 0.35 : 1;
                                         animate opacity { duration: Theme.quick; }
                                     }
-                                }
-                            }
-                            if root.card-number-shown: VerticalLayout {
-                                alignment: end;
-                                EyeButton {
-                                    height: Theme.control-height;
-                                    open: true;
-                                    clicked => { root.card-number-shown = false; }
                                 }
                             }
                         }
@@ -4180,8 +4358,11 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> secure-desktop;
     // The security log, newest first, and how many older lines aren't shown yet.
     in property <[SecurityLine]> security-log;
-    in property <int> security-log-more;
-    callback security-log-show-more();
+    // The page of the log shown (0 the newest) and how many there are.
+    in property <int> security-log-page;
+    in property <int> security-log-pages;
+    // Turns the page: -1 newer, 1 older.
+    callback security-log-turn(int);
     callback security-log-clear();
     property <bool> security-log-confirm;
     in-out property <bool> lock-on-tray;
@@ -4760,7 +4941,7 @@ export component SettingsPage inherits Rectangle {
                         icon: "history";
                         title: @tr("Security log");
                         summary: @tr("What was done with this vault on this computer, newest first: unlocks and wrong passwords, what the browser extension was given, exports, the emergency kit, devices. Look here for anything you didn't do.");
-                        hint: @tr("Kept on this computer only, encrypted so that only the open vault reads it, and never synced. It holds no password, only what happened, the site and the item's name. A program running as you could still delete it, so an empty log proves nothing.");
+                        hint: @tr("Kept on this computer only, encrypted so that only the open vault reads it, and never synced. It holds no password, only what happened, where (this computer's name and its address on your network, the browser extension, a phone, sync), the site and the item's name. Lines older than two weeks go at the next unlock. A program running as you could still delete it, so an empty log proves nothing.");
                         if root.security-log.length == 0: Text {
                             text: @tr("Nothing yet.");
                             font-size: Theme.small;
@@ -4774,6 +4955,7 @@ export component SettingsPage inherits Rectangle {
                                 font-size: Theme.small;
                                 color: Theme.graphite;
                             }
+                            // Where it came from, and the device that wrote it.
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 min-width: 0px;
@@ -4790,15 +4972,71 @@ export component SettingsPage inherits Rectangle {
                                     overflow: elide;
                                 }
                             }
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: 3px;
+                                HorizontalLayout {
+                                    alignment: end;
+                                    Rectangle {
+                                        height: 22px;
+                                        border-radius: 11px;
+                                        background: Theme.hover;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 10px;
+                                            spacing: 6px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Glyph {
+                                                    width: 13px;
+                                                    height: 13px;
+                                                    name: Messages.security-source-icon(line.source);
+                                                    tint: Theme.graphite;
+                                                }
+                                            }
+                                            Text {
+                                                text: Messages.security-source(line.source);
+                                                font-size: Theme.small;
+                                                color: Theme.ink;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                if line.place != "": Text {
+                                    text: line.place;
+                                    font-size: Theme.small;
+                                    color: Theme.faint;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                        // Pages of the log, newest first.
+                        if root.security-log-pages > 1: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: center;
+                            IconButton {
+                                icon: "chevron-left";
+                                label: @tr("Newer");
+                                enabled: root.security-log-page > 0;
+                                clicked => { root.security-log-turn(-1); }
+                            }
+                            Text {
+                                text: @tr("Page {} of {}", root.security-log-page + 1, root.security-log-pages);
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                            }
+                            IconButton {
+                                icon: "chevron-right";
+                                label: @tr("Older");
+                                enabled: root.security-log-page + 1 < root.security-log-pages;
+                                clicked => { root.security-log-turn(1); }
+                            }
                         }
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
-                            if root.security-log-more > 0: QuietButton {
-                                outlined: true;
-                                text: @tr("Show older ({})", root.security-log-more);
-                                clicked => { root.security-log-show-more(); }
-                            }
                             if !root.security-log-confirm: QuietButton {
                                 text: @tr("Clear the log…");
                                 clicked => { root.security-log-confirm = true; }
@@ -5773,6 +6011,8 @@ export component AuthenticatorPage inherits Rectangle {
     callback unlock-hello();
     callback search(string);
     callback copy-code(int);
+    // The eye of a code: shows it until the eye hides it again or the vault locks.
+    callback toggle-shown(int);
     callback open-item(int);
     callback unlock();
     callback lock-secrets();
@@ -5927,11 +6167,11 @@ export component AuthenticatorPage inherits Rectangle {
                         FieldIcon { name: "lock"; size: 18px; }
                     }
                     Text {
-                        text: row.locked ? "••• •••" : row.code;
+                        text: row.locked || !row.shown ? "••• •••" : row.code;
                         accessible-label: @tr("One-time code: shown on screen, not read aloud");
                         font-family: Theme.mono-font;
                         font-size: Theme.title;
-                        color: row.locked ? Theme.faint : row.left <= 5 ? Theme.seal : Theme.ink;
+                        color: row.locked ? Theme.faint : !row.shown ? Theme.graphite : row.left <= 5 ? Theme.seal : Theme.ink;
                         vertical-alignment: center;
                         // A click on the code copies it, as Copy does.
                         if !row.locked: TouchArea {
@@ -5942,6 +6182,13 @@ export component AuthenticatorPage inherits Rectangle {
                     if !row.locked: VerticalLayout {
                         alignment: center;
                         Countdown { size: 22px; left: row.left; period: row.period; }
+                    }
+                    if !row.locked: VerticalLayout {
+                        alignment: center;
+                        EyeButton {
+                            open: row.shown;
+                            clicked => { root.toggle-shown(index); }
+                        }
                     }
                     Text {
                         width: 34px;
@@ -6508,48 +6755,51 @@ export component TransferPage inherits Rectangle {
 
 // Password health: what to fix first. Leaks (checked on request), weak, reused and old
 // passwords, expired cards.
-component HealthTile inherits Rectangle {
+// A filter of the health page: a problem's name and how many logins have it, a dot when it
+// is one to fix first. Picked, it is drawn filled.
+component HealthChip inherits Rectangle {
     in property <string> label;
-    in property <int> count;
-    in property <string> icon;
+    in property <int> count: -1;
     in property <bool> active;
-    in property <bool> pending: false;
+    in property <bool> urgent;
     callback clicked();
-    horizontal-stretch: 1;
-    min-width: 96px;
-    height: 78px;
-    border-radius: Theme.radius;
-    background: root.active ? Theme.selected : tile-touch.has-hover ? Theme.hover : Theme.panel;
+    height: 30px;
+    border-radius: 15px;
+    background: root.active ? Theme.selected : chip-touch.has-hover ? Theme.hover : transparent;
     border-width: 1px;
-    border-color: root.active ? FieldColors.of(root.icon) : Theme.rule;
+    border-color: root.active ? Theme.graphite : Theme.rule;
     accessible-role: button;
-    accessible-label: root.label;
-    tile-touch := TouchArea {
+    accessible-label: root.count >= 0 ? root.label + " " + root.count : root.label;
+    accessible-checked: root.active;
+    chip-touch := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
-    VerticalLayout {
-        padding: 12px;
-        spacing: 4px;
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: root.pending ? "–" : root.count;
-                font-size: Theme.headline;
-                font-weight: 600;
-                color: root.count > 0 && !root.pending ? Theme.ink : Theme.faint;
-                horizontal-stretch: 1;
-            }
-            VerticalLayout {
-                alignment: start;
-                FieldIcon { name: root.icon; size: 24px; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        if root.urgent && root.count > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.seal;
             }
         }
         Text {
             text: root.label;
             font-size: Theme.small;
-            color: Theme.graphite;
-            overflow: elide;
+            color: root.count == 0 ? Theme.graphite : Theme.ink;
+            vertical-alignment: center;
+        }
+        if root.count >= 0: Text {
+            text: root.count;
+            font-size: Theme.small;
+            font-weight: 700;
+            color: root.count == 0 ? Theme.faint : Theme.ink;
+            vertical-alignment: center;
         }
     }
 }
@@ -6580,6 +6830,8 @@ export component HealthPage inherits Rectangle {
         return "";
     }
     in property <int> logins;
+    // Logins with nothing to fix.
+    in property <int> fine;
     in property <int> score;
     in property <bool> leaks-checked;
     in property <bool> checking;
@@ -6592,149 +6844,132 @@ export component HealthPage inherits Rectangle {
     // A warned login's page for changing its password on its site.
     callback change-row(int);
 
+    // Leaked and reused passwords: what to change first.
+    property <int> urgent: root.counts[0] + root.counts[2];
+    // How the score reads: green when most logins are fine, orange half way, red below.
+    property <color> tone: root.score >= 80 ? Theme.good : root.score >= 50 ? #F08A3C : Theme.seal;
+    property <float> share: Math.clamp(root.score / 100, 0, 1);
+
+    function pick(which: int) {
+        root.filter = root.filter == which ? -1 : which;
+        root.filter-changed(root.filter);
+    }
+
     ScrollView {
         // No sideways scrolling: the page is as wide as the window, and what it holds wraps.
         content-width: self.visible-width;
         VerticalLayout {
             padding: 40px;
             padding-right: 48px;
-            spacing: 18px;
+            spacing: 20px;
             alignment: start;
 
-            HorizontalLayout {
-                spacing: 20px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 6px;
-                    PageTitle { text: @tr("Password health"); }
-                    Prose {
-                        text: root.logins == 0
-                            ? @tr("Add some logins and their passwords are checked here.")
-                            : @tr("{n} login checked on this computer. Fix the red ones first: a leaked or reused password is the usual way accounts are taken over." | "{n} logins checked on this computer. Fix the red ones first: a leaked or reused password is the usual way accounts are taken over." % root.logins);
-                    }
-                }
-                // Overall score: share of logins with no problem.
-                VerticalLayout {
-                    alignment: start;
-                    Rectangle {
-                        width: 96px;
-                        height: 96px;
-                        border-radius: 48px;
-                        border-width: 6px;
-                        border-color: root.score >= 80 ? Theme.good : root.score >= 50 ? Theme.marker : Theme.seal;
-                        VerticalLayout {
-                            alignment: center;
-                            Text {
-                                text: root.logins == 0 ? "–" : root.score;
-                                font-size: Theme.headline;
-                                font-weight: 600;
-                                color: Theme.ink;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: @tr("score");
-                                font-size: Theme.small;
-                                color: Theme.graphite;
-                                horizontal-alignment: center;
-                            }
-                        }
-                    }
-                }
-            }
+            PageTitle { text: @tr("Password health"); }
 
-            HorizontalLayout {
-                spacing: 10px;
-                HealthTile {
-                    label: @tr("Leaked");
-                    icon: "leaked";
-                    count: root.counts[0];
-                    pending: !root.leaks-checked;
-                    active: root.filter == 0;
-                    clicked => { root.filter = root.filter == 0 ? -1 : 0; root.filter-changed(root.filter); }
-                }
-                HealthTile {
-                    label: @tr("Weak");
-                    icon: "key";
-                    count: root.counts[1];
-                    active: root.filter == 1;
-                    clicked => { root.filter = root.filter == 1 ? -1 : 1; root.filter-changed(root.filter); }
-                }
-                HealthTile {
-                    label: @tr("Reused");
-                    icon: "reused";
-                    count: root.counts[2];
-                    active: root.filter == 2;
-                    clicked => { root.filter = root.filter == 2 ? -1 : 2; root.filter-changed(root.filter); }
-                }
-                HealthTile {
-                    label: @tr("Over a year old");
-                    icon: "old";
-                    count: root.counts[3];
-                    active: root.filter == 3;
-                    clicked => { root.filter = root.filter == 3 ? -1 : 3; root.filter-changed(root.filter); }
-                }
-                HealthTile {
-                    label: @tr("Expiring");
-                    icon: "expired";
-                    count: root.counts[4];
-                    active: root.filter == 4;
-                    clicked => { root.filter = root.filter == 4 ? -1 : 4; root.filter-changed(root.filter); }
-                }
-            }
-            // Found without the network: a website saved with http://, and what a login's site
-            // offers that it doesn't use yet (lists bundled with the app).
-            HorizontalLayout {
-                spacing: 10px;
-                HealthTile {
-                    label: @tr("Without HTTPS");
-                    icon: "unlocked";
-                    count: root.counts[5];
-                    active: root.filter == 5;
-                    clicked => { root.filter = root.filter == 5 ? -1 : 5; root.filter-changed(root.filter); }
-                }
-                HealthTile {
-                    label: @tr("One-time codes available");
-                    icon: "clock";
-                    count: root.counts[6];
-                    active: root.filter == 6;
-                    clicked => { root.filter = root.filter == 6 ? -1 : 6; root.filter-changed(root.filter); }
-                }
-                HealthTile {
-                    label: @tr("Passkeys available");
-                    icon: "fingerprint";
-                    count: root.counts[7];
-                    active: root.filter == 7;
-                    clicked => { root.filter = root.filter == 7 ? -1 : 7; root.filter-changed(root.filter); }
-                }
-            }
-            if root.filter == 6 || root.filter == 7: Prose {
-                text: @tr("Which sites offer them: data sourced from 2FA Directory and Passkeys Directory by 2factorauth, bundled with the app and compared here, offline. Turning one on makes a stolen password alone useless there.");
-                font-size: Theme.small;
-            }
-
+            // The verdict: the score in a hand-drawn ring, what it means in one sentence, what
+            // to do first, and the leak check under them.
             Rectangle {
-                border-radius: Theme.radius;
+                border-radius: 12px;
                 border-width: 1px;
                 border-color: Theme.rule;
                 background: Theme.panel;
                 HorizontalLayout {
-                    padding: 16px;
-                    spacing: 16px;
+                    padding: 22px;
+                    padding-right: 20px;
+                    spacing: 26px;
                     VerticalLayout {
-                        alignment: center;
-                        FieldIcon { name: "shield"; size: 34px; }
+                        alignment: start;
+                        Rectangle {
+                            width: 108px;
+                            height: 108px;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: @tr("Score {} out of 100", root.score);
+                            // The track, drawn by hand.
+                            Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                commands: Sketch.ring;
+                                stroke: Theme.rule;
+                                stroke-width: 2px;
+                                fill: transparent;
+                            }
+                            // The share of logins with nothing to fix, as an arc from the top.
+                            if root.logins > 0 && root.share > 0: Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                stroke: root.tone;
+                                stroke-width: 6px;
+                                fill: transparent;
+                                commands: root.share >= 0.995
+                                    ? "M 50 8 A 42 42 0 1 1 49.99 8"
+                                    : "M 50 8 A 42 42 0 " + (root.share > 0.5 ? "1" : "0") + " 1 "
+                                        + (50 + 42 * Math.sin(root.share * 360deg)) + " "
+                                        + (50 - 42 * Math.cos(root.share * 360deg));
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: root.logins == 0 ? "–" : root.score;
+                                    font-size: 34px;
+                                    font-weight: 300;
+                                    color: Theme.ink;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: @tr("of 100");
+                                    font-size: Theme.small;
+                                    color: Theme.graphite;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 4px;
+                        alignment: center;
+                        spacing: 8px;
+                        Text {
+                            text: root.logins == 0 ? @tr("No logins to check yet.")
+                                : root.fine >= root.logins ? @tr("All {n} login looks fine." | "All {n} logins look fine." % root.logins)
+                                : @tr("{} of {} logins need nothing from you.", root.fine, root.logins);
+                            font-size: Theme.lead;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.logins == 0 ? @tr("Add some logins and their passwords are checked here, on this computer.")
+                                : root.urgent > 0 ? @tr("Change the leaked and reused passwords first: that is how accounts are usually taken over.")
+                                : root.fine < root.logins ? @tr("Nothing urgent: the rest can wait until you next sign in to those sites.")
+                                : @tr("Keep it that way: a new password for each site, made by the generator.");
+                            font-size: Theme.body;
+                            color: Theme.graphite;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { height: 4px; }
                         HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Glyph {
+                                    width: 18px;
+                                    height: 18px;
+                                    name: "shield";
+                                    tint: root.leaks-checked ? Theme.good : Theme.graphite;
+                                }
+                            }
                             Text {
-                                text: root.leaks-checked ? @tr("Leak check done") : @tr("Check for leaked passwords");
-                                font-size: Theme.body;
-                                font-weight: 600;
-                                color: Theme.ink;
+                                horizontal-stretch: 1;
+                                text: root.leaks-checked
+                                    ? @tr("Compared with 900+ million leaked passwords. Your passwords never left this computer.")
+                                    : @tr("Not checked for leaks yet: this compares your passwords with 900+ million leaked ones without sending them.");
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                wrap: word-wrap;
                                 vertical-alignment: center;
                             }
                             VerticalLayout {
@@ -6743,152 +6978,266 @@ export component HealthPage inherits Rectangle {
                                     text: @tr("Asks the Have I Been Pwned service (haveibeenpwned.com) whether each password appeared in a known breach. Your passwords never leave this computer: only the first 5 characters of each one's SHA-1 fingerprint are sent, and the service answers with hundreds of fingerprints that start the same way. The match is made here. Runs only when you click.");
                                 }
                             }
-                        }
-                        Prose {
-                            text: @tr("Compares your passwords with 900+ million leaked ones without sending them. Takes a few seconds.");
-                            font-size: Theme.small;
+                            // The page's one yellow thing, until the first check; then a quiet one.
+                            if !root.leaks-checked: VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: @tr("Check now");
+                                    busy-text: @tr("Checking…");
+                                    busy: root.checking;
+                                    clicked => { root.check-leaks(); }
+                                }
+                            }
+                            if root.leaks-checked: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    outlined: true;
+                                    icon: "refresh";
+                                    text: root.checking ? @tr("Checking…") : @tr("Check again");
+                                    enabled: !root.checking;
+                                    clicked => { root.check-leaks(); }
+                                }
+                            }
                         }
                         ErrorText {
                             code: root.error-code;
                             detail: root.error-detail;
                         }
                     }
-                    VerticalLayout {
-                        alignment: center;
-                        Button {
-                            text: root.leaks-checked ? @tr("Check again") : @tr("Check now");
-                            busy-text: @tr("Checking…");
-                            busy: root.checking;
-                            clicked => { root.check-leaks(); }
-                        }
-                    }
                 }
             }
 
-            if root.review.length > 0 && root.filter == -1: Rectangle {
-                border-radius: Theme.radius;
-                border-width: 1px;
-                border-color: Theme.rule;
-                background: Theme.panel;
-                VerticalLayout {
-                    padding: 16px;
+            // What to fix, as filters: each problem and how many logins have it.
+            if root.logins > 0: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
                     spacing: 8px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-                        FieldIcon { name: "sliders"; size: 22px; }
-                        Text {
-                            text: @tr("Settings to look at");
-                            font-size: Theme.body;
-                            font-weight: 600;
-                            color: Theme.ink;
-                            vertical-alignment: center;
-                        }
+                    alignment: start;
+                    HealthChip {
+                        label: @tr("All problems");
+                        active: root.filter == -1;
+                        clicked => { root.filter = -1; root.filter-changed(-1); }
                     }
-                    for r[i] in root.review: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: root.review-text(r.code, r.arg);
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            overflow: elide;
-                            vertical-alignment: center;
-                        }
-                        QuietButton {
-                            text: @tr("Change");
-                            clicked => { root.review-change(i); }
-                        }
-                        QuietButton {
-                            text: @tr("Ignore");
-                            tint: Theme.graphite;
-                            clicked => { root.review-ignore(i); }
-                        }
+                    HealthChip {
+                        label: @tr("Leaked");
+                        count: root.leaks-checked ? root.counts[0] : -1;
+                        urgent: true;
+                        active: root.filter == 0;
+                        clicked => { root.pick(0); }
+                    }
+                    HealthChip {
+                        label: @tr("Reused");
+                        count: root.counts[2];
+                        urgent: true;
+                        active: root.filter == 2;
+                        clicked => { root.pick(2); }
+                    }
+                    HealthChip {
+                        label: @tr("Weak");
+                        count: root.counts[1];
+                        urgent: true;
+                        active: root.filter == 1;
+                        clicked => { root.pick(1); }
+                    }
+                    HealthChip {
+                        label: @tr("Over a year old");
+                        count: root.counts[3];
+                        active: root.filter == 3;
+                        clicked => { root.pick(3); }
+                    }
+                    HealthChip {
+                        label: @tr("Expiring");
+                        count: root.counts[4];
+                        active: root.filter == 4;
+                        clicked => { root.pick(4); }
+                    }
+                    HealthChip {
+                        label: @tr("Without HTTPS");
+                        count: root.counts[5];
+                        urgent: true;
+                        active: root.filter == 5;
+                        clicked => { root.pick(5); }
+                    }
+                    if root.ignored-count > 0: HealthChip {
+                        label: @tr("Ignored");
+                        count: root.ignored-count;
+                        active: root.filter == -2;
+                        clicked => { root.pick(-2); }
                     }
                 }
-            }
 
-            if root.rows.length == 0 && root.logins > 0: Prose {
-                text: root.filter == -1 ? @tr("Nothing to fix. Well kept!") : @tr("Nothing here.");
-            }
-            VerticalLayout {
-                spacing: 2px;
-                for row[index] in root.rows: Rectangle {
-                    height: 56px;
-                    border-radius: Theme.radius;
-                    background: row-touch.has-hover ? Theme.hover : transparent;
-                    row-touch := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.open-row(index); }
-                    }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 12px;
-                        spacing: 12px;
-                        VerticalLayout {
-                            alignment: center;
-                            if row.kind != 1 || row.brand == 0: ItemIcon {
-                                size: 34px;
-                                icon: row.icon;
-                                has-icon: row.has-icon;
-                                initial: row.initial;
-                                tint: row.tint;
-                                kind: row.kind;
-                            }
-                            if row.kind == 1 && row.brand != 0: BrandMark { brand: row.brand; size: 40px; }
+                if root.filter == 6 || root.filter == 7: Prose {
+                    text: @tr("Which sites offer them: data sourced from 2FA Directory and Passkeys Directory by 2factorauth, bundled with the app and compared here, offline. Turning one on makes a stolen password alone useless there.");
+                    font-size: Theme.small;
+                }
+                if root.rows.length == 0: Prose {
+                    text: root.filter == -1 ? @tr("Nothing to fix. Well kept!") : @tr("Nothing here.");
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    for row[index] in root.rows: Rectangle {
+                        height: 58px;
+                        border-radius: Theme.radius;
+                        background: row-touch.has-hover ? Theme.hover : transparent;
+                        row-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.open-row(index); }
                         }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 2px;
-                            Text {
-                                text: row.title;
-                                font-size: Theme.body;
-                                font-weight: 600;
-                                color: Theme.ink;
-                                overflow: elide;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                if row.kind != 1 || row.brand == 0: ItemIcon {
+                                    size: 34px;
+                                    icon: row.icon;
+                                    has-icon: row.has-icon;
+                                    initial: row.initial;
+                                    tint: row.tint;
+                                    kind: row.kind;
+                                }
+                                if row.kind == 1 && row.brand != 0: BrandMark { brand: row.brand; size: 40px; }
                             }
-                            // What is wrong, in plain words: red when it needs changing soon.
-                            Text {
-                                text: row.problem == 1 ? @tr("Found in data breaches {} times", row.detail)
-                                    : row.problem == 2 ? (row.weakness != 0 ? Messages.weakness(row.weakness) : @tr("Easy to guess"))
-                                    : row.problem == 3 ? @tr("Same password as {n} other login" | "Same password as {n} other logins" % row.count)
-                                    : row.problem == 4 ? @tr("Last changed {}", Messages.ago(row.age-unit, row.age-amount))
-                                    : row.problem == 6 ? @tr("Saved as {}: what you type there travels unencrypted", row.detail)
-                                    : row.problem == 7 ? @tr("The site offers two-step sign-in with one-time codes")
-                                    : row.problem == 8 ? @tr("The site takes passkeys: nothing to steal or reuse")
-                                    : row.weakness == 1 ? @tr("Expiry date {}", row.detail)
-                                    : @tr("Expired in {}", row.detail);
-                                font-size: Theme.small;
-                                color: row.problem <= 3 || row.problem == 6 ? Theme.seal : Theme.graphite;
-                                overflow: elide;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: row.title;
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.ink;
+                                    overflow: elide;
+                                }
+                                // What is wrong, in plain words: red when it needs changing soon.
+                                Text {
+                                    text: row.problem == 1 ? @tr("Found in data breaches {} times", row.detail)
+                                        : row.problem == 2 ? (row.weakness != 0 ? Messages.weakness(row.weakness) : @tr("Easy to guess"))
+                                        : row.problem == 3 ? @tr("Same password as {n} other login" | "Same password as {n} other logins" % row.count)
+                                        : row.problem == 4 ? @tr("Last changed {}", Messages.ago(row.age-unit, row.age-amount))
+                                        : row.problem == 6 ? @tr("Saved as {}: what you type there travels unencrypted", row.detail)
+                                        : row.problem == 7 ? @tr("The site offers two-step sign-in with one-time codes")
+                                        : row.problem == 8 ? @tr("The site takes passkeys: nothing to steal or reuse")
+                                        : row.weakness == 1 ? @tr("Expiry date {}", row.detail)
+                                        : @tr("Expired in {}", row.detail);
+                                    font-size: Theme.small;
+                                    color: row.problem <= 3 || row.problem == 6 ? Theme.seal : Theme.graphite;
+                                    overflow: elide;
+                                }
                             }
-                        }
-                        if row.has-site && row.problem <= 4: VerticalLayout {
-                            alignment: center;
-                            QuietButton {
-                                text: @tr("Change on the site");
-                                clicked => { root.change-row(index); }
+                            if row.has-site && row.problem <= 4: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    text: @tr("Change on the site");
+                                    clicked => { root.change-row(index); }
+                                }
                             }
-                        }
-                        if row.link != "" && !row.ignored: VerticalLayout {
-                            alignment: center;
-                            QuietButton {
-                                icon: "external";
-                                text: @tr("How to turn it on");
-                                clicked => { root.open-link(index); }
+                            if row.link != "" && !row.ignored: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    icon: "external";
+                                    text: @tr("How to turn it on");
+                                    clicked => { root.open-link(index); }
+                                }
                             }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            QuietButton {
-                                text: row.ignored ? @tr("Don't ignore") : @tr("Ignore");
-                                tint: Theme.graphite;
-                                clicked => {
-                                    if (row.ignored) { root.unignore-row(index); } else { root.ignore-row(index); }
+                            VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    text: row.ignored ? @tr("Don't ignore") : @tr("Ignore");
+                                    tint: Theme.graphite;
+                                    clicked => {
+                                        if (row.ignored) { root.unignore-row(index); } else { root.ignore-row(index); }
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Not problems: what the logins' sites offer that would make them stronger
+            // (found in the lists bundled with the app, offline).
+            if root.counts[6] > 0 || root.counts[7] > 0: VerticalLayout {
+                spacing: 6px;
+                padding-top: 6px;
+                Text {
+                    text: @tr("Make them stronger");
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.ink;
+                }
+                if root.counts[6] > 0: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        FieldIcon { name: "clock"; size: 26px; }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("{n} login's site offers one-time codes it doesn't use yet." | "{n} logins' sites offer one-time codes they don't use yet." % root.counts[6]);
+                        font-size: Theme.small;
+                        color: Theme.graphite;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    QuietButton {
+                        text: root.filter == 6 ? @tr("Hide them") : @tr("Show them");
+                        clicked => { root.pick(6); }
+                    }
+                }
+                if root.counts[7] > 0: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        FieldIcon { name: "fingerprint"; size: 26px; }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("{n} login's site takes passkeys." | "{n} logins' sites take passkeys." % root.counts[7]);
+                        font-size: Theme.small;
+                        color: Theme.graphite;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    QuietButton {
+                        text: root.filter == 7 ? @tr("Hide them") : @tr("Show them");
+                        clicked => { root.pick(7); }
+                    }
+                }
+            }
+
+            if root.review.length > 0 && root.filter == -1: VerticalLayout {
+                spacing: 6px;
+                padding-top: 6px;
+                Text {
+                    text: @tr("Settings to look at");
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.ink;
+                }
+                for r[i] in root.review: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        FieldIcon { name: "sliders"; size: 26px; }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.review-text(r.code, r.arg);
+                        font-size: Theme.small;
+                        color: Theme.graphite;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    QuietButton {
+                        text: @tr("Change");
+                        clicked => { root.review-change(i); }
+                    }
+                    QuietButton {
+                        text: @tr("Ignore");
+                        tint: Theme.graphite;
+                        clicked => { root.review-ignore(i); }
                     }
                 }
             }

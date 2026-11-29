@@ -155,6 +155,8 @@ pub struct Sketches {
     pub check: String,
     /// 24 × 24 star outline.
     pub star: String,
+    /// 100 × 100 circle of radius 42 round the middle (Password health's score).
+    pub ring: String,
 }
 
 impl Sketches {
@@ -201,11 +203,14 @@ impl Sketches {
             star.line(a.0, a.1, b.0, b.1);
         }
 
+        let ring = Pen::new(61, 0.5).ellipse(50.0, 50.0, 84.0, 84.0).finish();
+
         Self {
             markers,
             padlock: padlock.finish(),
             check,
             star: star.finish(),
+            ring,
         }
     }
 }
@@ -220,7 +225,11 @@ mod tests {
         let b = Sketches::generate();
         assert_eq!(a.padlock, b.padlock, "same seeds, same drawing");
         assert_ne!(a.markers[0], a.markers[1], "variants differ");
-        for path in a.markers.iter().chain([&a.padlock, &a.check, &a.star]) {
+        for path in a
+            .markers
+            .iter()
+            .chain([&a.padlock, &a.check, &a.star, &a.ring])
+        {
             assert!(path.starts_with("M "), "{path}");
             assert!(!path.contains("NaN") && !path.contains("inf"));
         }

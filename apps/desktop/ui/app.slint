@@ -752,8 +752,9 @@ export component AppWindow inherits Window {
     callback secure-unlock();
     // Settings → Security → Security log.
     in property <[SecurityLine]> security-log;
-    in property <int> security-log-more;
-    callback security-log-show-more();
+    in property <int> security-log-page;
+    in property <int> security-log-pages;
+    callback security-log-turn(int);
     callback security-log-clear();
     in-out property <int> sync-removing: -1;
     in property <string> sync-invite;
@@ -819,6 +820,8 @@ export component AppWindow inherits Window {
     in property <int> health-total: -1;
     in property <int> health-logins;
     in property <int> health-score;
+    // Logins with nothing to fix.
+    in property <int> health-fine;
     in property <bool> leaks-checked;
     in property <bool> leaks-checking;
     in-out property <int> health-filter: -1;
@@ -958,6 +961,12 @@ export component AppWindow inherits Window {
     in property <bool> detail-template;
     in property <bool> detail-no-browser;
     in property <string> detail-tags;
+    // The tags as chips: at most six, then "+n".
+    in property <[string]> detail-tag-list;
+    // The item page's one-time code shown by its eye (until the eye or the lock hides it).
+    in property <bool> detail-code-shown;
+    callback detail-toggle-code();
+    callback auth-toggle-shown(int);
     in property <string> detail-expires;
     in property <bool> detail-expired;
     in property <[VersionRow]> detail-versions;
@@ -1077,6 +1086,8 @@ export component AppWindow inherits Window {
     in-out property <bool> ed-no-browser;
     in-out property <bool> ed-template;
     in property <[string]> ed-folder-options: [""];
+    // Each folder's look beside its name in the editor's list.
+    in property <[FolderRow]> ed-folder-looks;
     in-out property <int> ed-folder;
     in-out property <string> ed-recovery-codes;
     in-out property <string> ed-card-number;
@@ -1189,6 +1200,10 @@ export component AppWindow inherits Window {
     in property <string> extension-steps-folder;
     in property <bool> extension-steps-started;
     in property <bool> extension-steps-copied;
+    // The browser opened a new tab, its extensions page's address copied for it (Chromium's
+    // browsers don't let another program open that page).
+    in property <bool> extension-steps-new-tab;
+    callback copy-extension-step(bool);
     // Settings → About → Check for updates (see SettingsPage).
     in property <int> update-state;
     in property <string> update-version;
@@ -1661,6 +1676,9 @@ export component AppWindow inherits Window {
                 template: root.detail-template;
                 no-browser: root.detail-no-browser;
                 tags: root.detail-tags;
+                tag-list: root.detail-tag-list;
+                code-shown: root.detail-code-shown;
+                toggle-code => { root.detail-toggle-code(); }
                 expires: root.detail-expires;
                 expired: root.detail-expired;
                 versions: root.detail-versions;
@@ -1777,6 +1795,7 @@ export component AppWindow inherits Window {
                 no-browser <=> root.ed-no-browser;
                 template <=> root.ed-template;
                 folder-options: root.ed-folder-options;
+                folder-looks: root.ed-folder-looks;
                 folder <=> root.ed-folder;
                 recovery-codes <=> root.ed-recovery-codes;
                 card-number <=> root.ed-card-number;
@@ -1958,8 +1977,9 @@ export component AppWindow inherits Window {
                 sync-others: root.sync-others;
                 secure-desktop <=> root.secure-desktop;
                 security-log: root.security-log;
-                security-log-more: root.security-log-more;
-                security-log-show-more => { root.security-log-show-more(); }
+                security-log-page: root.security-log-page;
+                security-log-pages: root.security-log-pages;
+                security-log-turn(by) => { root.security-log-turn(by); }
                 security-log-clear => { root.security-log-clear(); }
                 sync-removing <=> root.sync-removing;
                 sync-invite: root.sync-invite;
@@ -2008,6 +2028,7 @@ export component AppWindow inherits Window {
                 search-text <=> root.auth-search;
                 search(text) => { root.auth-search-changed(text); }
                 copy-code(i) => { root.auth-copy(i); }
+                toggle-shown(i) => { root.auth-toggle-shown(i); }
                 open-item(i) => { root.auth-open(i); }
                 locked: root.auth-locked;
                 guarded-open: root.auth-guarded-open;
@@ -2065,6 +2086,7 @@ export component AppWindow inherits Window {
                 counts: root.health-counts;
                 logins: root.health-logins;
                 score: root.health-score;
+                fine: root.health-fine;
                 leaks-checked: root.leaks-checked;
                 checking: root.leaks-checking;
                 error-code: root.error-code;
@@ -2460,7 +2482,10 @@ export component AppWindow inherits Window {
         folder: root.extension-steps-folder;
         started: root.extension-steps-started;
         copied: root.extension-steps-copied;
+        new-tab: root.extension-steps-new-tab;
         link-on: root.browser-extension;
+        copy-page => { root.copy-extension-step(false); }
+        copy-folder => { root.copy-extension-step(true); }
         open-folder => { root.open-extension-folder(); }
         done => { root.extension-steps = false; }
     }

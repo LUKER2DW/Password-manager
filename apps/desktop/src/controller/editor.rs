@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use vault_core::{
     CustomField, ItemData, ItemId, ItemKind, identity, ssh,
     totp::{Totp, TotpAlgorithm},
@@ -129,8 +129,36 @@ impl Controller {
         {
             app.set_ed_username(SharedString::from(names.account.as_str()));
         }
+        self.note_code_names(&names);
         self.tick_editor_code();
         self.set_error(error::NONE, "");
+    }
+
+    /// An authenticator's notes keep whose code it is, as its link named them: the service
+    /// (issuer) and the account, one line each, in the person's language. A login linked to it
+    /// shows its own title and username instead, so these stay with the code. Lines already in
+    /// the notes aren't added twice.
+    pub(super) fn note_code_names(&self, names: &vault_core::totp::TotpNames) {
+        let app = self.app();
+        if app.get_ed_kind() != view::EDITOR_AUTHENTICATOR {
+            return;
+        }
+        let words = app.global::<crate::ui::Messages>();
+        let mut notes = app.get_ed_notes().to_string();
+        for (label, value) in [
+            (words.invoke_code_note_label(0), names.issuer.as_str()),
+            (words.invoke_code_note_label(1), names.account.as_str()),
+        ] {
+            let line = view::code_note_line(&label, value);
+            if line.is_empty() || notes.lines().any(|existing| existing.trim() == line) {
+                continue;
+            }
+            if !notes.is_empty() && !notes.ends_with('\n') {
+                notes.push('\n');
+            }
+            notes.push_str(&line);
+        }
+        app.set_ed_notes(SharedString::from(notes));
     }
 
     // ---- an identity's own details --------------------------------------------------------

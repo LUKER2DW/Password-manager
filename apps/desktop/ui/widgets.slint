@@ -1,5 +1,7 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch, Secrets, Gesture, Clip, ShownChar } from "theme.slint";
-import { Glyph, IconLook, FieldColors } from "icons.slint";
+import { Glyph, IconLook, FieldColors, FolderLook } from "icons.slint";
+import { FolderRow } from "model.slint";
 
 // The app's logo: a safe with a dial (the SVGs in brand/). `small` is the version
 // redrawn for 16–48 px (thicker rim, bigger knob, no rivets); the full one reads from about 64 px.
@@ -402,6 +404,10 @@ export component LineField inherits VerticalLayout {
     in property <bool> secret: false;
     // Digits only (a postal code, a card number, a port): a phone opens its number keyboard.
     in property <bool> digits: false;
+    // An open eye at the field's right end (a secret shown while it is edited), in the place
+    // HiddenValue has its closed one: a click hides the value again.
+    in property <bool> eye: false;
+    callback eye-clicked();
     callback edited(string);
     callback accepted();
 
@@ -416,7 +422,7 @@ export component LineField inherits VerticalLayout {
         ContextMenuArea {
             input := TextInput {
                 x: 12px;
-                width: parent.width - 24px;
+                width: parent.width - 24px - (root.eye ? (Theme.touch ? 36px : 28px) : 0px);
                 height: parent.height;
                 text <=> root.text;
                 font-size: Theme.body;
@@ -467,6 +473,33 @@ export component LineField inherits VerticalLayout {
             color: Theme.faint;
             vertical-alignment: center;
         }
+        if root.eye: EyeButton {
+            x: parent.width - self.width - 4px;
+            y: (parent.height - self.height) / 2;
+            open: true;
+            clicked => { root.eye-clicked(); }
+        }
+    }
+}
+
+// A folder's look in a list: its picture, else its icon in its colour (a plain, faint folder
+// for "No folder").
+component FolderMark inherits Rectangle {
+    in property <FolderRow> look;
+    width: 18px;
+    height: 18px;
+    if root.look.has-image: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.look.image;
+        image-fit: contain;
+    }
+    if !root.look.has-image: Glyph {
+        width: parent.width;
+        height: parent.height;
+        name: root.look.icon != "" ? root.look.icon : "folder";
+        tint: root.look.icon == "" && root.look.color == 0 && root.look.name == "" && !root.look.has-image
+            ? Theme.faint : FolderLook.tint(root.look.icon, root.look.color);
     }
 }
 
@@ -479,6 +512,9 @@ export component Dropdown inherits VerticalLayout {
     in property <[image]> marks;
     // Shown for an empty option (e.g. "No folder").
     in property <string> empty-text;
+    // Each option's folder look (its picture, else its icon in its colour), when given: one
+    // per option.
+    in property <[FolderRow]> folder-looks;
     in-out property <int> selected;
     callback changed(int);
 
@@ -503,6 +539,10 @@ export component Dropdown inherits VerticalLayout {
                     height: 14px;
                     source: root.marks[root.selected];
                 }
+            }
+            if root.folder-looks.length > root.selected: VerticalLayout {
+                alignment: center;
+                FolderMark { look: root.folder-looks[root.selected]; }
             }
             Text {
                 text: root.options[root.selected] != "" ? root.options[root.selected] : root.empty-text;
@@ -574,8 +614,12 @@ export component Dropdown inherits VerticalLayout {
                             height: 14px;
                             source: root.marks[index];
                         }
+                        if root.folder-looks.length > index: FolderMark {
+                            x: 10px;
+                            look: root.folder-looks[index];
+                        }
                         Text {
-                            x: root.marks.length > index ? 38px : 10px;
+                            x: root.marks.length > index || root.folder-looks.length > index ? 38px : 10px;
                             width: parent.width - self.x - 10px;
                             text: option != "" ? option : root.empty-text;
                             font-size: Theme.body;
@@ -661,15 +705,33 @@ export component NotesField inherits VerticalLayout {
             wrap: word-wrap;
         }
         ContextMenuArea {
-            input := NoteInput {
+            // Scrolls inside the field, and follows the cursor as lines are typed or the
+            // arrows move it, as a text box does.
+            scroll := ScrollView {
                 x: 12px;
                 y: 9px;
-                width: parent.width - 24px;
-                height: parent.height - 18px;
-                text <=> root.text;
-                secret: root.secret;
-                font-family: root.mono ? Theme.mono-font : Theme.ui-font;
-                accessible-label: root.label;
+                width: parent.width - 18px;
+                height: parent.height - 14px;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, input.preferred-height + 6px);
+                input := NoteInput {
+                    width: scroll.visible-width - 6px;
+                    height: max(scroll.visible-height, self.preferred-height);
+                    text <=> root.text;
+                    secret: root.secret;
+                    font-family: root.mono ? Theme.mono-font : Theme.ui-font;
+                    accessible-label: root.label;
+                    page-height: scroll.visible-height;
+                    cursor-position-changed(at) => {
+                        // One line's height, for the cursor's own line to stay in view.
+                        let line = self.font-size * 1.5;
+                        if (at.y + scroll.content-y < 0px) {
+                            scroll.content-y = min(0px, -at.y);
+                        } else if (at.y + line + scroll.content-y > scroll.visible-height) {
+                            scroll.content-y = min(0px, max(scroll.visible-height - self.height, scroll.visible-height - at.y - line));
+                        }
+                    }
+                }
             }
             Menu {
                 MenuItem {

@@ -864,6 +864,17 @@ fn main() {
             site: site.into(),
             title: title.into(),
             detail: detail.into(),
+            source: match kind {
+                3..=5 => 1,
+                10 | 11 => 3,
+                16 | 17 => 2,
+                _ => 0,
+            },
+            place: if kind == 0 {
+                "".into()
+            } else {
+                "DEMO-PC · 192.168.0.10".into()
+            },
         };
     app.set_security_log(slint::ModelRc::from(std::rc::Rc::new(
         slint::VecModel::from(vec![
@@ -877,7 +888,8 @@ fn main() {
             line(0, "", "", "", ""),
         ]),
     )));
-    app.set_security_log_more(12);
+    app.set_security_log_page(0);
+    app.set_security_log_pages(3);
     app.set_secure_desktop(true);
     app.set_allow_capture(true);
     camera.shot(
@@ -1021,13 +1033,15 @@ fn main() {
     app.set_extension_steps_folder(folder.into());
     app.set_extension_steps_started(true);
     app.set_extension_steps_copied(true);
+    app.set_extension_steps_new_tab(true);
     app.set_extension_steps(true);
     camera.shot(
         "extension-steps-chrome",
-        "Add to Chrome: its extensions page opened, the folder's path copied, the steps",
+        "Add to Chrome: a new tab opened, the extensions page's address copied, the steps",
     );
     app.set_extension_steps_browser("Firefox".into());
     app.set_extension_steps_firefox(true);
+    app.set_extension_steps_new_tab(false);
     app.set_extension_steps_page("about:debugging#/runtime/this-firefox".into());
     // With the link still off, the last step turns it on.
     app.set_browser_extension(false);

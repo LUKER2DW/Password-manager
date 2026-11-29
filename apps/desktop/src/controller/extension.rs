@@ -170,10 +170,17 @@ impl Controller {
         };
         let path = folder.display().to_string();
         let real = self.state.borrow().runner == Runner::Thread;
-        // A folder's path, not a secret: an ordinary copy.
-        let copied = real && clipboard::copy_plain(&path).is_ok();
+        // Where the browser can't be started on its extensions page, the page's address is
+        // copied for its new tab; else the folder's path. Neither is a secret: ordinary copies.
+        let pasted = if browser.opens_extensions_page() {
+            path.as_str()
+        } else {
+            browser.extensions_page()
+        };
+        let copied = real && clipboard::copy_plain(pasted).is_ok();
         let started = real && browser.open_extensions_page().is_ok();
         let app = self.app();
+        app.set_extension_steps_new_tab(!browser.opens_extensions_page());
         app.set_extension_steps_browser(browser.name().into());
         app.set_extension_steps_firefox(browser.is_firefox());
         app.set_extension_steps_page(browser.extensions_page().into());
@@ -181,6 +188,24 @@ impl Controller {
         app.set_extension_steps_started(started);
         app.set_extension_steps_copied(copied);
         app.set_extension_steps(true);
+    }
+
+    /// The steps' Copy buttons: the extensions page's address, or the folder's path.
+    pub(super) fn copy_extension_step(&self, folder: bool) {
+        let text = {
+            let app = self.app();
+            if folder {
+                app.get_extension_steps_folder()
+            } else {
+                app.get_extension_steps_page()
+            }
+        };
+        if self.state.borrow().runner == Runner::Inline {
+            return; // headless tests leave the clipboard alone
+        }
+        if clipboard::copy_plain(text.as_str()).is_ok() {
+            self.notify(notice::COPIED_PLAIN, "");
+        }
     }
 
     /// "Open the folder": written first, then shown in Explorer.

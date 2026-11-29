@@ -11,8 +11,8 @@ use vault_platform::security_log::{Event, Line, SecurityLog, gave, kind};
 use super::{Controller, view};
 use crate::ui::SecurityLine;
 
-/// Lines shown at first, and added by each "Show more".
-const PAGE: usize = 30;
+/// Lines on one page of the log.
+const PAGE: usize = 25;
 
 fn log_of(vault_id: &str) -> Option<SecurityLog> {
     SecurityLog::for_vault(vault_id).ok()
@@ -168,11 +168,17 @@ impl Controller {
                 .and_then(|log| log.read(&session.vault).ok())
                 .unwrap_or_default()
         };
-        let shown = self.state.borrow().security_log_shown.max(PAGE);
+        let pages = lines.len().div_ceil(PAGE).max(1);
+        let page = {
+            let mut state = self.state.borrow_mut();
+            state.security_log_page = state.security_log_page.min(pages - 1);
+            state.security_log_page
+        };
         let offset = vault_platform::locale::utc_offset_minutes();
         let rows: Vec<SecurityLine> = lines
             .iter()
-            .take(shown)
+            .skip(page * PAGE)
+            .take(PAGE)
             .map(|line| match line {
                 Line::Event(event) => SecurityLine {
                     kind: i32::from(event.kind),
@@ -180,19 +186,28 @@ impl Controller {
                     site: SharedString::from(event.site.as_str()),
                     title: SharedString::from(event.title.as_str()),
                     detail: SharedString::from(event.detail.as_str()),
+                    source: view::security_source(event.kind, &event.detail),
+                    place: SharedString::from(event.place.as_str()),
                 },
                 Line::Unreadable => SecurityLine::default(),
             })
             .collect();
         let app = self.app();
-        app.set_security_log_more(i32::try_from(lines.len().saturating_sub(shown)).unwrap_or(0));
+        app.set_security_log_page(i32::try_from(page).unwrap_or(0));
+        app.set_security_log_pages(i32::try_from(pages).unwrap_or(1));
         app.set_security_log(ModelRc::new(VecModel::from(rows)));
     }
 
-    pub(super) fn security_log_more(&self) {
+    /// The log's arrows: `by` pages older (1) or newer (-1).
+    pub(super) fn security_log_turn(&self, by: i32) {
         {
             let mut state = self.state.borrow_mut();
-            state.security_log_shown = state.security_log_shown.max(PAGE) + PAGE;
+            let page = state.security_log_page;
+            state.security_log_page = if by < 0 {
+                page.saturating_sub(1)
+            } else {
+                page + 1
+            };
         }
         self.show_security_log();
     }
@@ -281,7 +296,7 @@ impl Controller {
                 let _ = log.clear(&session.vault, view::now_unix());
             }
         }
-        self.state.borrow_mut().security_log_shown = PAGE;
+        self.state.borrow_mut().security_log_page = 0;
         self.show_security_log();
     }
 }

@@ -7228,3 +7228,197 @@ msgstr "Quem tiver esta chave entra nos servidores dela. Ela só é mostrada ou 
 msgctxt "AppWindow"
 msgid "Continue"
 msgstr "Continuar"
+
+msgctxt "CopyLine"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "ExtensionStepsDialog"
+msgid "{} opened a new tab. Browsers don't let other programs open their extensions page, so its address is copied: paste it into the new tab's address bar (Ctrl+V) and press Enter."
+msgstr "O {} abriu uma nova aba. Os navegadores não deixam outros programas abrir a página de extensões, então o endereço dela foi copiado: cole na barra de endereço da nova aba (Ctrl+V) e aperte Enter."
+
+msgctxt "ExtensionStepsDialog"
+msgid "{} opened a new tab. Browsers don't let other programs open their extensions page: type its address below into the new tab's address bar and press Enter."
+msgstr "O {} abriu uma nova aba. Os navegadores não deixam outros programas abrir a página de extensões: digite o endereço abaixo na barra de endereço da nova aba e aperte Enter."
+
+msgctxt "ExtensionStepsDialog"
+msgid "Open a new tab in {} and go to the address below."
+msgstr "Abra uma nova aba no {} e vá ao endereço abaixo."
+
+msgctxt "ExtensionStepsDialog"
+msgid "Choose “Load unpacked”, copy the folder's path below, paste it into the folder box (Ctrl+V) and choose “Select Folder”."
+msgstr "Escolha “Carregar sem compactação”, copie o caminho da pasta abaixo, cole no campo da pasta (Ctrl+V) e escolha “Selecionar pasta”."
+
+msgctxt "Messages"
+msgid "Browser extension"
+msgstr "Extensão do navegador"
+
+msgctxt "Messages"
+msgid "Sync"
+msgstr "Sincronização"
+
+msgctxt "Messages"
+msgid "SSH agent"
+msgstr "Agente SSH"
+
+msgctxt "Messages"
+msgid "Auto-type"
+msgstr "Digitação automática"
+
+msgctxt "Messages"
+msgid "This app"
+msgstr "Este app"
+
+msgctxt "Messages"
+msgid "Copied."
+msgstr "Copiado."
+
+msgctxt "Messages"
+msgid "Screenshots and screen sharing see the app from now on, except while a password or another secret is on screen. If a screenshot still comes out black, close the app and open it again."
+msgstr "Prints e compartilhamento de tela passam a ver o app, exceto enquanto uma senha ou outro segredo estiver na tela. Se um print ainda sair preto, feche o app e abra de novo."
+
+msgctxt "Messages"
+msgid "Issuer"
+msgstr "Emissor"
+
+msgctxt "Messages"
+msgid "Account"
+msgstr "Conta"
+
+msgctxt "ItemNotes"
+msgid "Note"
+msgstr "Nota"
+
+msgctxt "ItemNotes"
+msgid "Notes"
+msgstr "Notas"
+
+msgctxt "ItemNotes"
+msgid "Copy"
+msgstr "Copiar"
+
+msgctxt "ItemNotes"
+msgid "Notes: shown on screen, not read aloud"
+msgstr "Notas: mostradas na tela, não lidas em voz alta"
+
+msgctxt "ItemNotes"
+msgid "Hidden: the eye shows it"
+msgstr "Oculto: o olho mostra"
+
+msgctxt "DetailPage"
+msgid "Password changed {}"
+msgstr "Senha trocada {}"
+
+msgctxt "DetailPage"
+msgid "Shown below, as the file holds it"
+msgstr "Mostrada abaixo, como o arquivo guarda"
+
+msgctxt "DetailPage"
+msgid "Expired {}"
+msgstr "Venceu em {}"
+
+msgctxt "DetailPage"
+msgid "Expires {}"
+msgstr "Vence em {}"
+
+msgctxt "DetailPage"
+msgid "Versions"
+msgstr "Versões"
+
+msgctxt "DetailPage"
+msgid "More actions"
+msgstr "Mais ações"
+
+msgctxt "SettingsPage"
+msgid "Kept on this computer only, encrypted so that only the open vault reads it, and never synced. It holds no password, only what happened, where (this computer's name and its address on your network, the browser extension, a phone, sync), the site and the item's name. Lines older than two weeks go at the next unlock. A program running as you could still delete it, so an empty log proves nothing."
+msgstr "Guardado só neste computador, criptografado para que só o cofre aberto o leia, e nunca sincronizado. Não guarda senha, só o que aconteceu, onde (o nome deste computador e o endereço dele na sua rede, a extensão do navegador, um celular, a sincronização), o site e o nome do item. Linhas com mais de duas semanas saem no próximo desbloqueio. Um programa rodando como você ainda poderia apagá-lo, então um registro vazio não prova nada."
+
+msgctxt "SettingsPage"
+msgid "Newer"
+msgstr "Mais recentes"
+
+msgctxt "SettingsPage"
+msgid "Page {} of {}"
+msgstr "Página {} de {}"
+
+msgctxt "SettingsPage"
+msgid "Older"
+msgstr "Mais antigas"
+
+msgctxt "HealthPage"
+msgid "Score {} out of 100"
+msgstr "Nota {} de 100"
+
+msgctxt "HealthPage"
+msgid "of 100"
+msgstr "de 100"
+
+msgctxt "HealthPage"
+msgid "No logins to check yet."
+msgstr "Nenhum login para verificar ainda."
+
+msgctxt "HealthPage"
+msgid "{} of {} logins need nothing from you."
+msgstr "{} de {} logins não precisam de nada."
+
+msgctxt "HealthPage"
+msgid "Add some logins and their passwords are checked here, on this computer."
+msgstr "Adicione alguns logins e as senhas deles são verificadas aqui, neste computador."
+
+msgctxt "HealthPage"
+msgid "Change the leaked and reused passwords first: that is how accounts are usually taken over."
+msgstr "Troque primeiro as senhas vazadas e repetidas: é assim que contas costumam ser invadidas."
+
+msgctxt "HealthPage"
+msgid "Nothing urgent: the rest can wait until you next sign in to those sites."
+msgstr "Nada urgente: o resto pode esperar até você entrar de novo nesses sites."
+
+msgctxt "HealthPage"
+msgid "Keep it that way: a new password for each site, made by the generator."
+msgstr "Continue assim: uma senha nova para cada site, feita pelo gerador."
+
+msgctxt "HealthPage"
+msgid "Compared with 900+ million leaked passwords. Your passwords never left this computer."
+msgstr "Comparadas com mais de 900 milhões de senhas vazadas. Suas senhas nunca saíram deste computador."
+
+msgctxt "HealthPage"
+msgid "Not checked for leaks yet: this compares your passwords with 900+ million leaked ones without sending them."
+msgstr "Ainda não verificado contra vazamentos: isto compara suas senhas com mais de 900 milhões de senhas vazadas sem enviá-las."
+
+msgctxt "HealthPage"
+msgid "All problems"
+msgstr "Todos os problemas"
+
+msgctxt "HealthPage"
+msgid "Ignored"
+msgstr "Ignorados"
+
+msgctxt "HealthPage"
+msgid "Make them stronger"
+msgstr "Deixe-os mais fortes"
+
+msgctxt "HealthPage"
+msgid "Hide them"
+msgstr "Ocultar"
+
+msgctxt "HealthPage"
+msgid "Show them"
+msgstr "Mostrar"
+
+msgctxt "HealthPage"
+msgid "All {n} login looks fine."
+msgid_plural "All {n} logins look fine."
+msgstr[0] "O {n} login está bem."
+msgstr[1] "Todos os {n} logins estão bem."
+
+msgctxt "HealthPage"
+msgid "{n} login's site offers one-time codes it doesn't use yet."
+msgid_plural "{n} logins' sites offer one-time codes they don't use yet."
+msgstr[0] "{n} login tem site que oferece códigos de uso único que ele ainda não usa."
+msgstr[1] "{n} logins têm sites que oferecem códigos de uso único que eles ainda não usam."
+
+msgctxt "HealthPage"
+msgid "{n} login's site takes passkeys."
+msgid_plural "{n} logins' sites take passkeys."
+msgstr[0] "{n} login tem site que aceita passkeys."
+msgstr[1] "{n} logins têm sites que aceitam passkeys."

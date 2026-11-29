@@ -431,6 +431,10 @@ mod notice {
     /// Settings → Security: OpenSSH now asks the app's agent (SSH_AUTH_SOCK set), or no more.
     pub const OPENSSH_SET_UP: i32 = 181;
     pub const OPENSSH_UNDONE: i32 = 182;
+    /// Screen captures allowed (Settings → Security): at once, but never while a secret shows.
+    pub const CAPTURE_ALLOWED: i32 = 270;
+    /// Something that isn't a secret copied (an address, a folder's path): kept as it is.
+    pub const COPIED_PLAIN: i32 = 271;
 }
 
 const MIN_MASTER_PASSWORD_CHARS: usize = 12;
@@ -646,7 +650,8 @@ struct State {
     pending: Option<Session>,
     summaries: Vec<vault_core::ItemSummary>,
     /// How many lines of the security log Settings shows (more with "Show more").
-    security_log_shown: usize,
+    /// The security log's page shown (0 the newest).
+    security_log_page: usize,
     /// Set whenever the vault changes; the next list refresh decrypts the summaries again.
     summaries_stale: bool,
     visible: Vec<ItemId>,
@@ -698,6 +703,9 @@ struct State {
     recent_paths: Vec<PathBuf>,
     /// Items with a one-time code, while the Authenticator page is open.
     auth: Vec<AuthEntry>,
+    /// Items whose one-time code the person showed with its eye: shown until the eye hides
+    /// it again or the vault locks (on the Authenticator page and the item page alike).
+    codes_in_clear: std::collections::HashSet<ItemId>,
     /// The item whose recovery codes are on screen.
     codes_shown: Option<ItemId>,
     settings: device::Settings,
@@ -943,7 +951,7 @@ impl Controller {
                 vault_open: false,
                 unsaved: false,
                 summaries: Vec::new(),
-                security_log_shown: 0,
+                security_log_page: 0,
                 summaries_stale: true,
                 visible: Vec::new(),
                 selected: None,
@@ -957,6 +965,7 @@ impl Controller {
                 totp: None,
                 codes_shown: None,
                 auth: Vec::new(),
+                codes_in_clear: std::collections::HashSet::new(),
                 file_hash: None,
                 recent_paths: Vec::new(),
                 edit_fields: Vec::new(),
@@ -1363,7 +1372,7 @@ impl Controller {
         on!(on_autotype_cancel, |c| c.autotype_cancel());
         on!(on_sync_choose, |c| c.sync_choose());
         on!(on_sync_now, |c| c.sync_round());
-        on!(on_security_log_show_more, |c| c.security_log_more());
+        on!(on_security_log_turn, |c, by| c.security_log_turn(by));
         on!(on_secure_unlock, |c| c.secure_unlock());
         on!(on_security_log_clear, |c| c.clear_security_log());
         on!(on_sync_stop, |c| c.sync_stop());
@@ -1428,6 +1437,8 @@ impl Controller {
         on!(on_site_rule_removed, |c, site| c.site_rule_removed(&site));
         on!(on_site_rule_added, |c, site| c.site_rule_added(&site));
         on!(on_open_extension_folder, |c| c.open_extension_folder());
+        on!(on_copy_extension_step, |c, folder| c
+            .copy_extension_step(folder));
         on!(on_choose_extension_folder, |c| c.choose_extension_folder());
         on!(on_use_extension_release, |c| c.use_extension_release());
         on!(on_open_release, |c| c.open_release());
@@ -1493,6 +1504,8 @@ impl Controller {
         });
         on!(on_auth_search_changed, |c, _text| c.tick_auth());
         on!(on_auth_copy, |c, index| c.auth_copy(index));
+        on!(on_auth_toggle_shown, |c, index| c.auth_toggle_shown(index));
+        on!(on_detail_toggle_code, |c| c.detail_toggle_code());
         on!(on_auth_open, |c, index| c.auth_open(index));
         on!(on_cancel_edit, |c| c.close_editor());
         on!(on_toggle_show_password, |c| c.toggle_show_password());
@@ -3341,6 +3354,7 @@ impl Controller {
             state.generated = None;
             state.totp = None;
             state.auth.clear();
+            state.codes_in_clear.clear();
             state.file_hash = None;
             state.icons = IconCache::default();
             state.icon_images.clear();
@@ -3888,6 +3902,16 @@ impl Controller {
         app.set_detail_template(item.template);
         app.set_detail_no_browser(item.no_browser);
         app.set_detail_tags(SharedString::from(item.tags.join(", ")));
+        app.set_detail_tag_list(ModelRc::from(Rc::new(VecModel::from(view::tag_chips(
+            &item.tags,
+        )))));
+        let code_shown = {
+            let state = self.state.borrow();
+            state
+                .selected
+                .is_some_and(|id| state.codes_in_clear.contains(&id))
+        };
+        app.set_detail_code_shown(code_shown);
         app.set_detail_expires(if item.expires_at == 0 {
             SharedString::new()
         } else {
@@ -5038,6 +5062,7 @@ impl Controller {
                     None => (String::new(), 0, 30),
                 };
                 AuthRow {
+                    shown: state.codes_in_clear.contains(&e.id),
                     title: SharedString::from(e.title.as_str()),
                     subtitle: SharedString::from(e.subtitle.as_str()),
                     code: SharedString::from(code),
@@ -5080,6 +5105,7 @@ impl Controller {
                     || old.left != row.left
                     || old.period != row.period
                     || old.locked != row.locked
+                    || old.shown != row.shown
             });
             if moved {
                 current.set_row_data(i, row);
@@ -5103,6 +5129,37 @@ impl Controller {
         if let Some((code, guarded)) = code {
             self.copy(code, true, notice::CODE_COPIED);
             self.spend_use(guarded);
+        }
+    }
+
+    /// The eye of a code on the Authenticator page: shows it, or hides it again.
+    fn auth_toggle_shown(&self, index: i32) {
+        let visible = self.visible_auth();
+        let Some(id) = usize::try_from(index)
+            .ok()
+            .and_then(|i| visible.get(i))
+            .map(|&i| self.state.borrow().auth[i].id)
+        else {
+            return;
+        };
+        self.toggle_code_in_clear(id);
+        self.tick_auth();
+    }
+
+    /// The item page's code eye, for the item shown there.
+    fn detail_toggle_code(&self) {
+        let Some(id) = self.state.borrow().selected else {
+            return;
+        };
+        self.toggle_code_in_clear(id);
+        let shown = self.state.borrow().codes_in_clear.contains(&id);
+        self.app().set_detail_code_shown(shown);
+    }
+
+    fn toggle_code_in_clear(&self, id: ItemId) {
+        let mut state = self.state.borrow_mut();
+        if !state.codes_in_clear.remove(&id) {
+            state.codes_in_clear.insert(id);
         }
     }
 
@@ -5294,7 +5351,7 @@ impl Controller {
         app.set_ed_reprompt(item.reprompt);
         // Folder picker: "" (shown as "No folder") first, then every folder. A new item
         // starts in the folder being browsed.
-        let folders: Vec<(FolderId, String)> = self
+        let folders: Vec<(FolderId, String, String, u8, String)> = self
             .state
             .borrow()
             .session
@@ -5303,7 +5360,15 @@ impl Controller {
                 s.vault
                     .folders()
                     .iter()
-                    .map(|f| (f.id, f.name.clone()))
+                    .map(|f| {
+                        (
+                            f.id,
+                            f.name.clone(),
+                            f.icon.clone(),
+                            f.color,
+                            f.icon_url.clone(),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -5311,16 +5376,30 @@ impl Controller {
         options.extend(
             folders
                 .iter()
-                .map(|(_, name)| SharedString::from(name.as_str())),
+                .map(|(_, name, ..)| SharedString::from(name.as_str())),
         );
         app.set_ed_folder_options(ModelRc::from(Rc::new(VecModel::from(options))));
+        // Each folder's look beside its name in the list ("No folder" first, plain).
+        let mut looks = vec![FolderRow::default()];
+        looks.extend(folders.iter().map(|(_, name, icon, color, link)| {
+            let picture = self.folder_picture(link);
+            FolderRow {
+                has_image: picture.is_some(),
+                image: picture.unwrap_or_default(),
+                icon: SharedString::from(icon.as_str()),
+                color: i32::from(*color),
+                name: SharedString::from(name.as_str()),
+                count: 0,
+            }
+        }));
+        app.set_ed_folder_looks(ModelRc::from(Rc::new(VecModel::from(looks))));
         let current = if id.is_some() || from_template {
             item.folder
         } else {
             self.browsed_folder()
         };
         let folder_index = current
-            .and_then(|folder| folders.iter().position(|(f, _)| *f == folder))
+            .and_then(|folder| folders.iter().position(|(f, ..)| *f == folder))
             .map_or(0, |i| i + 1);
         app.set_ed_folder(i32::try_from(folder_index).unwrap_or(0));
         let codes: Vec<&str> = item
@@ -5921,7 +6000,7 @@ impl Controller {
         self.show_extension_source();
         self.show_site_rules();
         self.show_vault_settings();
-        self.state.borrow_mut().security_log_shown = 0;
+        self.state.borrow_mut().security_log_page = 0;
         self.show_security_log();
         hide_kit_keys(&app);
         clear_kit_parts(&app);
@@ -6402,6 +6481,7 @@ impl Controller {
         app.set_ed_title(SharedString::from(title));
         app.set_ed_username(SharedString::from(names.account.as_str()));
         self.set_setup_key(&text);
+        self.note_code_names(&names);
         self.set_error(error::NONE, "");
     }
 
@@ -6924,6 +7004,9 @@ impl Controller {
         self.state.borrow_mut().settings = settings.clone();
         if capture_was != settings.allow_capture {
             self.capture_setting_changed();
+            if settings.allow_capture {
+                self.notify(notice::CAPTURE_ALLOWED, "");
+            }
         }
         if hotkeys_were != (settings.quick_hotkey, settings.lock_hotkey) {
             self.apply_hotkeys();

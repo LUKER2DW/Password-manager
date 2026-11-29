@@ -171,6 +171,51 @@ pub fn ago(then: i64, now: i64) -> (i32, i32) {
     }
 }
 
+/// A line of an authenticator's notes naming whose code it is ("Issuer: Example"); empty
+/// for an empty value.
+pub fn code_note_line(label: &str, value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        String::new()
+    } else {
+        format!("{label}: {value}")
+    }
+}
+
+/// Where a security log line came from, for its tag (`SecurityLine.source`): 0 this app,
+/// 1 the browser extension, 2 a phone (its autofill, its passkeys), 3 sync (devices joined or
+/// removed, a vault key renewed on another device), 4 the SSH agent, 5 auto-type.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn security_source(kind: u16, detail: &str) -> i32 {
+    use vault_platform::security_log::{item_lock, kind as k};
+    match kind {
+        k::EXTENSION_GAVE | k::EXTENSION_SAVED | k::LOCKED_FILL => 1,
+        k::ITEM_LOCK_OPENED | k::ITEM_LOCK_FAILED if detail == item_lock::EXTENSION => 1,
+        k::AUTOFILL_GAVE | k::PASSKEY_USED => 2,
+        k::DEVICE_JOINED | k::DEVICE_REMOVED => 3,
+        k::KEY_RENEWED if detail == "taken" => 3,
+        k::SSH_SIGNED => 4,
+        k::AUTOTYPED => 5,
+        _ => 0,
+    }
+}
+
+/// The most tags the item page shows as chips; the rest are counted in one more chip.
+const TAG_CHIPS: usize = 6;
+
+/// An item's tags as the item page's chips: the first six, then "+n" for the rest.
+pub fn tag_chips(tags: &[String]) -> Vec<slint::SharedString> {
+    let mut chips: Vec<slint::SharedString> = tags
+        .iter()
+        .take(TAG_CHIPS)
+        .map(|tag| tag.as_str().into())
+        .collect();
+    if tags.len() > TAG_CHIPS {
+        chips.push(format!("+{}", tags.len() - TAG_CHIPS).into());
+    }
+    chips
+}
+
 /// `YYYY-MM-DD` in UTC (language-neutral).
 pub fn date(unix: i64) -> String {
     if unix <= 0 {
@@ -968,6 +1013,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn security_lines_say_where_they_came_from() {
+        use vault_platform::security_log::{item_lock, kind};
+        assert_eq!(security_source(kind::EXTENSION_GAVE, ""), 1);
+        assert_eq!(
+            security_source(kind::ITEM_LOCK_OPENED, item_lock::EXTENSION),
+            1
+        );
+        assert_eq!(security_source(kind::ITEM_LOCK_OPENED, item_lock::TYPED), 0);
+        assert_eq!(security_source(kind::DEVICE_JOINED, "Phone"), 3);
+        assert_eq!(security_source(kind::KEY_RENEWED, "taken"), 3);
+        assert_eq!(security_source(kind::KEY_RENEWED, ""), 0);
+        assert_eq!(security_source(kind::SSH_SIGNED, "ssh.exe"), 4);
+        assert_eq!(security_source(kind::UNLOCKED, "password"), 0);
+    }
+
+    #[test]
+    fn an_authenticators_note_lines() {
+        assert_eq!(code_note_line("Issuer", " Example "), "Issuer: Example");
+        assert_eq!(code_note_line("Account", "  "), "");
+    }
+
+    #[test]
+    fn tags_become_at_most_six_chips_and_a_count() {
+        let tags: Vec<String> = (1..=8).map(|n| format!("t{n}")).collect();
+        let chips = tag_chips(&tags);
+        assert_eq!(chips.len(), 7);
+        assert_eq!(chips[5].as_str(), "t6");
+        assert_eq!(chips[6].as_str(), "+2");
+        assert_eq!(tag_chips(&tags[..2]).len(), 2);
+    }
     use vault_core::{ItemData, KdfParams, RecoveryKey, SecretKey, Vault};
 
     fn summaries() -> Vec<ItemSummary> {

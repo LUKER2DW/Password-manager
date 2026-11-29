@@ -107,6 +107,11 @@ export struct SecurityLine {
     site: string,
     title: string,
     detail: string,
+    // Where it came from (`view::security_source`): 0 this app, 1 the browser extension,
+    // 2 a phone, 3 sync, 4 the SSH agent, 5 auto-type.
+    source: int,
+    // The device that wrote it: its name and its address on the local network.
+    place: string,
 }
 
 // One problem found by the password health check.
@@ -228,6 +233,7 @@ export struct AuthRow {
     initial: string,
     tint: color,
     locked: bool,      // the item's secrets are locked: no code to show or copy
+    shown: bool,       // its eye shows the code (hidden until then)
     glyph: string,     // a line icon chosen for it, and its colours
     glyph-color: int,
     glyph-bg: int,
@@ -348,6 +354,24 @@ export global Messages {
     }
 
     // Where a security log entry happened: the site and the item, when it has them.
+    // Where a security log line came from (SecurityLine.source), and its icon.
+    public pure function security-source(source: int) -> string {
+        if (source == 1) { return @tr("Browser extension"); }
+        if (source == 2) { return @tr("Phone"); }
+        if (source == 3) { return @tr("Sync"); }
+        if (source == 4) { return @tr("SSH agent"); }
+        if (source == 5) { return @tr("Auto-type"); }
+        return @tr("This app");
+    }
+    public pure function security-source-icon(source: int) -> string {
+        if (source == 1) { return "browser"; }
+        if (source == 2) { return "phone"; }
+        if (source == 3) { return "cloud"; }
+        if (source == 4) { return "terminal"; }
+        if (source == 5) { return "keyboard"; }
+        return "vault";
+    }
+
     public pure function security-where(site: string, title: string) -> string {
         if (site != "" && title != "") { return @tr("{} on {}", title, site); }
         if (site != "") { return site; }
@@ -693,6 +717,8 @@ export global Messages {
         if (code == 150) { return @tr("The SSH key “{}” signed for a program.", arg); }
         if (code == 181) { return @tr("Set up: ssh and Git opened from now on ask this app. Open a new terminal."); }
         if (code == 182) { return @tr("Undone: programs no longer look for this app's agent through SSH_AUTH_SOCK."); }
+        if (code == 271) { return @tr("Copied."); }
+        if (code == 270) { return @tr("Screenshots and screen sharing see the app from now on, except while a password or another secret is on screen. If a screenshot still comes out black, close the app and open it again."); }
         if (code == 200) { return @tr("Filled in from the CEP: check the address before you save."); }
         if (code == 201) { return @tr("The code now lives in “{}”.", arg); }
         if (code == 152) { return @tr("Typed into “{}”.", arg); }
@@ -752,6 +778,13 @@ export global Messages {
         if (waiting == 2) { return @tr("The item lock was changed on another device. To move the locked items to it, type its new password here, and the PIN or password this computer asked for until now (either one first)."); }
         if (waiting == 3) { return @tr("The item lock was turned off, or changed to the master password, on another device. Open the item lock here once and the locked items follow it."); }
         return "";
+    }
+
+    // The labels of an authenticator's note lines, from its link: 0 the service that issued
+    // it, 1 the account.
+    public pure function code-note-label(which: int) -> string {
+        if (which == 0) { return @tr("Issuer"); }
+        return @tr("Account");
     }
 
     // "3 months ago". unit: 0 today, 1 days, 2 months, 3 years.

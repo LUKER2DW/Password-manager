@@ -780,6 +780,7 @@ impl Controller {
         self.refresh_alerts();
         app.set_health_logins(i32::try_from(logins).unwrap_or(0));
         app.set_health_score(i32::try_from(score).unwrap_or(0));
+        app.set_health_fine(i32::try_from(healthy).unwrap_or(0));
     }
 
     /// The warnings ignored for the open vault, read from their sealed file once per unlock.

@@ -33,4 +33,5 @@ pub fn apply_sketches(app: &ui::AppWindow) {
     global.set_padlock(sketches.padlock.as_str().into());
     global.set_check(sketches.check.as_str().into());
     global.set_star(sketches.star.as_str().into());
+    global.set_ring(sketches.ring.as_str().into());
 }

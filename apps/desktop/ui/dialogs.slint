@@ -1267,6 +1267,39 @@ component Step inherits HorizontalLayout {
 // (or the page to open in it), the folder's path copied, and the steps there. Chromium-based
 // browsers load the folder ("Load unpacked"); Firefox loads it as a temporary add-on, which it
 // keeps only until it closes (one that stays must be signed by Mozilla).
+// A line to copy (an address, a folder's path): in the mono font, its Copy button beside it.
+component CopyLine inherits Rectangle {
+    in property <string> text;
+    callback copy();
+    background: Theme.panel;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.rule;
+    height: Math.max(line.preferred-height + 16px, 44px);
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 8px;
+        line := Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: Theme.small;
+            font-family: Theme.mono-font;
+            color: Theme.ink;
+            wrap: char-wrap;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            QuietButton {
+                icon: "copy";
+                text: @tr("Copy");
+                clicked => { root.copy(); }
+            }
+        }
+    }
+}
+
 export component ExtensionStepsDialog inherits Modal {
     in property <string> browser;
     in property <bool> firefox;
@@ -1276,8 +1309,13 @@ export component ExtensionStepsDialog inherits Modal {
     // The browser started on that page; the folder's path is on the clipboard.
     in property <bool> started;
     in property <bool> copied;
+    // A Chromium browser: it opened a new tab, and the page's address is what was copied (such
+    // browsers refuse their own pages from another program).
+    in property <bool> new-tab;
     // The browser link is on (Settings → Browser extension): the extension can reach the app.
     in property <bool> link-on;
+    callback copy-page();
+    callback copy-folder();
     callback open-folder();
     callback done();
     card-width: 580px;
@@ -1289,13 +1327,21 @@ export component ExtensionStepsDialog inherits Modal {
         wrap: word-wrap;
     }
     Text {
-        text: root.started && root.copied ? @tr("{} opened on its extensions page, {}, and the folder's path is copied.", root.browser, root.page)
+        text: root.new-tab
+            ? (root.started && root.copied ? @tr("{} opened a new tab. Browsers don't let other programs open their extensions page, so its address is copied: paste it into the new tab's address bar (Ctrl+V) and press Enter.", root.browser)
+                : root.started ? @tr("{} opened a new tab. Browsers don't let other programs open their extensions page: type its address below into the new tab's address bar and press Enter.", root.browser)
+                : @tr("Open a new tab in {} and go to the address below.", root.browser))
+            : root.started && root.copied ? @tr("{} opened on its extensions page, {}, and the folder's path is copied.", root.browser, root.page)
             : root.started ? @tr("{} opened on its extensions page, {}.", root.browser, root.page)
             : root.copied ? @tr("Open {} in {}. The folder's path is copied.", root.page, root.browser)
             : @tr("Open {} in {}.", root.page, root.browser);
         font-size: Theme.body;
         color: Theme.graphite;
         wrap: word-wrap;
+    }
+    if root.new-tab: CopyLine {
+        text: root.page;
+        copy => { root.copy-page(); }
     }
     Step {
         number: "1";
@@ -1304,6 +1350,7 @@ export component ExtensionStepsDialog inherits Modal {
     Step {
         number: "2";
         text: root.firefox ? @tr("Paste the folder's path into the file box (Ctrl+V), press Enter, then pick manifest.json.")
+            : root.new-tab ? @tr("Choose “Load unpacked”, copy the folder's path below, paste it into the folder box (Ctrl+V) and choose “Select Folder”.")
             : @tr("Choose “Load unpacked”, paste the folder's path into the folder box (Ctrl+V) and choose “Select Folder”.");
     }
     Step {
@@ -1311,22 +1358,9 @@ export component ExtensionStepsDialog inherits Modal {
         text: root.link-on ? @tr("Pin the extension to the toolbar, open it and choose Connect.")
             : @tr("Turn on “Let the browser extension connect to this app” on this page, then pin the extension to the toolbar, open it and choose Connect.");
     }
-    Rectangle {
-        background: Theme.panel;
-        border-radius: Theme.radius;
-        border-width: 1px;
-        border-color: Theme.rule;
-        height: path.preferred-height + 16px;
-        path := Text {
-            x: 12px;
-            width: parent.width - 24px;
-            text: root.folder;
-            font-size: Theme.small;
-            font-family: Theme.mono-font;
-            color: Theme.ink;
-            wrap: char-wrap;
-            vertical-alignment: center;
-        }
+    CopyLine {
+        text: root.folder;
+        copy => { root.copy-folder(); }
     }
     Text {
         text: root.firefox ? @tr("Firefox keeps an add-on loaded this way only until it closes: one that stays must be signed by Mozilla, which this one isn't yet. Add it again after Firefox restarts.")
