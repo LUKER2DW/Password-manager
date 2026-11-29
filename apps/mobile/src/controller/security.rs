@@ -126,12 +126,10 @@ mod log {
     pub(super) fn unlocked(_: &Path, _: &Vault, _: &str, _: i64) {}
     #[allow(clippy::too_many_arguments)]
     pub(super) fn note(_: &Path, _: &str, _: u16, _: &str, _: &str, _: &str, _: i64) {}
-    pub(super) fn device_changes(_: &Path, _: &Vault, _: &[vault_core::sync::SyncDevice], _: i64) {}
     pub(super) fn lines(_: &Path, _: &Vault, _: i32) -> Vec<crate::ui::SecurityLine> {
         Vec::<SecurityLine>::new()
     }
     pub(super) fn clear(_: &Path, _: &Vault, _: i64) {}
-    pub(super) fn reseal(_: &Path, _: &Vault, _: &vault_core::FormerKey) {}
     pub(super) fn remove(_: &Path, _: &str) {}
 }
 
@@ -167,7 +165,9 @@ impl Controller {
         self.publish_security_log();
     }
 
-    /// After a sync round: the devices that joined or left since `before`.
+    /// After a sync round: the devices that joined or left since `before` (the web preview
+    /// has no sync).
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn log_device_changes(&self, before: &[vault_core::sync::SyncDevice]) {
         {
             let state = self.state.borrow();
@@ -180,6 +180,7 @@ impl Controller {
     }
 
     /// After a renewed vault key was taken: the log's key sealed again under the new one.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn reseal_security_log(&self, former: &vault_core::FormerKey) {
         let state = self.state.borrow();
         if let Some(vault) = state.vault.as_ref() {

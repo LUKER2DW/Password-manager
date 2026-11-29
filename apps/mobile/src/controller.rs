@@ -301,8 +301,10 @@ mod notice {
     pub const TRASHED: i32 = 30;
     pub const RESTORED: i32 = 31;
     /// Another device's copy was refused (arg: its name, empty when not in the list).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub const SYNC_REFUSED: i32 = 32;
     /// Another device's copy couldn't be read (arg: its name, empty when not in the list).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub const SYNC_UNREADABLE: i32 = 33;
     /// Text of a note copied through the app (the argument: seconds until it is cleared).
     pub const TEXT_COPIED: i32 = 160;
