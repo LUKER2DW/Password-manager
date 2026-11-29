@@ -320,8 +320,9 @@ impl Controller {
                     app.set_install_version(newest.as_str().into());
                 }
                 app.set_install_step(install::INSTALLED);
-                // Asked once, when the person asked for it: close now, or later.
-                if asked && !was_ready {
+                // Asked once as it becomes ready (looked for at the start, every hour, or on
+                // the person's click): restart now to take it, or later.
+                if !was_ready && !app.get_restart_asking() {
                     app.set_update_panel(false);
                     app.set_restart_asking(true);
                 }

@@ -1386,7 +1386,10 @@ password's row; every editor in sections under a large icon tile).
   `%ProgramData%\Vault\updates` (checked, protected), run silently once no copy of Vault runs;
   the app asks it over a pipe of fixed words (`vault_platform::update_service`), its two
   switches the computer's choices (HKLM), Close and install. The loose program tells once that
-  the installer would serve better. Release: `Vault-Setup-<version>.exe`, Inno Setup pinned by
+  the installer would serve better. After an install the person asked for (Close and install), the
+  service the installer starts opens Vault again for the console's user, with their own token
+  (`update_service::open_for_console_user`); every start of the app looks for an update, and
+  one that becomes ready asks Restart now or Later. Release: `Vault-Setup-<version>.exe`, Inno Setup pinned by
   version and SHA-256. Design and threats: ARCHITECTURE.md ("Three ways to run it"),
   THREAT_MODEL.md §2.2. Left: hand tests as an administrator (install, upgrade by the service,
   uninstall), Authenticode once SignPath signs.

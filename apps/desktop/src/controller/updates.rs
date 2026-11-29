@@ -33,7 +33,7 @@ use vault_platform::{install_mode::Mode, update_service::Command};
 use super::{CURRENT, Controller, Runner, error, notice};
 
 /// The first look on its own, once the app has started.
-const FIRST_LOOK: Duration = Duration::from_secs(30);
+const FIRST_LOOK: Duration = Duration::from_secs(5);
 /// Then one every hour, so a fix that was released reaches this computer soon.
 const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long a copy started after an update waits for this one to end.
@@ -78,7 +78,14 @@ impl Controller {
             .update_first
             .start(TimerMode::SingleShot, FIRST_LOOK, move || {
                 if let Some(controller) = weak.upgrade() {
-                    look(&controller);
+                    // Every start looks: an installed copy has the service look now, not at
+                    // its next hour.
+                    if controller.install_mode() == Mode::Installed {
+                        controller.refresh_alerts();
+                        controller.ask_service(Command::Check, false);
+                    } else {
+                        look(&controller);
+                    }
                 }
             });
         let weak = self.weak();
