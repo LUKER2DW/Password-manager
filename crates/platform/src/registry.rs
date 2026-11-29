@@ -1,13 +1,14 @@
 //! The few registry calls the app needs (Windows): text values read anywhere, and values of
 //! this user's (`HKEY_CURRENT_USER`) written or removed. Used by the vault file type
-//! (`file_types.rs`) and the start at sign-in (`autostart.rs`).
+//! (`file_types.rs`), the start at sign-in (`autostart.rs`) and the secure credential
+//! prompt's policy (`secure_desktop.rs`).
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND},
     System::Registry::{
-        HKEY, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW,
-        RegGetValueW, RegSetKeyValueW,
+        HKEY, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
     },
 };
 
@@ -48,6 +49,14 @@ pub(crate) fn read_text(root: HKEY, key: &str, name: Option<&str>) -> Option<Str
     let text: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
     let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
     Some(String::from_utf16_lossy(&text[..end]))
+}
+
+/// A number value (`REG_DWORD`), or `None` when the key or the value is missing (or of
+/// another type).
+pub(crate) fn read_number(root: HKEY, key: &str, name: &str) -> Option<u32> {
+    let mut buffer = [0u8; 4];
+    let bytes = get(root, key, Some(name), RRF_RT_REG_DWORD, &mut buffer)?;
+    (bytes == 4).then(|| u32::from_le_bytes(buffer))
 }
 
 /// A binary value of this user's (at most 256 bytes), or `None` when it is missing.
