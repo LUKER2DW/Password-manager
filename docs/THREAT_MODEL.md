@@ -909,9 +909,10 @@ layers, the first that is there (`vault_platform::secure_desktop::ask_in_order`)
      windows (tested: `OpenDesktop` by name refused for each). It starts only from the normal
      desktop ("Default" is the input desktop), never from the lock screen, a UAC prompt or a
      desktop another program made. While it shows it checks four times a second that it still
-     has the screen; a switch away (another program's `SwitchDesktop`, Ctrl+Alt+Del) ends it
-     at once, keeps nothing typed and tells the person, since what they saw afterwards may
-     have been a look-alike (error 240).
+     has the screen (asked of its own handle, `UOI_IO`: this session can't open its desktop to
+     read its name); a switch away (another program's `SwitchDesktop`, Windows locking,
+     Ctrl+Alt+Del) ends it at once, keeps nothing typed and tells the person, since what they
+     saw afterwards may have been a look-alike (error 240).
    - What it stops: programs on the person's normal desktop reading the keys
      (`SetWindowsHookEx` keyboard hooks, raw input, `GetAsyncKeyState` polling, which only see
      their own desktop's input), sending keys or messages to the prompt, capturing it, and
@@ -931,11 +932,19 @@ layers, the first that is there (`vault_platform::secure_desktop::ask_in_order`)
   prompt. It is therefore off by default, and the normal field stays on the unlock screen.
 - Several screens: while the secure desktop shows, every screen shows it; the window covers
   all of them and asks on the main one.
-- Never stuck on it: Enter unlocks, Escape goes back, and after two minutes it goes back by
-  itself. The switch back is done by the thread that switched, whatever ends the prompt (a
-  panic included: a guard's `Drop`). If the app is killed or crashes meanwhile, its desktop
-  goes with its last handle and Windows shows the normal desktop again; Ctrl+Alt+Del works on
-  every desktop. The prompt doesn't start unless the desktop to come back to is known (not
+- Never stuck on it: Enter unlocks, Escape or the Windows key goes back (so Windows' own
+  shortcuts, Win+L above all, act on the normal desktop), and after two minutes it goes back
+  by itself. The switch back is done by the thread that switched, whatever ends the prompt (a
+  panic included: a guard's `Drop`). Windows locking (Win+L, which no program can block, the
+  lid, a timeout) or Ctrl+Alt+Del while it shows ends it, and no program may switch desktops
+  until that screen is gone; Windows then comes back to the desktop it left, the prompt's,
+  empty by then, and Winlogon holds it open, so closing it doesn't make it go away. Seen by
+  hand with the earlier prompt: after Win+L and the unlock, the screen stayed blank on its
+  desktop. So when the switch back fails, both desktops are kept by a thread of their own
+  until one of them has the screen again, and if Windows came back to the prompt's, the normal
+  one is shown at once (tested by switching to an empty desktop of the app's and letting it bring
+  the normal one back; the lock itself not tried by hand yet). If the app is killed or crashes
+  meanwhile, its desktop goes with its last handle; Ctrl+Alt+Del works on every desktop. The prompt doesn't start unless the desktop to come back to is known (not
   while another, like the lock screen or a UAC prompt, has the input). The typed password goes
   from each `WM_CHAR` straight into a `SecretBuffer` (no edit control, no Slint string), and
   the window draws only how many characters there are. Before the switch every eye of the app

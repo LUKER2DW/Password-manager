@@ -26,8 +26,13 @@ Sync server requests (spec/SYNC.md §5.3) are signed with **Ed25519** (`ed25519-
 verification, weak keys refused); the key is per device and vault, kept in the OS credential
 store, and never touches the vault's own keys.
 
-SSH key items (format v9) may hold a key the app made for the person: Ed25519 from
-`ed25519-dalek`, written in OpenSSH's own format. It is data the vault keeps, like a
+SSH key items (format v9) may hold a key the app made for the person, written in OpenSSH's
+own format by `ssh-key`: Ed25519 from `ed25519-dalek` (a 32-byte seed from the OS
+randomness); ECDSA P-256 or P-384, the private scalar from the OS randomness, taken when
+`p256` / `p384` accept it as a key (not zero, below the group order) and drawn again
+otherwise; or RSA 4096, made by Windows' CNG (`BCryptGenerateKeyPair`, e = 65537), exported
+once as a full private blob and its numbers checked by `rsa` (`from_components`: the primes
+multiply to n, d inverts e) before `ssh-key` writes them, the blob wiped. It is data the vault keeps, like a
 password, and plays no part in the vault's own keys. A key brought in is read and written
 with RustCrypto's `ssh-key` (OpenSSH's form; PKCS#8, PKCS#1 and SEC1 through `rsa`, `p256`,
 `p384` and `ed25519-dalek`). One with a passphrase is opened once with it (bcrypt-pbkdf and

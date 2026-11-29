@@ -96,7 +96,7 @@ filesystem policy** beyond atomic writes.
 | `item.rs` | `ItemData`, `ItemSummary`, folders, recovery codes, password history, attachments |
 | `card.rs` | Payment cards: Luhn, brand detection, expiry, masking |
 | `identity.rs` | Identities: a person's details as named fields (the Brazilian documents and address among them; `DOCUMENTS_OF` says whose documents), document numbers hidden |
-| `ssh.rs` | SSH keys: where one connects (`HOST_FIELD`, `PORT_FIELD`, the `ssh` command), a new Ed25519 key, a key brought in read in any common form (OpenSSH's, a passphrase asked once; PKCS#8, PKCS#1, SEC1) and kept in OpenSSH's without a passphrase, its public half, fingerprint and type (RustCrypto `ssh-key`); the SSH agent's signatures (`agent_sign`: Ed25519, ECDSA P-256/P-384, RSA with SHA-2) and the key blob it lists |
+| `ssh.rs` | SSH keys: where one connects (`HOST_FIELD`, `PORT_FIELD`, the `ssh` command), a new key (Ed25519, ECDSA P-256 or P-384; RSA 4096 taken as numbers from the OS and checked, `from_rsa_numbers`), a key brought in read in any common form (OpenSSH's, a passphrase asked once; PKCS#8, PKCS#1, SEC1) and kept in OpenSSH's without a passphrase, its public half, fingerprint and type (RustCrypto `ssh-key`); the SSH agent's signatures (`agent_sign`: Ed25519, ECDSA P-256/P-384, RSA with SHA-2; `agent_verify` checks one) and the key blob it lists |
 | `generator.rs` | Passwords and passphrases (uniform sampling, word lists) |
 | `health.rs` | Strength (zxcvbn), reuse, age, what a login's site offers that it doesn't use (`Advice`), the k-anonymous breach query, and the one-factor floor (`holds_alone`, CRYPTO.md §3.3.1) |
 | `site_lists.rs` | The sites that offer one-time codes and those that take passkeys, lists bundled in `data/` (2FA Directory, Passkeys Directory) and compared offline; websites saved without HTTPS |
@@ -127,8 +127,11 @@ locked in RAM, and the Windows key shield (`secure_memory.rs`), the global alloc
 every block it frees (`wiping_alloc.rs`),
 the leak check and the leak watch's sealed memory (`leak_check.rs`), a Brazilian address
 found from its CEP on a click (`postal_code.rs`, ViaCEP),
-Windows Hello quick unlock (`quick_unlock.rs`), the master password typed on a secure desktop
-of its own (`secure_desktop.rs`), the security log of each vault on this device
+Windows Hello quick unlock (`quick_unlock.rs`), the master password typed away from the
+normal desktop (`secure_desktop.rs`: Windows' own secure screen where its policy puts the
+credential prompt there, `secure_desktop/credential_prompt.rs`, else a desktop of the app's
+own closed to other programs, `secure_desktop/own_desktop.rs`), RSA SSH keys made by Windows'
+CNG (`ssh_keys.rs`), the security log of each vault on this device
 (`security_log.rs`, sealed to a key only the open vault reads), DPAPI (`dpapi.rs`), keyfiles on disk
 (`keyfile.rs`), the person's language (`locale.rs`), installed browsers and the default one (`browsers.rs`), the
 extension's local pipe and host registration (`browser_link.rs`), the SSH agent's protocol and

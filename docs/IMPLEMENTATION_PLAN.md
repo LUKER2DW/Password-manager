@@ -1204,9 +1204,8 @@ password's row; every editor in sections under a large icon tile).
   the address); a card's page as the card itself (masked until an eye shows the number; it
   turns over to its CVV while that is shown or copied) beside its rows; the setup key a secret
   field of its own (22) with its live code; an identity's details in their places with
-  "Documents of" and the CEP looked up from ViaCEP on a click. New SSH keys stay Ed25519:
-  `ssh-key` makes ECDSA and RSA keys only with its own RSA and NIST features, which are kept off
-  (see crates/core/Cargo.toml), so the editor says to import those. The SSH agent has no
+  "Documents of" and the CEP looked up from ViaCEP on a click. New SSH keys stayed Ed25519 then
+  (other types since U22). The SSH agent has no
   per-key switch, so there is no "Offer to the SSH agent" box.
 - ✅ U19. The generator's extended ASCII was already off by default (a computer that turned it
   on keeps it).
@@ -1226,6 +1225,35 @@ password's row; every editor in sections under a large icon tile).
   the QR" (the phone's code scanner) or typed, and the login it is linked to. Number
   fields open the number keyboard (`LineField.digits`); the card's PIN stays a secure field on
   the password keyboard.
+- ✅ U21. A stronger secure desktop for the master password (`secure_desktop.rs`, two layers
+  tried in order behind the `Prompter` trait, THREAT_MODEL.md §3). Windows' own secure screen
+  (`CredUIPromptForWindowsCredentialsW` with `CREDUIWIN_SECURE_PROMPT`, the user name fixed to
+  "Vault", the password unpacked into wiped buffers and a `SecretBuffer`) is used only where
+  the policy "Require trusted path for credential entry" is on: tried on this Windows 10 22H2
+  without it, the prompt was a window of the calling process on the normal desktop, so it
+  isn't offered then (with the policy on, not tried by hand yet). Otherwise the app's own
+  desktop, closed down: a random 32-hex-digit name, an access list of the system and this
+  logon session (reading the list only) and Owner Rights (reading only), so another program
+  opening it by name gets no right at all (tested); started only from "Default"; a switch away
+  ends it and says so (error 240, tested with a real switch; the watch asks of its own handle
+  whether it has the input, `UOI_IO`, since its access list keeps this session from opening
+  it to read its name); the Windows key goes back like
+  Escape; Windows locking or Ctrl+Alt+Del meanwhile no longer leaves a blank screen after the
+  unlock (as the earlier prompt did, seen by hand): the desktops are kept until the screen is
+  back, then the normal one shown (`keep_until_back`). The screen as the maintainer
+  chose it: pure black, all Consolas, the dots following the typing with the eye beside them
+  (a click or F8) and a faint line under them, a 1200 px typed line where a long password wraps
+  (up to four lines) instead of being cut, and Caps Lock's line while it is on.
+- ✅ U22. SSH keys of other types made in the editor (desktop: Ed25519, ECDSA P-256, ECDSA P-384,
+  RSA 4096; phone: the first three). ECDSA through the curve crates the core already has
+  (`p256`, `p384`: OS randomness taken when the curve's own crate accepts it as a key), not
+  `ssh-key`'s NIST features (they pull older releases of the same crates). RSA 4096 is made by
+  Windows' CNG (`vault_platform::ssh_keys`: `BCryptGenerateKeyPair`, exported once as a full
+  private blob, read strictly, wiped) and its numbers checked by the `rsa` crate
+  (`ssh::from_rsa_numbers`) before `ssh-key` writes it; `rsa` 0.10 passes `cargo deny`
+  (RUSTSEC-2023-0071 is patched there) and was already used to read and sign RSA keys. Each
+  type tested made, written, read back, its fingerprint, and the agent's signature verified
+  (`ssh::agent_verify`).
 - ✅ U23. The phone's extra fields, as the desktop has them: in the editor's "Notes and more"
   card (and an identity's "Work and notes"), "+ Add a field" adds a name and a value; each row
   is renamed, edited, marked "Hidden" with a switch and removed after a question. A hidden one's
