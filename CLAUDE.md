@@ -11,6 +11,7 @@ Guidance for Claude Code (and similar agents) in this repository. The full guide
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo clippy -p vault-mobile-web --target wasm32-unknown-unknown --locked -- -D warnings  # phone changes
 cargo run -p vault-desktop --example screenshots -- target/screenshots   # visual review
 cargo run -p vault-mobile --example phone_screens -- target/phone-screens # the phone's screens
 ```

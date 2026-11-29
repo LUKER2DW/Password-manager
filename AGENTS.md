@@ -366,12 +366,33 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-All four must pass before a commit. Clippy runs with `-D warnings`. `cargo deny check
-advisories` must pass too: a dependency with a known vulnerability is updated (or replaced),
-not ignored. CI (`.github/workflows/ci.yml`, `security.yml`) runs the same checks on every
-push. A key or password a test needs is made for it and kept in a test path that
-`.gitleaks.toml` and `.github/secret_scanning.yml` allow (`tests/`, `tests.rs`,
+All four must pass before a commit. Clippy runs with `-D warnings`. A change to
+`apps/mobile`, `apps/mobile-web` or a crate they use is also checked as the browser build CI
+makes of it, where the phone's sync and system calls are left out (code only they use needs
+`#[cfg(not(target_arch = "wasm32"))]`):
+
+```bash
+cargo clippy -p vault-mobile-web --target wasm32-unknown-unknown --locked -- -D warnings
+```
+
+`cargo deny check advisories` must pass too: a dependency with a known vulnerability is
+updated (or replaced), not ignored. CI (`.github/workflows/ci.yml`, `security.yml`) runs the
+same checks on every push. A key or password a test needs is made for it and kept in a test
+path that `.gitleaks.toml` and `.github/secret_scanning.yml` allow (`tests/`, `tests.rs`,
 `crates/core/testdata/`).
+
+Findings of the scanners that are no problem are reviewed in the repository, never dismissed
+by hand on GitHub, so the same text found again in a later change doesn't fail anew:
+
+- **gitleaks**: something kept on purpose is allowed by its shape in `.gitleaks.toml` (a PEM
+  header code only names, the demo Secret Key, counting-byte test keys, the test paths), not
+  by a commit's fingerprint in `.gitleaksignore`, which stays empty.
+- **CodeQL**: an alert on code that does what it should (the CLI printing the password the
+  person asked for) gets a comment right above the line, or above the call it is an argument
+  of, naming the rule and saying why: `// codeql[rust/cleartext-logging] The command's
+  purpose: …`. `.github/codeql/suppress.py` leaves such alerts out before the results are
+  uploaded (a comment without a reason leaves its alert in) and lists them in the job's
+  summary. Test code is not analysed at all (`.github/codeql/codeql-config.yml`).
 
 Run the desktop app against a **test** vault (a missing file opens the "new vault" screen):
 
