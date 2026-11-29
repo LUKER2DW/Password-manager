@@ -1,0 +1,173 @@
+// What's new in the desktop app, and how this copy runs.
+//
+// `WhatsNew.releases` holds each version's notes, newest first, written through @tr() so they
+// are translated like the phone's (apps/mobile/ui/app.slint). Add the next version's at the top
+// with every release (AGENTS.md §4.3). The app shows them once it starts on a newer version
+// than it last ran on this computer: an alert in the title bar, Windows' own notification, and
+// this dialog when one of them is opened (controller/distribution.rs).
+//
+// `HowItRunsDialog` is told once per copy: a portable copy (its `portable` file next to it),
+// or a program on its own that could be installed instead.
+
+import { Theme } from "theme.slint";
+import { Button, QuietButton } from "widgets.slint";
+import { Modal } from "dialogs.slint";
+
+// One version's notes: a sentence, then its points, one per line.
+export struct DesktopNotes {
+    version: string,
+    summary: string,
+    points: string,
+}
+
+export global WhatsNew {
+    // Windows' own notification when the app starts on a newer version.
+    public pure function updated-title(version: string) -> string {
+        @tr("Vault updated to {}", version)
+    }
+    public pure function updated-text() -> string {
+        @tr("Open the bell in Vault's title bar, or Settings → About, to see what's new.")
+    }
+    // An installed copy closing for the update service to install the new version.
+    public pure function installing-title(version: string) -> string {
+        @tr("Installing Vault {}", version)
+    }
+    public pure function installing-text() -> string {
+        @tr("Vault closed so the update can be installed. Open it again in a minute.")
+    }
+    out property <[DesktopNotes]> releases: [
+        {
+            version: "0.5.1",
+            summary: @tr("Vault comes as an installer and as a portable copy, and tells you what each new version brings."),
+            points: "• " + @tr("The installer puts Vault in Program Files, where only an administrator can change it, and a small update service keeps it up to date for everyone on the computer. It installs a new version once Vault is closed, or when you choose Install now (Settings → About).")
+                + "\n• " + @tr("The portable copy keeps everything in its own folder, for a USB stick. It looks for new versions too, and one click puts the new one in place. Your Secret Key stays on each computer you use it on.")
+                + "\n• " + @tr("After each update, the bell in the title bar and a notification of Windows say what changed, and this card shows it."),
+        },
+        {
+            version: "0.5.0",
+            summary: @tr("The biggest release so far: the app updates itself, the master password can be typed on a secure desktop, every use of a secret can ask first, and the browser extension opens only for you."),
+            points: "• " + @tr("Updates: Vault looks for a new release every hour, checks it against the release's signed manifest and puts it in place; you choose when it restarts.")
+                + "\n• " + @tr("The master password can be typed on a secure desktop that other programs can't watch.")
+                + "\n• " + @tr("With the item lock on, showing or copying a password, a code, a card's number or a hidden field asks for Windows Hello or the item lock's PIN first.")
+                + "\n• " + @tr("A security log of what was done with the vault on each device, kept for two weeks.")
+                + "\n• " + @tr("Item pages and editors redesigned, with tags, expiry dates, templates, an archive, a trash and earlier versions of every item that you can restore.")
+                + "\n• " + @tr("Identities, SSH keys with an agent that asks before each signature, auto-type, a redesigned Password health and the Authenticator reading QR codes from a screenshot.")
+                + "\n• " + @tr("The browser extension redrawn, opened with Windows Hello or the item lock's PIN, filling cards and addresses, with rules for each site."),
+        },
+    ];
+}
+
+// What's new since the version that ran here before: the version updated to first, and with
+// Earlier the others since then (`count` of them, from `first` in WhatsNew.releases; `first`
+// -1 when this version has no notes here).
+export component WhatsNewDialog inherits Modal {
+    in property <string> version;
+    in property <int> first: -1;
+    in property <int> count: 1;
+    property <int> page: 0;
+    callback closed();
+    callback open-release();
+    card-width: 560px;
+    dismissed => { root.closed(); }
+    property <int> index: root.first + root.page;
+    property <bool> known: root.first >= 0 && root.index < WhatsNew.releases.length;
+    Text {
+        text: @tr("What's new in Vault {}", root.known ? WhatsNew.releases[root.index].version : root.version);
+        font-size: Theme.title;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.known ? WhatsNew.releases[root.index].summary
+            : @tr("Vault was updated to version {}. Its notes are on its release page.", root.version);
+        font-size: Theme.body;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.known ? WhatsNew.releases[root.index].points : "";
+        height: self.text == "" ? 0px : self.preferred-height;
+        font-size: Theme.body;
+        color: Theme.graphite;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        if root.page + 1 < root.count && root.known: QuietButton {
+            text: @tr("Earlier: {}", WhatsNew.releases[root.index + 1].version);
+            outlined: true;
+            clicked => { root.page += 1; }
+        }
+        if root.page > 0: QuietButton {
+            text: @tr("Newer: {}", WhatsNew.releases[root.index - 1].version);
+            outlined: true;
+            clicked => { root.page -= 1; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            QuietButton {
+                text: @tr("Release page");
+                icon: "external";
+                clicked => { root.open-release(); }
+            }
+        }
+        Button {
+            text: @tr("Close");
+            clicked => { root.closed(); }
+        }
+    }
+}
+
+// Told once: how this copy runs. `kind` 1 a portable copy, 2 a program on its own (neither
+// installed nor portable), which the installer or the portable zip would serve better.
+export component HowItRunsDialog inherits Modal {
+    in property <int> kind;
+    callback closed();
+    callback get-installer();
+    card-width: 560px;
+    dismissed => { root.closed(); }
+    Text {
+        text: root.kind == 1 ? @tr("This copy of Vault is portable") : @tr("This copy of Vault isn't installed");
+        font-size: Theme.title;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.kind == 1
+            ? @tr("Everything it keeps is in the data folder next to it, so it goes with the folder or the stick. Your vault is as protected as in an installed copy: it opens only with your master password and your Secret Key, and the Secret Key stays on each computer (type it, or scan your kit, once on each one).")
+            : @tr("It replaces itself when a new version is out, which also means another program of yours could replace it. The installer puts Vault where only an administrator can change it and keeps it up to date for everyone on this computer; the portable zip keeps everything in one folder, for a USB stick.");
+        font-size: Theme.body;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.kind == 1
+            ? @tr("Two things differ from the installed version. Other programs on the computer can change a portable copy's files, which an installed one prevents, so don't type your master password on a computer you don't trust. And it doesn't update by itself: when a new version is out, Vault says so, and one click puts it in place. What changes Windows (starting at sign-in, opening .vault files, the browser extension's link) is off until you turn it on, and then only on that computer.")
+            : @tr("You can keep using this copy as it is: it keeps updating itself, as before.");
+        font-size: Theme.body;
+        color: Theme.graphite;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        if root.kind == 2: VerticalLayout {
+            alignment: center;
+            QuietButton {
+                text: @tr("Keep this copy");
+                clicked => { root.closed(); }
+            }
+        }
+        Button {
+            text: root.kind == 2 ? @tr("Get the installer") : @tr("Got it");
+            clicked => {
+                if (root.kind == 2) {
+                    root.get-installer();
+                }
+                root.closed();
+            }
+        }
+    }
+}

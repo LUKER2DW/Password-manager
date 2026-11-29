@@ -14,6 +14,10 @@
 //! as Lock now does) or later (the next start runs it). Off, the newer version is only told,
 //! and Install now does the same on demand. A folder this app can't write in (Program Files)
 //! is told, and the release page opens instead, as before.
+//!
+//! How this copy runs changes who does it (`distribution.rs`): an installed copy asks the update
+//! service instead of GitHub, and never replaces its own program; a portable copy never
+//! installs by itself (Install now still does, in its folder).
 
 use std::time::Duration;
 
@@ -23,6 +27,8 @@ use vault_platform::{
     self_update::{self, Step, UpdateError},
 };
 use vault_sync_wire::releases::Verified;
+
+use vault_platform::{install_mode::Mode, update_service::Command};
 
 use super::{CURRENT, Controller, Runner, error, notice};
 
@@ -59,7 +65,11 @@ impl Controller {
         let look = |controller: &Controller| {
             // Alerts marked as read come back after a week: looked at with the hourly look.
             controller.refresh_alerts();
-            if controller.state.borrow().settings.update_checks {
+            // An installed copy asks the service how it stands every time: the computer's
+            // choice says whether the service itself looks.
+            if controller.state.borrow().settings.update_checks
+                || controller.install_mode() == Mode::Installed
+            {
                 controller.ask_github(true);
             }
         };
@@ -83,6 +93,10 @@ impl Controller {
 
     /// Check for updates (the button).
     pub(super) fn check_updates(&self) {
+        if self.install_mode() == Mode::Installed {
+            self.ask_service(Command::Check, true);
+            return;
+        }
         if self.state.borrow().runner == Runner::Inline {
             return; // no network in tests: they call finish_update_check directly
         }
@@ -91,6 +105,15 @@ impl Controller {
 
     /// Asks GitHub off the UI thread; `quietly` (on its own) only a newer version is told.
     pub(super) fn ask_github(&self, quietly: bool) {
+        if self.install_mode() == Mode::Installed {
+            let command = if quietly {
+                Command::Status
+            } else {
+                Command::Check
+            };
+            self.ask_service(command, !quietly);
+            return;
+        }
         let app = self.app();
         if app.get_update_state() == 1 {
             return; // asking already
@@ -156,17 +179,25 @@ impl Controller {
         }
     }
 
-    /// Whether a newer version found installs itself now: the setting, and not a development
-    /// build (whose program is cargo's, not a release's).
+    /// Whether a newer version found installs itself now: the setting, not a portable copy
+    /// (it installs only on a click), and not a development build (whose program is cargo's,
+    /// not a release's).
     fn installs_by_itself(&self) -> bool {
         let state = self.state.borrow();
-        state.settings.update_install && (state.runner == Runner::Inline || !cfg!(debug_assertions))
+        state.install_mode != Mode::Portable
+            && state.settings.update_install
+            && (state.runner == Runner::Inline || !cfg!(debug_assertions))
     }
 
     /// Installs the newer version told (on its own, or `asked`: Install now / Try again): off
     /// the UI thread, each step shown. Nothing when one is under way, or that version is in
     /// already.
     pub(super) fn install_update(&self, asked: bool) {
+        if self.install_mode() == Mode::Installed {
+            // The service installs; Install now (or Try again) asks it to.
+            self.ask_service(Command::Install, asked);
+            return;
+        }
         let app = self.app();
         let step = app.get_install_step();
         if (install::MANIFEST..=install::PUT).contains(&step) {
@@ -294,6 +325,10 @@ impl Controller {
     /// Restart (the dialog, or the panel): the vault locks exactly as Lock now does, the new
     /// program starts (it waits for this one to end) and this one quits.
     pub(super) fn restart_now(&self) {
+        if self.install_mode() == Mode::Installed {
+            self.close_and_install();
+            return;
+        }
         let app = self.app();
         app.set_restart_asking(false);
         if app.get_install_step() != install::INSTALLED {

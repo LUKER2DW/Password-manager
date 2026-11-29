@@ -1146,6 +1146,52 @@ fn main() {
         "Title bar: the update installed",
     );
     app.set_update_panel(false);
+    // An installed copy: the update service holds the new version, ready once Vault closes.
+    app.set_install_mode(1);
+    app.set_update_state(3);
+    app.set_update_version("0.5.1".into());
+    app.set_install_version("0.5.1".into());
+    app.set_restart_asking(true);
+    camera.shot(
+        "installed-close-and-install",
+        "Installed: the update service holds it; close Vault to install it",
+    );
+    app.set_restart_asking(false);
+    app.set_settings_section(5);
+    app.invoke_open_settings();
+    camera.shot(
+        "installed-about",
+        "Installed: Settings → About, the computer's update choices",
+    );
+    // A portable copy: no install by itself, .vault files on a switch, told once.
+    app.set_install_mode(2);
+    app.set_install_step(0);
+    camera.shot("portable-about", "Portable: Settings → About");
+    app.set_settings_section(4);
+    camera.shot(
+        "portable-appearance",
+        "Portable: what changes Windows, on this computer only",
+    );
+    app.set_how_it_runs(1);
+    camera.shot("portable-notice", "Portable: told once what it means");
+    app.set_how_it_runs(2);
+    camera.shot("loose-notice", "On its own: told once of the installer");
+    app.set_how_it_runs(0);
+    app.set_install_mode(0);
+    // What's new after an update: the alert, and its card.
+    app.set_whats_new_version("0.5.1".into());
+    app.set_whats_new_first(0);
+    app.set_whats_new_count(2);
+    app.set_alerts_panel(true);
+    camera.shot(
+        "whats-new-alert",
+        "Title bar: Vault updated, see what's new",
+    );
+    app.set_alerts_panel(false);
+    app.set_whats_new_open(true);
+    camera.shot("whats-new", "What's new in the version updated to");
+    app.set_whats_new_open(false);
+    app.set_whats_new_version("".into());
     app.set_install_step(0);
     app.set_update_state(0);
     // The vault's icon and its colours (kept in the vault), and the vault menu from the title

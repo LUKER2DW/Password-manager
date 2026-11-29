@@ -10,8 +10,10 @@ import { FolderDialog, PairingDialog, SshAskDialog, AutoTypeDialog, PartsUsedDia
 import { MenuCard, MenuEntry, MenuRule, Backdrop } from "widgets.slint";
 import { Glyph, FieldColors } from "icons.slint";
 import { NewPassword } from "review.slint";
+import { WhatsNew, DesktopNotes, WhatsNewDialog, HowItRunsDialog } from "whats_new.slint";
 // A second window: the notification area icon's menu (src/tray.rs).
 export { TrayMenu } from "tray.slint";
+export { WhatsNew, DesktopNotes }
 
 export { Theme, Sketch, Secrets, Clip, ShownChar, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, Messages, ItemLock, NewPassword, SecurityLine }
 
@@ -1231,6 +1233,25 @@ export component AppWindow inherits Window {
     in-out property <bool> restart-asking;
     callback install-update();
     callback restart-now();
+    // How this copy runs (controller/distribution.rs): 0 a program on its own, 1 installed
+    // (the update service updates it), 2 portable.
+    in property <int> install-mode;
+    // A portable copy: .vault files open in it on this computer.
+    in-out property <bool> vault-files-here;
+    callback vault-files-changed(bool);
+    // Told once: 1 this copy is portable, 2 it could be installed instead (0 nothing).
+    in-out property <int> how-it-runs;
+    callback get-installer();
+    // What's new: the version updated to while its alert waits to be read (empty: none), the
+    // card open, and which notes it shows (WhatsNew.releases from `whats-new-first`,
+    // `whats-new-count` of them).
+    in-out property <string> whats-new-version;
+    in-out property <bool> whats-new-open;
+    in property <int> whats-new-first: -1;
+    in property <int> whats-new-count: 1;
+    callback open-whats-new();
+    callback whats-new-read();
+    callback open-whats-new-release();
     // The title bar's toolbar: the sidebar hidden (kept on this computer), the vault menu (and
     // where it opens), the vault's icon on this computer and its initial, the file's own
     // name, and a request to focus the search (counted up).
@@ -1273,9 +1294,11 @@ export component AppWindow inherits Window {
         root.screen == Screen.vault && root.alert-now[kind] > 0
             && (root.alert-now[kind] > root.alert-read[kind] || root.alert-due[kind])
     }
+    property <bool> whats-new-shows: root.screen == Screen.vault && root.whats-new-version != "";
     property <int> alert-count: (root.alert-shows(0) ? root.alert-now[0] : 0) + (root.alert-shows(1) ? root.alert-now[1] : 0)
         + (root.alert-shows(2) ? root.alert-now[2] : 0) + (root.alert-shows(3) ? root.alert-now[3] : 0)
-        + (root.alert-shows(4) ? 1 : 0) + (root.alert-shows(5) ? 1 : 0) + (root.alert-shows(6) ? 1 : 0);
+        + (root.alert-shows(4) ? 1 : 0) + (root.alert-shows(5) ? 1 : 0) + (root.alert-shows(6) ? 1 : 0)
+        + (root.whats-new-shows ? 1 : 0);
     property <bool> alert-urgent: root.alert-shows(0) || root.alert-shows(4) || root.alert-shows(5);
     // The words of Windows' own notification when the leak watch finds new leaked passwords.
     public pure function leak-notice-title() -> string {
@@ -1910,6 +1933,10 @@ export component AppWindow inherits Window {
                 install-detail: root.install-detail;
                 install-update => { root.install-update(); }
                 restart-now => { root.restart-asking = true; }
+                install-mode: root.install-mode;
+                vault-files-here <=> root.vault-files-here;
+                vault-files-changed(on) => { root.vault-files-changed(on); }
+                open-whats-new => { root.open-whats-new(); }
                 vault-icon: root.vault-icon;
                 vault-icon-color: root.vault-icon-color;
                 vault-icon-bg: root.vault-icon-bg;
@@ -2605,14 +2632,37 @@ export component AppWindow inherits Window {
     if root.restart-asking: ConfirmDialog {
         width: root.width;
         height: root.height;
-        title: @tr("Version {} is installed. Restart now?", root.install-version);
-        text: root.screen == Screen.vault
+        title: root.install-mode == 1 ? @tr("Version {} is ready. Close Vault to install it?", root.install-version)
+            : @tr("Version {} is installed. Restart now?", root.install-version);
+        text: root.install-mode == 1
+            ? (root.update-install
+                ? @tr("Vault locks and closes, and the update service installs the new version for everyone on this computer. Open Vault again in a minute. Later, it installs the next time no copy of Vault runs.")
+                : @tr("Vault locks and closes, and the update service installs the new version for everyone on this computer. Open Vault again in a minute. Later, it waits until you choose Install now."))
+            : root.screen == Screen.vault
             ? @tr("Vault locks first, exactly as Lock now does, and opens again in the new version. Later, nothing changes until the next start.")
             : @tr("Vault opens again in the new version. Later, nothing changes until the next start.");
-        action: @tr("Restart");
+        action: root.install-mode == 1 ? @tr("Close and install") : @tr("Restart");
         cancel-text: @tr("Later");
         confirmed => { root.restart-now(); }
         cancelled => { root.restart-asking = false; }
+    }
+    // What's new in this version (and those since the one that ran here before).
+    if root.whats-new-open: WhatsNewDialog {
+        width: root.width;
+        height: root.height;
+        version: root.app-version;
+        first: root.whats-new-first;
+        count: root.whats-new-count;
+        closed => { root.whats-new-read(); }
+        open-release => { root.open-whats-new-release(); }
+    }
+    // Told once: how this copy runs.
+    if root.how-it-runs > 0: HowItRunsDialog {
+        width: root.width;
+        height: root.height;
+        kind: root.how-it-runs;
+        closed => { root.how-it-runs = 0; }
+        get-installer => { root.get-installer(); }
     }
     // The window's own title bar, over everything (a dialog's shade leaves it, as the
     // system's would), and its edges for resizing while it isn't maximized.
@@ -2887,6 +2937,13 @@ export component AppWindow inherits Window {
                 hint: @tr("Put in its new date, or delete it.");
                 clicked => { root.alerts-panel = false; root.open-alert(4); }
             }
+            if root.whats-new-shows: AlertRow {
+                icon: "download";
+                tint: Theme.ink;
+                text: @tr("Vault updated to {}", root.whats-new-version);
+                hint: @tr("See what's new in this version.");
+                clicked => { root.alerts-panel = false; root.open-whats-new(); }
+            }
             if root.alert-shows(6): AlertRow {
                 icon: "lock";
                 tint: Theme.graphite;
@@ -2914,6 +2971,7 @@ export component AppWindow inherits Window {
             width: parent.width;
             UpdateCard {
                 padding: 12px;
+                mode: root.install-mode;
                 version: root.update-version;
                 told: root.update-state == 3;
                 step: root.install-step;

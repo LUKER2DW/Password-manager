@@ -30,7 +30,7 @@ use vault_core::{
     },
     storage,
 };
-use vault_platform::{dpapi, paths, quick_unlock};
+use vault_platform::{dpapi, quick_unlock};
 use zeroize::Zeroizing;
 
 use super::{Controller, JobResult, Runner, error, notice};
@@ -74,9 +74,10 @@ struct StoredLogin {
     stamp: [u8; 32],
 }
 
+/// Sealed with DPAPI (this computer's): a portable copy keeps it in this computer's folder.
 fn index_path(vault_id: &str) -> Option<PathBuf> {
     Some(
-        paths::app_dir()
+        vault_platform::install_mode::this_pc_dir()
             .ok()?
             .join(format!("browser-locked-v2-{vault_id}.bin")),
     )
@@ -85,7 +86,7 @@ fn index_path(vault_id: &str) -> Option<PathBuf> {
 /// The file of earlier versions: its passwords opened with the vault key alone.
 fn legacy_path(vault_id: &str) -> Option<PathBuf> {
     Some(
-        paths::app_dir()
+        vault_platform::install_mode::this_pc_dir()
             .ok()?
             .join(format!("browser-locked-{vault_id}.bin")),
     )

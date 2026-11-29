@@ -135,10 +135,11 @@ pub(super) fn reseal_pairing(vault: &Vault, former: &vault_core::FormerKey) {
 }
 
 /// The connection key again, protected for the Windows user (DPAPI), so requests can be
-/// checked while the vault is locked.
+/// checked while the vault is locked. DPAPI opens it on this computer only: a portable copy
+/// keeps it in this computer's folder.
 fn pairing_path_locked(vault_id: &str) -> Option<PathBuf> {
     Some(
-        paths::app_dir()
+        vault_platform::install_mode::this_pc_dir()
             .ok()?
             .join(format!("browser-pairing-{vault_id}.dpapi")),
     )

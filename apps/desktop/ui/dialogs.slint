@@ -8,7 +8,7 @@ import { NewPassword, PasswordReview, LeakCheckBox } from "review.slint";
 
 // The dimmed backdrop and a centered card. Clicks outside the card do nothing (the dialog closes
 // with its own buttons or Escape), so a stray click can't throw away what was typed.
-component Modal inherits Rectangle {
+export component Modal inherits Rectangle {
     in property <length> card-width: 480px;
     // Off when a field inside takes the focus itself (its keys still reach Escape here).
     in property <bool> focus-on-open: true;

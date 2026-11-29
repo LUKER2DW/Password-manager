@@ -7484,3 +7484,207 @@ msgstr[1] "{n} ignorados"
 msgctxt "HealthPage"
 msgid "Not checked for leaks yet. Your passwords never leave this computer."
 msgstr "Ainda não verificado contra vazamentos. Suas senhas nunca saem deste computador."
+
+msgctxt "AppWindow"
+msgid "Version {} is ready. Close Vault to install it?"
+msgstr "A versão {} está pronta. Fechar o Vault para instalá-la?"
+
+msgctxt "AppWindow"
+msgid "Vault locks and closes, and the update service installs the new version for everyone on this computer. Open Vault again in a minute. Later, it installs the next time no copy of Vault runs."
+msgstr "O Vault tranca e fecha, e o serviço de atualização instala a nova versão para todos neste computador. Abra o Vault de novo em um minuto. Se for depois, ela é instalada na próxima vez em que nenhuma cópia do Vault estiver aberta."
+
+msgctxt "AppWindow"
+msgid "Vault locks and closes, and the update service installs the new version for everyone on this computer. Open Vault again in a minute. Later, it waits until you choose Install now."
+msgstr "O Vault tranca e fecha, e o serviço de atualização instala a nova versão para todos neste computador. Abra o Vault de novo em um minuto. Se for depois, ela espera até você escolher Instalar agora."
+
+msgctxt "AppWindow"
+msgid "Close and install"
+msgstr "Fechar e instalar"
+
+msgctxt "AppWindow"
+msgid "Vault updated to {}"
+msgstr "Vault atualizado para a versão {}"
+
+msgctxt "AppWindow"
+msgid "See what's new in this version."
+msgstr "Veja as novidades desta versão."
+
+msgctxt "Messages"
+msgid "The update service didn't take the update ({}). Vault stays open: try again, or download the installer from the release page."
+msgstr "O serviço de atualização não aceitou a atualização ({}). O Vault continua aberto: tente de novo, ou baixe o instalador na página da versão."
+
+msgctxt "UpdateCard"
+msgid "Version {} is downloaded and checked."
+msgstr "A versão {} foi baixada e conferida."
+
+msgctxt "UpdateCard"
+msgid "Downloading the installer"
+msgstr "Baixando o instalador"
+
+msgctxt "UpdateCard"
+msgid "Installing it, once Vault is closed"
+msgstr "Instalando, quando o Vault estiver fechado"
+
+msgctxt "UpdateCard"
+msgid "The update service couldn't install it ({}). This version was kept as it was."
+msgstr "O serviço de atualização não conseguiu instalá-la ({}). Esta versão foi mantida como estava."
+
+msgctxt "UpdateCard"
+msgid "The update service installs it for everyone on this computer once no copy of Vault runs. Close and install does it now: Vault closes, and you open it again in a minute."
+msgstr "O serviço de atualização a instala para todos neste computador quando nenhuma cópia do Vault estiver aberta. Fechar e instalar faz isso agora: o Vault fecha, e você o abre de novo em um minuto."
+
+msgctxt "UpdateCard"
+msgid "Install it now: the update service downloads it, checks it against the release's signed manifest and installs it once Vault is closed. Your vault stays where it is."
+msgstr "Instale agora: o serviço de atualização a baixa, confere com o manifesto assinado da versão e a instala quando o Vault estiver fechado. Seu cofre fica onde está."
+
+msgctxt "UpdateCard"
+msgid "Close and install"
+msgstr "Fechar e instalar"
+
+msgctxt "SettingsPage"
+msgid "When the app starts, and what closing the window does. This copy is portable: what changes Windows is set on this computer only."
+msgstr "Quando o app abre, e o que fechar a janela faz. Esta cópia é portátil: o que muda o Windows vale só neste computador."
+
+msgctxt "SettingsPage"
+msgid "Open .vault files with this copy on this computer"
+msgstr "Abrir arquivos .vault com esta cópia neste computador"
+
+msgctxt "SettingsPage"
+msgid "Vault's update service asks GitHub, where the project's releases are, every hour and when you press the button, for everyone on this computer. Nothing about your vault is sent."
+msgstr "O serviço de atualização do Vault pergunta ao GitHub, onde ficam as versões do projeto, a cada hora e quando você aperta o botão, para todos neste computador. Nada sobre seu cofre é enviado."
+
+msgctxt "SettingsPage"
+msgid "For everyone on this computer. The update service downloads a newer version, checks it against the release's manifest (signed by the project's key) and installs it once no copy of Vault runs. Off, it only downloads and checks it, and Install now installs it when you choose."
+msgstr "Para todos neste computador. O serviço de atualização baixa uma versão mais nova, confere com o manifesto da versão (assinado pela chave do projeto) e a instala quando nenhuma cópia do Vault estiver aberta. Desligado, ele só baixa e confere, e Instalar agora a instala quando você escolher."
+
+msgctxt "SettingsPage"
+msgid "This copy is portable, so it doesn't install updates by itself: when a new version is out, Install now puts it in this folder."
+msgstr "Esta cópia é portátil, então não instala atualizações sozinha: quando sai uma nova versão, Instalar agora a coloca nesta pasta."
+
+msgctxt "SettingsPage"
+msgid "What's new in this version"
+msgstr "Novidades desta versão"
+
+msgctxt "WhatsNew"
+msgid "Vault updated to {}"
+msgstr "Vault atualizado para a versão {}"
+
+msgctxt "WhatsNew"
+msgid "Open the bell in Vault's title bar, or Settings → About, to see what's new."
+msgstr "Abra o sino na barra de título do Vault, ou Configurações → Sobre, para ver as novidades."
+
+msgctxt "WhatsNew"
+msgid "Installing Vault {}"
+msgstr "Instalando o Vault {}"
+
+msgctxt "WhatsNew"
+msgid "Vault closed so the update can be installed. Open it again in a minute."
+msgstr "O Vault fechou para que a atualização seja instalada. Abra-o de novo em um minuto."
+
+msgctxt "WhatsNew"
+msgid "Vault comes as an installer and as a portable copy, and tells you what each new version brings."
+msgstr "O Vault vem como instalador e como cópia portátil, e conta o que cada nova versão traz."
+
+msgctxt "WhatsNew"
+msgid "The installer puts Vault in Program Files, where only an administrator can change it, and a small update service keeps it up to date for everyone on the computer. It installs a new version once Vault is closed, or when you choose Install now (Settings → About)."
+msgstr "O instalador coloca o Vault em Arquivos de Programas, onde só um administrador pode alterá-lo, e um pequeno serviço de atualização o mantém em dia para todos no computador. Ele instala uma nova versão quando o Vault está fechado, ou quando você escolhe Instalar agora (Configurações → Sobre)."
+
+msgctxt "WhatsNew"
+msgid "The portable copy keeps everything in its own folder, for a USB stick. It looks for new versions too, and one click puts the new one in place. Your Secret Key stays on each computer you use it on."
+msgstr "A cópia portátil guarda tudo na própria pasta, para um pendrive. Ela também procura novas versões, e um clique coloca a nova no lugar. Sua Chave Secreta fica em cada computador em que você a usa."
+
+msgctxt "WhatsNew"
+msgid "After each update, the bell in the title bar and a notification of Windows say what changed, and this card shows it."
+msgstr "Depois de cada atualização, o sino na barra de título e uma notificação do Windows dizem o que mudou, e este cartão mostra."
+
+msgctxt "WhatsNew"
+msgid "The biggest release so far: the app updates itself, the master password can be typed on a secure desktop, every use of a secret can ask first, and the browser extension opens only for you."
+msgstr "A maior versão até agora: o app se atualiza sozinho, a senha mestra pode ser digitada numa área de trabalho segura, cada uso de um segredo pode pedir confirmação antes, e a extensão do navegador abre só para você."
+
+msgctxt "WhatsNew"
+msgid "Updates: Vault looks for a new release every hour, checks it against the release's signed manifest and puts it in place; you choose when it restarts."
+msgstr "Atualizações: o Vault procura uma nova versão a cada hora, confere com o manifesto assinado da versão e a coloca no lugar; você escolhe quando reiniciar."
+
+msgctxt "WhatsNew"
+msgid "The master password can be typed on a secure desktop that other programs can't watch."
+msgstr "A senha mestra pode ser digitada numa área de trabalho segura que outros programas não conseguem observar."
+
+msgctxt "WhatsNew"
+msgid "With the item lock on, showing or copying a password, a code, a card's number or a hidden field asks for Windows Hello or the item lock's PIN first."
+msgstr "Com a trava de itens ligada, mostrar ou copiar uma senha, um código, o número de um cartão ou um campo oculto pede antes o Windows Hello ou o PIN da trava de itens."
+
+msgctxt "WhatsNew"
+msgid "A security log of what was done with the vault on each device, kept for two weeks."
+msgstr "Um registro de segurança do que foi feito com o cofre em cada dispositivo, guardado por duas semanas."
+
+msgctxt "WhatsNew"
+msgid "Item pages and editors redesigned, with tags, expiry dates, templates, an archive, a trash and earlier versions of every item that you can restore."
+msgstr "Páginas e editores de itens redesenhados, com etiquetas, datas de validade, modelos, um arquivo, uma lixeira e versões anteriores de cada item que você pode restaurar."
+
+msgctxt "WhatsNew"
+msgid "Identities, SSH keys with an agent that asks before each signature, auto-type, a redesigned Password health and the Authenticator reading QR codes from a screenshot."
+msgstr "Identidades, chaves SSH com um agente que pergunta antes de cada assinatura, digitação automática, uma Saúde das senhas redesenhada e o Autenticador lendo códigos QR de uma captura de tela."
+
+msgctxt "WhatsNew"
+msgid "The browser extension redrawn, opened with Windows Hello or the item lock's PIN, filling cards and addresses, with rules for each site."
+msgstr "A extensão do navegador redesenhada, aberta com o Windows Hello ou o PIN da trava de itens, preenchendo cartões e endereços, com regras para cada site."
+
+msgctxt "WhatsNewDialog"
+msgid "What's new in Vault {}"
+msgstr "Novidades do Vault {}"
+
+msgctxt "WhatsNewDialog"
+msgid "Vault was updated to version {}. Its notes are on its release page."
+msgstr "O Vault foi atualizado para a versão {}. As notas estão na página da versão."
+
+msgctxt "WhatsNewDialog"
+msgid "Earlier: {}"
+msgstr "Anterior: {}"
+
+msgctxt "WhatsNewDialog"
+msgid "Newer: {}"
+msgstr "Mais nova: {}"
+
+msgctxt "WhatsNewDialog"
+msgid "Release page"
+msgstr "Página da versão"
+
+msgctxt "WhatsNewDialog"
+msgid "Close"
+msgstr "Fechar"
+
+msgctxt "HowItRunsDialog"
+msgid "This copy of Vault is portable"
+msgstr "Esta cópia do Vault é portátil"
+
+msgctxt "HowItRunsDialog"
+msgid "This copy of Vault isn't installed"
+msgstr "Esta cópia do Vault não está instalada"
+
+msgctxt "HowItRunsDialog"
+msgid "Everything it keeps is in the data folder next to it, so it goes with the folder or the stick. Your vault is as protected as in an installed copy: it opens only with your master password and your Secret Key, and the Secret Key stays on each computer (type it, or scan your kit, once on each one)."
+msgstr "Tudo o que ela guarda fica na pasta data ao lado dela, então vai junto com a pasta ou o pendrive. Seu cofre fica tão protegido quanto numa cópia instalada: só abre com sua senha mestra e sua Chave Secreta, e a Chave Secreta fica em cada computador (digite-a, ou leia seu kit, uma vez em cada um)."
+
+msgctxt "HowItRunsDialog"
+msgid "It replaces itself when a new version is out, which also means another program of yours could replace it. The installer puts Vault where only an administrator can change it and keeps it up to date for everyone on this computer; the portable zip keeps everything in one folder, for a USB stick."
+msgstr "Ela se substitui quando sai uma nova versão, o que também quer dizer que outro programa seu poderia substituí-la. O instalador coloca o Vault onde só um administrador pode alterá-lo e o mantém em dia para todos neste computador; o zip portátil guarda tudo numa pasta, para um pendrive."
+
+msgctxt "HowItRunsDialog"
+msgid "Two things differ from the installed version. Other programs on the computer can change a portable copy's files, which an installed one prevents, so don't type your master password on a computer you don't trust. And it doesn't update by itself: when a new version is out, Vault says so, and one click puts it in place. What changes Windows (starting at sign-in, opening .vault files, the browser extension's link) is off until you turn it on, and then only on that computer."
+msgstr "Duas coisas mudam em relação à versão instalada. Outros programas do computador podem alterar os arquivos de uma cópia portátil, o que a instalada impede, então não digite sua senha mestra num computador em que você não confia. E ela não se atualiza sozinha: quando sai uma nova versão, o Vault avisa, e um clique a coloca no lugar. O que muda o Windows (abrir ao entrar, abrir arquivos .vault, a ligação com a extensão do navegador) fica desligado até você ligar, e então só naquele computador."
+
+msgctxt "HowItRunsDialog"
+msgid "You can keep using this copy as it is: it keeps updating itself, as before."
+msgstr "Você pode continuar usando esta cópia como está: ela continua se atualizando sozinha, como antes."
+
+msgctxt "HowItRunsDialog"
+msgid "Keep this copy"
+msgstr "Manter esta cópia"
+
+msgctxt "HowItRunsDialog"
+msgid "Get the installer"
+msgstr "Baixar o instalador"
+
+msgctxt "HowItRunsDialog"
+msgid "Got it"
+msgstr "Entendi"

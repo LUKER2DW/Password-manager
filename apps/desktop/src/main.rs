@@ -136,8 +136,13 @@ fn main() -> anyhow::Result<()> {
     // .vault files show this app's icon and open in it (for this user, pointing at this
     // program), and a start at sign-in starts this copy (a moved app, a newer one downloaded).
     // A development build leaves both to the installed app, and so does a run on a test vault
-    // or app folder (VAULT_FILE, VAULT_HOME) for the start at sign-in.
+    // or app folder (VAULT_FILE, VAULT_HOME) for the start at sign-in. A portable copy changes
+    // nothing of Windows by itself: it registers .vault files only when asked (Settings →
+    // Appearance), on that computer, and never takes over another copy's start at sign-in.
+    let portable =
+        vault_platform::install_mode::mode() == vault_platform::install_mode::Mode::Portable;
     if !cfg!(debug_assertions)
+        && !portable
         && let Ok(exe) = std::env::current_exe()
     {
         let type_name = app.global::<Messages>().get_vault_file_type();

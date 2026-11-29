@@ -53,6 +53,7 @@ mod capture;
 mod change;
 mod cli_link;
 mod confirm;
+mod distribution;
 mod drop_box;
 mod each_use;
 mod editor;
@@ -435,6 +436,8 @@ mod notice {
     pub const CAPTURE_ALLOWED: i32 = 270;
     /// Something that isn't a secret copied (an address, a folder's path): kept as it is.
     pub const COPIED_PLAIN: i32 = 271;
+    /// An installed copy's Close and install: the update service didn't take it (detail).
+    pub const SERVICE_REFUSED: i32 = 300;
 }
 
 const MIN_MASTER_PASSWORD_CHARS: usize = 12;
@@ -760,6 +763,14 @@ struct State {
     hotkeys: Option<vault_platform::hotkeys::Hotkeys>,
     /// The install under way was asked for (Install now, Try again), not started on its own.
     install_asked: bool,
+    /// How this copy runs (distribution.rs).
+    install_mode: vault_platform::install_mode::Mode,
+    /// An installed copy: the update service's status last heard.
+    service: Option<vault_platform::update_service::Status>,
+    /// Headless tests: what was asked of the update service, in place of asking it.
+    service_asked: Vec<vault_platform::update_service::Command>,
+    /// Headless tests: a portable copy's `.vault` files, in place of the registry.
+    vault_files_here: bool,
     /// The leak watch's check of every login (the tests put a stand-in in its place).
     leak_batch: watch::Batch,
     sync: syncing::SyncStatus,
@@ -882,6 +893,8 @@ struct Timers {
     /// Updates: a look at GitHub's releases a moment after the start, then every hour.
     update_first: Timer,
     update_every: Timer,
+    /// An installed copy: the update service asked again while it works.
+    service_poll: Timer,
     /// The browser extension's folder, looked at every few minutes while the link runs.
     extension_check: Timer,
     /// Ticks the unlock screen's countdown after too many failed tries.
@@ -934,7 +947,15 @@ impl Controller {
         runner: Runner,
         verifier: Option<Arc<dyn DeviceVerifier>>,
     ) -> anyhow::Result<Rc<Self>> {
-        let settings = DeviceState::load().map(|s| s.settings).unwrap_or_default();
+        let mut settings = DeviceState::load().map(|s| s.settings).unwrap_or_default();
+        let install_mode = vault_platform::install_mode::mode();
+        // A portable copy: the browser extension's link is on where this computer's browsers
+        // were pointed at this copy (turned on here), whatever another computer did.
+        if install_mode == vault_platform::install_mode::Mode::Portable && runner == Runner::Thread
+        {
+            settings.browser_extension = std::env::current_exe()
+                .is_ok_and(|exe| vault_platform::browser_link::registration_intact(&exe));
+        }
         // Left over from a crash or a viewer that kept the file open last time.
         files::wipe_print_dir();
         // Asking Windows whether Hello is set up can take a moment: never on the UI thread.
@@ -1023,6 +1044,10 @@ impl Controller {
                 password_since_start: std::collections::HashSet::new(),
                 hotkeys: None,
                 install_asked: false,
+                install_mode,
+                service: None,
+                service_asked: Vec::new(),
+                vault_files_here: false,
                 leak_batch: watch::batch_default,
                 sync: syncing::SyncStatus::default(),
                 import_source: None,
@@ -1118,6 +1143,7 @@ impl Controller {
         controller.show_extension_source();
         controller.load_generator_prefs();
         controller.show_start_screen();
+        controller.start_distribution();
         controller.start_update_checks();
         Ok(controller)
     }
@@ -1470,6 +1496,11 @@ impl Controller {
         on!(on_choose_vault_icon, |c| c.choose_vault_icon());
         on!(on_open_alert, |c, kind| c.open_alert(kind));
         on!(on_alerts_read, |c| c.mark_alerts_read());
+        on!(on_open_whats_new, |c| c.open_whats_new());
+        on!(on_whats_new_read, |c| c.whats_new_read());
+        on!(on_open_whats_new_release, |c| c.open_whats_new_release());
+        on!(on_get_installer, |c| c.get_installer());
+        on!(on_vault_files_changed, |c, on| c.vault_files_changed(on));
         on!(on_alerts_changed, |c| c.refresh_alerts());
         on!(on_health_open, |c, index| c.health_open(index));
         on!(on_health_change, |c, index| c.health_change(index));
@@ -7080,6 +7111,7 @@ impl Controller {
         let icons_were_on = self.state.borrow().settings.website_icons;
         let watch_was_on = self.state.borrow().settings.leak_watch;
         let update_checks_were_on = self.state.borrow().settings.update_checks;
+        let update_install_was_on = self.state.borrow().settings.update_install;
         let browser_was_on = self.state.borrow().settings.browser_extension;
         let agent_was_on = self.state.borrow().settings.ssh_agent;
         let cli_was_on = self.state.borrow().settings.cli_link;
@@ -7125,7 +7157,10 @@ impl Controller {
         if !watch_was_on && settings.leak_watch {
             self.watch_leaks();
         }
-        if !update_checks_were_on && settings.update_checks {
+        if self.install_mode() == vault_platform::install_mode::Mode::Installed {
+            // The computer's choices: the update service keeps them.
+            self.service_choices_changed(update_checks_were_on, update_install_was_on);
+        } else if !update_checks_were_on && settings.update_checks {
             self.update_checks_turned_on();
         }
         match (icons_were_on, settings.website_icons) {

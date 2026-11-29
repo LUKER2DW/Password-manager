@@ -197,6 +197,8 @@ impl Controller {
 
     /// The alerts' "Mark as read": each one shown is quiet for a week, or until there are more.
     pub(super) fn mark_alerts_read(&self) {
+        // What's new is read with the others.
+        self.whats_new_read();
         let app = self.app();
         let id = app.get_vault_id();
         if app.get_screen() != Screen::Vault || id.is_empty() {

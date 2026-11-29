@@ -36,6 +36,8 @@ mod attempts;
 mod autotype;
 /// Screen capture allowed only while no secret shows; secrets hidden before the window goes.
 mod capture;
+/// Installed, portable and loose copies, the update service, and what's new.
+mod distribution;
 /// Every use asks: one use per answer to the item lock, and the wait after wrong ones.
 mod each_use;
 /// A new password's review: the warnings, the breach check, the protected export's floor.
