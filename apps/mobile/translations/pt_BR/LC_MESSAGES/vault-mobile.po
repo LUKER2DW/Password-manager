@@ -5291,6 +5291,7 @@ msgstr "As pastas juntam os itens: trabalho, família, bancos."
 msgctxt "PhoneWindow"
 msgid "Create your first folder"
 msgstr "Criar sua primeira pasta"
+
 msgctxt "Words"
 msgid "That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."
 msgstr "Isso não é o nome de pacote de um app Android. Digite como a página do app na loja mostra depois de id=, por exemplo com.example.app."
