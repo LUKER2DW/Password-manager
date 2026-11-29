@@ -3,6 +3,7 @@
 //! Everything here is about *where* things live on this device and *how* the OS is asked to
 //! protect them. Cryptography stays in `vault-core`.
 
+pub mod asset_links;
 pub mod autostart;
 pub mod autotype;
 pub mod browser_link;
