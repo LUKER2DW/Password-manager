@@ -23,14 +23,18 @@ anyhow = "1"
 clap = { version = "4.6", features = ["derive", "env"] }
 rpassword = "7.5"
 zeroize = "1.9"
+# `--json` output, and the messages between the command and its agent.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# The full-screen interface (`vault`, `vault ui`): works in any terminal, over SSH too.
+# Both MIT. Crossterm comes through ratatui's re-export, so the two always match.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [build-dependencies]
 # The version information in the .exe (Windows resource, ../windows-version-info.rs).
 embed-resource = "3"
 
 [dev-dependencies]
-# The unlock attempts' test moves the last failure back in the device state's JSON.
-serde_json = "1.0"
 tempfile = "3.27"
 # `vault sync --server` against a real server on a local port.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }

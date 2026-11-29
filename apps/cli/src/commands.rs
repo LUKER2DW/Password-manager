@@ -4,8 +4,8 @@ use std::{path::PathBuf, time::Duration};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use vault_core::{
-    ItemData, ItemId, ItemKind, KdfMethod, KdfParams, KdfStrength, PartLabel, PasswordKdf,
-    RecoveryKey, RecoveryPart, RecoveryParts, SecretKey, Unlock, Vault,
+    ItemData, ItemKind, KdfMethod, KdfParams, KdfStrength, PartLabel, PasswordKdf, RecoveryKey,
+    RecoveryPart, RecoveryParts, SecretKey, Unlock, Vault,
     generator::{self, PassphraseOptions, PasswordOptions},
     storage,
     totp::Totp,
@@ -14,8 +14,10 @@ use vault_platform::secret_store::{self, Kept};
 use zeroize::Zeroizing;
 
 use crate::{
-    clipboard,
+    clipboard, exit,
     prompt::Prompter,
+    reader::{self, Reader},
+    sealed_key,
     session::{self, NotKept, Session, explain},
 };
 
@@ -30,10 +32,33 @@ pub struct Context {
     pub check_leaks: bool,
     /// How that check asks (the tests put a stand-in in its place).
     pub leak_count: fn(&str) -> Result<u64, String>,
+    /// `--json`: machine-readable output.
+    pub json: bool,
+    /// `--quiet`: no confirmations.
+    pub quiet: bool,
+    /// `--local`: the vault opened here, never the app or the agent.
+    pub local: bool,
+}
+
+/// A confirmation on standard output, left out with `--quiet`.
+macro_rules! say {
+    ($ctx:expr, $($arg:tt)*) => {
+        if !$ctx.quiet {
+            println!($($arg)*);
+        }
+    };
+}
+
+/// Prints `value` as JSON on one line.
+fn print_json(value: &impl serde::Serialize) -> Result<()> {
+    let text = zeroize::Zeroizing::new(serde_json::to_string(value)?);
+    // codeql[rust/cleartext-logging] `--json` output: secrets in it only with --reveal.
+    println!("{}", text.as_str());
+    Ok(())
 }
 
 impl Context {
-    fn unlock(&self, prompter: &mut Prompter) -> Result<Session> {
+    pub fn unlock(&self, prompter: &mut Prompter) -> Result<Session> {
         Session::unlock(
             &self.path,
             prompter,
@@ -233,20 +258,48 @@ fn describe_kdf(kdf: &PasswordKdf) -> String {
 pub fn info(ctx: &Context) -> Result<()> {
     let bytes = session::read_vault_file(&ctx.path)?;
     let info = Vault::inspect(&bytes).map_err(explain)?;
-    // How the Secret Key is kept, without asking the chip to open it.
-    let kept = secret_store::kept(&info.id_hex)?;
+    // How the Secret Key is kept, without asking the chip to open it. A device with no
+    // keyring (a Linux server) keeps none there.
+    let kept = if secret_store::reachable() {
+        secret_store::kept(&info.id_hex)?
+    } else {
+        None
+    };
+    let sealed = sealed_key::exists(&info.id_hex);
+    let recovery = if info.has_recovery_parts {
+        "parts"
+    } else if info.has_recovery_key {
+        "recovery-key"
+    } else {
+        "none"
+    };
+    let this_device = match (kept, sealed) {
+        (Some(Kept::Chip), _) => "chip",
+        (Some(Kept::System), _) => "keyring",
+        (None, true) => "sealed-file",
+        (None, false) => "none",
+    };
+    if ctx.json {
+        return print_json(&serde_json::json!({
+            "file": ctx.path.display().to_string(),
+            "size": bytes.len(),
+            "vault_id": info.id_hex,
+            "password_hash": describe_kdf(&info.kdf),
+            "recovery": recovery,
+            "keyfile": info.needs_keyfile,
+            "secret_key": this_device,
+        }));
+    }
     println!("File:           {}", ctx.path.display());
     println!("Size:           {} bytes", bytes.len());
     println!("Vault ID:       {}", info.id_hex);
     println!("Password hash:  {}", describe_kdf(&info.kdf));
     println!(
         "Recovery:       {}",
-        if info.has_recovery_parts {
-            "three recovery parts"
-        } else if info.has_recovery_key {
-            "Recovery Key of an older kit (`vault kit --new-parts` replaces it)"
-        } else {
-            "none"
+        match recovery {
+            "parts" => "three recovery parts",
+            "recovery-key" => "Recovery Key of an older kit (`vault kit --new-parts` replaces it)",
+            _ => "none",
         }
     );
     println!(
@@ -259,43 +312,45 @@ pub fn info(ctx: &Context) -> Result<()> {
     );
     println!(
         "This device:    {}",
-        match kept {
-            Some(Kept::Chip) => "has the Secret Key, under a key in its security chip (TPM)",
-            Some(Kept::System) => {
-                "has the Secret Key, kept by the OS credential store alone (no security chip)"
-            }
-            None => "does not have the Secret Key",
+        match this_device {
+            "chip" => "has the Secret Key, under a key in its security chip (TPM)",
+            "keyring" =>
+                "has the Secret Key, kept by the OS credential store alone (no security chip)",
+            "sealed-file" => "has the Secret Key in a file sealed under a passphrase",
+            _ => "does not have the Secret Key",
         }
     );
     Ok(())
 }
 
 pub fn list(ctx: &Context, prompter: &mut Prompter, search: Option<&str>) -> Result<()> {
-    let session = ctx.unlock(prompter)?;
-    let mut summaries = session.vault.summaries().map_err(explain)?;
+    let mut reader = Reader::choose(ctx, prompter, false)?;
+    let mut rows = reader.rows(ctx, prompter)?;
     if let Some(query) = search.map(str::to_lowercase) {
-        summaries.retain(|s| {
-            [&s.title, &s.username, &s.url]
+        rows.retain(|r| {
+            [&r.title, &r.username, &r.url]
                 .iter()
                 .any(|field| field.to_lowercase().contains(&query))
         });
     }
-    summaries.sort_by_key(|s| s.title.to_lowercase());
-    if summaries.is_empty() {
-        println!("(no items)");
+    if ctx.json {
+        return print_json(&rows);
+    }
+    if rows.is_empty() {
+        say!(ctx, "(no items)");
         return Ok(());
     }
-    for s in &summaries {
+    for r in &rows {
         println!(
             "{}  {}{:<28}  {:<28}  {}",
-            &s.id.to_hex()[..8],
-            if s.favorite { "★ " } else { "  " },
-            truncate(&s.title, 28),
-            truncate(&s.username, 28),
-            s.url
+            &r.id[..8],
+            if r.favorite { "★ " } else { "  " },
+            truncate(&r.title, 28),
+            truncate(&r.username, 28),
+            r.url
         );
     }
-    println!("{} item(s)", summaries.len());
+    say!(ctx, "{} item(s)", rows.len());
     Ok(())
 }
 
@@ -327,9 +382,10 @@ pub fn add(ctx: &Context, prompter: &mut Prompter, new: NewItem) -> Result<()> {
     // No item lock check to add: the new item is sealed the next time the lock opens.
     let id = session.vault.add_item(&item).map_err(explain)?;
     session.save()?;
-    println!("Added {} ({})", item.title, &id.to_hex()[..8]);
+    say!(ctx, "Added {} ({})", item.title, &id.to_hex()[..8]);
     if generated {
-        println!(
+        say!(
+            ctx,
             "A {}-character password was generated; use `vault show {} --copy` to use it.",
             item.password.chars().count(),
             &id.to_hex()[..8]
@@ -345,59 +401,100 @@ pub fn show(
     reveal: bool,
     copy: bool,
 ) -> Result<()> {
-    let mut session = ctx.unlock(prompter)?;
-    let id = resolve(&session.vault, query)?;
-    let item = session.open_item(&id, prompter)?;
-
-    println!("{}{}", item.title, if item.favorite { "  ★" } else { "" });
-    println!("  id:        {}", id.to_hex());
-    println!("  kind:      {:?}", item.kind);
-    if !item.username.is_empty() {
-        println!("  username:  {}", item.username);
-    }
-    if !item.password.is_empty() {
-        let shown = if reveal {
-            item.password.clone()
-        } else {
-            "•".repeat(12)
+    let mut reader = Reader::choose(ctx, prompter, false)?;
+    let item = reader.item(ctx, prompter, query)?;
+    if ctx.json {
+        let masked = |value: &str| -> serde_json::Value {
+            if value.is_empty() {
+                serde_json::Value::Null
+            } else if reveal {
+                value.into()
+            } else {
+                "hidden".into()
+            }
         };
-        // codeql[rust/cleartext-logging] `vault show`'s output: the password only with --reveal.
-        println!("  password:  {shown}");
-    }
-    for url in &item.urls {
-        println!("  url:       {url}");
-    }
-    if !item.totp.is_empty() {
-        // The current code opens the account as the password does: hidden the same way.
-        if reveal {
-            let totp = Totp::parse(&item.totp).map_err(explain)?;
-            let (code, remaining) = totp.now();
-            // codeql[rust/cleartext-logging] `vault show --reveal`'s output: the current code.
-            println!("  totp:      {} ({remaining} s left)", code.as_str());
-        } else {
-            println!("  totp:      (hidden; use --reveal, or `vault totp`)");
+        let fields: Vec<serde_json::Value> = item
+            .fields
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "name": f.name,
+                    "value": if f.sensitive { masked(f.value.as_str()) } else { f.value.as_str().into() },
+                    "sensitive": f.sensitive,
+                })
+            })
+            .collect();
+        print_json(&serde_json::json!({
+            "id": item.id,
+            "kind": item.kind,
+            "title": item.title,
+            "favorite": item.favorite,
+            "folder": item.folder,
+            "username": item.username,
+            "password": masked(item.password.as_str()),
+            "urls": item.urls,
+            "totp": item.totp.as_ref().map(|(code, left)| serde_json::json!({
+                "code": masked(code.as_str()),
+                "seconds_left": left,
+            })),
+            "fields": fields,
+            "notes": masked(item.notes.as_str()),
+        }))?;
+    } else {
+        println!("{}{}", item.title, if item.favorite { "  ★" } else { "" });
+        println!("  id:        {}", item.id);
+        println!("  kind:      {}", item.kind);
+        if let Some(folder) = &item.folder {
+            println!("  folder:    {folder}");
         }
-    }
-    for field in &item.custom_fields {
-        let value = if field.sensitive && !reveal {
-            "•".repeat(8)
-        } else {
-            field.value.clone()
-        };
-        println!("  {}: {value}", field.name);
-    }
-    if !item.notes.is_empty() {
-        if reveal {
-            println!("  notes:\n    {}", item.notes.replace('\n', "\n    "));
-        } else {
-            println!("  notes:     (hidden; use --reveal)");
+        if !item.username.is_empty() {
+            println!("  username:  {}", item.username);
+        }
+        if !item.password.as_str().is_empty() {
+            let shown = if reveal {
+                item.password.as_str().to_owned()
+            } else {
+                "•".repeat(12)
+            };
+            // codeql[rust/cleartext-logging] `vault show`'s output: the password only with --reveal.
+            println!("  password:  {shown}");
+        }
+        for url in &item.urls {
+            println!("  url:       {url}");
+        }
+        if let Some((code, remaining)) = &item.totp {
+            // The current code opens the account as the password does: hidden the same way.
+            if reveal {
+                // codeql[rust/cleartext-logging] `vault show --reveal`'s output: the current code.
+                println!("  totp:      {} ({remaining} s left)", code.as_str());
+            } else {
+                println!("  totp:      (hidden; use --reveal, or `vault totp`)");
+            }
+        }
+        for field in &item.fields {
+            let value = if field.sensitive && !reveal {
+                "•".repeat(8)
+            } else {
+                field.value.as_str().to_owned()
+            };
+            println!("  {}: {value}", field.name);
+        }
+        if !item.notes.as_str().is_empty() {
+            if reveal {
+                println!(
+                    "  notes:\n    {}",
+                    item.notes.as_str().replace('\n', "\n    ")
+                );
+            } else {
+                println!("  notes:     (hidden; use --reveal)");
+            }
         }
     }
     if copy {
-        if item.password.is_empty() {
+        if item.password.as_str().is_empty() {
             bail!("this item has no password to copy");
         }
-        clipboard::copy_and_clear(&item.password, "Password")?;
+        clipboard::copy_and_clear(item.password.as_str(), "Password", clipboard::clear_after())?;
     }
     Ok(())
 }
@@ -425,7 +522,7 @@ fn typed_totp(prompter: &mut Prompter, given: String) -> Result<Zeroizing<String
 
 pub fn edit(ctx: &Context, prompter: &mut Prompter, changes: ItemChanges) -> Result<()> {
     let mut session = ctx.unlock(prompter)?;
-    let id = resolve(&session.vault, &changes.item)?;
+    let id = reader::find(&session.vault, &changes.item, 4, true)?;
     let mut item = session.open_item(&id, prompter)?;
 
     if let Some(title) = changes.title {
@@ -460,13 +557,13 @@ pub fn edit(ctx: &Context, prompter: &mut Prompter, changes: ItemChanges) -> Res
     item.touch();
     session.vault.update_item(&id, &item).map_err(explain)?;
     session.save()?;
-    println!("Updated {}", item.title);
+    say!(ctx, "Updated {}", item.title);
     Ok(())
 }
 
 pub fn remove(ctx: &Context, prompter: &mut Prompter, query: &str, yes: bool) -> Result<()> {
     let mut session = ctx.unlock(prompter)?;
-    let id = resolve(&session.vault, query)?;
+    let id = reader::find(&session.vault, query, 4, true)?;
     // Behind the item lock, deleting asks for its PIN or password like showing does: the
     // deletion goes to every device the vault syncs with. Nothing is changed before it passes.
     let item = session.open_item(&id, prompter)?;
@@ -478,7 +575,8 @@ pub fn remove(ctx: &Context, prompter: &mut Prompter, query: &str, yes: bool) ->
     }
     session.vault.remove_item(&id).map_err(explain)?;
     session.save()?;
-    println!(
+    say!(
+        ctx,
         "Deleted {}. The previous file is kept as {}.",
         item.title,
         storage::backup_path(&session.path).display()
@@ -490,7 +588,7 @@ pub fn generate(recipe: &Recipe, copy: bool) -> Result<()> {
     let password = recipe.make()?;
     eprintln!("~{:.0} bits of entropy", recipe.entropy_bits());
     if copy {
-        clipboard::copy_and_clear(&password, "Password")
+        clipboard::copy_and_clear(&password, "Password", clipboard::clear_after())
     } else {
         // codeql[rust/cleartext-logging] `vault generate`'s output: the password asked for.
         println!("{}", password.as_str());
@@ -499,15 +597,18 @@ pub fn generate(recipe: &Recipe, copy: bool) -> Result<()> {
 }
 
 pub fn totp(ctx: &Context, prompter: &mut Prompter, query: &str, copy: bool) -> Result<()> {
-    let mut session = ctx.unlock(prompter)?;
-    let id = resolve(&session.vault, query)?;
-    let item = session.open_item(&id, prompter)?;
-    if item.totp.is_empty() {
-        bail!("{} has no TOTP secret", item.title);
-    }
-    let (code, remaining) = Totp::parse(&item.totp).map_err(explain)?.now();
+    let mut reader = Reader::choose(ctx, prompter, false)?;
+    let item = reader.item(ctx, prompter, query)?;
+    let Some((code, remaining)) = &item.totp else {
+        return Err(exit::not_found(format!(
+            "{} has no time-based one-time code",
+            item.title
+        )));
+    };
     if copy {
-        clipboard::copy_and_clear(&code, "Code")
+        clipboard::copy_and_clear(code.as_str(), "Code", clipboard::clear_after())
+    } else if ctx.json {
+        print_json(&serde_json::json!({ "code": code.as_str(), "seconds_left": remaining }))
     } else {
         // codeql[rust/cleartext-logging] `vault totp`'s output: the code asked for.
         println!("{}  ({remaining} s left)", code.as_str());
@@ -923,14 +1024,157 @@ pub fn part_picture(part_text: &str, cover: &std::path::Path, out: &std::path::P
 pub fn forget(ctx: &Context) -> Result<()> {
     let bytes = session::read_vault_file(&ctx.path)?;
     let info = Vault::inspect(&bytes).map_err(explain)?;
-    if session::forget_secret_key(&info.id_hex)? {
-        println!(
+    let kept = secret_store::reachable() && session::forget_secret_key(&info.id_hex)?;
+    let sealed = sealed_key::forget(&info.id_hex)?;
+    if kept || sealed {
+        say!(
+            ctx,
             "Secret Key removed from this device. You will need the emergency kit to unlock here again."
         );
     } else {
-        println!("This device did not have the Secret Key stored.");
+        say!(ctx, "This device did not have the Secret Key stored.");
+    }
+    #[cfg(unix)]
+    if crate::agent::lock(&ctx.path)? {
+        say!(ctx, "The agent of `vault unlock` was ended too.");
     }
     Ok(())
+}
+
+/// `vault remember [--sealed-file]`: keeps the Secret Key on this device once the vault opens
+/// with it (in the keyring, or sealed in a file under a passphrase).
+pub fn remember(ctx: &Context, prompter: &mut Prompter, sealed_file: bool) -> Result<()> {
+    let session = ctx.unlock(prompter)?;
+    let id = session.vault.id_hex();
+    if !sealed_file {
+        if !secret_store::reachable() {
+            bail!(
+                "no keyring answers here (no Secret Service on the session's D-Bus): use \
+                 `vault remember --sealed-file`, or type the Secret Key at each unlock"
+            );
+        }
+        let kept = secret_store::settle(&id, &session.secret_key)?;
+        say!(ctx, "{}", session::kept_message(Some(kept)));
+        return Ok(());
+    }
+    prompter.note(
+        "The Secret Key will be sealed in a file under a passphrase of its own. Choose one you \
+         don't use elsewhere, and not the master password: a thief of this disk needs both.",
+    );
+    let passphrase = prompter.new_secret("Passphrase for the Secret Key's file")?;
+    if !sealed_key::passphrase_holds(&passphrase) {
+        bail!(
+            "that passphrase is too easy to guess for a file a thief could try offline: use four \
+             or more random words"
+        );
+    }
+    if *passphrase == *session.password {
+        bail!("use a passphrase other than the master password");
+    }
+    let path = sealed_key::seal(&id, &session.secret_key, &passphrase)?;
+    say!(
+        ctx,
+        "Secret Key sealed in {} (readable by this user only). Unlocking asks for its passphrase; \
+         `vault forget` deletes it.",
+        path.display()
+    );
+    Ok(())
+}
+
+/// `vault unlock`: Linux and other Unix systems start the agent; Windows leaves it to the app.
+pub fn unlock(ctx: &Context, prompter: &mut Prompter, minutes: u64) -> Result<()> {
+    #[cfg(unix)]
+    {
+        crate::agent::unlock(&ctx.path, || ctx.unlock(prompter), minutes)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (prompter, minutes);
+        let _ = ctx;
+        bail!(
+            "on Windows the open desktop app keeps the vault unlocked for commands: unlock it \
+             there and turn on Settings → Security → \"The vault command\". `vault read`, `run`, \
+             `inject` and `clip` then ask it (each use approved in the app); without it they ask \
+             for the master password"
+        )
+    }
+}
+
+/// `vault lock`: ends the agent.
+pub fn lock(ctx: &Context) -> Result<()> {
+    #[cfg(unix)]
+    {
+        if crate::agent::lock(&ctx.path)? {
+            say!(ctx, "Locked: the agent ended.");
+        } else {
+            say!(ctx, "Nothing to lock: no agent holds this vault open.");
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        say!(
+            ctx,
+            "Nothing to lock here: the command keeps nothing open on Windows (lock the desktop app \
+             itself)."
+        );
+        Ok(())
+    }
+}
+
+/// `vault status`: what answers commands without a password, and how the Secret Key is kept.
+pub fn status(ctx: &Context) -> Result<()> {
+    #[cfg(unix)]
+    let agent = match crate::agent::Client::find(&ctx.path)? {
+        Some(client) => Some(client.status()?.1),
+        None => None,
+    };
+    #[cfg(not(unix))]
+    let agent: Option<u64> = None;
+    let keyring = secret_store::reachable();
+    if ctx.json {
+        return print_json(&serde_json::json!({
+            "vault": ctx.path.display().to_string(),
+            "unlocked": agent.is_some(),
+            "locks_in_seconds": agent,
+            "keyring": keyring,
+            "desktop_app": cfg!(windows),
+        }));
+    }
+    println!("Vault:    {}", ctx.path.display());
+    match agent {
+        Some(left) => println!(
+            "Unlocked: yes, by the agent; it locks after {} min without use",
+            left.div_ceil(60)
+        ),
+        None if cfg!(windows) => println!(
+            "Unlocked: commands ask the desktop app when it runs with \"The vault command\" on, \
+             else the master password"
+        ),
+        None => println!("Unlocked: no (`vault unlock` keeps it open for a while)"),
+    }
+    println!(
+        "Keyring:  {}",
+        if keyring {
+            "answers"
+        } else {
+            "none here (the Secret Key is typed, or kept with `vault remember --sealed-file`)"
+        }
+    );
+    Ok(())
+}
+
+/// `vault agent`: the process `vault unlock` starts (Unix).
+pub fn agent(ctx: &Context, minutes: u64) -> Result<()> {
+    #[cfg(unix)]
+    {
+        crate::agent::serve(&ctx.path, minutes)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (ctx, minutes);
+        bail!("there is no agent on this system")
+    }
 }
 
 /// What `vault sync` was asked to do.
@@ -951,6 +1195,21 @@ pub struct SyncRequest {
 }
 
 pub fn sync(ctx: &Context, prompter: &mut Prompter, request: SyncRequest) -> Result<()> {
+    sync_with(ctx, prompter, request, None)
+}
+
+/// A plain sync round with the place used last time, on a vault already open (the full-screen
+/// interface's "sync now").
+pub fn sync_open(ctx: &Context, prompter: &mut Prompter, session: &mut Session) -> Result<()> {
+    sync_with(ctx, prompter, SyncRequest::default(), Some(session))
+}
+
+fn sync_with(
+    ctx: &Context,
+    prompter: &mut Prompter,
+    request: SyncRequest,
+    open: Option<&mut Session>,
+) -> Result<()> {
     use vault_platform::{
         DeviceState, SyncTo, secret_store,
         sync::{self, ServerTarget},
@@ -1047,7 +1306,14 @@ pub fn sync(ctx: &Context, prompter: &mut Prompter, request: SyncRequest) -> Res
         return Ok(());
     }
 
-    let mut session = ctx.unlock(prompter)?;
+    let mut owned;
+    let session: &mut Session = match open {
+        Some(session) => session,
+        None => {
+            owned = ctx.unlock(prompter)?;
+            &mut owned
+        }
+    };
     let joined = sync::join(&mut session.vault, device, &sync::device_name()).map_err(explain)?;
 
     if request.devices {
@@ -1473,7 +1739,7 @@ impl Recipe {
         }
     }
 
-    fn make(&self) -> Result<Zeroizing<String>> {
+    pub fn make(&self) -> Result<Zeroizing<String>> {
         match self {
             Self::Password(options) => generator::generate_password(options),
             Self::Passphrase(options) => generator::generate_passphrase(options),
@@ -1481,52 +1747,10 @@ impl Recipe {
         .map_err(explain)
     }
 
-    fn entropy_bits(&self) -> f64 {
+    pub fn entropy_bits(&self) -> f64 {
         match self {
             Self::Password(options) => options.entropy_bits(),
             Self::Passphrase(options) => options.entropy_bits(),
-        }
-    }
-}
-
-/// Finds an item by id prefix (≥ 4 hex chars) or by title (exact, then substring),
-/// case-insensitively. Ambiguous matches are an error listing the candidates.
-fn resolve(vault: &Vault, query: &str) -> Result<ItemId> {
-    let needle = query.to_lowercase();
-    if needle.len() >= 4 && needle.chars().all(|c| c.is_ascii_hexdigit()) {
-        let matches: Vec<ItemId> = vault
-            .item_ids()
-            .filter(|id| id.to_hex().starts_with(&needle))
-            .collect();
-        if matches.len() == 1 {
-            return Ok(matches[0]);
-        }
-    }
-    let summaries = vault.summaries().map_err(explain)?;
-    let exact: Vec<_> = summaries
-        .iter()
-        .filter(|s| s.title.to_lowercase() == needle)
-        .collect();
-    let candidates = if exact.is_empty() {
-        summaries
-            .iter()
-            .filter(|s| s.title.to_lowercase().contains(&needle))
-            .collect()
-    } else {
-        exact
-    };
-    match candidates.as_slice() {
-        [single] => Ok(single.id),
-        [] => bail!("no item matches \"{query}\""),
-        many => {
-            let list: Vec<String> = many
-                .iter()
-                .map(|s| format!("  {}  {}", &s.id.to_hex()[..8], s.title))
-                .collect();
-            bail!(
-                "\"{query}\" matches several items; use the id:\n{}",
-                list.join("\n")
-            )
         }
     }
 }
@@ -1584,6 +1808,9 @@ mod tests {
             keyfile: None,
             check_leaks,
             leak_count,
+            json: false,
+            quiet: false,
+            local: true,
         }
     }
 
@@ -1716,6 +1943,9 @@ mod tests {
             keyfile: None,
             check_leaks: false,
             leak_count: never_asked,
+            json: false,
+            quiet: false,
+            local: true,
         }
     }
 

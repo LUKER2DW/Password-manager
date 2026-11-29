@@ -10,9 +10,11 @@ use vault_platform::{
     keyfile, paths,
     secret_store::{self, Kept, Loaded},
 };
+
+use crate::sealed_key;
 use zeroize::Zeroizing;
 
-use crate::prompt::Prompter;
+use crate::{exit, prompt::Prompter};
 
 pub fn default_vault_path() -> Result<PathBuf> {
     paths::default_vault_path()
@@ -49,9 +51,9 @@ fn date_time(unix: i64, offset_minutes: i32) -> String {
 pub fn explain(error: CoreError) -> anyhow::Error {
     match error {
         CoreError::DecryptionFailed => {
-            anyhow!("wrong master password or Secret Key, or the vault file was modified")
+            exit::denied("wrong master password or Secret Key, or the vault file was modified")
         }
-        CoreError::KeyChecksumMismatch => anyhow!("that key has a typo (checksum mismatch)"),
+        CoreError::KeyChecksumMismatch => exit::denied("that key has a typo (checksum mismatch)"),
         CoreError::InvalidKeyFormat => anyhow!("that does not look like a valid key"),
         CoreError::KeyfileRequired => anyhow!(
             "this vault also needs its keyfile: pass --vault-keyfile <PATH> (or set VAULT_KEYFILE)"
@@ -67,6 +69,11 @@ pub fn store_secret_key(vault_id: &str, key: &SecretKey) -> Result<()> {
 pub fn forget_secret_key(vault_id: &str) -> Result<bool> {
     secret_store::forget(vault_id)
 }
+
+/// What the command says after a Secret Key was typed on a device with no keyring to keep it.
+pub const NO_KEYRING: &str = "No keyring answers here (a server without a desktop session?), so \
+     the Secret Key wasn't kept and is asked each time. `vault remember --sealed-file` keeps it \
+     in a file sealed under a passphrase of its own; `vault unlock` asks once for a while.";
 
 /// What the CLI says once it kept the Secret Key.
 pub fn kept_message(kept: Option<Kept>) -> &'static str {
@@ -85,7 +92,10 @@ pub fn kept_message(kept: Option<Kept>) -> &'static str {
 /// computer before the one running: an old copy may have been put back in its place.
 pub fn older_version_message(running: &str, highest: &str) -> String {
     format!(
-        "this is vault {running}, but vault {highest} has already opened this vault on this          computer. If you didn't go back to an older version yourself, someone may have put          back an old one with a known fault. Get the newest from the project's releases on          GitHub (the desktop app: Settings → About → Check for updates)."
+        "this is vault {running}, but vault {highest} has already opened this vault on this \
+         computer. If you didn't go back to an older version yourself, someone may have put \
+         back an old one with a known fault. Get the newest from the project's releases on \
+         GitHub (the desktop app: Settings → About → Check for updates)."
     )
 }
 
@@ -122,11 +132,11 @@ impl Session {
         // (the same count, in the device state).
         let wait = unlock_attempts::wait(&info.id_hex, Clock::read());
         if wait > 0 {
-            bail!(
+            return Err(exit::denied(format!(
                 "too many failed tries in a row to unlock this vault on this device: to slow \
                  down guessing, the next one can start in {}",
                 minutes_seconds(wait)
-            );
+            )));
         }
         let keyfile = if info.needs_keyfile {
             let path = keyfile_path
@@ -139,42 +149,71 @@ impl Session {
             None
         };
 
+        // A server without a desktop session has no keyring to ask (Linux): the Secret Key is
+        // typed, or opened from the file the person chose to seal it in (`vault remember
+        // --sealed-file`).
+        let store = secret_store::reachable();
+        let sealed = sealed_key::exists(&info.id_hex);
         let mut used_parts = false;
-        let (secret_key, typed) = match secret_store::load_checked(&info.id_hex) {
+        let loaded = if store {
+            secret_store::load_checked(&info.id_hex)
+        } else {
+            Ok(Loaded::Missing)
+        };
+        let (secret_key, typed) = match loaded {
             Ok(Loaded::Key(key)) => (key, false),
             kept => {
                 // None kept that opens here (CRYPTO.md §2.2.1): the kit's is asked for.
                 match kept {
-                    Ok(Loaded::ChipLost) => eprintln!(
+                    Ok(Loaded::ChipLost) => prompter.warn(
                         "This computer's security chip (TPM) no longer opens the Secret Key it \
-                         kept for this vault: the chip was cleared, replaced or turned off."
+                         kept for this vault: the chip was cleared, replaced or turned off.",
                     ),
-                    Ok(Loaded::Conflict) => eprintln!(
+                    Ok(Loaded::Conflict) => prompter.warn(
                         "Two different Secret Keys are kept for this vault on this computer (an \
-                         older version saved one): type the one from your newest kit."
+                         older version saved one): type the one from your newest kit.",
                     ),
-                    Err(err) => eprintln!(
+                    Err(err) => prompter.warn(format!(
                         "warning: the Secret Key kept on this computer couldn't be read ({err:#})."
-                    ),
+                    )),
+                    Ok(_) if sealed || !store => {}
                     Ok(_) => {
-                        eprintln!("This device does not know the Secret Key for this vault yet.");
+                        prompter
+                            .note("This device does not know the Secret Key for this vault yet.");
                     }
                 }
-                let text = prompter
-                    .secret("Secret Key (from your emergency kit), or one of two recovery parts")?;
-                match vault_core::RecoveryPart::parse(&text) {
-                    // Two recovery parts bring the Secret Key back.
-                    Ok(first) => {
-                        let second = vault_core::RecoveryPart::parse(
-                            &prompter.secret("Another recovery part")?,
-                        )
-                        .map_err(explain)?;
-                        let key =
-                            Vault::recover_secret_key(&bytes, &first, &second).map_err(explain)?;
-                        used_parts = true;
-                        (key, true)
+                let from_file = if sealed {
+                    let passphrase = prompter.secret(
+                        "Passphrase of the Secret Key's sealed file (empty to type the Secret Key)",
+                    )?;
+                    if passphrase.is_empty() {
+                        None
+                    } else {
+                        Some(sealed_key::open(&info.id_hex, &passphrase)?)
                     }
-                    Err(_) => (SecretKey::parse(&text).map_err(explain)?, true),
+                } else {
+                    None
+                };
+                if let Some(key) = from_file {
+                    (key, false)
+                } else {
+                    let text = prompter.secret(
+                        "Secret Key (from your emergency kit), or one of two recovery parts",
+                    )?;
+                    match vault_core::RecoveryPart::parse(&text) {
+                        // Two recovery parts bring the Secret Key back.
+                        Ok(first) => {
+                            let second = vault_core::RecoveryPart::parse(
+                                &prompter.secret("Another recovery part")?,
+                            )
+                            .map_err(explain)?;
+                            let key = Vault::recover_secret_key(&bytes, &first, &second)
+                                .map_err(explain)?;
+                            used_parts = true;
+                            (key, true)
+                        }
+                        Err(_) => (SecretKey::parse(&text).map_err(explain)?, true),
+                    }
                 }
             }
         };
@@ -197,11 +236,11 @@ impl Session {
                 let attempts = unlock_attempts::failed(&info.id_hex, clock);
                 let wait = attempts.wait_left(clock.now, clock.uptime);
                 if wait > 0 {
-                    eprintln!(
+                    prompter.warn(format!(
                         "{} failed tries in a row on this device: the next one can start in {}.",
                         attempts.failed,
                         minutes_seconds(wait)
-                    );
+                    ));
                 }
                 return Err(explain(CoreError::DecryptionFailed));
             }
@@ -213,7 +252,7 @@ impl Session {
                 before.first_at,
                 vault_platform::locale::utc_offset_minutes(),
             );
-            eprintln!(
+            prompter.warn(format!(
                 "{} failed {} to unlock this vault on this device since {since}. If {} yours, \
                  someone may be guessing your master password.",
                 before.failed,
@@ -223,7 +262,7 @@ impl Session {
                 } else {
                     "they weren't"
                 }
-            );
+            ));
         }
         if let Some((_, path)) = &keyfile {
             // It worked: next time the path needn't be typed.
@@ -245,7 +284,7 @@ impl Session {
                     "{message}\nIf you restored a backup on purpose, re-run with --allow-rollback."
                 );
             }
-            eprintln!("warning: {message}");
+            prompter.warn(format!("warning: {message}"));
         }
         state.record_revision(&info.id_hex, vault.revision());
         // A newer version of the apps opened this vault here before: this one may be an old
@@ -253,36 +292,51 @@ impl Session {
         if let VersionStatus::Older { running, highest } =
             state.note_version(&info.id_hex, env!("CARGO_PKG_VERSION"))
         {
-            eprintln!("warning: {}", older_version_message(&running, &highest));
+            prompter.warn(format!(
+                "warning: {}",
+                older_version_message(&running, &highest)
+            ));
         }
 
-        let keep_secret_key = || -> Result<()> {
-            secret_store::store(&info.id_hex, &secret_key)?;
-            eprintln!("{}", kept_message(secret_store::kept(&info.id_hex)?));
-            Ok(())
-        };
         let mut file_hash = storage::fingerprint(&bytes);
         if used_parts {
             // Recovery parts work once: the two just typed stop working. That is written
             // first, and only over the file they were checked against, before this device
             // keeps the Secret Key they brought back: a device that kept it would never ask
-            // for the parts again, and they would go on working.
-            file_hash = retire_parts(path, &mut vault, &bytes, keep_secret_key)?;
+            // for the parts again, and they would go on working. With no keyring here,
+            // nothing is kept.
+            let mut kept = None;
+            file_hash = retire_parts(path, &mut vault, &bytes, || {
+                if store {
+                    secret_store::store(&info.id_hex, &secret_key)?;
+                    kept = Some(secret_store::kept(&info.id_hex)?);
+                }
+                Ok(())
+            })?;
             state.record_revision(&info.id_hex, vault.revision());
-            eprintln!(
-                "The two recovery parts you typed no longer work. Make a new kit: vault kit --new-parts"
+            if let Some(kept) = kept {
+                prompter.note(kept_message(kept));
+            }
+            prompter.warn(
+                "The two recovery parts you typed no longer work. Make a new kit: vault kit \
+                 --new-parts",
             );
-        } else {
+        } else if store {
             // Kept in the strongest form this computer has: a key typed from the kit, or one
             // kept the older way moved under the security chip, checked before the old one
             // goes. The first time the chip makes its key, which takes a second or two.
             let before = secret_store::kept(&info.id_hex).ok().flatten();
             match secret_store::settle(&info.id_hex, &secret_key) {
-                Ok(now) if typed || before != Some(now) => eprintln!("{}", kept_message(Some(now))),
+                Ok(now) if typed || before != Some(now) => prompter.note(kept_message(Some(now))),
                 Ok(_) => {}
-                Err(err) if typed => return Err(err),
-                Err(err) => eprintln!("warning: {err:#}"),
+                // Windows always has its store: a typed key it fails to keep is said loudly. A Linux
+                // keyring may answer and still refuse (locked, no Secret Service behind the bus).
+                Err(err) if typed && cfg!(windows) => return Err(err),
+                Err(err) => prompter.warn(format!("warning: {err:#}")),
             }
+        }
+        if typed && !store && !sealed {
+            prompter.note(NO_KEYRING);
         }
         state.save()?;
 
@@ -327,9 +381,11 @@ impl Session {
                 }
                 return Ok(());
             }
-            eprintln!("That isn't it.");
+            prompter.warn("That isn't it.");
         }
-        anyhow::bail!("wrong three times: the item's secrets stay locked")
+        Err(exit::denied(
+            "wrong three times: the item's secrets stay locked",
+        ))
     }
 
     /// One item, asking for the item PIN or password first when its secrets are locked.

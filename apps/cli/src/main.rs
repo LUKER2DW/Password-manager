@@ -1,14 +1,21 @@
 //! `vault`: command-line client for the password manager.
 
+#[cfg(unix)]
+mod agent;
 mod clipboard;
 mod commands;
+mod exit;
 mod prompt;
+mod reader;
+mod sealed_key;
+mod secrets;
 mod session;
 mod through_app;
+mod tui;
 
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use vault_core::generator;
 
@@ -21,7 +28,13 @@ static ALLOCATOR: vault_platform::wiping_alloc::WipingAllocator =
 #[command(
     name = "vault",
     version,
-    about = "Local-first, zero-knowledge password manager"
+    about = "Local-first, zero-knowledge password manager",
+    long_about = "Local-first, zero-knowledge password manager.\n\nRun `vault` alone (or `vault ui`) \
+                  for the full-screen interface. Secrets are never taken as arguments: they are \
+                  typed at hidden prompts, or read from standard input with --password-stdin.\n\n\
+                  Exit codes: 0 done, 1 failed, 2 wrong command line, 3 not found, 4 refused \
+                  (wrong password, key or item lock), 5 locked with nothing to ask in.",
+    after_help = "Docs: docs/CLI.md in the project's repository."
 )]
 struct Cli {
     /// Vault file. Defaults to `<local data dir>/vault/default.vault`.
@@ -47,8 +60,21 @@ struct Cli {
     #[arg(long, global = true)]
     check_leaks: bool,
 
+    /// Print machine-readable JSON (list, show, totp, info, status). Secrets only with
+    /// --reveal.
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// Say only what was asked for: no confirmations or notes (warnings still go to stderr).
+    #[arg(long, short, global = true)]
+    quiet: bool,
+
+    /// Open the vault here even when the desktop app or the agent could answer.
+    #[arg(long, global = true)]
+    local: bool,
+
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -57,11 +83,60 @@ enum Command {
     Init(InitArgs),
     /// Show public information about the vault file (no unlock needed).
     Info,
+    /// The full-screen interface (also `vault` alone).
+    Ui {
+        /// Let the mouse scroll and pick items (it takes the terminal's own text selection).
+        #[arg(long)]
+        mouse: bool,
+    },
     /// List items.
     #[command(alias = "ls")]
     List {
         /// Only items whose title, username or URL contains this text.
         search: Option<String>,
+    },
+    /// Print one secret: `vault read vault://<item>/<field>` (or `<item>/<field>`). The field
+    /// is password, username, totp, url, notes or a custom field's name.
+    Read {
+        reference: String,
+        /// No newline after the value.
+        #[arg(short = 'n', long)]
+        no_newline: bool,
+    },
+    /// Copy a field (the password unless named) to the clipboard, cleared after this device's
+    /// seconds (20 unless changed). Needs a desktop session.
+    Clip {
+        /// Item id (prefix) or title.
+        item: String,
+        /// password, username, totp, url, notes or a custom field's name.
+        field: Option<String>,
+    },
+    /// Keep the vault open for a while so the next commands don't ask for the master password:
+    /// a small agent of this user's holds it in memory (Linux and other Unix systems). On
+    /// Windows the open desktop app plays that part.
+    Unlock {
+        /// Lock after this many minutes without a command (1 to 480).
+        #[arg(long, default_value_t = 10, value_name = "MINUTES")]
+        timeout: u64,
+    },
+    /// End the agent of `vault unlock` now.
+    Lock,
+    /// Whether the vault is unlocked for commands (the agent, the desktop app) and how its
+    /// Secret Key is kept here.
+    Status,
+    /// Keep this vault's Secret Key on this device: in the OS keyring, or with --sealed-file in
+    /// a file sealed under a passphrase of its own (for a server with no keyring). `vault
+    /// forget` undoes it.
+    Remember {
+        /// Seal it into a file instead (`<data dir>/vault/keys/`), under a passphrase.
+        #[arg(long)]
+        sealed_file: bool,
+    },
+    /// The agent started by `vault unlock`.
+    #[command(hide = true)]
+    Agent {
+        #[arg(long)]
+        minutes: u64,
     },
     /// Add an item.
     Add(AddArgs),
@@ -123,7 +198,7 @@ enum Command {
         /// Where to save the PNG.
         out: PathBuf,
     },
-    /// Remove this vault's Secret Key from this device's credential store.
+    /// Remove this vault's Secret Key from this device (the credential store and a sealed file).
     Forget,
     /// Add, replace or remove the keyfile: a file needed together with the master password.
     Keyfile {
@@ -132,20 +207,24 @@ enum Command {
     },
     /// Import an export from another password manager or a browser (JSON, CSV or KDBX).
     Import(ImportArgs),
-    /// Run a program with secrets from the open desktop app in its environment: each variable
-    /// whose value is vault://<item>/<field>, and each --env NAME=vault://<item>/<field>, holds
-    /// the secret instead. Each use is approved in the app (Settings → Security → The vault
-    /// command).
+    /// Run a program with secrets in its environment: each variable whose value is
+    /// vault://<item>/<field> (in the environment, an --env-file, or --env NAME=...) holds the
+    /// secret instead. From the desktop app when it answers (each use approved there), the
+    /// agent, or the vault opened here.
     Run {
         /// A variable to set to a secret: NAME=vault://<item>/<field> (again for more).
         #[arg(long = "env", value_name = "NAME=REFERENCE")]
         env: Vec<String>,
+        /// A .env file whose values may be vault://<item>/<field> references (again for more);
+        /// its other values are set as they are.
+        #[arg(long = "env-file", value_name = "FILE")]
+        env_file: Vec<PathBuf>,
         /// The program and its arguments, after --.
         #[arg(last = true, required = true, value_name = "PROGRAM")]
         command: Vec<String>,
     },
-    /// Fill a template's {{ vault://<item>/<field> }} with secrets from the open desktop app,
-    /// each use approved there.
+    /// Fill a template's {{ vault://<item>/<field> }} with secrets (from the desktop app, the
+    /// agent, or the vault opened here).
     Inject {
         /// The template (standard input when not given).
         #[arg(long = "in", short = 'i', value_name = "FILE")]
@@ -303,8 +382,8 @@ struct AddArgs {
     url: Vec<String>,
     #[arg(long)]
     notes: Option<String>,
-    /// TOTP secret (Base32) or otpauth:// URI; `-` asks for it without showing it (a value
-    /// typed here stays in the shell's history).
+    /// TOTP secret: `-` asks for it without showing it. A value written here stays in the
+    /// shell's history: said loudly.
     #[arg(long)]
     totp: Option<String>,
     #[arg(long)]
@@ -345,8 +424,7 @@ struct EditArgs {
     url: Vec<String>,
     #[arg(long)]
     notes: Option<String>,
-    /// New TOTP secret or URI (`-` asks for it without showing it); an empty string removes
-    /// it.
+    /// New TOTP secret: `-` asks for it without showing it; an empty string removes it.
     #[arg(long)]
     totp: Option<String>,
     #[arg(long)]
@@ -399,45 +477,111 @@ struct GenerateArgs {
 fn main() {
     // Before anything loads a DLL by name: System32 only, never next to the exe.
     vault_platform::process::restrict_dll_search();
-    // Other programs of this user can't read, write or steer the process (release builds: a
-    // debugger can't attach afterwards), and the mitigation policies that keep it working.
-    if !cfg!(debug_assertions) {
+    // Other programs of this user can't read, write or steer the process (Windows release
+    // builds: a debugger can't attach afterwards; Linux: no core dump, no ptrace), and the
+    // mitigation policies that keep it working.
+    if !cfg!(debug_assertions) || cfg!(target_os = "linux") {
         vault_platform::process::protect_memory();
     }
     vault_platform::process::apply_mitigations();
+    // Files made from here on are this user's alone (Unix: 0600 files, 0700 folders).
+    vault_platform::process::private_new_files();
     // The vault key and the item guard key stay encrypted between uses (CryptProtectMemory).
     vault_platform::secure_memory::install_key_shield();
-    if let Err(error) = run() {
-        eprintln!("error: {error:#}");
-        std::process::exit(1);
-    }
+    let code = match run() {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            exit::code_of(&error)
+        }
+    };
+    std::process::exit(code);
 }
 
-fn run() -> Result<()> {
-    let cli = Cli::parse();
-    // Through the open desktop app: no vault opened here, no prompt.
-    match cli.command {
-        Command::Run { env, command } => {
-            let code = through_app::run(env, command)?;
-            std::process::exit(code);
+fn run() -> Result<i32> {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => {
+            let code = if err.use_stderr() {
+                exit::USAGE
+            } else {
+                exit::OK
+            };
+            let _ = err.print();
+            return Ok(code);
         }
-        Command::Inject { input, output } => return through_app::inject(input, output),
-        Command::GitCredential { action } => return through_app::git_credential(&action),
-        _ => {}
+    };
+    let command = match cli.command {
+        Some(command) => command,
+        // `vault` alone: the full-screen interface at a terminal, the help elsewhere.
+        None if std::io::IsTerminal::is_terminal(&std::io::stdout()) => {
+            Command::Ui { mouse: false }
+        }
+        None => {
+            let _ = <Cli as clap::CommandFactory>::command().print_help();
+            return Ok(exit::USAGE);
+        }
+    };
+    // Git's helper reads its question on standard input and asks the app alone.
+    if let Command::GitCredential { action } = &command {
+        through_app::git_credential(action)?;
+        return Ok(exit::OK);
+    }
+    if cli.password_stdin && matches!(&command, Command::Inject { input: None, .. }) {
+        bail!("--password-stdin reads standard input: give the template with --in FILE");
     }
     let path = match cli.vault {
         Some(path) => path,
         None => session::default_vault_path()?,
     };
     let mut prompter = prompt::Prompter::new(cli.password_stdin)?;
+    prompter.set_quiet(cli.quiet);
     let ctx = commands::Context {
         path,
         allow_rollback: cli.allow_rollback,
         keyfile: cli.vault_keyfile,
         check_leaks: cli.check_leaks,
         leak_count: vault_platform::leak_check::count,
+        json: cli.json,
+        quiet: cli.quiet,
+        local: cli.local,
     };
-    match cli.command {
+    if let Some(totp) = match &command {
+        Command::Add(args) => args.totp.as_deref(),
+        Command::Edit(args) => args.totp.as_deref(),
+        _ => None,
+    } && !totp.is_empty()
+        && totp != "-"
+    {
+        // Kept working for older scripts, but said loudly: the shell's history and the list
+        // of processes now hold the secret.
+        eprintln!(
+            "WARNING: a TOTP secret written on the command line stays in your shell's history \
+             and is visible to other programs while the command runs. Use --totp - to type it \
+             at a hidden prompt."
+        );
+    }
+    let done = match command {
+        Command::Ui { mouse } => tui::run(&ctx, mouse),
+        Command::Read {
+            reference,
+            no_newline,
+        } => secrets::read(&ctx, &mut prompter, &reference, no_newline),
+        Command::Clip { item, field } => {
+            secrets::clip(&ctx, &mut prompter, &item, field.as_deref())
+        }
+        Command::Unlock { timeout } => commands::unlock(&ctx, &mut prompter, timeout),
+        Command::Lock => commands::lock(&ctx),
+        Command::Status => commands::status(&ctx),
+        Command::Remember { sealed_file } => commands::remember(&ctx, &mut prompter, sealed_file),
+        Command::Agent { minutes } => commands::agent(&ctx, minutes),
+        Command::Run {
+            env,
+            env_file,
+            command,
+        } => return secrets::run(&ctx, &mut prompter, env, env_file, command),
+        Command::Inject { input, output } => secrets::inject(&ctx, &mut prompter, input, output),
+        Command::GitCredential { .. } => Ok(()),
         Command::Init(args) => commands::init(
             &ctx,
             &mut prompter,
@@ -585,9 +729,8 @@ fn run() -> Result<()> {
                 delete_source: args.delete_source,
             },
         ),
-        // Answered above, through the open desktop app.
-        Command::Run { .. } | Command::Inject { .. } | Command::GitCredential { .. } => Ok(()),
-    }
+    };
+    done.map(|()| exit::OK)
 }
 
 impl From<KindArg> for vault_core::ItemKind {
