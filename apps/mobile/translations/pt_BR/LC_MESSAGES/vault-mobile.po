@@ -5013,8 +5013,8 @@ msgid "Import a file"
 msgstr "Importar um arquivo"
 
 msgctxt "PhoneWindow"
-msgid "New keys are Ed25519: short, fast, and taken by most servers. An RSA or ECDSA key you already have can be imported or pasted."
-msgstr "Chaves novas são Ed25519: curtas, rápidas e aceitas pela maioria dos servidores. Uma chave RSA ou ECDSA que você já tem pode ser importada ou colada."
+msgid "Ed25519 is short, fast and taken by most servers. Choose ECDSA for a server that asks for it. An RSA key, or any key you already have, can be imported or pasted."
+msgstr "Ed25519 é curta, rápida e aceita pela maioria dos servidores. Escolha ECDSA para um servidor que peça por ela. Uma chave RSA, ou qualquer chave que você já tem, pode ser importada ou colada."
 
 msgctxt "PhoneWindow"
 msgid "Private key: shown after your fingerprint, face or PIN"

@@ -203,9 +203,13 @@ impl Controller {
         );
     }
 
+    /// A new key of the type chosen (Ed25519, ECDSA P-256 or P-384) for the edited item, with
+    /// the user field as its comment.
     pub(super) fn ssh_generate(&self) {
-        let comment = self.app().get_ed_username().trim().to_owned();
-        match ssh::generate_ed25519(&comment) {
+        let app = self.app();
+        let comment = app.get_ed_username().trim().to_owned();
+        let kind = ssh::NewKey::from_index(app.get_ed_ssh_new_type());
+        match ssh::generate(kind, &comment) {
             Ok(pair) => self.take_key(pair),
             Err(err) => self.set_error(error::NOT_SAVED, &err.to_string()),
         }

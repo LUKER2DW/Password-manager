@@ -553,6 +553,14 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     app.set_ed_username("me@phone".into());
     app.invoke_ed_ssh_generate();
     assert!(app.get_ed_ssh_has_key() && app.get_ed_ssh_public().ends_with(" me@phone"));
+    // Another type chosen: a key of that type; then Ed25519 again for what follows.
+    app.set_ed_ssh_new_type(1);
+    app.invoke_ed_ssh_generate();
+    assert!(app.get_ed_ssh_public().starts_with("ecdsa-sha2-nistp256 "));
+    assert_eq!(app.get_ed_ssh_type(), "ECDSA P-256");
+    app.set_ed_ssh_new_type(0);
+    app.invoke_ed_ssh_generate();
+    assert!(app.get_ed_ssh_public().starts_with("ssh-ed25519 "));
     controller.picked_file(
         2,
         "id_ed25519.pub",

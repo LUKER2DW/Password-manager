@@ -2613,6 +2613,8 @@ export component PhoneWindow inherits Window {
     // An SSH key (kind 4): its private key stays in Rust; the editor shows its public half,
     // fingerprint and type. A key with a passphrase asks for it in the sheet (`ask(17)`).
     in property <bool> ed-ssh-has-key;
+    // The type of a new key (vault_core::ssh::NewKey's order; RSA isn't made on a phone).
+    in-out property <int> ed-ssh-new-type;
     in property <string> ed-ssh-public;
     in property <string> ed-ssh-fingerprint;
     in property <string> ed-ssh-type;
@@ -7326,6 +7328,10 @@ export component PhoneWindow inherits Window {
                             heading: @tr("Key");
                             icon: "key";
                             aside: root.ed-ssh-type;
+                            Choice {
+                                options: ["Ed25519", "ECDSA P-256", "ECDSA P-384"];
+                                selected <=> root.ed-ssh-new-type;
+                            }
                             HorizontalLayout {
                                 spacing: 8px;
                                 QuietButton {
@@ -7338,7 +7344,7 @@ export component PhoneWindow inherits Window {
                                 if root.can-pick-file: QuietButton { horizontal-stretch: 1; icon: "folder"; outlined: true; text: @tr("Import a file"); clicked => { root.pick-file(2); } }
                             }
                             Text {
-                                text: @tr("New keys are Ed25519: short, fast, and taken by most servers. An RSA or ECDSA key you already have can be imported or pasted.");
+                                text: @tr("Ed25519 is short, fast and taken by most servers. Choose ECDSA for a server that asks for it. An RSA key, or any key you already have, can be imported or pasted.");
                                 font-size: Theme.small;
                                 color: Theme.graphite;
                                 wrap: word-wrap;
