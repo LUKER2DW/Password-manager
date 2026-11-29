@@ -867,22 +867,65 @@ renewed or taken, the master password changed (CRYPTO.md §3.11).
   a copy of the file tells an infostealer nothing about where the person has accounts.
 - Bounded: 500 entries, the oldest go first. Clearing it leaves one line saying when.
 
-**The master password on a secure desktop** (M10 S27; Windows; off by default, Settings →
-Security → Master password). The unlock screen then offers "Type it on a secure desktop": the
-app makes a desktop of its own (`CreateDesktop`, a random name), switches to it
-(`SwitchDesktop`) and asks for the master password in a small native window, the way Windows'
-own credential prompts and UAC keep other programs out; then it switches back.
-- What it stops: programs on the person's normal desktop reading the keys
-  (`SetWindowsHookEx` keyboard hooks, raw input, `GetAsyncKeyState` polling, which only see
-  their own desktop's input), sending keys or messages to the prompt, and capturing it (screen
-  capture of the normal desktop shows nothing of it). A common infostealer's keylogger is of
-  that kind.
-- What it doesn't: a program running as the person can list the desktops, open this one (it
-  is made with the person's own default access) and hook or capture it there, or inject into
-  the app itself; a driver, a kernel keylogger, a hardware keylogger or an administrator see
-  everything, as everywhere. Its name is random only so that a program waiting for it by name
-  doesn't find it at once. It is a raised bar for the keylogger that is already watching,
-  not a wall.
+**The master password on a secure desktop** (M10 S27, M11 U21; Windows; off by default,
+Settings → Security → Master password). The unlock screen then offers "On a secure desktop",
+which asks for the master password away from the person's normal desktop, in one of two
+layers, the first that is there (`vault_platform::secure_desktop::ask_in_order`):
+
+1. **Windows' own secure screen**, where the policy "Require trusted path for credential
+   entry" (`EnableSecureCredentialPrompting`) is on: Windows' credential prompt
+   (`CredUIPromptForWindowsCredentialsW`, `CREDUIWIN_SECURE_PROMPT`), which Windows then shows
+   after Ctrl+Alt+Del on the secure desktop that belongs to the system, as it does for UAC.
+   The user name in it is fixed to "Vault" (nothing personal); the password comes back in a
+   buffer Windows allocated, unpacked into wiped buffers and a `SecretBuffer`, and that
+   buffer wiped and freed at once.
+   - What it stops: everything the app's own desktop stops, and more: no program of the
+     person's can open that desktop, hook it, capture it or switch away from it, and
+     Ctrl+Alt+Del (which only Windows receives) is the proof that the prompt is Windows' own,
+     so a look-alike drawn by malware is told apart.
+   - What it doesn't: an administrator, a driver, a kernel or hardware keylogger; malware
+     that already reads the app's memory once the vault is open.
+   - Where it is: only with that policy. Without it, Windows 10 shows the same prompt as a
+     window of the calling process on the normal desktop (tried on Windows 10 22H2 without the
+     policy: the input desktop stayed "Default" while it showed, and the prompt was a window
+     of the caller): no stronger than the unlock screen's own field, so the app doesn't offer
+     it then. Turning the policy on (Group Policy: Computer Configuration → Administrative
+     Templates → Windows Components → Credential User Interface; it needs an administrator
+     and a restart) also changes Windows' own prompts, which then all ask for Ctrl+Alt+Del.
+     The prompt with the policy on hasn't been tried by hand yet.
+2. **The app's own desktop**, everywhere else: a desktop made for the prompt (`CreateDesktop`),
+   shown (`SwitchDesktop`) with a small native window where each `WM_CHAR` goes straight into
+   a `SecretBuffer` (no edit control, no Slint string): a plain dark screen with the dots, or
+   the characters only while the eye beside them is open (a click, or F8), and a line while
+   Caps Lock is on.
+   - Closed down: its name is 32 random hex digits, new each time, with nothing that says what
+     it is. Its access list is protected (nothing inherited) and has three entries only: the
+     system, full access; this logon session's SID, reading the list and nothing else; Owner
+     Rights, reading only (so the owner's implied right to rewrite the list is gone). Other
+     users, other sessions, the user's own SID and Administrators get no entry. The prompt's
+     thread works through the handle it made the desktop with, so another program of the same
+     session opening the desktop by name is refused every right: no window on it (so no raw
+     input), no hook (`DESKTOP_HOOKCONTROL`), no journal, no switch to it, no listing of its
+     windows (tested: `OpenDesktop` by name refused for each). It starts only from the normal
+     desktop ("Default" is the input desktop), never from the lock screen, a UAC prompt or a
+     desktop another program made. While it shows it checks four times a second that it still
+     has the screen; a switch away (another program's `SwitchDesktop`, Ctrl+Alt+Del) ends it
+     at once, keeps nothing typed and tells the person, since what they saw afterwards may
+     have been a look-alike (error 240).
+   - What it stops: programs on the person's normal desktop reading the keys
+     (`SetWindowsHookEx` keyboard hooks, raw input, `GetAsyncKeyState` polling, which only see
+     their own desktop's input), sending keys or messages to the prompt, capturing it, and
+     joining its desktop to do any of that there. A common infostealer's keylogger is of
+     that kind.
+   - What it doesn't: it lives in the person's own session, so a program running as the
+     person can draw a look-alike of it on the normal desktop (only Ctrl+Alt+Del proves a
+     prompt is Windows' own, which is why the first layer is the strong one), or ask the
+     person to type the password somewhere else. It stops a program reaching into the app
+     only as far as the process's own access list does (`process.rs`: no memory access, no
+     thread started in it, no handle taken from it), which doesn't hold against the program
+     that started the app or an administrator; a driver, a kernel or hardware keylogger see
+     everything, as everywhere. It is a high bar for the keylogger that is already watching,
+     not a wall.
 - Accessibility: screen readers, the on-screen keyboard, input method editors (CJK input)
   and other programs that help with input run on the normal desktop and don't reach the
   prompt. It is therefore off by default, and the normal field stays on the unlock screen.
