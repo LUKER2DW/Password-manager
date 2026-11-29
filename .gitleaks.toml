@@ -23,6 +23,40 @@ paths = [
     '''^apps/desktop/examples/''',
 ]
 
+# The default private-key rule, with its own allowlist: a PEM header that the code only names
+# (a placeholder, a comparison with what was pasted, the header written before a key made at
+# run time) is no key. gitleaks' rule runs from a "BEGIN … PRIVATE KEY-----" to the next
+# "KEY-----", so such a header and a later one in the same change look like a key between
+# them. A header named by code is followed straight away by the end of its string (a quote or
+# a backtick, after an escaped newline or not), by the dots a placeholder draws, or by the `{}`
+# a key made at run time is formatted into; a real key's header is followed by a newline and
+# its base64 body, which this never allows.
+[[rules]]
+id = "private-key"
+
+    [[rules.allowlists]]
+    description = "A private key's PEM header named by code, with no key after it"
+    regexTarget = "match"
+    regexes = [
+        '''(?i)^-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:\\n)?(?:["'`]|\s*•|\s*\{\})''',
+    ]
+
+# The default generic-api-key rule, with its own allowlist: the made-up values this repository
+# uses on purpose, recognisable by their shape, and the algorithm names its comments put after
+# the word "key".
+[[rules]]
+id = "generic-api-key"
+
+    [[rules.allowlists]]
+    description = "Made-up test values and algorithm names"
+    regexes = [
+        # The demo Secret Key: the printed alphabet in order (S0-ABCDEFG-HJKMNPQ-…).
+        '''^S\d-ABCDEFG-HJKMNPQ-RSTVWXY-Z012345''',
+        # A test key or pin of counting bytes (00112233…eeff, repeated).
+        '''^(?:00112233445566778899aabbccddeeff)+$''',
+    ]
+    stopwords = ["poly1305", "xsalsa20", "xchacha20", "chacha20", "argon2id"]
+
 [[allowlists]]
 description = "Lock files: package names, versions and checksums only"
 paths = ['''(^|/)Cargo\.lock$''']

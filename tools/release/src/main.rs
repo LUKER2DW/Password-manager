@@ -154,6 +154,7 @@ fn run(command: Command) -> Result<()> {
             let signature = sign_manifest(&secret, &bytes, &version)?;
             let path = signature_path(&manifest);
             fs::write(&path, signature).with_context(|| format!("writing {}", path.display()))?;
+            // codeql[rust/cleartext-logging] Prints the key's public id, never the secret key.
             println!(
                 "Signed {} as \"{}\" with key {}",
                 manifest.display(),

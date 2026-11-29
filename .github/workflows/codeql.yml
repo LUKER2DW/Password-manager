@@ -1,7 +1,9 @@
 # CodeQL's code scanning: the Rust, the extension's JavaScript, the Android side's Java and
 # the workflows, read without building (build-mode: none). Results go to the Security tab.
 # Test code, the fuzz targets and the screenshot examples are left out
-# (.github/codeql/codeql-config.yml, and cfg `test` off for Rust below).
+# (.github/codeql/codeql-config.yml, and cfg `test` off for Rust below), and so is an alert
+# reviewed in the code with a `codeql[rule-id] reason` comment on the line above it
+# (.github/codeql/suppress.py), never one dismissed by hand on GitHub.
 name: CodeQL
 
 on:
@@ -47,6 +49,18 @@ jobs:
           build-mode: none
           queries: security-extended
           config-file: ./.github/codeql/codeql-config.yml
+      # The results are written, not uploaded: the alerts reviewed in the code come out first.
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
+          category: /language:${{ matrix.language }}
+          upload: never
+          output: ${{ runner.temp }}/codeql-results
+      # An alert whose line has a `codeql[rule-id] reason` comment right above it was reviewed
+      # in a commit (.github/codeql/suppress.py; CodeQL reads no such comments for Rust yet).
+      # The job's summary lists every alert left out and why.
+      - name: Leave out the alerts reviewed in the code
+        run: python3 .github/codeql/suppress.py "$RUNNER_TEMP/codeql-results" "$GITHUB_WORKSPACE"
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
           category: /language:${{ matrix.language }}
