@@ -11,7 +11,7 @@ import { Button, QuietButton, EyeButton, LineField, NotesField, NoteText, ShownT
 import { Glyph, FolderLook, FieldColors, BrandMark, IconLook } from "../../desktop/ui/icons.slint";
 import { StrengthMeter } from "../../desktop/ui/strength.slint";
 import { CardFace } from "../../desktop/ui/card.slint";
-import { EditField, ExportCounts, Messages, SecurityLine } from "../../desktop/ui/model.slint";
+import { EditField, ExportCounts, LinkedApp, Messages, SecurityLine } from "../../desktop/ui/model.slint";
 
 export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine, Messages }
 
@@ -218,6 +218,7 @@ export global Words {
         if (code == 32) { return @tr("Some items are behind the item lock, and the export would leave their secrets out. Open one of them first (one right answer opens them all for a while), then export."); }
         if (code == 46) { return @tr("That password is too easy to guess to guard the file on its own: whoever gets the file can try guesses for as long as they like. Use a generated passphrase, or a longer password that isn't made of common words."); }
         if (code == 47) { return @tr("Too many failed tries in a row: wait until the countdown ends, then try again."); }
+        if (code == 227) { return @tr("That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."); }
         if (code == 220) { return @tr("That isn't a CEP: it has eight digits, like 01310-100."); }
         if (code == 221) { return @tr("No address has this CEP. Check it, or type the address."); }
         if (code == 222) { return @tr("The address service didn't answer ({}). Type the address, or try again later.", detail); }
@@ -2580,6 +2581,9 @@ export component PhoneWindow inherits Window {
     in property <bool> d-has-password;
     in property <string> d-password;    // shown only while asked for
     in property <string> d-website;
+    // The Android apps that use this login (rows of their own, never websites).
+    in property <[LinkedApp]> d-apps;
+    callback copy-app(int);
     in property <string> d-notes;
     in property <string> d-card;
     in property <string> d-card-expiry;
@@ -2726,6 +2730,11 @@ export component PhoneWindow inherits Window {
     in-out property <string> ed-title;
     in-out property <string> ed-username;
     in-out property <string> ed-website;
+    // The Android apps that use the login: removed here, or added by package name.
+    in property <[LinkedApp]> ed-apps;
+    in-out property <string> ed-new-app;
+    callback ed-remove-app(int);
+    callback ed-add-app();
     // The site's icon for what the Website field says (when icons are on and it was found).
     in property <image> ed-site-icon;
     in property <bool> ed-has-site-icon;
@@ -6705,6 +6714,17 @@ export component PhoneWindow inherits Window {
                                     RowButton { icon: "copy"; label: @tr("Copy the website"); clicked => { root.copy(3); } }
                                 }
                             }
+                            // An app is no website: its package name, never a link.
+                            for linked[index] in root.d-apps: PageRow {
+                                label: linked.confirmed ? @tr("Android app") : @tr("Android app, filled once a login is saved from it");
+                                icon: "phone";
+                                value: linked.package;
+                                mono: true;
+                                VerticalLayout {
+                                    alignment: center;
+                                    RowButton { icon: "copy"; label: @tr("Copy the package name"); clicked => { root.copy-app(index); } }
+                                }
+                            }
                             for row in root.d-fields: FieldLine {
                                 detail: row;
                                 locked: root.d-check != 0;
@@ -7118,6 +7138,36 @@ export component PhoneWindow inherits Window {
                                 initial: root.ed-initial;
                                 tint: root.ed-tint;
                                 edited => { root.ed-website-changed(); }
+                            }
+                            for linked[index] in root.ed-apps: HorizontalLayout {
+                                spacing: 4px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Glyph { name: "phone"; width: 22px; height: 22px; }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: linked.package;
+                                    font-size: Theme.body;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                RowButton { icon: "trash"; label: @tr("Remove this app"); clicked => { root.ed-remove-app(index); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                LineField {
+                                    horizontal-stretch: 1;
+                                    label: @tr("Android app");
+                                    placeholder: "com.example.app";
+                                    error: root.error-code == 227;
+                                    text <=> root.ed-new-app;
+                                }
+                                VerticalLayout {
+                                    alignment: end;
+                                    RowButton { icon: "plus"; label: @tr("Add the app"); enabled: root.ed-new-app != ""; clicked => { root.ed-add-app(); } }
+                                }
                             }
                             LineField {
                                 label: @tr("Username");

@@ -278,6 +278,20 @@ public class VaultAutofillService extends AutofillService {
                 tell("autofill_not_saved");
                 return;
             }
+            // A new login of an app its site lists, beside the site's own login for that
+            // account: the person is asked whether the app shares the site's login instead.
+            String[] offer = saved == Autofill.SAVED ? Autofill.linkOffer() : null;
+            if (offer != null && offer.length == 4) {
+                Intent asking = new Intent(this, LinkActivity.class)
+                        .putExtra(LinkActivity.NUMBER, offer[0])
+                        .putExtra(LinkActivity.SITE, offer[1])
+                        .putExtra(LinkActivity.APP, offer[2])
+                        .putExtra(LinkActivity.SAME, "1".equals(offer[3]));
+                PendingIntent pending = PendingIntent.getActivity(this, ++requests, asking,
+                        PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                callback.onSuccess(pending.getIntentSender());
+                return;
+            }
             callback.onSuccess();
             if (saved == Autofill.SAVED_BESIDE) {
                 tell("autofill_saved_beside");

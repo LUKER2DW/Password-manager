@@ -474,6 +474,32 @@ fn main() {
     camera.shot_scrolled("editor-icons-tile", "The same icon on a blue tile");
     app.set_ed_icons_open(false);
     app.invoke_cancel_edit();
+
+    // An Android app that uses the login: added by package name, its own row.
+    app.invoke_open_item(2);
+    app.invoke_edit_item();
+    app.set_ed_new_app("com.example.mail".into());
+    app.invoke_ed_add_app();
+    // Back to the editor's top, where the sign-in is.
+    for _ in 0..14 {
+        camera.drag(140.0, 700.0);
+    }
+    camera.shot(
+        "editor-app",
+        "An Android app added to the login by package name",
+    );
+    app.invoke_save_item();
+    app.invoke_open_item(2);
+    camera.shot(
+        "item-app",
+        "The login's Android app: its own row, not a website",
+    );
+    app.invoke_close_item();
+    app.set_search("app:".into());
+    app.invoke_search_changed("app:".into());
+    camera.shot("search-app", "app: lists the logins Android apps use");
+    app.set_search("".into());
+    app.invoke_search_changed("".into());
     app.invoke_close_item();
 
     // ---- each kind's page and editor (M11 U20) ----

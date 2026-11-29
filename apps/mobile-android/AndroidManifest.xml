@@ -100,6 +100,15 @@
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- The question after a save from an app its website lists: link the app to that
+             site's login? Not exported: only the autofill service's pending intent leads here. -->
+        <activity
+            android:name="org.passwordvault.phone.LinkActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- The screen that asks for the fingerprint before a passkey signs in or is made: not
              exported, so only the pending intents the passkey provider gave Android lead here. -->
         <activity

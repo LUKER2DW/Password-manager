@@ -5291,3 +5291,34 @@ msgstr "As pastas juntam os itens: trabalho, família, bancos."
 msgctxt "PhoneWindow"
 msgid "Create your first folder"
 msgstr "Criar sua primeira pasta"
+msgctxt "Words"
+msgid "That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."
+msgstr "Isso não é o nome de pacote de um app Android. Digite como a página do app na loja mostra depois de id=, por exemplo com.example.app."
+
+msgctxt "PhoneWindow"
+msgid "Android app"
+msgstr "App Android"
+
+msgctxt "PhoneWindow"
+msgid "Android app, filled once a login is saved from it"
+msgstr "App Android, preenchido depois que um login for salvo dele"
+
+msgctxt "PhoneWindow"
+msgid "Copy the package name"
+msgstr "Copiar o nome do pacote"
+
+msgctxt "PhoneWindow"
+msgid "Remove this app"
+msgstr "Remover este app"
+
+msgctxt "PhoneWindow"
+msgid "Add the app"
+msgstr "Adicionar o app"
+
+msgctxt "Messages"
+msgid "An app was linked to a login of its website"
+msgstr "Um app foi vinculado a um login do site dele"
+
+msgctxt "Messages"
+msgid "That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."
+msgstr "Isso não é o nome de pacote de um app Android. Digite como a página do app na loja mostra depois de id=, por exemplo com.example.app."

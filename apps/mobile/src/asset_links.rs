@@ -10,8 +10,12 @@
 //! - and one of the SHA-256 fingerprints of the certificates Android proved the app is signed
 //!   with (the current one or one it was rotated from).
 //!
-//! Nothing else counts: an `include` of another file isn't followed, a file that isn't strict
-//! JSON lists nobody, and so does a site that can't be reached. The answers are kept in the
+//! A statement `{"include": "https://…"}` names another file of statements: it is followed one
+//! level only (an included file's own includes are not), at most [`MAX_INCLUDES`] of them per
+//! file, each fetched under the site file's own rules (HTTPS on a plain host name, no
+//! redirect, JSON, 128 KiB, 10 s). Nothing else counts: a file that isn't strict JSON lists
+//! nobody, and so does a site that can't be reached. What the includes say is part of the
+//! site's one answer, kept as one. The answers are kept in the
 //! app's own folder ([`CACHE_FILE`]): a yes for 24 hours, a no (or a failure) for one hour.
 //! The file is fetched only when the person asks to fill or sign in ([`Checked`]); the other
 //! questions of the same request read only what was kept ([`Cached`]).
@@ -41,6 +45,8 @@ const MAX_KEPT: usize = 256;
 pub const MAX_FILE: usize = 128 * 1024;
 /// The most statements looked at in one file.
 const MAX_STATEMENTS: usize = 1000;
+/// The most `include` statements of a site's file that are followed.
+pub const MAX_INCLUDES: usize = 4;
 
 /// Whether a site lists an app.
 pub trait Links {
@@ -58,9 +64,11 @@ impl Links for NoLinks {
     }
 }
 
-/// Fetches a site's file; any error means no file.
+/// Fetches a site's file, or one its file includes; any error means no file.
 pub trait Fetch {
     fn fetch(&self, site: &str) -> Result<Vec<u8>, String>;
+    /// The file at `address`, an `include` of a site's file ([`include_address`] took it).
+    fn fetch_include(&self, address: &str) -> Result<Vec<u8>, String>;
 }
 
 /// The real request (`vault_platform::asset_links`).
@@ -73,22 +81,83 @@ impl Fetch for Online {
     fn fetch(&self, site: &str) -> Result<Vec<u8>, String> {
         vault_platform::asset_links::fetch(site).map_err(|e| e.to_string())
     }
+
+    fn fetch_include(&self, address: &str) -> Result<Vec<u8>, String> {
+        vault_platform::asset_links::fetch_include(address).map_err(|e| e.to_string())
+    }
 }
 
-/// Whether the file `json` lists `package` signed with one of `signers` for sign-ins. Strict:
-/// a file over [`MAX_FILE`], or that isn't a JSON array, lists nobody; a statement of the
-/// wrong shape counts for nothing.
+/// The statements of the file `json`: `None` for a file over [`MAX_FILE`] or that isn't a
+/// JSON array.
+fn statements(json: &[u8]) -> Option<Vec<Value>> {
+    if json.len() > MAX_FILE {
+        return None;
+    }
+    match serde_json::from_slice::<Value>(json) {
+        Ok(Value::Array(mut statements)) => {
+            statements.truncate(MAX_STATEMENTS);
+            Some(statements)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the file `json` itself lists `package` signed with one of `signers` for sign-ins
+/// (its includes aren't followed). Strict: a file over [`MAX_FILE`], or that isn't a JSON
+/// array, lists nobody; a statement of the wrong shape counts for nothing.
 pub fn file_lists(json: &[u8], package: &str, signers: &[[u8; 32]]) -> bool {
-    if json.len() > MAX_FILE || package.is_empty() || signers.is_empty() {
+    if package.is_empty() || signers.is_empty() {
         return false;
     }
-    let Ok(Value::Array(statements)) = serde_json::from_slice::<Value>(json) else {
+    statements(json).is_some_and(|statements| {
+        statements
+            .iter()
+            .any(|statement| statement_lists(statement, package, signers))
+    })
+}
+
+/// Whether `site`'s file lists the app, itself or in a file it includes (one level, at most
+/// [`MAX_INCLUDES`]); each file is fetched by `fetch`, and only until one lists it.
+pub fn site_lists(fetch: &impl Fetch, site: &str, package: &str, signers: &[[u8; 32]]) -> bool {
+    if package.is_empty() || signers.is_empty() {
+        return false;
+    }
+    let Some(statements) = fetch.fetch(site).ok().and_then(|json| statements(&json)) else {
         return false;
     };
+    if statements
+        .iter()
+        .any(|statement| statement_lists(statement, package, signers))
+    {
+        return true;
+    }
     statements
         .iter()
-        .take(MAX_STATEMENTS)
-        .any(|statement| statement_lists(statement, package, signers))
+        .filter_map(|statement| statement.get("include").and_then(Value::as_str))
+        .take(MAX_INCLUDES)
+        .filter_map(include_address)
+        .any(|address| {
+            fetch
+                .fetch_include(&address)
+                .is_ok_and(|json| file_lists(&json, package, signers))
+        })
+}
+
+/// The address an `include` names, when it may be fetched: `https://`, a plain host name
+/// (no port, user or IP address), and a path of plain characters (no query or fragment).
+pub fn include_address(address: &str) -> Option<String> {
+    let rest = address.trim().strip_prefix("https://")?;
+    let (host, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, "/"),
+    };
+    let host = site_of(host)?;
+    let plain = path.len() <= 2048
+        && !path.contains("//")
+        && path.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_' | b'~' | b'%')
+        });
+    plain.then(|| format!("https://{host}{path}"))
 }
 
 fn statement_lists(statement: &Value, package: &str, signers: &[[u8; 32]]) -> bool {
@@ -238,10 +307,7 @@ impl<F: Fetch> Links for Checked<'_, F> {
         if let Some(found) = kept.get(&key).filter(|k| k.fresh(self.now)) {
             return found.linked;
         }
-        let linked = self
-            .fetch
-            .fetch(&site)
-            .is_ok_and(|json| file_lists(&json, package, signers));
+        let linked = site_lists(&self.fetch, &site, package, signers);
         kept.insert(
             key,
             Kept {
@@ -402,6 +468,138 @@ mod tests {
             self.asked.set(self.asked.get() + 1);
             self.answer.clone()
         }
+
+        fn fetch_include(&self, address: &str) -> Result<Vec<u8>, String> {
+            panic!("no include expected: {address}");
+        }
+    }
+
+    /// A site's file, and the files at other addresses.
+    struct Files {
+        site: Vec<u8>,
+        others: BTreeMap<String, Vec<u8>>,
+        asked: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Files {
+        fn new(site: &serde_json::Value, others: &[(&str, Vec<u8>)]) -> Self {
+            Self {
+                site: site.to_string().into_bytes(),
+                others: others
+                    .iter()
+                    .map(|(address, file)| ((*address).to_owned(), file.clone()))
+                    .collect(),
+                asked: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Fetch for &Files {
+        fn fetch(&self, _: &str) -> Result<Vec<u8>, String> {
+            Ok(self.site.clone())
+        }
+
+        fn fetch_include(&self, address: &str) -> Result<Vec<u8>, String> {
+            self.asked.borrow_mut().push(address.to_owned());
+            self.others
+                .get(address)
+                .cloned()
+                .ok_or_else(|| "not found".to_owned())
+        }
+    }
+
+    const LISTED: &str = "https://apps.example/statements.json";
+
+    #[test]
+    fn an_included_file_that_lists_the_app_counts() {
+        let listing = file(LOGIN_RELATION, PACKAGE, &print_of(&signer()));
+        let files = Files::new(
+            &serde_json::json!([
+                { "include": "https://apps.example/missing.json" },
+                { "include": LISTED }
+            ]),
+            &[(LISTED, listing)],
+        );
+        assert!(site_lists(&&files, "shop.example", PACKAGE, &[signer()]));
+        assert!(!site_lists(&&files, "shop.example", PACKAGE, &[[1; 32]]));
+        // Kept as the site's one answer.
+        let folder = tempfile::tempdir().unwrap();
+        let checked = Checked {
+            folder: folder.path(),
+            now: 50,
+            fetch: &files,
+        };
+        assert!(checked.lists("shop.example", PACKAGE, &[signer()]));
+        assert!(
+            Cached {
+                folder: folder.path(),
+                now: 60
+            }
+            .lists("shop.example", PACKAGE, &[signer()])
+        );
+    }
+
+    #[test]
+    fn includes_are_followed_one_level_and_only_a_few() {
+        let listing = file(LOGIN_RELATION, PACKAGE, &print_of(&signer()));
+        // The included file includes the one that lists the app: not followed.
+        let nested = serde_json::json!([{ "include": LISTED }])
+            .to_string()
+            .into_bytes();
+        let files = Files::new(
+            &serde_json::json!([{ "include": "https://apps.example/nested.json" }]),
+            &[
+                ("https://apps.example/nested.json", nested),
+                (LISTED, listing.clone()),
+            ],
+        );
+        assert!(!site_lists(&&files, "shop.example", PACKAGE, &[signer()]));
+        assert_eq!(*files.asked.borrow(), ["https://apps.example/nested.json"]);
+
+        // Only the first few includes are followed.
+        let mut many: Vec<serde_json::Value> = (0..MAX_INCLUDES)
+            .map(|i| serde_json::json!({ "include": format!("https://apps.example/{i}.json") }))
+            .collect();
+        many.push(serde_json::json!({ "include": LISTED }));
+        let files = Files::new(&serde_json::Value::Array(many), &[(LISTED, listing)]);
+        assert!(!site_lists(&&files, "shop.example", PACKAGE, &[signer()]));
+        assert_eq!(files.asked.borrow().len(), MAX_INCLUDES);
+    }
+
+    #[test]
+    fn includes_elsewhere_than_plain_https_are_refused() {
+        let listing = file(LOGIN_RELATION, PACKAGE, &print_of(&signer()));
+        for address in [
+            "http://apps.example/statements.json",
+            "https://apps.example:8443/statements.json",
+            "https://user@apps.example/statements.json",
+            "https://10.0.0.1/statements.json",
+            "https://apps.example/statements.json?x=1",
+            "https://apps.example\\@evil.example/statements.json",
+            "file:///data/statements.json",
+        ] {
+            let files = Files::new(
+                &serde_json::json!([{ "include": address }]),
+                &[(address, listing.clone())],
+            );
+            assert!(
+                !site_lists(&&files, "shop.example", PACKAGE, &[signer()]),
+                "{address}"
+            );
+            assert!(files.asked.borrow().is_empty(), "{address}");
+        }
+        // A huge included file lists nobody, even one that would.
+        let mut huge = listing;
+        huge.splice(1..1, std::iter::repeat_n(b' ', MAX_FILE));
+        let files = Files::new(
+            &serde_json::json!([{ "include": LISTED }]),
+            &[(LISTED, huge)],
+        );
+        assert!(!site_lists(&&files, "shop.example", PACKAGE, &[signer()]));
+        assert_eq!(
+            include_address("https://Apps.Example/x.json").as_deref(),
+            Some("https://apps.example/x.json")
+        );
     }
 
     #[test]

@@ -17,6 +17,7 @@ pub(super) mod kind {
     pub const PASSWORD_CHANGED: u16 = 15;
     pub const AUTOFILL_GAVE: u16 = 16;
     pub const PASSKEY_USED: u16 = 17;
+    pub const APP_LINKED: u16 = 22;
 }
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code)]

@@ -2693,6 +2693,132 @@ fn autofill_changes_no_login_behind_the_item_lock() {
     assert_eq!(save("open", "late-pw"), None);
 }
 
+/// bank.example lists the bank's app (signed with `[7; 32]`) for its sign-ins.
+struct BankLists;
+
+impl crate::asset_links::Links for BankLists {
+    fn lists(&self, site: &str, package: &str, signers: &[[u8; 32]]) -> bool {
+        site == "bank.example" && package == "com.example.bank" && signers.contains(&[7; 32])
+    }
+}
+
+#[test]
+fn an_app_its_site_lists_is_linked_to_the_site_s_login_only_on_yes() {
+    let phone = Phone::open(|vault, _| {
+        vault
+            .add_item(&ItemData::login(
+                "Bank",
+                "me",
+                "bank-pw",
+                "https://bank.example",
+            ))
+            .unwrap();
+    });
+    let (app, controller) = (&phone.app, &phone.controller);
+    let from = Recipient::of_linked(
+        &Asker {
+            app: "com.example.bank".into(),
+            signers: vec![[7; 32]],
+            domain: Some("bank.example".into()),
+            ..Asker::default()
+        },
+        &BankLists,
+    )
+    .unwrap();
+    assert_eq!(
+        controller.autofill_save(&from, "me", "bank-pw"),
+        Some(Kept::Added)
+    );
+    let (number, site, package, same) = controller.autofill_link_offer().unwrap();
+    assert_eq!(
+        (site.as_str(), package.as_str(), same),
+        ("bank.example", "com.example.bank", true)
+    );
+    // A stale answer does nothing; the right one links, once.
+    assert_eq!(controller.autofill_link(number + 1, true, false), None);
+    assert_eq!(controller.autofill_link(number, true, false), Some(true));
+    assert_eq!(controller.autofill_link(number, true, false), None);
+    let file = phone.file();
+    let bank = file
+        .item_ids()
+        .map(|id| file.get_item(&id).unwrap())
+        .find(|item| item.title == "Bank")
+        .unwrap();
+    assert_eq!(
+        bank.urls,
+        [
+            "https://bank.example".to_owned(),
+            app_address("com.example.bank")
+        ]
+    );
+    // The item page shows the app as its own row; the website stays the website.
+    phone.open_item("Bank");
+    assert_eq!(app.get_d_website(), "https://bank.example");
+    let apps = app.get_d_apps();
+    assert_eq!(apps.row_count(), 1);
+    assert_eq!(apps.row_data(0).unwrap().package, "com.example.bank");
+    assert!(apps.row_data(0).unwrap().confirmed);
+    // Search finds it by app.
+    app.set_search("app:bank".into());
+    app.invoke_search_changed("app:bank".into());
+    assert_eq!(app.get_items().row_count(), 1);
+    app.set_search("".into());
+    app.invoke_search_changed("".into());
+
+    // Saved again from the app: it has the site's login now, and nothing is offered.
+    let other = Recipient::of_linked(
+        &Asker {
+            app: "com.example.bank".into(),
+            signers: vec![[7; 32]],
+            domain: Some("bank.example".into()),
+            ..Asker::default()
+        },
+        &BankLists,
+    )
+    .unwrap();
+    assert_eq!(
+        controller.autofill_save(&other, "me", "bank-pw"),
+        Some(Kept::Same),
+        "the app has the site's login now"
+    );
+    assert_eq!(controller.autofill_link_offer(), None);
+}
+
+#[test]
+fn the_editor_adds_and_removes_an_app_by_package_name() {
+    let phone = Phone::open(|vault, _| {
+        let mut bank = ItemData::login("Bank", "me", "bank-pw", "https://bank.example");
+        bank.urls.push(app_address("com.example.bank"));
+        vault.add_item(&bank).unwrap();
+    });
+    let app = &phone.app;
+    phone.open_item("Bank");
+    app.invoke_edit_item();
+    assert_eq!(app.get_ed_website(), "https://bank.example");
+    assert_eq!(app.get_ed_apps().row_count(), 1);
+    app.set_ed_new_app("not a package".into());
+    app.invoke_ed_add_app();
+    assert_eq!(app.get_error_code(), 227);
+    app.set_ed_new_app("com.example.wallet".into());
+    app.invoke_ed_add_app();
+    assert_eq!(app.get_ed_apps().row_count(), 2);
+    app.invoke_ed_remove_app(0);
+    app.invoke_save_item();
+    let file = phone.file();
+    let bank = file
+        .item_ids()
+        .map(|id| file.get_item(&id).unwrap())
+        .find(|item| item.title == "Bank")
+        .unwrap();
+    assert_eq!(
+        bank.urls,
+        [
+            "https://bank.example".to_owned(),
+            "androidapp://com.example.wallet".to_owned()
+        ]
+    );
+}
+
 #[test]
 fn what_autofill_saves_is_in_the_vault_only_once_it_is_written() {
     let phone = Phone::open(|vault, _| {

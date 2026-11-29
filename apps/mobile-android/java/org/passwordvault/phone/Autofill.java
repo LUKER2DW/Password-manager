@@ -89,6 +89,15 @@ final class Autofill {
                 username, password);
     }
 
+    /**
+     * After {@link #save}: number, site, app package, and "1" when the passwords are the same,
+     * when the app's new login could share its site's login instead; null when not.
+     */
+    static native String[] linkOffer();
+
+    /** The person's answer to that offer ({@link LinkActivity}): 1 linked, 0 nothing changed. */
+    static native int link(String number, boolean link, boolean takePassword);
+
     private static native String recipient(String app, byte[] signers, boolean browser,
             String domain, String scheme);
 

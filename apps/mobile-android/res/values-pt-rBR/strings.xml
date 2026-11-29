@@ -14,6 +14,14 @@
     <string name="autofill_no_lock">Defina um bloqueio de tela no celular para preencher com o Vault: cada preenchimento pede ele.</string>
     <string name="autofill_code_detail">Código de uso único</string>
     <string name="autofill_no_code">Nenhum login no Vault tem um código de uso único para este site ou app.</string>
+    <string name="autofill_link_title">Vincular este app ao login de %1$s?</string>
+    <string name="autofill_link_same">%2$s indica %1$s como app dele, e o Vault já tem um login de %2$s com este usuário e esta senha. Vinculado, o app usa esse login, a senha e o código de uso único dele; o login salvo agora vai para a lixeira.</string>
+    <string name="autofill_link_other">%2$s indica %1$s como app dele, e o Vault já tem um login de %2$s com este usuário, mas com outra senha. Vinculado, esse login fica com a senha salva agora (a antiga fica no histórico dele) e o app passa a usá-lo, com o código de uso único; o login salvo agora vai para a lixeira.</string>
+    <string name="autofill_link_yes">Vincular</string>
+    <string name="autofill_link_update">Vincular e atualizar a senha</string>
+    <string name="autofill_link_no">Manter separados</string>
+    <string name="autofill_linked">Vinculado: o app agora usa o login do site.</string>
+    <string name="autofill_not_linked">Não vinculado: os logins mudaram nesse meio-tempo, ou o cofre está trancado. Os dois logins ficam.</string>
     <string name="passkey_label">Vault</string>
     <string name="passkey_account">Vault</string>
     <string name="passkey_create_detail">Guardada no seu cofre e sincronizada com ele</string>

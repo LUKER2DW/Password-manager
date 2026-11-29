@@ -6,7 +6,7 @@
 use vault_core::VaultSnapshot;
 use zeroize::Zeroizing;
 
-use crate::autofill::{self, Code, Kept, Login, Recipient};
+use crate::autofill::{self, Code, Kept, LinkOffer, Linked, Login, Recipient};
 
 /// Seconds since 1970, for a code.
 fn now_seconds() -> u64 {
@@ -74,15 +74,19 @@ impl Controller {
     /// password changed, when it isn't behind the item lock) and saved. `None` while the vault
     /// is locked or it couldn't be saved: the open vault is then as it was (the drop box keeps
     /// the login instead, and a later save doesn't bring it in a second time).
+    ///
+    /// A new login of an app that its site lists, beside the site's own login for the same
+    /// account, is offered for linking ([`Self::autofill_link_offer`]): the shell asks the
+    /// person, and only their yes changes the site's login ([`Self::autofill_link`]).
     pub fn autofill_save(&self, from: &Recipient, username: &str, password: &str) -> Option<Kept> {
-        let (kept, before) = {
+        let (kept, offer, before) = {
             let mut state = self.state.borrow_mut();
+            state.app_link = None;
             let vault = state.vault.as_mut()?;
             let before = vault.snapshot();
-            (
-                autofill::save_into(vault, from, username, password).ok()?,
-                before,
-            )
+            let (kept, offer) =
+                autofill::save_offering_link(vault, from, username, password).ok()?;
+            (kept, offer, before)
         };
         if kept != Kept::Same {
             if !self.save() {
@@ -92,7 +96,72 @@ impl Controller {
             self.refresh_list();
             self.notify(notice::SAVED, "");
         }
+        if let Some(offer) = offer {
+            let mut state = self.state.borrow_mut();
+            state.app_links_made += 1;
+            let number = state.app_links_made;
+            state.app_link = Some((number, offer));
+        }
         Some(kept)
+    }
+
+    /// The offer the last save made, if any: its number, the site, the app's package, and
+    /// whether the site's login has the password the app saved.
+    pub fn autofill_link_offer(&self) -> Option<(u64, String, String, bool)> {
+        let state = self.state.borrow();
+        state.vault.as_ref()?;
+        let (number, offer) = state.app_link.as_ref()?;
+        Some((
+            *number,
+            offer.site.clone(),
+            offer.package.clone(),
+            offer.same_password,
+        ))
+    }
+
+    /// The person's answer to offer `number`: `link` yes or no, `take_password` when the app's
+    /// password replaces the site login's. `Some(true)` once linked and saved; `None` while
+    /// the vault is locked or the offer is gone. The offer is answered once.
+    pub fn autofill_link(&self, number: u64, link: bool, take_password: bool) -> Option<bool> {
+        let offer: LinkOffer = {
+            let mut state = self.state.borrow_mut();
+            state.vault.as_ref()?;
+            match state.app_link.take() {
+                Some((made, offer)) if made == number => offer,
+                other => {
+                    state.app_link = other;
+                    return None;
+                }
+            }
+        };
+        if !link {
+            return Some(false);
+        }
+        let (linked, before) = {
+            let mut state = self.state.borrow_mut();
+            let vault = state.vault.as_mut()?;
+            let before = vault.snapshot();
+            (
+                autofill::link_into(vault, &offer, take_password).ok()?,
+                before,
+            )
+        };
+        if linked != Linked::Linked {
+            return Some(false);
+        }
+        if !self.save() {
+            self.take_out_again(before);
+            return None;
+        }
+        self.log_event(
+            super::security::kind::APP_LINKED,
+            &offer.package,
+            &offer.site,
+            "",
+        );
+        self.refresh_list();
+        self.notify(notice::SAVED, "");
+        Some(true)
     }
 
     /// At unlock: the logins saved from other apps while the vault was locked come in (and

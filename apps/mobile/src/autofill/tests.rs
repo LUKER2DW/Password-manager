@@ -933,6 +933,161 @@ fn a_save_from_a_listed_app_changes_only_the_app_s_logins() {
     assert_eq!(place_of(&to).1, app_address("com.example.bank", signer));
 }
 
+/// The bank's app, which bank.example lists.
+fn listed_bank_app(signer: [u8; 32]) -> Recipient {
+    let lists = Lists {
+        site: "bank.example",
+        package: "com.example.bank",
+        signer,
+    };
+    Recipient::of_linked(
+        &Asker {
+            app: "com.example.bank".into(),
+            signers: vec![signer],
+            browser: false,
+            domain: Some("bank.example".into()),
+            scheme: None,
+        },
+        &lists,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_listed_app_s_new_login_is_offered_its_site_s_login_and_linked_on_yes() {
+    let mut vault = test_vault();
+    let signer = [1; 32];
+    let mut bank = ItemData::login("Bank", "me", "same-pw", "https://bank.example");
+    bank.totp = RFC_KEY.into();
+    let site_id = vault.add_item(&bank).unwrap();
+    let to = listed_bank_app(signer);
+    let (kept, offer) = save_offering_link(&mut vault, &to, "me", "same-pw").unwrap();
+    assert_eq!(kept, Kept::Added);
+    let offer = offer.expect("an offer");
+    assert_eq!(offer.site, "bank.example");
+    assert_eq!(offer.package, "com.example.bank");
+    assert!(offer.same_password);
+    // Nothing is linked before the answer.
+    assert_eq!(vault.get_item(&site_id).unwrap().urls.len(), 1);
+    assert_eq!(
+        link_into(&mut vault, &offer, false).unwrap(),
+        Linked::Linked
+    );
+    let site = vault.get_item(&site_id).unwrap();
+    assert_eq!(
+        site.urls,
+        [
+            "https://bank.example".to_owned(),
+            app_address("com.example.bank", signer)
+        ]
+    );
+    // The app's own login is in the trash; the app now gets the site's login and its code,
+    // by its own address (no site list needed any more).
+    let own = app_with_signers("com.example.bank", vec![signer]);
+    let logins = logins_for(&vault, &own);
+    assert_eq!(logins.len(), 1);
+    assert_eq!(logins[0].title, "Bank");
+    assert_eq!(codes_for(&vault, &own, 59).len(), 1);
+    assert_eq!(
+        vault
+            .item_ids()
+            .filter(|id| vault.get_item(id).unwrap().trashed_at != 0)
+            .count(),
+        1
+    );
+    // Answered once: the logins are no longer as offered.
+    assert_eq!(
+        link_into(&mut vault, &offer, true).unwrap(),
+        Linked::Unchanged
+    );
+    // A later save from the app changes the linked login, as any of the app's own.
+    assert_eq!(
+        save_into(&mut vault, &own, "me", "newer-pw").unwrap(),
+        Kept::Replaced
+    );
+    assert_eq!(vault.get_item(&site_id).unwrap().password, "newer-pw");
+}
+
+#[test]
+fn another_password_is_taken_only_when_the_person_says_so() {
+    let mut vault = test_vault();
+    let signer = [1; 32];
+    let site_id = vault
+        .add_item(&ItemData::login(
+            "Bank",
+            "me",
+            "site-pw",
+            "https://bank.example",
+        ))
+        .unwrap();
+    let to = listed_bank_app(signer);
+    let (_, offer) = save_offering_link(&mut vault, &to, "me", "app-pw").unwrap();
+    let offer = offer.unwrap();
+    assert!(!offer.same_password);
+    // A yes without the new password links nothing: the app's password would be lost.
+    assert_eq!(
+        link_into(&mut vault, &offer, false).unwrap(),
+        Linked::Unchanged
+    );
+    let site = vault.get_item(&site_id).unwrap();
+    assert_eq!(site.password, "site-pw");
+    assert_eq!(site.urls.len(), 1);
+    assert_eq!(link_into(&mut vault, &offer, true).unwrap(), Linked::Linked);
+    let site = vault.get_item(&site_id).unwrap();
+    assert_eq!(site.password, "app-pw");
+    assert_eq!(site.password_history.len(), 1);
+    assert_eq!(site.password_history[0].password, "site-pw");
+}
+
+#[test]
+fn no_link_is_offered_without_the_site_s_word_or_one_clear_login() {
+    let signer = [1; 32];
+    // The app alone (the site doesn't list it): no offer.
+    let mut vault = test_vault();
+    vault
+        .add_item(&ItemData::login("Bank", "me", "pw", "https://bank.example"))
+        .unwrap();
+    let alone = app_with_signers("com.example.bank", vec![signer]);
+    assert_eq!(
+        save_offering_link(&mut vault, &alone, "me", "pw")
+            .unwrap()
+            .1,
+        None
+    );
+    // Another username, two logins of the site for the account, a guarded one, an empty
+    // username: no offer.
+    let cases: [(&[(&str, bool)], &str); 4] = [
+        (&[("you", false)], "me"),
+        (&[("me", false), ("me", false)], "me"),
+        (&[("me", true)], "me"),
+        (&[("", false)], ""),
+    ];
+    for (logins, username) in cases {
+        let mut vault = test_vault();
+        for (user, guarded) in logins {
+            let mut bank = ItemData::login("Bank", user, "pw", "https://bank.example");
+            bank.reprompt = *guarded;
+            vault.add_item(&bank).unwrap();
+        }
+        let to = listed_bank_app(signer);
+        let (_, offer) = save_offering_link(&mut vault, &to, username, "pw").unwrap();
+        assert_eq!(offer, None, "{logins:?}");
+    }
+    // A site login changed after the offer (guarded meanwhile): nothing is linked.
+    let mut vault = test_vault();
+    let site_id = vault
+        .add_item(&ItemData::login("Bank", "me", "pw", "https://bank.example"))
+        .unwrap();
+    let (_, offer) = save_offering_link(&mut vault, &listed_bank_app(signer), "me", "pw").unwrap();
+    let mut site = vault.get_item(&site_id).unwrap();
+    site.reprompt = true;
+    vault.update_item(&site_id, &site).unwrap();
+    assert_eq!(
+        link_into(&mut vault, &offer.unwrap(), true).unwrap(),
+        Linked::Unchanged
+    );
+}
+
 /// RFC 6238's key ("12345678901234567890" in Base32).
 const RFC_KEY: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 

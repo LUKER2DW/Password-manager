@@ -167,6 +167,8 @@ mod error {
     pub const BAD_TAGS: i32 = 225;
     /// The expiry date isn't a date (YYYY-MM-DD).
     pub const BAD_DATE: i32 = 226;
+    /// The editor's Android app isn't a package name (`vault_core::app_address`).
+    pub const BAD_APP_PACKAGE: i32 = 227;
 }
 
 /// The sheets that ask for a password (app.slint `ask`, `confirming`).
@@ -226,6 +228,7 @@ mod editor {
     pub const IDENTITY: i32 = 5;
 }
 
+mod apps;
 mod attachments;
 mod attempts;
 mod each_use;
@@ -669,6 +672,10 @@ struct State {
     link_to: Option<ItemId>,
     link_rows: Vec<ItemId>,
     replace_code: bool,
+    /// A login just saved from an app that a site lists, which could share the site's login
+    /// instead (`autofill::LinkOffer`), with its number for the question's answer.
+    app_link: Option<(u64, crate::autofill::LinkOffer)>,
+    app_links_made: u64,
 }
 
 thread_local! {
@@ -820,6 +827,8 @@ impl Controller {
                 link_to: None,
                 link_rows: Vec::new(),
                 replace_code: false,
+                app_link: None,
+                app_links_made: 0,
                 lock_after: LOCK_CHOICES[usize::from(prefs.lock_choice).min(2)],
             }),
             tick: Timer::default(),
@@ -1068,6 +1077,11 @@ impl Controller {
             }
         });
         on!(on_edit_code, |c, index| c.edit_code(index));
+        on!(on_copy_app, |c, index| c.copy_app(index));
+        on!(on_ed_remove_app, |c, index| c.editor_remove_app(index));
+        on!(on_ed_add_app, |c| {
+            c.editor_add_app();
+        });
         on!(on_open_website, |c| {
             let website = c.app().get_d_website();
             c.open_link(&website);
@@ -2396,6 +2410,7 @@ impl Controller {
             state.export_pending = None;
             state.import_pending = None;
             state.ssh_pending = None;
+            state.app_link = None;
         }
         *self.icons.borrow_mut() = icons::Icons::default();
         let app = self.app();
@@ -2702,12 +2717,28 @@ impl Controller {
                     6 => item.passkeys > 0,
                     _ => true,
                 };
-                let text = format!("{} {} {}", item.title, item.username, item.url).to_lowercase();
+                let text = format!(
+                    "{} {} {} {}",
+                    item.title,
+                    item.username,
+                    item.url,
+                    item.apps.join(" ")
+                )
+                .to_lowercase();
+                // `app:` finds the logins an Android app uses (`app:` alone, every one with
+                // an app), as on the desktop (`view::matches_search`).
+                let matches = |word: &String| match word.strip_prefix(view::APP_SEARCH) {
+                    Some(package) => item
+                        .apps
+                        .iter()
+                        .any(|app| app.to_lowercase().contains(package)),
+                    None => text.contains(word.as_str()),
+                };
                 if !fits
                     || folders
                         .as_ref()
                         .is_some_and(|inside| !item.folder.is_some_and(|f| inside.contains(&f)))
-                    || !words.iter().all(|word| text.contains(word))
+                    || !words.iter().all(matches)
                 {
                     continue;
                 }
@@ -2788,7 +2819,16 @@ impl Controller {
         let item_id = *id;
         let check = self.check_for(vault, &item);
         let open = check == 0;
-        let website = item.urls.first().cloned().unwrap_or_default();
+        // An Android app's address is no website: it has rows of its own.
+        let website = view::web_urls(&item.urls)
+            .first()
+            .map(|url| (*url).clone())
+            .unwrap_or_default();
+        app.set_d_apps(if item.kind == ItemKind::Login {
+            apps::rows(&item.urls)
+        } else {
+            ModelRc::default()
+        });
         app.set_d_title(item.title.as_str().into());
         app.set_d_initial(initial(&item.title));
         app.set_d_tint(tint(
@@ -2926,6 +2966,7 @@ impl Controller {
         app.set_d_has_password(false);
         app.set_d_has_code(false);
         app.set_d_wide(false);
+        app.set_d_apps(ModelRc::default());
         app.set_d_check(0);
         app.set_d_card_code(SharedString::new());
         app.set_d_has_card_code(false);
@@ -3159,7 +3200,10 @@ impl Controller {
                     (item.username.clone(), notice::USERNAME_COPIED)
                 } else {
                     (
-                        item.urls.first().cloned().unwrap_or_default(),
+                        view::web_urls(&item.urls)
+                            .first()
+                            .map(|url| (*url).clone())
+                            .unwrap_or_default(),
                         notice::WEBSITE_COPIED,
                     )
                 };
@@ -3358,9 +3402,11 @@ impl Controller {
             PhoneWindow::set_ed_ssh_host,
             PhoneWindow::set_ed_ssh_port,
             PhoneWindow::set_ed_code,
+            PhoneWindow::set_ed_new_app,
         ] {
             clear(&app, SharedString::new());
         }
+        app.set_ed_apps(ModelRc::default());
         app.set_ed_favorite(false);
         app.set_ed_reprompt(false);
         app.set_ed_no_browser(false);
@@ -3422,7 +3468,14 @@ impl Controller {
         if let Some(item) = &item {
             app.set_ed_title(item.title.as_str().into());
             app.set_ed_username(item.username.as_str().into());
-            app.set_ed_website(item.urls.first().cloned().unwrap_or_default().into());
+            app.set_ed_website(
+                view::web_urls(&item.urls)
+                    .first()
+                    .map(|url| url.as_str())
+                    .unwrap_or_default()
+                    .into(),
+            );
+            app.set_ed_apps(apps::rows(&item.urls));
             app.set_ed_notes(item.notes.as_str().into());
             app.set_ed_favorite(item.favorite);
             app.set_ed_reprompt(item.reprompt);
@@ -3532,6 +3585,10 @@ impl Controller {
         } else {
             String::new()
         };
+        // An app typed but not added yet is added now (or its mistake shown).
+        if kind == editor::LOGIN && !self.editor_add_app() {
+            return;
+        }
         let folder = self.folder_at(app.get_ed_folder());
         let glyph = app.get_ed_glyph().to_string();
         let look = view::IconLook::new(&glyph, app.get_ed_glyph_color(), app.get_ed_glyph_bg());
@@ -3625,18 +3682,10 @@ impl Controller {
             if !matches!(kind, editor::AUTHENTICATOR | editor::SSH | editor::IDENTITY) {
                 item.password = password.to_string();
             }
-            // The first website is the one edited here (logins); any others stay.
-            match (
-                item.urls.first_mut(),
-                website.is_empty() || kind != editor::LOGIN,
-            ) {
-                (Some(_), true) if kind != editor::LOGIN => {}
-                (Some(first), false) => *first = website,
-                (Some(_), true) => {
-                    item.urls.remove(0);
-                }
-                (None, false) => item.urls.push(website),
-                (None, true) => {}
+            // The first website is the one edited here (logins), any others stay; the Android
+            // apps are the editor's rows.
+            if kind == editor::LOGIN {
+                item.urls = view::edited_urls(&item.urls, &website, &self.editor_app_addresses());
             }
         }
         if item.kind == ItemKind::Login {
