@@ -7750,7 +7750,7 @@ dependencies = [
 
 [[package]]
 name = "vault-cli"
-version = "0.4.7"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -7804,7 +7804,7 @@ dependencies = [
 
 [[package]]
 name = "vault-desktop"
-version = "0.4.7"
+version = "0.5.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -7869,7 +7869,7 @@ dependencies = [
 
 [[package]]
 name = "vault-mobile"
-version = "0.4.7"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7897,7 +7897,7 @@ dependencies = [
 
 [[package]]
 name = "vault-mobile-android"
-version = "0.4.7"
+version = "0.5.0"
 dependencies = [
  "jni 0.21.1",
  "ndk-context",
@@ -7984,7 +7984,7 @@ dependencies = [
 
 [[package]]
 name = "vault-server"
-version = "0.4.7"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
