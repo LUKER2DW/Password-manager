@@ -315,9 +315,14 @@ pub struct VaultSettings {
     /// The colour of the tile under the icon, from the same palette (0 = a wash of the icon's
     /// colour). (Format v12.)
     pub icon_background: u8,
+    /// The order the person gave the Authenticator's codes (held and dragged, on any device):
+    /// item ids, the codes not in it after them by title. (Format v13.)
+    pub code_order: Vec<ItemId>,
 }
 
 impl VaultSettings {
+    /// Most ids kept in the order of the codes.
+    pub const MAX_CODE_ORDER: usize = 10_000;
     pub const DEFAULT_HISTORY_LIMIT: u16 = 10;
     pub const MAX_HISTORY_LIMIT: u16 = 100;
     pub const MAX_NAME_CHARS: usize = 60;
@@ -344,6 +349,30 @@ impl Default for VaultSettings {
             icon: String::new(),
             icon_color: 0,
             icon_background: 0,
+            code_order: Vec::new(),
+        }
+    }
+}
+
+/// Vault settings as stored by format v12 (before the order of the codes).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VaultSettingsV12 {
+    pub(crate) name: String,
+    pub(crate) history_limit: u16,
+    pub(crate) icon: String,
+    pub(crate) icon_color: u8,
+    pub(crate) icon_background: u8,
+}
+
+impl VaultSettingsV12 {
+    pub(crate) fn upgrade(self) -> VaultSettings {
+        VaultSettings {
+            name: self.name,
+            history_limit: self.history_limit,
+            icon: self.icon,
+            icon_color: self.icon_color,
+            icon_background: self.icon_background,
+            code_order: Vec::new(),
         }
     }
 }

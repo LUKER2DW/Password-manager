@@ -10,7 +10,7 @@ use crate::{
     format::{
         self, ItemRecord, KeySlot, PartsSlot, SlotKind, VaultBody, VaultBodyV0, VaultBodyV1,
         VaultBodyV2, VaultBodyV3, VaultBodyV4, VaultBodyV5, VaultBodyV6, VaultBodyV10,
-        VaultBodyV11, VaultHeader,
+        VaultBodyV11, VaultBodyV12, VaultHeader,
     },
     guard::{GuardKeySlots, GuardOpened, GuardSlot, WrappedGuardKey},
     item::{
@@ -456,6 +456,17 @@ impl Vault {
                     sync: old.sync,
                 }
             }
+            12 => {
+                let old: VaultBodyV12 = format::decode_exact(plain)?;
+                VaultBody {
+                    revision: old.revision,
+                    items: old.items,
+                    folders: old.folders,
+                    settings: old.settings.upgrade(),
+                    guard: old.guard,
+                    sync: old.sync,
+                }
+            }
             _ => format::decode_exact(plain)?,
         };
         body.guard.validate()?;
@@ -529,6 +540,7 @@ impl Vault {
             || !VaultSettings::is_icon_name(&settings.icon)
             || settings.icon_color > VaultSettings::MAX_ICON_COLOR
             || settings.icon_background > VaultSettings::MAX_ICON_COLOR
+            || settings.code_order.len() > VaultSettings::MAX_CODE_ORDER
         {
             return Err(Error::InvalidName);
         }

@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 use crate::{
     Error, Folder, ItemGuard, ItemId, KdfParams, PasswordKdf, Result, VaultSettings,
     guard::ItemGuardV5,
-    item::{FolderV1, FolderV3, FolderV10, VaultSettingsV11},
+    item::{FolderV1, FolderV3, FolderV10, VaultSettingsV11, VaultSettingsV12},
     sync::{SyncState, SyncStateV10},
 };
 
@@ -32,8 +32,10 @@ pub(crate) const MAGIC: &[u8; 8] = b"PMVAULT\0";
 /// v11 = the trash, archived items, templates, identities, tags and an expiry date, each item's
 /// earlier versions (with its secrets), items and folders kept out of the browser, and
 /// tombstones that name the versions they delete;
-/// v12 = the vault's icon and its two colours in the vault settings.
-pub(crate) const FORMAT_VERSION: u16 = 12;
+/// v12 = the vault's icon and its two colours in the vault settings;
+/// v13 = the order of the Authenticator's codes in the vault settings, so it follows the vault
+/// to every device.
+pub(crate) const FORMAT_VERSION: u16 = 13;
 /// Last version whose header has Argon2id parameters only.
 const LAST_ARGON2_ONLY_VERSION: u16 = 5;
 /// Last version whose header has no recovery parts.
@@ -174,6 +176,17 @@ pub(crate) struct VaultBody {
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<Folder>,
     pub(crate) settings: VaultSettings,
+    pub(crate) guard: ItemGuard,
+    pub(crate) sync: SyncState,
+}
+
+/// Body layout of format v12 (vault settings without the order of the codes).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VaultBodyV12 {
+    pub(crate) revision: u64,
+    pub(crate) items: Vec<ItemRecord>,
+    pub(crate) folders: Vec<Folder>,
+    pub(crate) settings: VaultSettingsV12,
     pub(crate) guard: ItemGuard,
     pub(crate) sync: SyncState,
 }

@@ -750,10 +750,10 @@ fn foreign_files_and_future_versions_are_rejected() {
         Err(Error::NotAVault)
     ));
     let mut bytes = f.vault.to_bytes().unwrap();
-    bytes[8] = 13; // format_version = 13: from the future
+    bytes[8] = 14; // format_version = 14: from the future
     assert!(matches!(
         Vault::open(&bytes, Unlock::Recovery(&f.recovery_key)),
-        Err(Error::UnsupportedVersion(13))
+        Err(Error::UnsupportedVersion(14))
     ));
     // Relabelling a current file as an older version never opens it: the header no longer
     // parses in the old layout, and where it does (v5, same body layout aside) the version is

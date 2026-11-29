@@ -1,6 +1,6 @@
-# Vault File Format — v12
+# Vault File Format — v13
 
-> Status: **draft v12**, not stable. v0–v11 files are still read and upgraded to v12 on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
+> Status: **draft v13**, not stable. v0–v12 files are still read and upgraded to v13 on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
 > Structures are serialized with [postcard](https://postcard.jamesmunns.com/wire-format) 1.x
 > (stable wire format). Integers in the file envelope are little-endian.
 
@@ -139,6 +139,7 @@ struct VaultSettings {
     icon: String,            // v12: the vault's line icon (≤ 32 of a–z, 0–9, "-"), "" = initial
     icon_color: u8,          // v12: the icon's colour index 0–9, 0 = the icon's own
     icon_background: u8,     // v12: its tile's colour index 0–9, 0 = a wash of the icon's colour
+    code_order: Vec<[u8; 16]>, // v13: item ids in the order given to the Authenticator's codes (≤ 10 000)
 }
 
 struct Folder {
@@ -277,7 +278,7 @@ A v0 file has no `folders` in the body and its items end after `updated_at`; a v
 items after `password_changed_at`; a v3 file's folders end after `color`; v3 and v4 items end
 after `icon_url`. When an older file is opened, every item is decrypted with its old layout and
 re-encrypted with the current layout in memory (same ids and revisions, new item keys); the next
-save writes a v12 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
+save writes a v13 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
 A v0–v6 body has no `sync`; it is read as never synced (no writer, no tombstones, revisions
 at 0). The item layout is unchanged in v7. A v0–v7 header ends after `slots` (no `parts`); the
 body and items are unchanged in v8. Such a vault keeps its Recovery Key until a new emergency
@@ -292,7 +293,13 @@ browser, no versions); their sealed secrets end after `passkey_keys`. A v7–v10
 tombstones end after `deleted_at`, and v4–v10 folders after `icon_url` (every browser reaches
 them). A v2–v11 body's `settings` end after `history_limit` (no icon: the vault shows its
 initial); the items and everything else are unchanged in v12, so v11 items are read as they
-are.
+are. A v2–v12 body's `settings` end after `icon_background` (no order of the codes: they are
+listed by title); nothing else changes in v13.
+
+**Order of the codes (v13).** `code_order` lists the items whose one-time codes the person put
+in an order (held and dragged, on any device); codes not in it follow, by title. An id of an item
+that is gone or has no code is skipped. It lives in `settings`, so it follows the vault through
+sync like its name: the copy with the later `settings_changed_at` wins (SYNC.md §4).
 
 **Vault icon (v12).** The icon and its two colours live in `settings`, so they follow the vault
 through sync like its name: the copy with the later `settings_changed_at` wins (SYNC.md §4). An

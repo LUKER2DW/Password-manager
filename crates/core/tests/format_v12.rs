@@ -339,6 +339,54 @@ fn the_fixture_merges_with_a_copy_from_its_other_device() {
     assert_eq!(seen.revision(&DeviceId::from_bytes(PHONE)), Some(2));
 }
 
+#[test]
+fn the_v12_fixture_is_upgraded_on_save() {
+    let bytes = std::fs::read(fixture_dir().join("vault-v12.bin")).unwrap();
+    let (secret_key, [a, b, c]) = credentials();
+    let unlock = || Unlock::Password {
+        password: PASSWORD,
+        secret_key: &secret_key,
+    };
+    let mut vault = Vault::open(&bytes, unlock()).unwrap();
+    let saved = vault.to_bytes().unwrap();
+    assert_eq!(&saved[8..10], &13u16.to_le_bytes());
+    let mut reopened = Vault::open(&saved, unlock()).unwrap();
+    // The settings keep their name, history limit and icon; the codes have no order yet.
+    let settings = reopened.settings().clone();
+    assert_eq!(settings.name, VAULT_NAME);
+    assert_eq!(
+        (
+            settings.icon.as_str(),
+            settings.icon_color,
+            settings.icon_background
+        ),
+        VAULT_ICON
+    );
+    assert!(settings.code_order.is_empty());
+    assert_eq!(reopened.item_ids().count(), 6);
+    assert!(reopened.unlock_secrets(GUARD_PIN).unwrap());
+    let (folder, one_browser) = folders(&reopened);
+    assert_eq!(
+        read(&reopened),
+        expected_items(Some(folder), Some(one_browser))
+    );
+    assert!(Vault::open(&saved, Unlock::Parts([&a, &b, &c])).is_ok());
+    // An order given now is kept in the vault.
+    let login = reopened
+        .item_ids()
+        .find(|id| reopened.get_item(id).unwrap().title == "Fixture Login")
+        .unwrap();
+    reopened
+        .set_settings(VaultSettings {
+            code_order: vec![login],
+            ..settings
+        })
+        .unwrap();
+    let again = Vault::open(&reopened.to_bytes().unwrap(), unlock()).unwrap();
+    assert_eq!(again.settings().code_order, [login]);
+    assert_eq!(again.settings().name, VAULT_NAME);
+}
+
 /// Regenerates the fixture. Run only when intentionally creating a new format version:
 /// `cargo test -p vault-core --test format_v12 -- --ignored`
 #[test]
@@ -365,6 +413,7 @@ fn generate_fixture() {
             icon: VAULT_ICON.0.into(),
             icon_color: VAULT_ICON.1,
             icon_background: VAULT_ICON.2,
+            code_order: Vec::new(),
         })
         .unwrap();
     let folder = vault.add_folder(FOLDER).unwrap();
