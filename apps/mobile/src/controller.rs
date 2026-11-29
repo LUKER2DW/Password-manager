@@ -317,6 +317,8 @@ mod notice {
     pub const CODE_LINKED: i32 = 221;
     /// An SSH private key shows only after a check, and this phone has none to ask.
     pub const KEY_NEEDS_CHECK: i32 = 222;
+    /// The link sheet's yes changed nothing: the logins changed meanwhile.
+    pub const NOT_LINKED: i32 = 223;
 }
 
 /// How long a copied secret may stay on the clipboard (Settings), in seconds.
@@ -676,6 +678,9 @@ struct State {
     /// instead (`autofill::LinkOffer`), with its number for the question's answer.
     app_link: Option<(u64, crate::autofill::LinkOffer)>,
     app_links_made: u64,
+    /// The offers for apps' logins that waited in the drop box, asked in the app (the link
+    /// sheet) one at a time once the unlock added them.
+    link_sheet: std::collections::VecDeque<crate::autofill::LinkOffer>,
 }
 
 thread_local! {
@@ -829,6 +834,7 @@ impl Controller {
                 replace_code: false,
                 app_link: None,
                 app_links_made: 0,
+                link_sheet: std::collections::VecDeque::new(),
                 lock_after: LOCK_CHOICES[usize::from(prefs.lock_choice).min(2)],
             }),
             tick: Timer::default(),
@@ -1078,6 +1084,7 @@ impl Controller {
         });
         on!(on_edit_code, |c, index| c.edit_code(index));
         on!(on_copy_app, |c, index| c.copy_app(index));
+        on!(on_link_answer, |c, link| c.answer_link_sheet(link));
         on!(on_ed_remove_app, |c, index| c.editor_remove_app(index));
         on!(on_ed_add_app, |c| {
             c.editor_add_app();
@@ -2411,7 +2418,9 @@ impl Controller {
             state.import_pending = None;
             state.ssh_pending = None;
             state.app_link = None;
+            state.link_sheet.clear();
         }
+        self.show_link_offer();
         *self.icons.borrow_mut() = icons::Icons::default();
         let app = self.app();
         app.set_import_name(SharedString::new());

@@ -71,6 +71,20 @@ pub trait Fetch {
     fn fetch_include(&self, address: &str) -> Result<Vec<u8>, String>;
 }
 
+/// No request at all: every fetch fails, so only an answer kept already counts.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Offline;
+
+impl Fetch for Offline {
+    fn fetch(&self, _: &str) -> Result<Vec<u8>, String> {
+        Err("offline".into())
+    }
+
+    fn fetch_include(&self, _: &str) -> Result<Vec<u8>, String> {
+        Err("offline".into())
+    }
+}
+
 /// The real request (`vault_platform::asset_links`).
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Copy, Default)]
@@ -318,6 +332,21 @@ impl<F: Fetch> Links for Checked<'_, F> {
         write_kept(self.folder, &mut kept, self.now);
         linked
     }
+}
+
+/// The tests: an answer kept in `folder`, as a check at `now` would have kept it.
+#[cfg(test)]
+pub(crate) fn keep_answer(
+    folder: &Path,
+    site: &str,
+    package: &str,
+    signers: &[[u8; 32]],
+    linked: bool,
+    now: i64,
+) {
+    let mut kept = read_kept(folder);
+    kept.insert(key(site, package, signers), Kept { linked, at: now });
+    write_kept(folder, &mut kept, now);
 }
 
 // ---- the folder the answers live in ----

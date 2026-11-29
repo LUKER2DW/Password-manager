@@ -786,6 +786,11 @@ struct Dropped {
     /// Needed only to preserve key-rotation matching while this signed app login is waiting.
     #[serde(default)]
     app_signer_history: Vec<[u8; 32]>,
+    /// The website the app's fields named, when that site listed the app at the save
+    /// ([`To::Linked`]): at the unlock, the offer to link the app to that site's login is made
+    /// once the site's list says so again ([`DropLink`]). Absent in older entries.
+    #[serde(default)]
+    site: Option<String>,
 }
 
 fn drop_path(folder: &Path, vault_id: &str) -> PathBuf {
@@ -857,6 +862,10 @@ pub fn keep_locked(home: &Path, from: &Recipient, username: &str, password: &str
             .app()
             .map(|app| app.signers[1..].to_vec())
             .unwrap_or_default(),
+        site: match &from.0 {
+            To::Linked(_, site) => Some(site.clone()),
+            _ => None,
+        },
     };
     let Ok(plain) = serde_json::to_vec(&dropped).map(Zeroizing::new) else {
         return false;
@@ -868,10 +877,43 @@ pub fn keep_locked(home: &Path, from: &Recipient, username: &str, password: &str
     write_drop(home, &info.id_hex, &file)
 }
 
+/// A login that waited in the drop box, as the unlock adds it.
+pub(crate) struct Waiting {
+    pub item: ItemData,
+    /// Saved from an app whose fields named a site that listed it then.
+    pub link: Option<DropLink>,
+}
+
+/// An app's login that waited in the drop box, saved while the site its fields named listed
+/// the app: once added, and once the site's list says so again ([`Self::proven`]), it may be
+/// offered the site's login ([`Self::offer`]), as a save with the vault open is.
+#[derive(Debug, Clone)]
+pub(crate) struct DropLink {
+    app: App,
+    site: String,
+}
+
+impl DropLink {
+    /// Whether the site lists the app for its sign-ins (the kept answer, or the site's file).
+    pub fn proven(&self, links: &dyn Links) -> bool {
+        links.lists(&self.site, &self.app.package, &self.app.signers)
+    }
+
+    /// The offer for the app's login `app_item`, added from the drop box, once [`Self::proven`].
+    pub fn offer(&self, vault: &Vault, app_item: ItemId) -> Option<LinkOffer> {
+        let own = vault.get_item(&app_item).ok()?;
+        // Still the app's own login, as it was added.
+        if own.kind != ItemKind::Login || own.urls != [self.app.address()] {
+            return None;
+        }
+        link_offer(vault, &self.app, &self.site, app_item)
+    }
+}
+
 /// At unlock: the logins saved while the vault was locked, as items to add (the drop box is
 /// made when there is none). One whose account has a login behind the item lock goes behind it
 /// too. Call [`empty_drop_box`] once they are safely saved.
-pub(crate) fn dropped_logins(folder: &Path, vault: &Vault) -> Vec<ItemData> {
+pub(crate) fn dropped_logins(folder: &Path, vault: &Vault) -> Vec<Waiting> {
     let id = vault.id_hex();
     let Some(file) = read_drop(folder, &id) else {
         make_drop_box(folder, vault);
@@ -892,6 +934,13 @@ pub(crate) fn dropped_logins(folder: &Path, vault: &Vault) -> Vec<ItemData> {
             item.password.clone_from(&dropped.password);
             item.urls = vec![dropped.url.clone()];
             let place = To::of_saved(&dropped.url, &dropped.app_signer_history);
+            let link = match (&place, &dropped.site) {
+                (Some(To::App(app)), Some(site)) => Some(DropLink {
+                    app: app.clone(),
+                    site: site.clone(),
+                }),
+                _ => None,
+            };
             item.reprompt = account_logins(vault, &dropped.username).any(|(_, saved)| {
                 saved.reprompt
                     && match &place {
@@ -905,7 +954,7 @@ pub(crate) fn dropped_logins(folder: &Path, vault: &Vault) -> Vec<ItemData> {
                         }),
                     }
             });
-            Some(item)
+            Some(Waiting { item, link })
         })
         .collect()
 }
@@ -979,8 +1028,8 @@ pub(crate) fn save_into(
 }
 
 /// [`save_into`], and when the new login is an app's that a site lists ([`To::Linked`]) and
-/// the vault has one login for that site and username, the offer to link the app to it
-/// ([`link_into`]). Nothing is linked here.
+/// the vault has logins of that site for the same username, the offer to link the app to one
+/// of them ([`link_into`]). Nothing is linked here.
 pub(crate) fn save_offering_link(
     vault: &mut Vault,
     from: &Recipient,
@@ -989,19 +1038,25 @@ pub(crate) fn save_offering_link(
 ) -> vault_core::Result<(Kept, Option<LinkOffer>)> {
     let kept = save_kept(vault, from, username, password)?;
     let offer = match (&kept, &from.0) {
-        (Kept::Added, To::Linked(app, site)) => link_offer(vault, app, site, username, password),
+        (Kept::Added, To::Linked(app, site)) => {
+            let address = app.address();
+            account_logins(vault, username)
+                .filter(|(_, saved)| saved.urls == [address.clone()])
+                .map(|(id, _)| id)
+                .last()
+                .and_then(|app_item| link_offer(vault, app, site, app_item))
+        }
         _ => None,
     };
     Ok((kept, offer))
 }
 
-/// A login of a site that lists an app, which that app could use instead of the login of its
-/// own saved just now: the site login gets the app's address, the app's login goes to the
-/// trash. Made only by [`save_offering_link`]: the site's list was checked.
+/// Logins of a site that lists an app, which that app could use instead of the login of its
+/// own saved just now: the one the person picks gets the app's address, the app's login goes
+/// to the trash. Made only by [`save_offering_link`] and [`DropLink::offer`]: the site's list
+/// was checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkOffer {
-    /// The site's login.
-    site_item: ItemId,
     /// The app's login saved just now.
     app_item: ItemId,
     /// The app's signed address.
@@ -1010,41 +1065,72 @@ pub struct LinkOffer {
     pub site: String,
     /// The app's package, for the question.
     pub package: String,
-    /// The site login has the password the app saved: linking changes no password.
+    /// The site's logins for that username, by title; never one behind the item lock.
+    pub choices: Vec<LinkChoice>,
+}
+
+/// One of the site's logins a [`LinkOffer`] names: nothing secret, all of it shown while the
+/// vault is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkChoice {
+    item: ItemId,
+    pub title: String,
+    pub username: String,
+    /// Its address that fits the site, as the list shows it (`bank.example`).
+    pub website: String,
+    /// It has the password the app saved: linking it changes no password.
     pub same_password: bool,
 }
 
-fn link_offer(
-    vault: &Vault,
-    app: &App,
-    site: &str,
-    username: &str,
-    password: &str,
-) -> Option<LinkOffer> {
-    if username.trim().is_empty() {
+/// The offer for the app's login `app_item`, just added: the logins of `site` for its
+/// username that it could share instead. A login behind the item lock is left out: its
+/// password isn't compared nor is it changed without its check, which the save prompt of
+/// another app (or the unlock) is not; the person can still add the app to it in the editor.
+fn link_offer(vault: &Vault, app: &App, site: &str, app_item: ItemId) -> Option<LinkOffer> {
+    let own = vault.get_item(&app_item).ok()?;
+    if own.username.trim().is_empty() || behind_lock(vault, &own) {
         return None;
     }
     let at_site = To::Site(site.to_owned());
-    let address = app.address();
-    let mut found = account_logins(vault, username).filter(|(_, item)| {
-        item.is_active() && !item.no_browser && at_site.fits(item) && !app.fits_any(item)
-    });
-    let (site_item, item) = found.next()?;
-    // Two logins of the site for that account: which one is meant isn't known.
-    if found.next().is_some() || behind_lock(vault, &item) {
+    let mut choices: Vec<LinkChoice> = account_logins(vault, &own.username)
+        .filter(|(id, item)| {
+            *id != app_item
+                && item.is_active()
+                && !item.no_browser
+                && at_site.fits(item)
+                && !app.fits_any(item)
+                && !behind_lock(vault, item)
+        })
+        .map(|(id, item)| LinkChoice {
+            item: id,
+            website: item
+                .urls
+                .iter()
+                .find(|url| site_matches(url, site))
+                .map(|url| url.strip_prefix("https://").unwrap_or(url))
+                .unwrap_or(site)
+                .trim_end_matches('/')
+                .to_owned(),
+            same_password: item.password == own.password,
+            title: item.title.clone(),
+            username: item.username.clone(),
+        })
+        .collect();
+    if choices.is_empty() {
         return None;
     }
-    let app_item = account_logins(vault, username)
-        .filter(|(id, saved)| *id != site_item && saved.urls == [address.clone()])
-        .map(|(id, _)| id)
-        .last()?;
+    choices.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.website.cmp(&b.website))
+    });
     Some(LinkOffer {
-        site_item,
         app_item,
-        address,
+        address: app.address(),
         site: site.to_owned(),
         package: app.package.clone(),
-        same_password: item.password == password,
+        choices,
     })
 }
 
@@ -1064,23 +1150,27 @@ pub enum Linked {
     /// The site login has the app's address (and, when asked, the app's password); the app's
     /// own login is in the trash.
     Linked,
-    /// Nothing changed: the logins are no longer as they were offered, or the passwords differ
-    /// and the person didn't take the new one.
+    /// Nothing changed: the logins are no longer as they were offered, the choice isn't one of
+    /// the offer's, or the passwords differ and the person didn't take the new one.
     Unchanged,
 }
 
-/// Links the app of `offer` to its site's login, as the person answered: the site login's
-/// password stays unless `take_password` (the app's then replaces it, the old one in its
-/// history); with different passwords and no `take_password`, nothing is linked. Everything
-/// is checked again: the two logins must still be what was offered, the site's out of the item
-/// lock.
+/// Links the app of `offer` to the site's login the person chose (`choice`, of
+/// [`LinkOffer::choices`]): that login's password stays unless `take_password` (the app's then
+/// replaces it, the old one in its history); with different passwords and no `take_password`,
+/// nothing is linked. Everything is checked again: the two logins must still be what was
+/// offered, out of the item lock.
 pub(crate) fn link_into(
     vault: &mut Vault,
     offer: &LinkOffer,
+    choice: usize,
     take_password: bool,
 ) -> vault_core::Result<Linked> {
+    let Some(chosen) = offer.choices.get(choice) else {
+        return Ok(Linked::Unchanged);
+    };
     let (Ok(mut site), Ok(app)) = (
-        vault.get_item(&offer.site_item),
+        vault.get_item(&chosen.item),
         vault.get_item(&offer.app_item),
     ) else {
         return Ok(Linked::Unchanged);
@@ -1108,7 +1198,7 @@ pub(crate) fn link_into(
     if !site.urls.contains(&offer.address) {
         site.urls.push(offer.address.clone());
     }
-    vault.update_item(&offer.site_item, &site)?;
+    vault.update_item(&chosen.item, &site)?;
     vault.trash_item(&offer.app_item)?;
     Ok(Linked::Linked)
 }

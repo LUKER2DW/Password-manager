@@ -444,42 +444,53 @@ const NOT_SAVED: jint = 0;
 const SAVED: jint = 1;
 const SAVED_BESIDE: jint = 2;
 
-/// `Autofill.linkOffer`: after a save, whether the app's new login could share its site's
-/// login instead (the site lists the app, the vault has one login there for the account):
-/// its number, the site, the app's package, and "1" when the passwords are the same; null
-/// when there is no offer.
+/// `Autofill.linkOffer`: after a save, whether the app's new login could share one of its
+/// site's logins instead (the site lists the app, the vault has logins there for the account,
+/// none behind the item lock): its number, the site, the app's package, then four strings per
+/// login (title, username, website, and "1" when the passwords are the same); null when there
+/// is no offer.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_passwordvault_phone_Autofill_linkOffer<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jobjectArray {
-    let Some((number, site, package, same)) = ask_app(|c| c.autofill_link_offer()) else {
+    let Some((number, offer)) = ask_app(|c| c.autofill_link_offer()) else {
         return ptr::null_mut();
     };
     let number = number.to_string();
-    strings(
-        &mut env,
-        &[&number, &site, &package, if same { "1" } else { "0" }],
-    )
+    let mut items: Vec<&str> = vec![&number, &offer.site, &offer.package];
+    for choice in &offer.choices {
+        items.extend([
+            choice.title.as_str(),
+            choice.username.as_str(),
+            choice.website.as_str(),
+            if choice.same_password { "1" } else { "0" },
+        ]);
+    }
+    strings(&mut env, &items)
 }
 
-/// `Autofill.link`: the person's answer to offer `number` (`LinkActivity`): 1 when the app
-/// was linked to the site's login, 0 when nothing changed.
+/// `Autofill.link`: the person's answer to offer `number` (`LinkActivity`), for the site's
+/// login `choice` of the offer: 1 when the app was linked to it, 0 when nothing changed.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_passwordvault_phone_Autofill_link<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     number: JString<'local>,
+    choice: jint,
     link: jboolean,
     take_password: jboolean,
 ) -> jint {
     let Some(number) = string(&mut env, &number).and_then(|n| n.parse::<u64>().ok()) else {
         return 0;
     };
+    let Ok(choice) = usize::try_from(choice) else {
+        return 0;
+    };
     let (link, take_password) = (link != 0, take_password != 0);
-    jint::from(ask_app(move |c| c.autofill_link(number, link, take_password)) == Some(true))
+    jint::from(ask_app(move |c| c.autofill_link(number, choice, link, take_password)) == Some(true))
 }
 
 /// `Autofill.save`: "Save to Vault?" from another app: into the open vault, or, while it is

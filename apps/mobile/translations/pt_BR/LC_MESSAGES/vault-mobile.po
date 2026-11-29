@@ -5327,3 +5327,38 @@ msgstr "Isso não é o nome de pacote de um app Android. Digite como a página d
 msgctxt "PhoneWindow"
 msgid "Logins appear in the keyboard's bar, an app a site lists can use that site's login and be linked to it, and a site's two-step code is offered in its field. Password health redrawn with a card for each problem and each login's problems in their colours. Codes show a line that runs out, act when the finger lets go and keep the order you give them on every device. Folders always within reach, and the vault's filters with their whole names."
 msgstr "Os logins aparecem na barra do teclado, um app que um site lista pode usar o login desse site e ser vinculado a ele, e o código de duas etapas de um site é oferecido no campo dele. A saúde das senhas foi redesenhada, com um card para cada problema e os problemas de cada login nas suas cores. Os códigos mostram uma linha que se esgota, agem quando o dedo solta e mantêm a ordem que você der em todos os aparelhos. As pastas sempre à mão, e os filtros do cofre com os nomes inteiros."
+msgctxt "Words"
+msgid "Not linked: the logins changed meanwhile. Both are kept."
+msgstr "Não vinculado: os logins mudaram nesse meio-tempo. Os dois ficam."
+
+msgctxt "LinkSheet"
+msgid "Link this app to the {} login?"
+msgstr "Vincular este app ao login de {}?"
+
+msgctxt "LinkSheet"
+msgid "{0} saved a login while the vault was locked, and {1} lists it as its own app. Vault has several logins for {1} with this username: choose the one the app signs in to. Linked, the app uses that login, its password and its one-time code, and the login it saved goes to the trash."
+msgstr "{0} salvou um login enquanto o cofre estava trancado, e {1} indica esse app como dele. O Vault tem vários logins de {1} com este usuário: escolha aquele com que o app entra. Vinculado, o app usa esse login, a senha e o código de uso único dele, e o login que ele salvou vai para a lixeira."
+
+msgctxt "LinkSheet"
+msgid "{0} saved a login while the vault was locked, and {1} lists it as its own app. Vault has a login for {1} with this username. Linked, the app uses that login, its password and its one-time code, and the login it saved goes to the trash."
+msgstr "{0} salvou um login enquanto o cofre estava trancado, e {1} indica esse app como dele. O Vault tem um login de {1} com este usuário. Vinculado, o app usa esse login, a senha e o código de uso único dele, e o login que ele salvou vai para a lixeira."
+
+msgctxt "LinkSheet"
+msgid "That login has another password. Linked, it takes the one the app saved, and its old one stays in its history."
+msgstr "Esse login tem outra senha. Vinculado, ele fica com a que o app salvou, e a antiga fica no histórico dele."
+
+msgctxt "LinkSheet"
+msgid "Link and update the password"
+msgstr "Vincular e atualizar a senha"
+
+msgctxt "LinkSheet"
+msgid "Link"
+msgstr "Vincular"
+
+msgctxt "LinkSheet"
+msgid "Keep them apart"
+msgstr "Manter separados"
+
+msgctxt "PhoneWindow"
+msgid "The app's package name, as its page in the store shows it after id=. Nothing fills in that app yet: the first time you sign in there, save the login when Android asks. Android then shows the app's signature, and from then on this login fills in that app only."
+msgstr "O nome de pacote do app, como a página dele na loja mostra depois de id=. Nada é preenchido nesse app ainda: na primeira vez que você entrar nele, salve o login quando o Android perguntar. O Android então mostra a assinatura do app, e a partir daí este login é preenchido só nesse app."

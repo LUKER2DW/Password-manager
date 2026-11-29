@@ -2729,15 +2729,20 @@ fn an_app_its_site_lists_is_linked_to_the_site_s_login_only_on_yes() {
         controller.autofill_save(&from, "me", "bank-pw"),
         Some(Kept::Added)
     );
-    let (number, site, package, same) = controller.autofill_link_offer().unwrap();
+    let (number, offer) = controller.autofill_link_offer().unwrap();
     assert_eq!(
-        (site.as_str(), package.as_str(), same),
-        ("bank.example", "com.example.bank", true)
+        (
+            offer.site.as_str(),
+            offer.package.as_str(),
+            offer.choices.len(),
+            offer.choices[0].same_password
+        ),
+        ("bank.example", "com.example.bank", 1, true)
     );
     // A stale answer does nothing; the right one links, once.
-    assert_eq!(controller.autofill_link(number + 1, true, false), None);
-    assert_eq!(controller.autofill_link(number, true, false), Some(true));
-    assert_eq!(controller.autofill_link(number, true, false), None);
+    assert_eq!(controller.autofill_link(number + 1, 0, true, false), None);
+    assert_eq!(controller.autofill_link(number, 0, true, false), Some(true));
+    assert_eq!(controller.autofill_link(number, 0, true, false), None);
     let file = phone.file();
     let bank = file
         .item_ids()
@@ -2782,6 +2787,99 @@ fn an_app_its_site_lists_is_linked_to_the_site_s_login_only_on_yes() {
         "the app has the site's login now"
     );
     assert_eq!(controller.autofill_link_offer(), None);
+}
+
+#[test]
+fn an_app_s_login_from_the_drop_box_is_offered_its_site_s_logins_after_the_unlock() {
+    let phone = Phone::open(|vault, _| {
+        for (title, url, password) in [
+            ("Bank", "https://bank.example", "app-pw"),
+            ("Bank business", "https://bank.example/business", "old-pw"),
+        ] {
+            vault
+                .add_item(&ItemData::login(title, "me", password, url))
+                .unwrap();
+        }
+    });
+    let app = &phone.app;
+    let from = Recipient::of_linked(
+        &Asker {
+            app: "com.example.bank".into(),
+            signers: vec![[7; 32]],
+            domain: Some("bank.example".into()),
+            ..Asker::default()
+        },
+        &BankLists,
+    )
+    .unwrap();
+    let folder = phone.path.parent().unwrap().to_owned();
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        .cast_signed();
+    // Saved while locked, twice; the second time the site's yes is no longer kept.
+    let waited = |answer: Option<bool>| {
+        app.invoke_lock_now();
+        assert!(autofill::keep_locked(&folder, &from, "me", "app-pw"));
+        let _ = std::fs::remove_file(folder.join(crate::asset_links::CACHE_FILE));
+        if let Some(linked) = answer {
+            crate::asset_links::keep_answer(
+                &folder,
+                "bank.example",
+                "com.example.bank",
+                &[[7; 32]],
+                linked,
+                now,
+            );
+        }
+        phone.unlock(PASSWORD);
+    };
+    waited(Some(true));
+    assert!(app.get_link_shown(), "asked once the unlock added it");
+    assert_eq!(app.get_link_site(), "bank.example");
+    assert_eq!(app.get_link_app(), "com.example.bank");
+    let choices = app.get_link_choices();
+    assert_eq!(choices.row_count(), 2);
+    assert_eq!(choices.row_data(0).unwrap().title, "Bank");
+    assert!(choices.row_data(0).unwrap().same);
+    assert!(!choices.row_data(1).unwrap().same);
+    assert_eq!(app.get_link_chosen(), -1, "several: the person picks one");
+    // A yes with nothing chosen links nothing.
+    app.invoke_link_answer(true);
+    assert!(!app.get_link_shown());
+    let apps_of = |title: &str| {
+        let file = phone.file();
+        file.item_ids()
+            .map(|id| file.get_item(&id).unwrap())
+            .find(|item| item.title == title && item.trashed_at == 0)
+            .map(|item| (item.urls.len(), item.password.clone()))
+    };
+    assert_eq!(apps_of("Bank"), Some((1, "app-pw".to_owned())));
+    assert_eq!(apps_of("com.example.bank").map(|(n, _)| n), Some(1));
+
+    // Again: the second login is chosen, and its password is the app's from now on.
+    waited(Some(true));
+    assert!(app.get_link_shown());
+    app.set_link_chosen(1);
+    app.invoke_link_answer(true);
+    assert!(!app.get_link_shown());
+    assert_eq!(apps_of("Bank business"), Some((2, "app-pw".to_owned())));
+    assert_eq!(apps_of("Bank"), Some((1, "app-pw".to_owned())));
+
+    // Without the site's word kept (and nothing fetched in the tests): not asked.
+    let file = phone.file();
+    let before = file.item_ids().count();
+    waited(None);
+    assert!(!app.get_link_shown());
+    assert_eq!(
+        phone.file().item_ids().count(),
+        before + 1,
+        "added all the same"
+    );
+    // A no from the site: not asked either.
+    waited(Some(false));
+    assert!(!app.get_link_shown());
 }
 
 #[test]

@@ -90,13 +90,17 @@ final class Autofill {
     }
 
     /**
-     * After {@link #save}: number, site, app package, and "1" when the passwords are the same,
-     * when the app's new login could share its site's login instead; null when not.
+     * After {@link #save}: number, site, app package, then title, username, website and "1"
+     * when the passwords are the same, for each of the site's logins the app's new login could
+     * share instead; null when not.
      */
     static native String[] linkOffer();
 
-    /** The person's answer to that offer ({@link LinkActivity}): 1 linked, 0 nothing changed. */
-    static native int link(String number, boolean link, boolean takePassword);
+    /**
+     * The person's answer to that offer ({@link LinkActivity}), for the site's login
+     * {@code choice}: 1 linked, 0 nothing changed.
+     */
+    static native int link(String number, int choice, boolean link, boolean takePassword);
 
     private static native String recipient(String app, byte[] signers, boolean browser,
             String domain, String scheme);

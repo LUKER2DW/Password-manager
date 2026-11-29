@@ -500,6 +500,38 @@ fn main() {
     camera.shot("search-app", "app: lists the logins Android apps use");
     app.set_search("".into());
     app.invoke_search_changed("".into());
+
+    // An app's login that waited in the drop box, offered its site's logins after the unlock.
+    let choice = |title: &str, website: &str, same: bool| vault_mobile::ui::LinkChoiceRow {
+        title: title.into(),
+        username: "test.person@example.com".into(),
+        website: website.into(),
+        same,
+    };
+    app.set_link_site("bank.example".into());
+    app.set_link_app("com.example.bank".into());
+    app.set_link_choices(slint::ModelRc::new(slint::VecModel::from(vec![choice(
+        "Bank",
+        "bank.example",
+        true,
+    )])));
+    app.set_link_chosen(0);
+    app.set_link_shown(true);
+    camera.shot(
+        "link-sheet",
+        "After the unlock: link the app that saved a login to its site's login?",
+    );
+    app.set_link_choices(slint::ModelRc::new(slint::VecModel::from(vec![
+        choice("Bank business", "bank.example/business", false),
+        choice("Bank personal", "bank.example", true),
+    ])));
+    app.set_link_chosen(0);
+    camera.shot(
+        "link-sheet-choose",
+        "Several logins of the site: the person picks one (another password: Link and update)",
+    );
+    app.set_link_shown(false);
+    app.set_link_chosen(-1);
     app.invoke_close_item();
 
     // ---- each kind's page and editor (M11 U20) ----

@@ -3,10 +3,29 @@
 //! by itself: the shell confirms with a fingerprint or the phone's lock before a password
 //! leaves.
 
-use vault_core::VaultSnapshot;
+use std::rc::Rc;
+
+use slint::{ModelRc, VecModel};
+use vault_core::{ItemId, Vault, VaultSnapshot};
 use zeroize::Zeroizing;
 
-use crate::autofill::{self, Code, Kept, LinkOffer, Linked, Login, Recipient};
+use crate::{
+    asset_links::{Cached, Checked},
+    autofill::{self, Code, DropLink, Kept, LinkOffer, Linked, Login, Recipient},
+    ui::LinkChoiceRow,
+};
+
+/// What fetches a site's file at the unlock's check (the tests and the browser build fetch
+/// nothing: without an answer kept there, there is no proof).
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+fn fetcher() -> crate::asset_links::Online {
+    crate::asset_links::Online
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn fetcher() -> crate::asset_links::Offline {
+    crate::asset_links::Offline
+}
 
 /// Seconds since 1970, for a code.
 fn now_seconds() -> u64 {
@@ -105,24 +124,24 @@ impl Controller {
         Some(kept)
     }
 
-    /// The offer the last save made, if any: its number, the site, the app's package, and
-    /// whether the site's login has the password the app saved.
-    pub fn autofill_link_offer(&self) -> Option<(u64, String, String, bool)> {
+    /// The offer the last save made, if any, with its number for the answer.
+    pub fn autofill_link_offer(&self) -> Option<(u64, LinkOffer)> {
         let state = self.state.borrow();
         state.vault.as_ref()?;
-        let (number, offer) = state.app_link.as_ref()?;
-        Some((
-            *number,
-            offer.site.clone(),
-            offer.package.clone(),
-            offer.same_password,
-        ))
+        state.app_link.clone()
     }
 
-    /// The person's answer to offer `number`: `link` yes or no, `take_password` when the app's
-    /// password replaces the site login's. `Some(true)` once linked and saved; `None` while
-    /// the vault is locked or the offer is gone. The offer is answered once.
-    pub fn autofill_link(&self, number: u64, link: bool, take_password: bool) -> Option<bool> {
+    /// The person's answer to offer `number`: `link` yes or no, to the site's login `choice`
+    /// (of the offer's choices), `take_password` when the app's password replaces that
+    /// login's. `Some(true)` once linked and saved; `None` while the vault is locked or the
+    /// offer is gone. The offer is answered once.
+    pub fn autofill_link(
+        &self,
+        number: u64,
+        choice: usize,
+        link: bool,
+        take_password: bool,
+    ) -> Option<bool> {
         let offer: LinkOffer = {
             let mut state = self.state.borrow_mut();
             state.vault.as_ref()?;
@@ -137,12 +156,19 @@ impl Controller {
         if !link {
             return Some(false);
         }
+        self.link_app(&offer, choice, take_password)
+    }
+
+    /// Links the app of `offer` to the site's login `choice`, as the person answered, and
+    /// saves: `Some(true)` once saved, `Some(false)` when nothing changed, `None` when it
+    /// couldn't be saved (the open vault is then as it was) or the vault is locked.
+    fn link_app(&self, offer: &LinkOffer, choice: usize, take_password: bool) -> Option<bool> {
         let (linked, before) = {
             let mut state = self.state.borrow_mut();
             let vault = state.vault.as_mut()?;
             let before = vault.snapshot();
             (
-                autofill::link_into(vault, &offer, take_password).ok()?,
+                autofill::link_into(vault, offer, choice, take_password).ok()?,
                 before,
             )
         };
@@ -165,39 +191,151 @@ impl Controller {
     }
 
     /// At unlock: the logins saved from other apps while the vault was locked come in (and
-    /// the drop box is made when there is none yet).
+    /// the drop box is made when there is none yet). One of an app whose site listed it at the
+    /// save is offered that site's login, as a save with the vault open is
+    /// ([`Self::offer_dropped_links`]).
     pub(super) fn add_dropped_logins(&self) {
         let folder = self.folder();
-        let (items, id) = {
+        let (waiting, id) = {
             let state = self.state.borrow();
             let Some(vault) = state.vault.as_ref() else {
                 return;
             };
             (autofill::dropped_logins(&folder, vault), vault.id_hex())
         };
-        if items.is_empty() {
+        if waiting.is_empty() {
             return;
         }
-        let (added, before) = {
+        let (added, links, before) = {
             let mut state = self.state.borrow_mut();
             let Some(vault) = state.vault.as_mut() else {
                 return;
             };
             let before = vault.snapshot();
-            let added = items
-                .iter()
-                .filter(|item| vault.add_item(item).is_ok())
-                .count();
-            (added, before)
+            let mut added = 0_usize;
+            let mut links = Vec::new();
+            for login in waiting {
+                if let Ok(new) = vault.add_item(&login.item) {
+                    added += 1;
+                    if let Some(link) = login.link {
+                        links.push((new, link));
+                    }
+                }
+            }
+            (added, links, before)
         };
         // Emptied only once they are safe in the saved vault; until then they are only there.
         if self.save() {
             autofill::empty_drop_box(&folder, &id);
             self.refresh_list();
             self.notify(notice::DROPPED, &added.to_string());
+            self.offer_dropped_links(links);
         } else {
             self.take_out_again(before);
         }
+    }
+
+    /// The offers for the apps' logins just added from the drop box, asked in the app (the
+    /// link sheet, one at a time). The site's list is the proof, as for a save with the vault
+    /// open: the answer kept since the save (a day for yes), else the site's file, fetched off
+    /// the UI thread. Without the proof nothing is offered, and both logins stay.
+    fn offer_dropped_links(&self, links: Vec<(ItemId, DropLink)>) {
+        if links.is_empty() {
+            return;
+        }
+        let folder = self.folder();
+        let now = i64::try_from(now_seconds()).unwrap_or(i64::MAX);
+        let (proven, unknown): (Vec<_>, Vec<_>) = links.into_iter().partition(|(_, link)| {
+            link.proven(&Cached {
+                folder: &folder,
+                now,
+            })
+        });
+        self.queue_link_offers(&proven);
+        if unknown.is_empty() {
+            return;
+        }
+        let id = self.state.borrow().vault.as_ref().map(Vault::id_hex);
+        self.run_quietly(
+            move || {
+                let checked = Checked {
+                    folder: &folder,
+                    now,
+                    fetch: fetcher(),
+                };
+                let proven: Vec<_> = unknown
+                    .into_iter()
+                    .filter(|(_, link)| link.proven(&checked))
+                    .collect();
+                (id, proven)
+            },
+            |c, (id, proven)| {
+                // Only into the vault they were found for, still open.
+                if c.state.borrow().vault.as_ref().map(Vault::id_hex) == id {
+                    c.queue_link_offers(&proven);
+                }
+            },
+        );
+    }
+
+    /// Adds the offers for `links` to those the app asks, and shows the first.
+    fn queue_link_offers(&self, links: &[(ItemId, DropLink)]) {
+        {
+            let mut state = self.state.borrow_mut();
+            let Some(vault) = state.vault.as_ref() else {
+                return;
+            };
+            let offers: Vec<LinkOffer> = links
+                .iter()
+                .filter_map(|(item, link)| link.offer(vault, *item))
+                .collect();
+            state.link_sheet.extend(offers);
+        }
+        self.show_link_offer();
+    }
+
+    /// The first offer waiting for the person's answer, in the link sheet (or none).
+    pub(super) fn show_link_offer(&self) {
+        let app = self.app();
+        let state = self.state.borrow();
+        let Some(offer) = state.link_sheet.front() else {
+            app.set_link_shown(false);
+            app.set_link_choices(ModelRc::default());
+            return;
+        };
+        let rows: Vec<LinkChoiceRow> = offer
+            .choices
+            .iter()
+            .map(|choice| LinkChoiceRow {
+                title: choice.title.as_str().into(),
+                username: choice.username.as_str().into(),
+                website: choice.website.as_str().into(),
+                same: choice.same_password,
+            })
+            .collect();
+        app.set_link_site(offer.site.as_str().into());
+        app.set_link_app(offer.package.as_str().into());
+        // One login: chosen already; several: the person picks one.
+        app.set_link_chosen(if rows.len() == 1 { 0 } else { -1 });
+        app.set_link_choices(ModelRc::from(Rc::new(VecModel::from(rows))));
+        app.set_link_shown(true);
+    }
+
+    /// The answer in the link sheet: yes to the login chosen there, or "Keep them apart". The
+    /// button the person tapped says whether the app's password replaces that login's: it
+    /// does exactly when their passwords differ. Then the next offer, if any.
+    pub(super) fn answer_link_sheet(&self, link: bool) {
+        let offer = self.state.borrow_mut().link_sheet.pop_front();
+        if let Some(offer) = offer {
+            let chosen = usize::try_from(self.app().get_link_chosen()).ok();
+            if link && let Some(choice) = chosen.filter(|i| *i < offer.choices.len()) {
+                let take_password = !offer.choices[choice].same_password;
+                if self.link_app(&offer, choice, take_password) == Some(false) {
+                    self.notify(notice::NOT_LINKED, "");
+                }
+            }
+        }
+        self.show_link_offer();
     }
 
     /// What another app saved couldn't be written: the open vault goes back to what it was.

@@ -123,6 +123,14 @@ export struct DeviceRow {
     refused: bool,
 }
 
+// One of a site's logins an app could share (the link sheet): nothing secret.
+export struct LinkChoiceRow {
+    title: string,
+    username: string,
+    website: string,    // its address that fits the site (bank.example)
+    same: bool,         // it has the password the app saved
+}
+
 // One line of the Codes place.
 export struct CodeRow {
     icon: image,
@@ -363,6 +371,7 @@ export global Words {
         if (code == 220) { return @tr("The address was filled in from the CEP. Check it."); }
         if (code == 221) { return @tr("The code is now in “{}”.", arg); }
         if (code == 222) { return @tr("An SSH private key shows only after a check, and this phone has none. Set a screen lock in Android's settings, or an item PIN in Settings, Security."); }
+        if (code == 223) { return @tr("Not linked: the logins changed meanwhile. Both are kept."); }
         if (code == 2) { return @tr("Username copied."); }
         if (code == 3) { return @tr("Saved."); }
         if (code == 4) { return @tr("“{}” deleted.", arg); }
@@ -1366,6 +1375,118 @@ component ConfirmSheet inherits Rectangle {
                                 if (!root.busy) { root.confirmed(); }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// "Link this app to the <site> login?", for an app's login that waited in the drop box while
+// the vault was locked, once its site's list of apps says the app is the site's: the site's
+// logins for that username (one already chosen, or a list to pick from), "Keep them apart",
+// and "Link" or, when the chosen login has another password, "Link and update the password".
+component LinkSheet inherits Rectangle {
+    in property <string> site;
+    in property <string> app;
+    in property <[LinkChoiceRow]> choices;
+    in-out property <int> chosen;
+    in property <length> inset-top;
+    in property <length> inset-bottom;
+    callback answered(bool);
+    background: #00000088;
+    TouchArea { clicked => { root.answered(false); } }
+    Rectangle {
+        property <length> room: parent.height - root.inset-top - 12px;
+        y: parent.height - self.height;
+        height: Math.min(sheet.preferred-height, self.room);
+        border-radius: 18px;
+        background: Theme.sheet;
+        border-width: 1px;
+        border-color: Theme.rule;
+        TouchArea { }
+        Flickable {
+            content-height: sheet.preferred-height;
+            interactive: sheet.preferred-height > parent.height;
+            sheet := VerticalLayout {
+                width: parent.width;
+                height: self.preferred-height;
+                padding: 22px;
+                padding-bottom: 22px + root.inset-bottom;
+                spacing: 12px;
+                Text {
+                    text: @tr("Link this app to the {} login?", root.site);
+                    font-size: Theme.title;
+                    font-weight: 300;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.choices.length > 1
+                        ? @tr("{0} saved a login while the vault was locked, and {1} lists it as its own app. Vault has several logins for {1} with this username: choose the one the app signs in to. Linked, the app uses that login, its password and its one-time code, and the login it saved goes to the trash.", root.app, root.site)
+                        : @tr("{0} saved a login while the vault was locked, and {1} lists it as its own app. Vault has a login for {1} with this username. Linked, the app uses that login, its password and its one-time code, and the login it saved goes to the trash.", root.app, root.site);
+                    font-size: Theme.body;
+                    color: Theme.graphite;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    for choice[index] in root.choices: Rectangle {
+                        height: 56px;
+                        border-radius: Theme.radius;
+                        background: root.chosen == index ? Theme.selected : choice-touch.pressed ? Theme.hover : transparent;
+                        accessible-role: checkbox;
+                        accessible-checkable: true;
+                        accessible-checked: root.chosen == index;
+                        accessible-label: choice.title;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: Theme.field;
+                                    border-width: root.chosen == index ? 6px : 1px;
+                                    border-color: root.chosen == index ? Theme.marker : Theme.graphite;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: choice.title; font-size: Theme.body; color: Theme.ink; overflow: elide; }
+                                Text { text: choice.username + " · " + choice.website; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
+                            }
+                        }
+                        choice-touch := TouchArea { clicked => { root.chosen = index; } }
+                    }
+                }
+                Fold {
+                    open: root.chosen >= 0 && root.chosen < root.choices.length && !root.choices[root.chosen].same;
+                    Text {
+                        text: @tr("That login has another password. Linked, it takes the one the app saved, and its old one stays in its history.");
+                        font-size: Theme.body;
+                        color: Theme.graphite;
+                        wrap: word-wrap;
+                    }
+                }
+                // One above the other: "Link and update the password" needs the whole width.
+                VerticalLayout {
+                    padding-top: 8px;
+                    spacing: 10px;
+                    Button {
+                        enabled: root.chosen >= 0;
+                        text: root.chosen >= 0 && root.chosen < root.choices.length && !root.choices[root.chosen].same
+                            ? @tr("Link and update the password") : @tr("Link");
+                        clicked => { root.answered(true); }
+                    }
+                    QuietButton {
+                        text: @tr("Keep them apart");
+                        outlined: true;
+                        clicked => { root.answered(false); }
                     }
                 }
             }
@@ -2584,6 +2705,13 @@ export component PhoneWindow inherits Window {
     // The Android apps that use this login (rows of their own, never websites).
     in property <[LinkedApp]> d-apps;
     callback copy-app(int);
+    // The link sheet: an app's login that waited in the drop box, offered its site's login.
+    in property <bool> link-shown;
+    in property <string> link-site;
+    in property <string> link-app;
+    in property <[LinkChoiceRow]> link-choices;
+    in-out property <int> link-chosen: -1;
+    callback link-answer(bool);
     in property <string> d-notes;
     in property <string> d-card;
     in property <string> d-card-expiry;
@@ -3251,6 +3379,10 @@ export component PhoneWindow inherits Window {
     // top does the app go to the background (`leave`, the shell), never closed by mistake.
     callback leave();
     function go-back() {
+        if (root.link-shown && root.confirming == 0) {
+            root.link-answer(false);
+            return;
+        }
         if (root.confirming != 0) {
             if (!root.busy) { root.close-sheet(); }
             return;
@@ -7161,6 +7293,7 @@ export component PhoneWindow inherits Window {
                                 LineField {
                                     horizontal-stretch: 1;
                                     label: @tr("Android app");
+                                    hint: @tr("The app's package name, as its page in the store shows it after id=. Nothing fills in that app yet: the first time you sign in there, save the login when Android asks. Android then shows the app's signature, and from then on this login fills in that app only.");
                                     placeholder: "com.example.app";
                                     error: root.error-code == 227;
                                     text <=> root.ed-new-app;
@@ -8036,6 +8169,21 @@ export component PhoneWindow inherits Window {
             : @tr("Checking…");
         confirmed => { root.confirmed(root.confirming); }
         cancelled => { root.close-sheet(); }
+    }
+
+    // An app's login from the drop box, offered its site's login (after the unlock).
+    if root.link-shown && root.confirming == 0: LinkSheet {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        inset-top: root.inset-top;
+        inset-bottom: root.inset-bottom;
+        site: root.link-site;
+        app: root.link-app;
+        choices: root.link-choices;
+        chosen <=> root.link-chosen;
+        answered(link) => { root.link-answer(link); }
     }
     }
 }

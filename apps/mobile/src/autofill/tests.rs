@@ -235,7 +235,10 @@ fn queued_app_saves_keep_legacy_and_rotated_accounts_guarded() {
     for user in ["legacy", "rotated", "new"] {
         assert!(keep_locked(dir.path(), &rotated, user, "test-pw"));
     }
-    let items = dropped_logins(dir.path(), &vault);
+    let items: Vec<ItemData> = dropped_logins(dir.path(), &vault)
+        .into_iter()
+        .map(|waiting| waiting.item)
+        .collect();
     assert_eq!(
         items.iter().map(|item| item.reprompt).collect::<Vec<_>>(),
         [true, true, true, false]
@@ -408,8 +411,9 @@ fn logins_saved_while_locked_come_in_at_the_next_unlock() {
     assert!(keep_locked(dir.path(), &other, "you", "pw2"));
     let items = dropped_logins(dir.path(), &vault);
     assert_eq!(items.len(), 2);
-    for item in &items {
-        vault.add_item(item).unwrap();
+    assert!(items.iter().all(|waiting| waiting.link.is_none()));
+    for waiting in &items {
+        vault.add_item(&waiting.item).unwrap();
     }
     empty_drop_box(dir.path(), &vault.id_hex());
     assert!(dropped_logins(dir.path(), &vault).is_empty());
@@ -758,11 +762,11 @@ fn a_login_saved_while_locked_joins_its_account_behind_the_lock() {
     let items = dropped_logins(dir.path(), &vault);
     let locked: Vec<(&str, bool)> = items
         .iter()
-        .map(|item| (item.username.as_str(), item.reprompt))
+        .map(|waiting| (waiting.item.username.as_str(), waiting.item.reprompt))
         .collect();
     assert_eq!(locked, [("me", true), ("you", false)]);
-    for item in &items {
-        vault.add_item(item).unwrap();
+    for waiting in &items {
+        vault.add_item(&waiting.item).unwrap();
     }
     assert_eq!(vault.get_item(&id).unwrap().password, "guarded-pw");
     let offered = logins_for(&vault, &example);
@@ -966,11 +970,25 @@ fn a_listed_app_s_new_login_is_offered_its_site_s_login_and_linked_on_yes() {
     let offer = offer.expect("an offer");
     assert_eq!(offer.site, "bank.example");
     assert_eq!(offer.package, "com.example.bank");
-    assert!(offer.same_password);
+    assert_eq!(offer.choices.len(), 1);
+    assert_eq!(
+        (
+            offer.choices[0].title.as_str(),
+            offer.choices[0].username.as_str(),
+            offer.choices[0].website.as_str()
+        ),
+        ("Bank", "me", "bank.example")
+    );
+    assert!(offer.choices[0].same_password);
+    // A choice the offer hasn't changes nothing.
+    assert_eq!(
+        link_into(&mut vault, &offer, 1, false).unwrap(),
+        Linked::Unchanged
+    );
     // Nothing is linked before the answer.
     assert_eq!(vault.get_item(&site_id).unwrap().urls.len(), 1);
     assert_eq!(
-        link_into(&mut vault, &offer, false).unwrap(),
+        link_into(&mut vault, &offer, 0, false).unwrap(),
         Linked::Linked
     );
     let site = vault.get_item(&site_id).unwrap();
@@ -997,7 +1015,7 @@ fn a_listed_app_s_new_login_is_offered_its_site_s_login_and_linked_on_yes() {
     );
     // Answered once: the logins are no longer as offered.
     assert_eq!(
-        link_into(&mut vault, &offer, true).unwrap(),
+        link_into(&mut vault, &offer, 0, true).unwrap(),
         Linked::Unchanged
     );
     // A later save from the app changes the linked login, as any of the app's own.
@@ -1023,16 +1041,19 @@ fn another_password_is_taken_only_when_the_person_says_so() {
     let to = listed_bank_app(signer);
     let (_, offer) = save_offering_link(&mut vault, &to, "me", "app-pw").unwrap();
     let offer = offer.unwrap();
-    assert!(!offer.same_password);
+    assert!(!offer.choices[0].same_password);
     // A yes without the new password links nothing: the app's password would be lost.
     assert_eq!(
-        link_into(&mut vault, &offer, false).unwrap(),
+        link_into(&mut vault, &offer, 0, false).unwrap(),
         Linked::Unchanged
     );
     let site = vault.get_item(&site_id).unwrap();
     assert_eq!(site.password, "site-pw");
     assert_eq!(site.urls.len(), 1);
-    assert_eq!(link_into(&mut vault, &offer, true).unwrap(), Linked::Linked);
+    assert_eq!(
+        link_into(&mut vault, &offer, 0, true).unwrap(),
+        Linked::Linked
+    );
     let site = vault.get_item(&site_id).unwrap();
     assert_eq!(site.password, "app-pw");
     assert_eq!(site.password_history.len(), 1);
@@ -1054,11 +1075,9 @@ fn no_link_is_offered_without_the_site_s_word_or_one_clear_login() {
             .1,
         None
     );
-    // Another username, two logins of the site for the account, a guarded one, an empty
-    // username: no offer.
-    let cases: [(&[(&str, bool)], &str); 4] = [
+    // Another username, a guarded one, an empty username: no offer.
+    let cases: [(&[(&str, bool)], &str); 3] = [
         (&[("you", false)], "me"),
-        (&[("me", false), ("me", false)], "me"),
         (&[("me", true)], "me"),
         (&[("", false)], ""),
     ];
@@ -1083,8 +1102,167 @@ fn no_link_is_offered_without_the_site_s_word_or_one_clear_login() {
     site.reprompt = true;
     vault.update_item(&site_id, &site).unwrap();
     assert_eq!(
-        link_into(&mut vault, &offer.unwrap(), true).unwrap(),
+        link_into(&mut vault, &offer.unwrap(), 0, true).unwrap(),
         Linked::Unchanged
+    );
+}
+
+#[test]
+fn several_site_logins_for_the_account_are_offered_as_a_list_without_the_guarded() {
+    let signer = [1; 32];
+    let mut vault = test_vault();
+    let mut ids = Vec::new();
+    for (title, url, password, guarded) in [
+        ("Bank (personal)", "https://bank.example", "app-pw", false),
+        (
+            "Bank (business)",
+            "https://bank.example/business",
+            "other-pw",
+            false,
+        ),
+        ("Bank (savings)", "https://bank.example", "app-pw", true),
+        ("Elsewhere", "https://other.example", "app-pw", false),
+    ] {
+        let mut bank = ItemData::login(title, "me", password, url);
+        bank.reprompt = guarded;
+        ids.push(vault.add_item(&bank).unwrap());
+    }
+    let (_, offer) =
+        save_offering_link(&mut vault, &listed_bank_app(signer), "me", "app-pw").unwrap();
+    let offer = offer.expect("a list to choose from");
+    let listed: Vec<(&str, &str, bool)> = offer
+        .choices
+        .iter()
+        .map(|c| (c.title.as_str(), c.website.as_str(), c.same_password))
+        .collect();
+    // By title; the guarded one and the other site's are left out.
+    assert_eq!(
+        listed,
+        [
+            ("Bank (business)", "bank.example/business", false),
+            ("Bank (personal)", "bank.example", true),
+        ]
+    );
+    // The one chosen is linked, and only that one; the other keeps its password.
+    assert_eq!(
+        link_into(&mut vault, &offer, 1, false).unwrap(),
+        Linked::Linked
+    );
+    assert_eq!(
+        vault.get_item(&ids[0]).unwrap().urls,
+        [
+            "https://bank.example".to_owned(),
+            app_address("com.example.bank", signer)
+        ]
+    );
+    for id in &ids[1..] {
+        assert_eq!(vault.get_item(id).unwrap().urls.len(), 1);
+    }
+    assert_eq!(vault.get_item(&ids[1]).unwrap().password, "other-pw");
+    // Every login of the site behind the lock: nothing to offer.
+    let mut vault = test_vault();
+    let mut bank = ItemData::login("Bank", "me", "pw", "https://bank.example");
+    bank.reprompt = true;
+    vault.add_item(&bank).unwrap();
+    vault.add_item(&bank).unwrap();
+    let (_, offer) = save_offering_link(&mut vault, &listed_bank_app(signer), "me", "pw").unwrap();
+    assert_eq!(offer, None);
+}
+
+#[test]
+fn a_login_that_waited_in_the_drop_box_is_offered_its_site_s_login_once_proven() {
+    let dir = tempfile::tempdir().unwrap();
+    let signer = [1; 32];
+    let mut vault = test_vault();
+    let site_id = vault
+        .add_item(&ItemData::login(
+            "Bank",
+            "me",
+            "site-pw",
+            "https://bank.example",
+        ))
+        .unwrap();
+    std::fs::write(
+        dir.path().join(prefs::FIRST_VAULT),
+        vault.to_bytes().unwrap(),
+    )
+    .unwrap();
+    assert!(dropped_logins(dir.path(), &vault).is_empty(), "made now");
+    // Saved while locked from the app its site listed then, and from the app alone.
+    assert!(keep_locked(
+        dir.path(),
+        &listed_bank_app(signer),
+        "me",
+        "app-pw"
+    ));
+    let alone = app_with_signers("com.example.bank", vec![signer]);
+    assert!(keep_locked(dir.path(), &alone, "you", "your-pw"));
+    let waiting = dropped_logins(dir.path(), &vault);
+    assert_eq!(waiting.len(), 2);
+    assert!(waiting[1].link.is_none(), "no site named: nothing to offer");
+    let link = waiting[0].link.clone().expect("the site it named");
+    let app_item = vault.add_item(&waiting[0].item).unwrap();
+    // The proof is asked again: without the site's word, nothing is offered.
+    assert!(!link.proven(&crate::asset_links::NoLinks));
+    let lists = Lists {
+        site: "bank.example",
+        package: "com.example.bank",
+        signer,
+    };
+    assert!(link.proven(&lists));
+    let offer = link.offer(&vault, app_item).expect("the site's login");
+    assert_eq!(offer.choices.len(), 1);
+    assert!(!offer.choices[0].same_password);
+    // Not for another item than the app's own login.
+    assert_eq!(link.offer(&vault, site_id), None);
+    assert_eq!(
+        link_into(&mut vault, &offer, 0, true).unwrap(),
+        Linked::Linked
+    );
+    let site = vault.get_item(&site_id).unwrap();
+    assert_eq!(site.password, "app-pw");
+    assert!(site.urls.contains(&app_address("com.example.bank", signer)));
+    assert_ne!(vault.get_item(&app_item).unwrap().trashed_at, 0);
+}
+
+/// An app added by package name in the editor (no certificate) is filled only once a login
+/// saved from that app, through Android's save prompt, proves its signer.
+#[test]
+fn an_app_added_in_the_editor_fills_only_after_a_save_proves_its_signer() {
+    let package = "com.example.bank";
+    let signer = [5; 32];
+    let mut vault = test_vault();
+    let mut bank = ItemData::login("Bank", "me", "site-pw", "https://bank.example");
+    bank.urls
+        .push(vault_core::app_address::package_only(package).unwrap());
+    let id = vault.add_item(&bank).unwrap();
+    let from = app_with_signers(package, vec![signer]);
+    assert!(logins_for(&vault, &from).is_empty(), "never filled before");
+    assert!(codes_for(&vault, &from, 59).is_empty());
+    // Another account's save changes nothing of it.
+    assert_eq!(
+        save_into(&mut vault, &from, "someone", "pw").unwrap(),
+        Kept::Added
+    );
+    assert!(logins_for(&vault, &from).iter().all(|l| l.title != "Bank"));
+    // The account's save (Android's prompt shows the signer) binds it: filled from then on,
+    // for that signer only, and the website stays.
+    assert_eq!(
+        save_into(&mut vault, &from, "me", "site-pw").unwrap(),
+        Kept::Replaced
+    );
+    let bank = vault.get_item(&id).unwrap();
+    assert_eq!(
+        bank.urls,
+        [
+            "https://bank.example".to_owned(),
+            app_address(package, signer)
+        ]
+    );
+    assert!(logins_for(&vault, &from).iter().any(|l| l.title == "Bank"));
+    assert!(
+        logins_for(&vault, &app_with_signers(package, vec![[6; 32]])).is_empty(),
+        "another signer gets nothing"
     );
 }
 
