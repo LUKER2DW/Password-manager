@@ -1327,6 +1327,13 @@ password's row; every editor in sections under a large icon tile).
   against the signed manifest and its own `--version`, put it in the running one's place and
   stop with exit code 75 for the service manager to start it; in a container they only say
   to pull the image (`VAULT_SERVER_IN_CONTAINER`). `vault-server status` says what it holds.
+- ✅ U37. The phone's codes and editor: a code shown with its eye stays shown, code after code
+  (a counter-based one after Next too), until the eye hides it, the app is left or the vault
+  locks; the seconds left show for every code, hidden or not; no "Copied" drawn over a tapped
+  code (the copy's message says it, only when it was copied); "Kind of code" removed (the
+  kind comes with the key); the authenticator's "Linked login" box folded until tapped; a new
+  item's kind change clears its password field (a login's password no longer becomes a card's
+  PIN); the card editor's Expires and CVV side by side and the PIN on its own line.
 
 ## Engineering practices
 
