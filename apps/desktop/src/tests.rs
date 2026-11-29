@@ -1099,10 +1099,18 @@ fn whole_app_flow_headless() {
             }
         }
     };
+    // The extension's window names its token (vault_browser::window); once the gate is
+    // checked below, every request here names a fresh one, as an opened window would.
+    let window_auto = std::cell::Cell::new(false);
     let sealed = |key: &[u8], message: &str| {
+        let window = if window_auto.get() {
+            format!(r#","window":"{}""#, controller.browser_window_for_tests())
+        } else {
+            String::new()
+        };
         sealed_as(
             key,
-            &format!(r#"{{"version":"{extension_version}","request":{message}}}"#),
+            &format!(r#"{{"version":"{extension_version}"{window},"request":{message}}}"#),
         )
     };
     let logins_request = r#"{"type":"logins","url":"https://github.com/login"}"#;
@@ -1250,6 +1258,29 @@ fn whole_app_flow_headless() {
     let listed = ask(logins_request);
     assert!(listed.contains(r#""always_asks":true"#), "{listed}");
     let github_id = field(&listed, "id");
+    // The extension's window gets nothing of its own before the person is verified there:
+    // no list, nothing shown or copied, no icons, no rule changed. What a page's fields get
+    // (the logins above) asks for no token. With neither Windows Hello nor a PIN here, nothing
+    // can verify the person in the browser.
+    for request in [
+        r#"{"type":"vault","url":"https://github.com/"}"#.to_owned(),
+        format!(r#"{{"type":"reveal","id":"{github_id}"}}"#),
+        format!(r#"{{"type":"copy","id":"{github_id}","what":"username"}}"#),
+        r#"{"type":"icons","sites":["https://github.com"]}"#.to_owned(),
+        r#"{"type":"site_rule","url":"https://github.com/","rule":{"never_fill":true}}"#.to_owned(),
+    ] {
+        assert_eq!(json(ask(&request))["code"], "unverified", "{request}");
+    }
+    assert_eq!(
+        json(ask(r#"{"type":"open_window","hello":true}"#))["code"],
+        "unsupported"
+    );
+    let made_up = format!(
+        r#"{{"version":"{extension_version}","window":"{}","request":{{"type":"vault"}}}}"#,
+        "0".repeat(32)
+    );
+    assert_eq!(json(sealed_as(&key, &made_up))["code"], "unverified");
+    window_auto.set(true);
     let refused = ask(&format!(r#"{{"type":"reveal","id":"{github_id}"}}"#));
     assert!(
         refused.contains(r#""code":"item_locked","check":"app""#),
@@ -2292,6 +2323,36 @@ fn whole_app_flow_headless() {
     assert!(right.contains(r#""password":""#), "{right}");
     assert_eq!(app.get_notice_code(), 40);
     assert!(!app.get_secrets_open());
+    // The same PIN opens the extension's window, on the same count of wrong tries, and opens
+    // no item: its token is good for the window's requests, until the vault locks.
+    assert_eq!(
+        json(ask(r#"{"type":"open_window"}"#)),
+        serde_json::json!({"type": "verify", "check": "pin", "hello": false})
+    );
+    let wrong = json(ask(r#"{"type":"open_window","check":"0000"}"#));
+    assert_eq!(
+        (&wrong["code"], &wrong["left"]),
+        (&"wrong_check".into(), &4.into())
+    );
+    let opened = json(ask(r#"{"type":"open_window","check":"4821"}"#));
+    assert_eq!(opened["type"], "window_opened", "{opened}");
+    assert!(!app.get_secrets_open());
+    let token = opened["window"].as_str().unwrap().to_owned();
+    assert_eq!(token.len(), 32);
+    let in_window = |token: &str, message: &str| {
+        json(sealed_as(
+            &key,
+            &format!(
+                r#"{{"version":"{extension_version}","window":"{token}","request":{message}}}"#
+            ),
+        ))
+    };
+    let list = r#"{"type":"vault","url":"https://github.com/"}"#;
+    assert_eq!(in_window(&token, list)["type"], "vault");
+    assert_eq!(
+        in_window(&token, r#"{"type":"close_window"}"#)["type"],
+        "window_closed"
+    );
     app.invoke_select(0);
     assert!(app.get_detail_locked(), "still locked in the app");
     assert!(!app.get_detail_has_password());

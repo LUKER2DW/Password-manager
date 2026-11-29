@@ -8,6 +8,11 @@
 //! - the rules in `vault_browser::service`: exact origin, HTTPS only, nothing while locked;
 //! - the item lock: a locked login is opened for one fill by Windows Hello (asked here, with
 //!   the system's prompt) or by the PIN typed in the extension's window.
+//!
+//! And the extension's own window gets nothing of the vault (its list, a password or code
+//! shown or copied) until the person was verified there: Windows Hello, or the item lock's PIN
+//! or password typed in it (`vault_browser::window`). Its token lasts as long as the item
+//! lock's "one right answer lasts" says, and ends when the vault locks.
 
 use std::{
     path::PathBuf,
@@ -26,6 +31,7 @@ use vault_browser::{
     protocol::{self, Check, CopyWhat, ErrorCode, Secret},
     rules,
     service::{self, Gate, Held, Kept, Opened},
+    window,
 };
 use vault_core::{GuardCheck, GuardOpened, ItemData, ItemGuard, Vault, storage};
 use vault_platform::{
@@ -51,6 +57,17 @@ const TURNED_OFF: &[u8] = br#"{"type":"error","code":"turned_off"}"#;
 /// A login, a new password or a passkey that could not be written to the vault file: the
 /// extension is told so (and may ask again), never "saved".
 const NOT_SAVED: &[u8] = br#"{"type":"error","code":"not_saved"}"#;
+/// A request only the extension's window makes, without a good token: the person is to be
+/// verified there first (`vault_browser::window`).
+const UNVERIFIED: &[u8] = br#"{"type":"error","code":"unverified"}"#;
+const WINDOW_CLOSED: &[u8] = br#"{"type":"window_closed"}"#;
+
+/// Now, in milliseconds since 1970, as the window tokens count time.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
 
 /// The requests that change the vault: their answer may say "saved" only once the file on
 /// disk holds the change.
@@ -290,8 +307,14 @@ impl Controller {
             return None;
         };
         let opened = self.pairing_key()?.open_request(counter, &data)?.body;
-        if !service::wants_hello(protocol::asked(&opened).ok()?) {
+        let asked = protocol::asked(&opened).ok()?;
+        if !service::wants_hello(asked) {
             return None;
+        }
+        // Opening the extension's window verifies the person, and opens nothing: any key of
+        // this vault's on this computer does (the item lock's, else the quick unlock's).
+        if request_type(asked) == "open_window" {
+            return self.window_hello_inputs();
         }
         if self.state.borrow().session.is_none() {
             let id = self.locked_vault_id()?;
@@ -363,8 +386,9 @@ impl Controller {
                 if !self.fresh_counter(counter) {
                     return fixed(NOT_PAIRED);
                 }
+                let window = protocol::window_of(&request.body);
                 let answer = match protocol::asked(&request.body) {
-                    Ok(asked) => self.trusted_answer(asked, device),
+                    Ok(asked) => self.trusted_answer(asked, window.as_deref(), device),
                     // The connected extension, but older than this app answers (an old copy
                     // put back in its folder, one loaded from elsewhere): told so, with the
                     // version this app carries, and nothing else.
@@ -406,9 +430,28 @@ impl Controller {
     fn trusted_answer(
         &self,
         request: &[u8],
+        window: Option<&str>,
         device: Option<Zeroizing<Vec<u8>>>,
     ) -> Zeroizing<Vec<u8>> {
         let kind = request_type(request);
+        // The extension's window: opened for the person only, and nothing of its own answered
+        // before that (`vault_browser::window`).
+        if kind == "open_window" {
+            return self.browser_open_window(request, device);
+        }
+        if window::needs_window(&kind, request)
+            && !self
+                .state
+                .borrow_mut()
+                .browser_windows
+                .admits(window, now_ms())
+        {
+            return Zeroizing::new(UNVERIFIED.to_vec());
+        }
+        if kind == "close_window" {
+            self.state.borrow_mut().browser_windows.close(window);
+            return Zeroizing::new(WINDOW_CLOSED.to_vec());
+        }
         if let Some(refused) = self.browser_turned_off(&kind) {
             return refused;
         }
@@ -434,6 +477,170 @@ impl Controller {
         };
         let answer = self.with_browser_settings(&kind, &url, answer);
         self.with_extension_version(&kind, answer)
+    }
+
+    /// The Windows Hello prompt that verifies the person to open the extension's window: the
+    /// item lock's key of this vault on this computer, else its quick unlock key (whose secret
+    /// is dropped unread: only the person's presence counts). Open or locked.
+    fn window_hello_inputs(&self) -> Option<HelloInputs> {
+        let id = self.window_vault_id()?;
+        let verifier = self.state.borrow().verifier.clone()?;
+        if quick_unlock::item_lock_enrolled(&id) {
+            return Some((verifier, quick_unlock::item_lock_key_id(&id)));
+        }
+        quick_unlock::is_enrolled(&id).then_some((verifier, id))
+    }
+
+    /// The id of the vault the extension's window opens on: the open one, or the one this
+    /// window would unlock.
+    fn window_vault_id(&self) -> Option<String> {
+        let open = self
+            .state
+            .borrow()
+            .session
+            .as_ref()
+            .map(|session| session.vault.id_hex());
+        open.or_else(|| self.locked_vault_id())
+    }
+
+    /// Whether Windows Hello can verify the person here for the extension's window.
+    fn window_hello(&self) -> bool {
+        self.state.borrow().quick_available && self.window_hello_inputs().is_some()
+    }
+
+    /// `open_window`: verifies the person (Windows Hello, already asked when `device` is
+    /// there; or the item lock's PIN or password, on its count of wrong answers) and hands the
+    /// window its token, good for as long as the item lock's "one right answer lasts" says once
+    /// the window closes (one use: until it closes). While the vault is locked only Windows
+    /// Hello verifies; with nothing that can, the window hears `locked`.
+    fn browser_open_window(
+        &self,
+        request: &[u8],
+        device: Option<Zeroizing<Vec<u8>>>,
+    ) -> Zeroizing<Vec<u8>> {
+        let bad = || Zeroizing::new(BAD_REQUEST.to_vec());
+        let Ok(protocol::Request::OpenWindow { check, hello }) =
+            serde_json::from_slice::<protocol::Request>(request)
+        else {
+            return bad();
+        };
+        let verified = hello && device.is_some();
+        drop(device);
+        let refused = if self.state.borrow().session.is_none() {
+            if verified {
+                None
+            } else if self.window_hello() {
+                Some(protocol::Response::Verify {
+                    check: Check::App,
+                    hello: true,
+                })
+            } else {
+                return Zeroizing::new(LOCKED.to_vec());
+            }
+        } else {
+            self.verify_window_open(check, verified)
+        };
+        if let Some(response) = refused {
+            return Zeroizing::new(
+                serde_json::to_vec(&response).unwrap_or_else(|_| BAD_REQUEST.to_vec()),
+            );
+        }
+        let keep_seconds = self.window_keep_seconds();
+        let token = self
+            .state
+            .borrow_mut()
+            .browser_windows
+            .open_new(now_ms(), u64::from(keep_seconds) * 1000);
+        let Some(token) = token else {
+            return bad();
+        };
+        let answer = protocol::Response::WindowOpened {
+            window: token,
+            keep_seconds,
+        };
+        Zeroizing::new(serde_json::to_vec(&answer).unwrap_or_else(|_| BAD_REQUEST.to_vec()))
+    }
+
+    /// A token for the extension's window, as if the person had been verified there (the
+    /// headless tests have no Windows Hello and no PIN for most of their flows).
+    #[cfg(test)]
+    pub(crate) fn browser_window_for_tests(&self) -> String {
+        self.state
+            .borrow_mut()
+            .browser_windows
+            .open_new(now_ms(), 300_000)
+            .unwrap()
+    }
+
+    /// How long a window's token outlives its window: the item lock's "one right answer lasts"
+    /// for this vault on this computer (0: one use).
+    fn window_keep_seconds(&self) -> u32 {
+        if self.state.borrow().session.is_some() {
+            return self.state.borrow().item_lock_open_for;
+        }
+        self.window_vault_id().map_or(0, |id| {
+            vault_platform::device::DeviceState::load_or_set_aside()
+                .0
+                .item_lock_open_for(&id)
+        })
+    }
+
+    /// The open vault's side of `open_window`: `None` once verified, else the answer (what can
+    /// verify, a wrong answer, the vault locked out).
+    fn verify_window_open(
+        &self,
+        check: Option<Secret>,
+        verified: bool,
+    ) -> Option<protocol::Response> {
+        let waiting = self.item_lock_wait() > 0;
+        let presence = self.window_hello();
+        let (result, locked_out, wrong) = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let attempts_before = state.guard_attempts;
+            // What the app had open stays open: only what this check opened is closed again.
+            let app_open = state.secrets_open;
+            let mut gate = AppGate {
+                attempts: &mut state.guard_attempts,
+                app_open,
+                waiting,
+                hello: false,
+                // As when every use asks: Windows Hello verifies the person, opening nothing.
+                always: true,
+                presence,
+                verified,
+                device: None,
+                locked_out: false,
+                save: false,
+                rebuild_fill: false,
+                clipboard_seconds: 0,
+                generated: &mut state.browser_generated,
+                pairing: None,
+                whole_vault: false,
+            };
+            let session = state.session.as_mut()?;
+            let result = service::verify_window(&mut session.vault, &mut gate, check, verified);
+            let locked_out = gate.locked_out;
+            let wrong = (state.guard_attempts > attempts_before)
+                .then_some(true)
+                .or((attempts_before > 0 && state.guard_attempts == 0).then_some(false));
+            (result, locked_out, wrong)
+        };
+        match wrong {
+            Some(true) => self.item_lock_failed(
+                vault_platform::security_log::item_lock::EXTENSION,
+                locked_out,
+            ),
+            Some(false) => {
+                self.item_lock_opened(vault_platform::security_log::item_lock::EXTENSION)
+            }
+            None => {}
+        }
+        if locked_out {
+            self.lock();
+            self.notify_long(notice::GUARD_LOCKED_OUT, "");
+        }
+        result.err()
     }
 
     /// The extension's window changed the rule for the site in front (`site_rule`): kept in
@@ -1061,6 +1268,7 @@ impl Controller {
     /// checked: its key is never the one stored. Its own question is shown instead, with its
     /// own code, said to be a new one.
     pub(super) fn finish_pairing(&self, approved: &PairingKey) {
+        self.state.borrow_mut().browser_windows.clear();
         self.clear_secret(field::PAIRING);
         self.app().set_pairing_code(SharedString::new());
         let key = {
@@ -1112,6 +1320,7 @@ impl Controller {
 
     /// Settings: disconnect the extension. It must ask to be connected again.
     pub(super) fn forget_pairing(&self) {
+        self.state.borrow_mut().browser_windows.clear();
         let id = self
             .state
             .borrow()
