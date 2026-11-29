@@ -10,8 +10,13 @@ suppression comments read in the languages that have them:
 Several rules may be named, separated by commas. A comment without a reason (at least three
 words after the brackets) leaves the alert in, so every exception says why it is one, in a
 commit someone can read. CodeQL has no such comments for Rust yet, so this reads them for
-every language the workflow analyses, and nothing else is left out: an alert in a file this
-can't read, or with no comment above it, stays.
+every language the workflow analyses.
+
+One more thing is left out: an alert inside a Rust file's top-level `#[cfg(test)]` module.
+Test code is never analysed (the extractor runs with cfg `test` off), but a file the Linux
+runner doesn't compile, such as a Windows-only module, is read without any cfg, its tests
+included. Nothing else is left out: an alert in a file this can't read, or with no comment
+above it outside a test module, stays.
 
 Usage: suppress.py <folder of .sarif files> [<source root>]
 """
@@ -25,6 +30,32 @@ from urllib.parse import unquote, urlparse
 
 COMMENT = re.compile(r"^\s*(?://|#|/\*|\*|--)\s*codeql\[([^\]]+)\]\s*[:\-–—]?\s*(.*)$")
 MIN_REASON_WORDS = 3
+TEST_CFG = re.compile(r"^#\[cfg\((?:all\()?test\b")
+TOP_MODULE = re.compile(r"^(?:pub(?:\([\w:]+\))? )?mod \w+ \{\s*$")
+
+
+def test_modules(lines: list[str]) -> list[tuple[int, int]]:
+    """The 1-based line spans of a Rust file's top-level `#[cfg(test)] mod … { … }` blocks:
+    from the attribute to the `}` that closes the module at the start of a line."""
+    spans = []
+    index = 0
+    while index < len(lines):
+        if TEST_CFG.match(lines[index]):
+            start = index
+            index += 1
+            while index < len(lines) and (
+                not lines[index].strip() or lines[index].startswith("#[")
+            ):
+                index += 1
+            if index < len(lines) and TOP_MODULE.match(lines[index]):
+                end = index + 1
+                while end < len(lines) and lines[end].rstrip() != "}":
+                    end += 1
+                if end < len(lines):
+                    spans.append((start + 1, end + 1))
+                    index = end
+        index += 1
+    return spans
 
 
 def source_path(root: Path, result: dict) -> Path | None:
@@ -91,6 +122,7 @@ def main() -> int:
     folder = Path(sys.argv[1])
     root = Path(sys.argv[2] if len(sys.argv) == 3 else os.getcwd()).resolve()
     cache: dict[Path, list[str]] = {}
+    tests: dict[Path, list[tuple[int, int]]] = {}
     left_out: list[tuple[str, str, int, str]] = []
     kept_in: list[tuple[str, int, str]] = []
 
@@ -108,8 +140,14 @@ def main() -> int:
                     continue
                 if path not in cache:
                     cache[path] = path.read_text(encoding="utf-8", errors="replace").splitlines()
-                ok, reason = reviewed(cache[path], line, rule)
                 shown = path.relative_to(root).as_posix()
+                if path.suffix == ".rs":
+                    if path not in tests:
+                        tests[path] = test_modules(cache[path])
+                    if any(first <= line <= last for first, last in tests[path]):
+                        left_out.append((rule, shown, line, "Test code (a #[cfg(test)] module)."))
+                        continue
+                ok, reason = reviewed(cache[path], line, rule)
                 if ok:
                     left_out.append((rule, shown, line, reason))
                 else:

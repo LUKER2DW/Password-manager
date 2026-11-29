@@ -395,7 +395,9 @@ by hand on GitHub, so the same text found again in a later change doesn't fail a
   of, naming the rule and saying why: `// codeql[rust/cleartext-logging] The command's
   purpose: …`. `.github/codeql/suppress.py` leaves such alerts out before the results are
   uploaded (a comment without a reason leaves its alert in) and lists them in the job's
-  summary. Test code is not analysed at all (`.github/codeql/codeql-config.yml`).
+  summary. Test code is not analysed at all (`.github/codeql/codeql-config.yml`, cfg `test`
+  off); a `#[cfg(test)]` module in a file the Linux runner doesn't compile (a Windows-only
+  one, read without any cfg) is left out by `suppress.py` too.
 
 Run the desktop app against a **test** vault (a missing file opens the "new vault" screen):
 
