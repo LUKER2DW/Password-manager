@@ -4,7 +4,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
 import { DetailField, ItemRow, FolderRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, IconLook, FolderLook } from "icons.slint";
-import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown, MenuCard, MenuEntry, MenuRule } from "widgets.slint";
+import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown, MenuCard, MenuEntry, MenuRule, MarkStroke } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
 import { StrengthMeter } from "strength.slint";
 import { CardFace } from "card.slint";
@@ -4390,6 +4390,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> browser-passkeys;
     in-out property <bool> browser-warnings;
     in-out property <bool> browser-fill-notices;
+    in-out property <bool> browser-check-certificates;
     in-out property <bool> browser-always-asks;
     in-out property <bool> browser-whole-vault;
     in property <int> browser-ask-way;
@@ -5627,7 +5628,7 @@ export component SettingsPage inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 Hint {
-                                    text: @tr("The app keeps the passwords of your logins for the extension in a file only Windows Hello opens, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN. The item lock's PIN does not work here, because a copied file could be tried against every PIN away from this app. It needs Windows Hello on in Item lock and the app running (closed to the notification area is fine). Usernames and websites stay readable to your Windows account so the extension can list them.");
+                                    text: @tr("The app keeps the passwords of your logins for the extension in a file only Windows Hello opens, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN. The item lock's PIN does not work here, because a copied file could be tried against every PIN away from this app. It needs Windows Hello on this computer (to unlock the vault, or in Item lock: then locked items fill too) and the app running (closed to the notification area is fine). Usernames and websites stay readable to your Windows account so the extension can list them.");
                                 }
                             }
                         }
@@ -5635,6 +5636,20 @@ export component SettingsPage inherits Rectangle {
                             text: @tr("Show a notice here for every login the extension fills");
                             checked <=> root.browser-fill-notices;
                             toggled => { root.settings-changed(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Check {
+                                text: @tr("Check a site's certificate before filling");
+                                checked <=> root.browser-check-certificates;
+                                toggled => { root.settings-changed(); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Hint {
+                                    text: @tr("Browsers let you click past their warning about a certificate they don't trust (a self-signed one, or a network that reads your connection), and the extension can't see that you did. With this on, the app connects to the site once (its address only) and asks Windows whether it trusts the certificate. If not, the extension warns you and fills only when you confirm.");
+                                }
+                            }
                         }
                     }
                     if root.browser-extension: SettingsCard {
@@ -6023,6 +6038,14 @@ export component AuthenticatorPage inherits Rectangle {
     callback code-from-picture();
     // The same from a picture in the clipboard (a screenshot; Ctrl+V does it too).
     callback code-from-clipboard();
+    // A code held and dragged from place `from` to place `to` (only with no search: the
+    // order is the whole list's).
+    callback move-code(int, int);
+    // The code being dragged and where it would go (-1: none).
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+    // One row and the space under it.
+    property <length> row-pitch: 72px + 14px;
 
     ScrollView {
         // No sideways scrolling: the page is as wide as the window, and what it holds wraps.
@@ -6122,7 +6145,55 @@ export component AuthenticatorPage inherits Rectangle {
                 height: 72px;
                 border-radius: Theme.radius;
                 background: Theme.panel;
+                border-width: root.drag-to == index && root.drag-from != index ? 1px : 0px;
+                border-color: Theme.accent-stroke;
+                opacity: root.drag-from == index ? 0.55 : 1;
                 clip: true;
+                // Held and dragged up or down (anywhere on the row but its buttons): the code
+                // moves there when let go.
+                mover := TouchArea {
+                    enabled: root.search-text == "" && root.rows.length > 1;
+                    mouse-cursor: root.drag-from == index ? MouseCursor.grabbing
+                        : self.has-hover && self.enabled ? MouseCursor.grab : MouseCursor.default;
+                    moved => {
+                        if self.pressed && (root.drag-from == index
+                            || abs(self.mouse-y - self.pressed-y) > 6px) {
+                            root.drag-from = index;
+                            root.drag-to = max(0, min(root.rows.length - 1,
+                                index + round((self.mouse-y - self.pressed-y) / root.row-pitch)));
+                        }
+                    }
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.up && root.drag-from == index {
+                            if root.drag-to >= 0 && root.drag-to != index {
+                                root.move-code(index, root.drag-to);
+                            }
+                            root.drag-from = -1;
+                            root.drag-to = -1;
+                        }
+                    }
+                }
+                // The time left as a line along the row's bottom, shorter each second (as in
+                // the browser extension).
+                if !row.locked: Rectangle {
+                    x: 0;
+                    y: parent.height - 2px;
+                    height: 2px;
+                    width: parent.width * max(0, min(1, row.left / max(1, row.period)));
+                    background: row.left <= 5 ? Theme.seal : row.left * 2 > row.period ? Theme.good : Theme.marker;
+                    animate width { duration: 1s; }
+                }
+                // The grip: says the row can be dragged, shown while the pointer is over it.
+                if mover.enabled && (mover.has-hover || root.drag-from == index): Path {
+                    x: 3px;
+                    y: (parent.height - 14px) / 2;
+                    width: 6px;
+                    height: 14px;
+                    viewbox-width: 6;
+                    viewbox-height: 14;
+                    fill: Theme.faint;
+                    commands: "M1 1 a1 1 0 1 0 0.01 0 M5 1 a1 1 0 1 0 0.01 0 M1 7 a1 1 0 1 0 0.01 0 M5 7 a1 1 0 1 0 0.01 0 M1 13 a1 1 0 1 0 0.01 0 M5 13 a1 1 0 1 0 0.01 0";
+                }
                 HorizontalLayout {
                     padding-left: 14px;
                     padding-right: 10px;
@@ -6179,9 +6250,21 @@ export component AuthenticatorPage inherits Rectangle {
                             clicked => { root.copy-code(index); }
                         }
                     }
-                    if !row.locked: VerticalLayout {
-                        alignment: center;
-                        Countdown { size: 22px; left: row.left; period: row.period; }
+                    // The time left right by the code, then its pie, as on the phone.
+                    if !row.locked: HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            width: 30px;
+                            text: @tr("{} s", row.left);
+                            font-size: Theme.small;
+                            color: row.left <= 5 ? Theme.seal : Theme.graphite;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Countdown { size: 22px; left: row.left; period: row.period; }
+                        }
                     }
                     if !row.locked: VerticalLayout {
                         alignment: center;
@@ -6189,14 +6272,6 @@ export component AuthenticatorPage inherits Rectangle {
                             open: row.shown;
                             clicked => { root.toggle-shown(index); }
                         }
-                    }
-                    Text {
-                        width: 34px;
-                        text: row.locked ? "" : @tr("{} s", row.left);
-                        font-size: Theme.small;
-                        color: row.left <= 5 ? Theme.seal : Theme.faint;
-                        vertical-alignment: center;
-                        horizontal-alignment: right;
                     }
                     VerticalLayout {
                         alignment: center;
@@ -6757,49 +6832,68 @@ export component TransferPage inherits Rectangle {
 // passwords, expired cards.
 // A filter of the health page: a problem's name and how many logins have it, a dot when it
 // is one to fix first. Picked, it is drawn filled.
-component HealthChip inherits Rectangle {
+// One kind of problem on the health page, as a card of its own: how many logins have it,
+// its icon and name. An urgent one with any has its count in red and its edge in a dark red;
+// the one the list shows is lighter, with the hand-drawn stroke under its name. Clicked: the
+// list below shows only those (clicked again: everything).
+component HealthTile inherits Rectangle {
     in property <string> label;
-    in property <int> count: -1;
+    in property <int> count;
+    in property <string> icon;
     in property <bool> active;
     in property <bool> urgent;
+    // Not known yet (the leak check hasn't run): a dash, not 0.
+    in property <bool> pending: false;
     callback clicked();
-    height: 30px;
-    border-radius: 15px;
-    background: root.active ? Theme.selected : chip-touch.has-hover ? Theme.hover : transparent;
+    property <bool> alarm: root.urgent && root.count > 0 && !root.pending;
+    horizontal-stretch: 1;
+    min-width: 92px;
+    height: 76px;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.selected : tile-touch.has-hover ? Theme.hover : Theme.panel;
     border-width: 1px;
-    border-color: root.active ? Theme.graphite : Theme.rule;
+    border-color: root.active ? Theme.graphite : root.alarm ? Theme.seal.transparentize(0.65) : Theme.rule;
     accessible-role: button;
-    accessible-label: root.count >= 0 ? root.label + " " + root.count : root.label;
+    accessible-label: root.pending ? root.label : root.label + " " + root.count;
     accessible-checked: root.active;
-    chip-touch := TouchArea {
+    animate background { duration: Theme.quick; }
+    tile-touch := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 7px;
-        if root.urgent && root.count > 0: VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 7px;
-                height: 7px;
-                border-radius: 3.5px;
-                background: Theme.seal;
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        padding-bottom: 8px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.pending ? "–" : root.count;
+                font-size: Theme.headline;
+                font-weight: 600;
+                color: root.alarm ? Theme.seal : root.count > 0 && !root.pending ? Theme.ink : Theme.faint;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: start;
+                FieldIcon { name: root.icon; size: 20px; }
             }
         }
         Text {
             text: root.label;
             font-size: Theme.small;
-            color: root.count == 0 ? Theme.graphite : Theme.ink;
-            vertical-alignment: center;
+            font-weight: root.alarm || root.active ? 600 : 400;
+            color: root.alarm || root.active ? Theme.ink : Theme.graphite;
+            overflow: elide;
         }
-        if root.count >= 0: Text {
-            text: root.count;
-            font-size: Theme.small;
-            font-weight: 700;
-            color: root.count == 0 ? Theme.faint : Theme.ink;
-            vertical-alignment: center;
+        HorizontalLayout {
+            alignment: start;
+            MarkStroke {
+                width: 58px;
+                variant: 1;
+                opacity: root.active ? 1 : 0;
+            }
         }
     }
 }
@@ -6866,19 +6960,101 @@ export component HealthPage inherits Rectangle {
 
             PageTitle { text: @tr("Password health"); }
 
-            // The verdict: the score in a hand-drawn ring, what it means in one sentence, what
-            // to do first, and the leak check under them.
+            // The verdict: the leak check first (what to do), a line, what the score means in a
+            // sentence and what to change first, then the score in a hand-drawn ring.
             Rectangle {
-                border-radius: 12px;
+                border-radius: Theme.radius;
                 border-width: 1px;
                 border-color: Theme.rule;
                 background: Theme.panel;
                 HorizontalLayout {
                     padding: 22px;
                     padding-right: 20px;
-                    spacing: 26px;
+                    spacing: 22px;
                     VerticalLayout {
-                        alignment: start;
+                        width: 230px;
+                        alignment: center;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: start;
+                                Glyph {
+                                    width: 16px;
+                                    height: 16px;
+                                    name: "shield";
+                                    tint: root.leaks-checked ? Theme.good : Theme.graphite;
+                                }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.leaks-checked
+                                    ? @tr("Compared with 900+ million leaked passwords. Your passwords never left this computer.")
+                                    : @tr("Not checked for leaks yet. Your passwords never leave this computer.");
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                wrap: word-wrap;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            // The page's one yellow thing, until the first check; then a quiet one.
+                            if !root.leaks-checked: Button {
+                                text: @tr("Check now");
+                                busy-text: @tr("Checking…");
+                                busy: root.checking;
+                                clicked => { root.check-leaks(); }
+                            }
+                            if root.leaks-checked: QuietButton {
+                                outlined: true;
+                                icon: "refresh";
+                                text: root.checking ? @tr("Checking…") : @tr("Check again");
+                                enabled: !root.checking;
+                                clicked => { root.check-leaks(); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Hint {
+                                    text: @tr("Asks the Have I Been Pwned service (haveibeenpwned.com) whether each password appeared in a known breach. Your passwords never leave this computer: only the first 5 characters of each one's SHA-1 fingerprint are sent, and the service answers with hundreds of fingerprints that start the same way. The match is made here. Runs only when you click.");
+                                }
+                            }
+                        }
+                        ErrorText {
+                            code: root.error-code;
+                            detail: root.error-detail;
+                        }
+                    }
+                    // The line between what to do and how things stand.
+                    Rectangle {
+                        width: 1px;
+                        background: Theme.rule;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 8px;
+                        Text {
+                            text: root.logins == 0 ? @tr("No logins to check yet.")
+                                : root.fine >= root.logins ? @tr("All {n} login looks fine." | "All {n} logins look fine." % root.logins)
+                                : @tr("{} of {} logins need nothing from you.", root.fine, root.logins);
+                            font-size: Theme.lead;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.logins == 0 ? @tr("Add some logins and their passwords are checked here, on this computer.")
+                                : root.urgent > 0 ? @tr("Change the leaked and reused passwords first: that is how accounts are usually taken over.")
+                                : root.fine < root.logins ? @tr("Nothing urgent: the rest can wait until you next sign in to those sites.")
+                                : @tr("Keep it that way: a new password for each site, made by the generator.");
+                            font-size: Theme.body;
+                            color: Theme.graphite;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
                         Rectangle {
                             width: 108px;
                             height: 108px;
@@ -6928,141 +7104,60 @@ export component HealthPage inherits Rectangle {
                             }
                         }
                     }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: 8px;
-                        Text {
-                            text: root.logins == 0 ? @tr("No logins to check yet.")
-                                : root.fine >= root.logins ? @tr("All {n} login looks fine." | "All {n} logins look fine." % root.logins)
-                                : @tr("{} of {} logins need nothing from you.", root.fine, root.logins);
-                            font-size: Theme.lead;
-                            font-weight: 600;
-                            color: Theme.ink;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: root.logins == 0 ? @tr("Add some logins and their passwords are checked here, on this computer.")
-                                : root.urgent > 0 ? @tr("Change the leaked and reused passwords first: that is how accounts are usually taken over.")
-                                : root.fine < root.logins ? @tr("Nothing urgent: the rest can wait until you next sign in to those sites.")
-                                : @tr("Keep it that way: a new password for each site, made by the generator.");
-                            font-size: Theme.body;
-                            color: Theme.graphite;
-                            wrap: word-wrap;
-                        }
-                        Rectangle { height: 4px; }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            VerticalLayout {
-                                alignment: center;
-                                Glyph {
-                                    width: 18px;
-                                    height: 18px;
-                                    name: "shield";
-                                    tint: root.leaks-checked ? Theme.good : Theme.graphite;
-                                }
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: root.leaks-checked
-                                    ? @tr("Compared with 900+ million leaked passwords. Your passwords never left this computer.")
-                                    : @tr("Not checked for leaks yet: this compares your passwords with 900+ million leaked ones without sending them.");
-                                font-size: Theme.small;
-                                color: Theme.graphite;
-                                wrap: word-wrap;
-                                vertical-alignment: center;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Hint {
-                                    text: @tr("Asks the Have I Been Pwned service (haveibeenpwned.com) whether each password appeared in a known breach. Your passwords never leave this computer: only the first 5 characters of each one's SHA-1 fingerprint are sent, and the service answers with hundreds of fingerprints that start the same way. The match is made here. Runs only when you click.");
-                                }
-                            }
-                            // The page's one yellow thing, until the first check; then a quiet one.
-                            if !root.leaks-checked: VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: @tr("Check now");
-                                    busy-text: @tr("Checking…");
-                                    busy: root.checking;
-                                    clicked => { root.check-leaks(); }
-                                }
-                            }
-                            if root.leaks-checked: VerticalLayout {
-                                alignment: center;
-                                QuietButton {
-                                    outlined: true;
-                                    icon: "refresh";
-                                    text: root.checking ? @tr("Checking…") : @tr("Check again");
-                                    enabled: !root.checking;
-                                    clicked => { root.check-leaks(); }
-                                }
-                            }
-                        }
-                        ErrorText {
-                            code: root.error-code;
-                            detail: root.error-detail;
-                        }
-                    }
                 }
             }
 
-            // What to fix, as filters: each problem and how many logins have it.
+            // What to fix: each problem as a tile with how many logins have it.
             if root.logins > 0: VerticalLayout {
-                spacing: 10px;
+                spacing: 12px;
                 HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    HealthChip {
-                        label: @tr("All problems");
-                        active: root.filter == -1;
-                        clicked => { root.filter = -1; root.filter-changed(-1); }
-                    }
-                    HealthChip {
+                    spacing: 10px;
+                    HealthTile {
                         label: @tr("Leaked");
-                        count: root.leaks-checked ? root.counts[0] : -1;
+                        icon: "leaked";
+                        count: root.counts[0];
+                        pending: !root.leaks-checked;
                         urgent: true;
                         active: root.filter == 0;
                         clicked => { root.pick(0); }
                     }
-                    HealthChip {
+                    HealthTile {
                         label: @tr("Reused");
+                        icon: "reused";
                         count: root.counts[2];
                         urgent: true;
                         active: root.filter == 2;
                         clicked => { root.pick(2); }
                     }
-                    HealthChip {
+                    HealthTile {
                         label: @tr("Weak");
+                        icon: "key";
                         count: root.counts[1];
                         urgent: true;
                         active: root.filter == 1;
                         clicked => { root.pick(1); }
                     }
-                    HealthChip {
+                    HealthTile {
                         label: @tr("Over a year old");
+                        icon: "old";
                         count: root.counts[3];
                         active: root.filter == 3;
                         clicked => { root.pick(3); }
                     }
-                    HealthChip {
+                    HealthTile {
                         label: @tr("Expiring");
+                        icon: "expired";
                         count: root.counts[4];
                         active: root.filter == 4;
                         clicked => { root.pick(4); }
                     }
-                    HealthChip {
+                    HealthTile {
                         label: @tr("Without HTTPS");
+                        icon: "unlocked";
                         count: root.counts[5];
                         urgent: true;
                         active: root.filter == 5;
                         clicked => { root.pick(5); }
-                    }
-                    if root.ignored-count > 0: HealthChip {
-                        label: @tr("Ignored");
-                        count: root.ignored-count;
-                        active: root.filter == -2;
-                        clicked => { root.pick(-2); }
                     }
                 }
 
@@ -7070,21 +7165,77 @@ export component HealthPage inherits Rectangle {
                     text: @tr("Which sites offer them: data sourced from 2FA Directory and Passkeys Directory by 2factorauth, bundled with the app and compared here, offline. Turning one on makes a stolen password alone useless there.");
                     font-size: Theme.small;
                 }
-                if root.rows.length == 0: Prose {
-                    text: root.filter == -1 ? @tr("Nothing to fix. Well kept!") : @tr("Nothing here.");
-                }
-                VerticalLayout {
-                    spacing: 2px;
+                // The logins to fix, in one table: what it is, what is wrong, what to do. The
+                // filter is named above it, with a way back to everything.
+                Rectangle {
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    background: Theme.panel;
+                    clip: true;
+                    VerticalLayout {
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 12px;
+                            height: 40px;
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.filter == -1 ? @tr("Every problem")
+                                    : root.filter == -2 ? @tr("Ignored warnings")
+                                    : root.filter == 0 ? @tr("Leaked passwords")
+                                    : root.filter == 1 ? @tr("Weak passwords")
+                                    : root.filter == 2 ? @tr("Reused passwords")
+                                    : root.filter == 3 ? @tr("Passwords over a year old")
+                                    : root.filter == 4 ? @tr("Cards expiring")
+                                    : root.filter == 5 ? @tr("Websites without HTTPS")
+                                    : root.filter == 6 ? @tr("Sites that offer one-time codes")
+                                    : @tr("Sites that take passkeys");
+                                font-size: Theme.small;
+                                font-weight: 600;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                            }
+                            if root.filter != -1: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    text: @tr("Show every problem");
+                                    clicked => { root.filter = -1; root.filter-changed(-1); }
+                                }
+                            }
+                            if root.filter == -1 && root.ignored-count > 0: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    text: @tr("{n} ignored" | "{n} ignored" % root.ignored-count);
+                                    tint: Theme.graphite;
+                                    clicked => { root.pick(-2); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.rule; }
+                        if root.rows.length == 0: HorizontalLayout {
+                            padding: 16px;
+                            Prose {
+                                text: root.filter == -1 ? @tr("Nothing to fix. Well kept!") : @tr("Nothing here.");
+                            }
+                        }
                     for row[index] in root.rows: Rectangle {
-                        height: 58px;
-                        border-radius: Theme.radius;
+                        height: 60px;
                         background: row-touch.has-hover ? Theme.hover : transparent;
+                        // The line between rows.
+                        if index > 0: Rectangle {
+                            x: 16px;
+                            y: 0px;
+                            width: parent.width - 32px;
+                            height: 1px;
+                            background: Theme.rule;
+                        }
                         row-touch := TouchArea {
                             mouse-cursor: MouseCursor.pointer;
                             clicked => { root.open-row(index); }
                         }
                         HorizontalLayout {
-                            padding-left: 10px;
+                            padding-left: 16px;
                             padding-right: 12px;
                             spacing: 12px;
                             VerticalLayout {
@@ -7153,14 +7304,22 @@ export component HealthPage inherits Rectangle {
                             }
                         }
                     }
+                    }
                 }
             }
 
             // Not problems: what the logins' sites offer that would make them stronger
             // (found in the lists bundled with the app, offline).
-            if root.counts[6] > 0 || root.counts[7] > 0: VerticalLayout {
-                spacing: 6px;
-                padding-top: 6px;
+            if root.counts[6] > 0 || root.counts[7] > 0: Rectangle {
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.rule;
+                background: Theme.panel;
+              VerticalLayout {
+                padding: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
                 Text {
                     text: @tr("Make them stronger");
                     font-size: Theme.body;
@@ -7205,11 +7364,19 @@ export component HealthPage inherits Rectangle {
                         clicked => { root.pick(7); }
                     }
                 }
+              }
             }
 
-            if root.review.length > 0 && root.filter == -1: VerticalLayout {
-                spacing: 6px;
-                padding-top: 6px;
+            if root.review.length > 0 && root.filter == -1: Rectangle {
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.rule;
+                background: Theme.panel;
+              VerticalLayout {
+                padding: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
                 Text {
                     text: @tr("Settings to look at");
                     font-size: Theme.body;
@@ -7240,6 +7407,7 @@ export component HealthPage inherits Rectangle {
                         clicked => { root.review-ignore(i); }
                     }
                 }
+              }
             }
         }
     }

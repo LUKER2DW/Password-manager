@@ -3353,8 +3353,8 @@ msgid "Fill with Windows Hello while the vault is locked"
 msgstr "Preencher com o Windows Hello enquanto o cofre estiver trancado"
 
 msgctxt "SettingsPage"
-msgid "The app keeps the passwords of your logins for the extension in a file only Windows Hello opens, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN. The item lock's PIN does not work here, because a copied file could be tried against every PIN away from this app. It needs Windows Hello on in Item lock and the app running (closed to the notification area is fine). Usernames and websites stay readable to your Windows account so the extension can list them."
-msgstr "O aplicativo guarda as senhas dos seus logins para a extensão em um arquivo que só o Windows Hello abre, para que um cofre trancado ainda possa preencher: cada senha pede o seu rosto, a sua digital ou o PIN do Windows. O PIN da trava de itens não funciona aqui, porque um arquivo copiado poderia ser testado contra todos os PINs fora deste aplicativo. Precisa que o Windows Hello esteja ativado na Trava de itens e que o aplicativo esteja em execução (fechado na área de notificação também serve). Os nomes de usuário e os sites continuam legíveis para a sua conta do Windows, para que a extensão possa listá-los."
+msgid "The app keeps the passwords of your logins for the extension in a file only Windows Hello opens, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN. The item lock's PIN does not work here, because a copied file could be tried against every PIN away from this app. It needs Windows Hello on this computer (to unlock the vault, or in Item lock: then locked items fill too) and the app running (closed to the notification area is fine). Usernames and websites stay readable to your Windows account so the extension can list them."
+msgstr "O aplicativo guarda as senhas dos seus logins para a extensão em um arquivo que só o Windows Hello abre, para que um cofre trancado ainda possa preencher: cada senha pede o seu rosto, a sua digital ou o PIN do Windows. O PIN da trava de itens não funciona aqui, porque um arquivo copiado poderia ser testado contra todos os PINs fora deste aplicativo. Precisa do Windows Hello neste computador (para desbloquear o cofre, ou na Trava de itens: aí os itens travados também são preenchidos) e do aplicativo em execução (fechado na área de notificação também serve). Os nomes de usuário e os sites continuam legíveis para a sua conta do Windows, para que a extensão possa listá-los."
 
 msgctxt "SettingsPage"
 msgid "Show a notice here for every login the extension fills"
@@ -7234,8 +7234,8 @@ msgid "Copy"
 msgstr "Copiar"
 
 msgctxt "ExtensionStepsDialog"
-msgid "{} opened a new tab. Browsers don't let other programs open their extensions page, so its address is copied: paste it into the new tab's address bar (Ctrl+V) and press Enter."
-msgstr "O {} abriu uma nova aba. Os navegadores não deixam outros programas abrir a página de extensões, então o endereço dela foi copiado: cole na barra de endereço da nova aba (Ctrl+V) e aperte Enter."
+msgid "{} opened a new tab, and Vault types its extensions page's address into it. If the tab stays empty, paste the address (it is copied) into the tab's address bar (Ctrl+V) and press Enter."
+msgstr "O {} abriu uma nova aba, e o Vault digita nela o endereço da página de extensões. Se a aba continuar vazia, cole o endereço (ele foi copiado) na barra de endereço da aba (Ctrl+V) e aperte Enter."
 
 msgctxt "ExtensionStepsDialog"
 msgid "{} opened a new tab. Browsers don't let other programs open their extensions page: type its address below into the new tab's address bar and press Enter."
@@ -7422,3 +7422,65 @@ msgid "{n} login's site takes passkeys."
 msgid_plural "{n} logins' sites take passkeys."
 msgstr[0] "{n} login tem site que aceita passkeys."
 msgstr[1] "{n} logins têm sites que aceitam passkeys."
+
+msgctxt "SettingsPage"
+msgid "Check a site's certificate before filling"
+msgstr "Conferir o certificado do site antes de preencher"
+
+msgctxt "SettingsPage"
+msgid "Browsers let you click past their warning about a certificate they don't trust (a self-signed one, or a network that reads your connection), and the extension can't see that you did. With this on, the app connects to the site once (its address only) and asks Windows whether it trusts the certificate. If not, the extension warns you and fills only when you confirm."
+msgstr "Os navegadores deixam você passar pelo aviso de um certificado em que não confiam (um autoassinado, ou uma rede que lê a sua conexão), e a extensão não consegue ver que você passou. Com isto ligado, o app se conecta ao site uma vez (só o endereço dele) e pergunta ao Windows se confia no certificado. Se não confiar, a extensão avisa e só preenche quando você confirmar."
+
+msgctxt "HealthPage"
+msgid "Every problem"
+msgstr "Todos os problemas"
+
+msgctxt "HealthPage"
+msgid "Ignored warnings"
+msgstr "Avisos ignorados"
+
+msgctxt "HealthPage"
+msgid "Leaked passwords"
+msgstr "Senhas vazadas"
+
+msgctxt "HealthPage"
+msgid "Weak passwords"
+msgstr "Senhas fracas"
+
+msgctxt "HealthPage"
+msgid "Reused passwords"
+msgstr "Senhas repetidas"
+
+msgctxt "HealthPage"
+msgid "Passwords over a year old"
+msgstr "Senhas com mais de um ano"
+
+msgctxt "HealthPage"
+msgid "Cards expiring"
+msgstr "Cartões vencendo"
+
+msgctxt "HealthPage"
+msgid "Websites without HTTPS"
+msgstr "Sites sem HTTPS"
+
+msgctxt "HealthPage"
+msgid "Sites that offer one-time codes"
+msgstr "Sites que oferecem códigos de uso único"
+
+msgctxt "HealthPage"
+msgid "Sites that take passkeys"
+msgstr "Sites que aceitam passkeys"
+
+msgctxt "HealthPage"
+msgid "Show every problem"
+msgstr "Mostrar todos os problemas"
+
+msgctxt "HealthPage"
+msgid "{n} ignored"
+msgid_plural "{n} ignored"
+msgstr[0] "{n} ignorado"
+msgstr[1] "{n} ignorados"
+
+msgctxt "HealthPage"
+msgid "Not checked for leaks yet. Your passwords never leave this computer."
+msgstr "Ainda não verificado contra vazamentos. Suas senhas nunca saem deste computador."

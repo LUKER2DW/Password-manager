@@ -319,12 +319,13 @@ impl Controller {
         if self.state.borrow().session.is_none() {
             let id = self.locked_vault_id()?;
             super::locked_fill::read_index(&id)?;
+            let key_id = super::locked_fill::hello_key_id(&id)?;
             return self
                 .state
                 .borrow()
                 .verifier
                 .clone()
-                .map(|verifier| (verifier, quick_unlock::item_lock_key_id(&id)));
+                .map(|verifier| (verifier, key_id));
         }
         let state = self.state.borrow();
         let vault = &state.session.as_ref()?.vault;
@@ -553,7 +554,7 @@ impl Controller {
         };
         let wanted = self.state.borrow().settings.browser_locked_fill;
         wanted
-            && quick_unlock::item_lock_enrolled(&id)
+            && super::locked_fill::hello_key_id(&id).is_some()
             && super::locked_fill::read_index(&id).is_some()
     }
 
@@ -667,6 +668,8 @@ impl Controller {
                 presence,
                 verified,
                 device: None,
+                keep_open: false,
+                opened: false,
                 locked_out: false,
                 save: false,
                 rebuild_fill: false,
@@ -674,6 +677,7 @@ impl Controller {
                 generated: &mut state.browser_generated,
                 pairing: None,
                 whole_vault: false,
+                untrusted: None,
             };
             let session = state.session.as_mut()?;
             let result = service::verify_window(&mut session.vault, &mut gate, check, verified);
@@ -874,6 +878,64 @@ impl Controller {
     /// once it is on disk. A vault file changed elsewhere refuses it before anything is
     /// touched (the other change is kept); a write that fails puts the vault back as it was.
     /// Either way the extension hears `not_saved` and may ask again.
+    /// The page's origin in a request that lists or fills there, when Windows refused its
+    /// certificate. A site not looked at yet is looked at now, on a thread of its own (the
+    /// answer to a page's first request doesn't wait for it; by the time the person picks a
+    /// login, it is known). Nothing while Settings turned the check off.
+    fn untrusted_origin(&self, request: &[u8]) -> Option<String> {
+        #[cfg(windows)]
+        {
+            use vault_platform::site_check::{self, Trust};
+            if !self.state.borrow().settings.browser_check_certificates {
+                return None;
+            }
+            let kind = request_type(request);
+            if !matches!(kind.as_str(), "logins" | "fill" | "card_fill" | "code") {
+                return None;
+            }
+            let url = serde_json::from_slice::<serde_json::Value>(request)
+                .ok()?
+                .get("url")?
+                .as_str()?
+                .to_owned();
+            let origin = vault_browser::origin::Origin::of_page(&url).ok()?;
+            let origin = origin.as_str().to_owned();
+            let cache = self.state.borrow().site_trust.clone();
+            let known = {
+                let mut seen = cache.lock().ok()?;
+                match seen.get(&origin) {
+                    Some(trust) => Some(*trust),
+                    None => {
+                        seen.insert(origin.clone(), Trust::Unknown);
+                        None
+                    }
+                }
+            };
+            match known {
+                Some(Trust::Untrusted) => Some(origin),
+                Some(_) => None,
+                None => {
+                    let looked = origin.clone();
+                    let _ =
+                        std::thread::Builder::new()
+                            .name("site-check".into())
+                            .spawn(move || {
+                                let trust = site_check::check(&looked);
+                                if let Ok(mut seen) = cache.lock() {
+                                    seen.insert(looked, trust);
+                                }
+                            });
+                    None
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = request;
+            None
+        }
+    }
+
     fn browser_inner(
         &self,
         request: &[u8],
@@ -908,9 +970,10 @@ impl Controller {
             .map(|s| s.vault.id_hex())
             .is_some_and(|id| self.locked_fill_missing(&id));
         let pairing = self.pairing_key().map(|key| key.id());
+        let untrusted = self.untrusted_origin(request);
         // Too many wrong answers: the extension's PIN isn't tried until the wait is over.
         let waiting = self.item_lock_wait() > 0;
-        let (mut answer, locked_out, save, before, wrong) = {
+        let (mut answer, locked_out, save, before, wrong, kept_open) = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
             let id = state.session.as_ref().map(|s| s.vault.id_hex());
@@ -925,15 +988,24 @@ impl Controller {
             // Every use asks (`each_use.rs`): what the app opened for one use there is not
             // open for the browser.
             let one_use = state.item_lock_open_for == vault_platform::device::ITEM_LOCK_EACH_USE;
+            // One right answer in the browser lasts as long as one in the app (Settings → One
+            // right answer lasts): Windows Hello asked by "every use asks" is not asked again
+            // until then.
+            let still_verified = !one_use
+                && state
+                    .browser_verified_until
+                    .is_some_and(|until| std::time::Instant::now() < until);
             let attempts_before = state.guard_attempts;
             let mut gate = AppGate {
                 attempts: &mut state.guard_attempts,
                 app_open: state.secrets_open && !one_use,
                 waiting,
                 hello,
-                always: state.settings.browser_always_asks,
+                always: state.settings.browser_always_asks && !still_verified,
                 presence,
                 verified,
+                keep_open: !one_use,
+                opened: false,
                 device: device.zip(id.as_deref().and_then(quick_unlock::item_lock_load)),
                 locked_out: false,
                 save: false,
@@ -942,6 +1014,7 @@ impl Controller {
                 generated: &mut state.browser_generated,
                 pairing,
                 whole_vault: state.settings.browser_whole_vault,
+                untrusted,
             };
             let vault = state.session.as_mut().map(|session| &mut session.vault);
             let before = changes
@@ -949,12 +1022,28 @@ impl Controller {
                 .flatten();
             let answer = service::answer(request, vault, &mut gate);
             let (locked_out, save) = (gate.locked_out, gate.save);
+            // A right answer in the browser, kept for as long as Settings says: the item lock
+            // stays open (the app's relock timer closes it), and every use asking waits too.
+            let kept_open = gate.keep_open && gate.opened && !locked_out;
+            if kept_open {
+                state.secrets_open = true;
+            }
+            if !one_use && verified && state.settings.browser_always_asks {
+                state.browser_verified_until = Some(
+                    std::time::Instant::now()
+                        + std::time::Duration::from_secs(u64::from(state.item_lock_open_for)),
+                );
+            }
             // Wrong (one more), or right after wrong ones (none left).
             let wrong = (state.guard_attempts > attempts_before)
                 .then_some(true)
                 .or((attempts_before > 0 && state.guard_attempts == 0).then_some(false));
-            (answer, locked_out, save, before, wrong)
+            (answer, locked_out, save, before, wrong, kept_open)
         };
+        if kept_open {
+            self.start_relock();
+            self.secrets_changed();
+        }
         // A wrong PIN or password typed in the extension: counted here too, for the wait.
         match wrong {
             Some(true) => self.item_lock_failed(
@@ -1091,7 +1180,7 @@ impl Controller {
         };
         let wanted = {
             let settings = &self.state.borrow().settings;
-            settings.browser_locked_fill && quick_unlock::item_lock_enrolled(&id)
+            settings.browser_locked_fill && super::locked_fill::hello_key_id(&id).is_some()
         };
         let index = super::locked_fill::read_index(&id).filter(|_| wanted);
         let logins = index
@@ -1112,6 +1201,7 @@ impl Controller {
             file: &file,
             vault_id: id,
             device,
+            untrusted: self.untrusted_origin(request),
         };
         let answer = vault_browser::locked::answer_locked(request, &logins, &mut gate);
         let title_of = |id: &str| {
@@ -1462,6 +1552,10 @@ struct AppGate<'a> {
     verified: bool,
     /// What Windows Hello produced for this request, and the guard key it unwraps.
     device: Option<(Zeroizing<Vec<u8>>, Vec<u8>)>,
+    /// One right answer lasts a while here (not one use only): what it opens stays open.
+    keep_open: bool,
+    /// The item lock was opened by this request (PIN, password or Windows Hello).
+    opened: bool,
     locked_out: bool,
     /// A format v5 PIN was just turned into encryption: the vault must be saved.
     save: bool,
@@ -1474,6 +1568,8 @@ struct AppGate<'a> {
     pairing: Option<[u8; 8]>,
     /// The extension's window may list the whole vault (Settings).
     whole_vault: bool,
+    /// The page's origin, when Windows refused its certificate.
+    untrusted: Option<String>,
 }
 
 /// How many generated passwords wait to be used at most; older ones are dropped.
@@ -1486,6 +1582,10 @@ impl Gate for AppGate<'_> {
 
     fn whole_vault(&self) -> bool {
         self.whole_vault
+    }
+
+    fn untrusted(&self, origin: &str) -> bool {
+        self.untrusted.as_deref() == Some(origin)
     }
 
     fn check(&self, vault: &Vault) -> Check {
@@ -1522,6 +1622,7 @@ impl Gate for AppGate<'_> {
             .unwrap_or(false);
         if opened {
             *self.attempts = 0;
+            self.opened = true;
             // New items added while it was closed are sealed while it is open.
             self.save |= vault.seal_pending().unwrap_or(0) > 0;
             // Filling while locked, wanted but without its file: made with this same answer.
@@ -1542,6 +1643,7 @@ impl Gate for AppGate<'_> {
         match vault.unlock_guard(secret).unwrap_or(GuardOpened::Neither) {
             GuardOpened::Own => {
                 *self.attempts = 0;
+                self.opened = true;
                 self.save = legacy || vault.seal_pending().unwrap_or(0) > 0;
                 return Opened::Yes;
             }
@@ -1566,7 +1668,8 @@ impl Gate for AppGate<'_> {
     }
 
     fn close(&mut self, vault: &mut Vault) {
-        if !self.app_open {
+        // Kept open when one right answer lasts a while: the app's relock timer closes it.
+        if !self.app_open && !(self.keep_open && self.opened) {
             vault.lock_secrets();
         }
     }

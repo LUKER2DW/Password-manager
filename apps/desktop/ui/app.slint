@@ -967,6 +967,8 @@ export component AppWindow inherits Window {
     in property <bool> detail-code-shown;
     callback detail-toggle-code();
     callback auth-toggle-shown(int);
+    // A code dragged from one place to another on the Authenticator page.
+    callback auth-move(int, int);
     in property <string> detail-expires;
     in property <bool> detail-expired;
     in property <[VersionRow]> detail-versions;
@@ -1165,6 +1167,7 @@ export component AppWindow inherits Window {
     // Warnings about a page that isn't a password's site, or only looks like a saved one.
     in-out property <bool> browser-warnings: true;
     in-out property <bool> browser-fill-notices: true;
+    in-out property <bool> browser-check-certificates: true;
     // Every password, code or passkey the extension uses asks first (Settings).
     in-out property <bool> browser-always-asks: true;
     // The extension's window lists the whole vault, not only the open site's logins (S18).
@@ -1952,6 +1955,7 @@ export component AppWindow inherits Window {
                 browser-passkeys <=> root.browser-passkeys;
                 browser-warnings <=> root.browser-warnings;
                 browser-fill-notices <=> root.browser-fill-notices;
+                browser-check-certificates <=> root.browser-check-certificates;
                 browser-always-asks <=> root.browser-always-asks;
                 browser-whole-vault <=> root.browser-whole-vault;
                 browser-ask-way: root.browser-ask-way;
@@ -2029,6 +2033,7 @@ export component AppWindow inherits Window {
                 search(text) => { root.auth-search-changed(text); }
                 copy-code(i) => { root.auth-copy(i); }
                 toggle-shown(i) => { root.auth-toggle-shown(i); }
+                move-code(from, to) => { root.auth-move(from, to); }
                 open-item(i) => { root.auth-open(i); }
                 locked: root.auth-locked;
                 guarded-open: root.auth-guarded-open;

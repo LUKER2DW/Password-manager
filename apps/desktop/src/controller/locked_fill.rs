@@ -115,7 +115,7 @@ fn remove_legacy(vault_id: &str) -> bool {
 }
 
 /// Whether this vault has an index to fill from while locked (of this version).
-fn has_index(vault_id: &str) -> bool {
+pub(super) fn has_index(vault_id: &str) -> bool {
     index_path(vault_id).is_some_and(|path| path.exists())
 }
 
@@ -301,9 +301,15 @@ pub(super) struct HelloGate<'a> {
     pub(super) file: &'a IndexFile,
     pub(super) vault_id: String,
     pub(super) device: Option<Zeroizing<Vec<u8>>>,
+    /// The page's origin, when Windows refused its certificate.
+    pub(super) untrusted: Option<String>,
 }
 
 impl LockedGate for HelloGate<'_> {
+    fn untrusted(&self, origin: &str) -> bool {
+        self.untrusted.as_deref() == Some(origin)
+    }
+
     fn password(&mut self, id: &str) -> Option<Zeroizing<String>> {
         let device = self.device.take()?;
         // A login behind the item lock: its own entry, for the version listed.
@@ -336,13 +342,27 @@ impl LockedGate for HelloGate<'_> {
     }
 }
 
+/// The Windows Hello key that wraps vault `vault_id`'s locked-fill key on this computer: the
+/// item lock's when it opens with Windows Hello here (then the locked logins' passwords are
+/// kept too), else the vault's quick unlock key (Windows Hello unlocks the whole vault with it
+/// anyway; only the logins outside the item lock are kept then). `None`: no Windows Hello key.
+pub(super) fn hello_key_id(vault_id: &str) -> Option<String> {
+    if quick_unlock::item_lock_enrolled(vault_id) {
+        Some(quick_unlock::item_lock_key_id(vault_id))
+    } else if quick_unlock::is_enrolled(vault_id) {
+        Some(vault_id.to_owned())
+    } else {
+        None
+    }
+}
+
 impl Controller {
     /// Whether filling while locked is wanted and possible for this vault.
     fn locked_fill_wanted(&self, vault_id: &str) -> bool {
         let settings = &self.state.borrow().settings;
         settings.browser_extension
             && settings.browser_locked_fill
-            && quick_unlock::item_lock_enrolled(vault_id)
+            && hello_key_id(vault_id).is_some()
     }
 
     /// Whether filling while locked is wanted but has no index yet: the next answer of
@@ -389,6 +409,42 @@ impl Controller {
         let _ = build(&session.vault, &keys, &previous);
     }
 
+    /// After an unlock: filling while locked is on but its file is missing (turned on on
+    /// another vault, made by an older version, or the master password unlocked this time):
+    /// Windows Hello is asked once, a moment later, once the unlock's own work is done.
+    pub(super) fn ask_for_locked_fill(&self) {
+        if self.state.borrow().runner == Runner::Inline {
+            return;
+        }
+        let Some(id) = self
+            .state
+            .borrow()
+            .session
+            .as_ref()
+            .map(|s| s.vault.id_hex())
+        else {
+            return;
+        };
+        if !self.locked_fill_missing(&id) {
+            return;
+        }
+        let weak = self.weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(3), move || {
+            let Some(controller) = weak.upgrade() else {
+                return;
+            };
+            let same = controller
+                .state
+                .borrow()
+                .session
+                .as_ref()
+                .is_some_and(|s| s.vault.id_hex() == id);
+            if same && !controller.app().get_busy() && controller.locked_fill_missing(&id) {
+                controller.enable_locked_fill();
+            }
+        });
+    }
+
     /// Settings: turned on. Windows Hello is asked once, off the UI thread, to wrap the key.
     pub(super) fn enable_locked_fill(&self) {
         if self.state.borrow().runner == Runner::Inline {
@@ -404,11 +460,14 @@ impl Controller {
             return;
         };
         if !self.locked_fill_wanted(&id) {
-            if !quick_unlock::item_lock_enrolled(&id) {
+            if hello_key_id(&id).is_none() {
                 self.set_error(error::LOCKED_FILL_NEEDS_HELLO, "");
             }
             return;
         }
+        let Some(key_id) = hello_key_id(&id) else {
+            return;
+        };
         let Some(verifier) = self.state.borrow().verifier.clone() else {
             return;
         };
@@ -417,22 +476,19 @@ impl Controller {
         };
         self.run_job(move || {
             let mut session = session;
-            let made = verifier
-                .secret(&quick_unlock::item_lock_key_id(&id))
-                .ok()
-                .and_then(|secret| {
-                    // The same Windows Hello answer opens the item lock for a moment, so the
-                    // passwords of locked logins are kept too; then it is closed again.
-                    let was_open = session.vault.secrets_open();
-                    if !was_open && let Some(sealed) = quick_unlock::item_lock_load(&id) {
-                        let _ = session.vault.unlock_secrets_with_device(&secret, &sealed);
-                    }
-                    let made = create(&session.vault, &secret);
-                    if !was_open {
-                        session.vault.lock_secrets();
-                    }
-                    made
-                });
+            let made = verifier.secret(&key_id).ok().and_then(|secret| {
+                // The same Windows Hello answer opens the item lock for a moment, so the
+                // passwords of locked logins are kept too; then it is closed again.
+                let was_open = session.vault.secrets_open();
+                if !was_open && let Some(sealed) = quick_unlock::item_lock_load(&id) {
+                    let _ = session.vault.unlock_secrets_with_device(&secret, &sealed);
+                }
+                let made = create(&session.vault, &secret);
+                if !was_open {
+                    session.vault.lock_secrets();
+                }
+                made
+            });
             JobResult::Returned {
                 session,
                 notice: if made.is_some() {
@@ -474,6 +530,7 @@ mod tests {
             file,
             vault_id: vault_id.to_owned(),
             device: Some(Zeroizing::new(DEVICE.to_vec())),
+            untrusted: None,
         };
         gate.password(id)
             .map(|password| password.as_str().to_owned())

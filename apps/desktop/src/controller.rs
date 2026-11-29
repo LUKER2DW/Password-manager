@@ -812,6 +812,15 @@ struct State {
     outdated_told: bool,
     /// Generated passwords handed to the extension, until used (see `browser.rs`).
     browser_generated: Vec<(String, vault_browser::service::Kept)>,
+    /// "Every use asks" in the browser: Windows Hello answered there, and the length Settings
+    /// gives one right answer (one minute, five) is not over until then. `None`: one use.
+    browser_verified_until: Option<std::time::Instant>,
+    /// What Windows said of each site's certificate, by origin, for this run of the app
+    /// (`vault_platform::site_check`), filled by a thread of its own.
+    #[cfg(windows)]
+    site_trust: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, vault_platform::site_check::Trust>>,
+    >,
     /// The history of generated passwords, once read; the entry shown.
     generated_history: Option<Vec<generated::GeneratedEntry>>,
     /// Generated passwords the extension used while the vault was locked, with that vault's
@@ -1042,6 +1051,9 @@ impl Controller {
                 browser_windows: Default::default(),
                 outdated_told: false,
                 browser_generated: Vec::new(),
+                browser_verified_until: None,
+                #[cfg(windows)]
+                site_trust: std::sync::Arc::default(),
                 generated_history: None,
                 generated_pending: Vec::new(),
                 editor_generated: None,
@@ -1512,6 +1524,7 @@ impl Controller {
         on!(on_auth_search_changed, |c, _text| c.tick_auth());
         on!(on_auth_copy, |c, index| c.auth_copy(index));
         on!(on_auth_toggle_shown, |c, index| c.auth_toggle_shown(index));
+        on!(on_auth_move, |c, from, to| c.auth_move(from, to));
         on!(on_detail_toggle_code, |c| c.detail_toggle_code());
         on!(on_auth_open, |c, index| c.auth_open(index));
         on!(on_cancel_edit, |c| c.close_editor());
@@ -2815,6 +2828,15 @@ impl Controller {
             app.set_quick_unlock_on(false);
             return;
         };
+        // Filling while locked, wanted, kept under this same Windows Hello key and not made
+        // yet: this answer makes it.
+        let make_fill = {
+            let settings = &self.state.borrow().settings;
+            settings.browser_extension
+                && settings.browser_locked_fill
+                && locked_fill::hello_key_id(&id).as_deref() == Some(id.as_str())
+                && !locked_fill::has_index(&id)
+        };
         app.set_quick_waiting(true);
         self.run_job(move || {
             let failed = |code: i32, detail: String| JobResult::Failed {
@@ -2846,6 +2868,9 @@ impl Controller {
             match Vault::open_with_device(&bytes, &secret, &sealed) {
                 Ok(vault) if quick_unlock::password_is_recent(&vault, days) => {
                     security::unlocked(&vault, security_log::how::DEVICE);
+                    if make_fill {
+                        let _ = locked_fill::create(&vault, &secret);
+                    }
                     // Windows Hello holds the vault key itself; the keyfile is only needed
                     // later, to check or change the master password.
                     let keyfile = vault
@@ -2990,6 +3015,7 @@ impl Controller {
         self.start_icon_fetch();
         self.refresh_health();
         self.refresh_locked_fill();
+        self.ask_for_locked_fill();
         self.record_pending_generated();
         self.open_drop_box();
         self.start_sync();
@@ -3380,6 +3406,7 @@ impl Controller {
             state.browser_offer = None;
             state.browser_pending = None;
             state.browser_generated.clear();
+            state.browser_verified_until = None;
             state.generated_history = None;
             state.generated_shown = None;
             state.secrets_open = false;
@@ -4907,7 +4934,24 @@ impl Controller {
                 visual,
             });
         }
-        entries.sort_by_key(|e| e.title.to_lowercase());
+        // In the order the person gave them (held and dragged, here or on another device: kept
+        // in the vault), the rest after them by title.
+        let order = self
+            .state
+            .borrow()
+            .session
+            .as_ref()
+            .map(|s| s.vault.settings().code_order.clone())
+            .unwrap_or_default();
+        entries.sort_by_cached_key(|e| {
+            (
+                order
+                    .iter()
+                    .position(|id| *id == e.id)
+                    .unwrap_or(usize::MAX),
+                e.title.to_lowercase(),
+            )
+        });
         let app = self.app();
         app.set_auth_locked(entries.iter().any(|e| e.totp.is_none()));
         app.set_auth_guarded_open(entries.iter().any(|e| e.guarded && e.totp.is_some()));
@@ -5139,6 +5183,39 @@ impl Controller {
             self.copy(code, true, notice::CODE_COPIED);
             self.spend_use(guarded);
         }
+    }
+
+    /// A code on the Authenticator page was dragged from place `from` to place `to` (the
+    /// whole list shown, no search): the order is kept in the vault, so sync takes it to the
+    /// vault's other devices.
+    fn auth_move(&self, from: i32, to: i32) {
+        let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
+            return;
+        };
+        if !self.app().get_auth_search().trim().is_empty() {
+            return;
+        }
+        let order = {
+            let mut state = self.state.borrow_mut();
+            let count = state.auth.len();
+            if from >= count || from == to {
+                return;
+            }
+            let moved = state.auth.remove(from);
+            state.auth.insert(to.min(count - 1), moved);
+            state.auth.iter().map(|e| e.id).collect::<Vec<_>>()
+        };
+        let applied = self.state.borrow_mut().session.as_mut().map(|session| {
+            let mut settings = session.vault.settings().clone();
+            settings.code_order = order;
+            session.vault.set_settings(settings)
+        });
+        if !matches!(applied, Some(Ok(()))) || !self.save_vault() {
+            self.fill_authenticator();
+        }
+        // A new model: the rows changed places.
+        self.app().set_auth_rows(ModelRc::default());
+        self.tick_auth();
     }
 
     /// The eye of a code on the Authenticator page: shows it, or hides it again.
@@ -5998,6 +6075,7 @@ impl Controller {
         app.set_browser_passkeys(settings.browser_passkeys);
         app.set_browser_warnings(settings.browser_warnings);
         app.set_browser_fill_notices(settings.browser_fill_notices);
+        app.set_browser_check_certificates(settings.browser_check_certificates);
         app.set_browser_always_asks(settings.browser_always_asks);
         app.set_browser_whole_vault(settings.browser_whole_vault);
         app.set_browser_ask_way(self.browser_ask_way());
@@ -6973,6 +7051,7 @@ impl Controller {
             browser_passkeys: app.get_browser_passkeys(),
             browser_warnings: app.get_browser_warnings(),
             browser_fill_notices: app.get_browser_fill_notices(),
+            browser_check_certificates: app.get_browser_check_certificates(),
             browser_always_asks: app.get_browser_always_asks(),
             browser_whole_vault: app.get_browser_whole_vault(),
             backdrop: app.get_backdrop_on(),

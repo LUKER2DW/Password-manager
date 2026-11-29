@@ -1328,7 +1328,7 @@ export component ExtensionStepsDialog inherits Modal {
     }
     Text {
         text: root.new-tab
-            ? (root.started && root.copied ? @tr("{} opened a new tab. Browsers don't let other programs open their extensions page, so its address is copied: paste it into the new tab's address bar (Ctrl+V) and press Enter.", root.browser)
+            ? (root.started && root.copied ? @tr("{} opened a new tab, and Vault types its extensions page's address into it. If the tab stays empty, paste the address (it is copied) into the tab's address bar (Ctrl+V) and press Enter.", root.browser)
                 : root.started ? @tr("{} opened a new tab. Browsers don't let other programs open their extensions page: type its address below into the new tab's address bar and press Enter.", root.browser)
                 : @tr("Open a new tab in {} and go to the address below.", root.browser))
             : root.started && root.copied ? @tr("{} opened on its extensions page, {}, and the folder's path is copied.", root.browser, root.page)

@@ -2299,7 +2299,7 @@ fn whole_app_flow_headless() {
     assert!(app.get_detail_locked(), "every item is locked now");
     assert_eq!(app.get_detail_check(), 1);
     // The extension: the PIN typed in its window opens the one login asked for, on the same
-    // count of wrong tries, and leaves the app's lock closed.
+    // count of wrong tries.
     let listed = ask(r#"{"type":"logins","url":"https://github.com/"}"#);
     assert!(listed.contains(r#""check":"pin""#) && listed.contains(r#""locked":true"#));
     let fill = |pin: &str| {
@@ -2322,6 +2322,10 @@ fn whole_app_flow_headless() {
     let right = fill("4821");
     assert!(right.contains(r#""password":""#), "{right}");
     assert_eq!(app.get_notice_code(), 40);
+    // One right answer in the browser lasts as long as one in the app (Settings → Item lock):
+    // the lock stays open until its timer, or Lock, closes it.
+    assert!(app.get_secrets_open());
+    app.invoke_lock_secrets();
     assert!(!app.get_secrets_open());
     // The same PIN opens the extension's window, on the same count of wrong tries, and opens
     // no item: its token is good for the window's requests, until the vault locks.
@@ -2390,7 +2394,10 @@ fn whole_app_flow_headless() {
         r#"{{"type":"fill","url":"https://github.com/","id":"{id}","hello":true}}"#
     ));
     assert!(by_hello.contains(r#""password":""#), "{by_hello}");
-    assert!(!app.get_secrets_open(), "closed again after the one fill");
+    // Kept open for as long as one right answer lasts, as in the app; Lock closes it.
+    assert!(app.get_secrets_open());
+    app.invoke_lock_secrets();
+    assert!(!app.get_secrets_open());
     // Cancelled at the prompt: the extension is told to ask for the PIN instead.
     hello.cancel.store(true, Ordering::SeqCst);
     let cancelled = ask(&format!(
