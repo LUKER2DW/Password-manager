@@ -383,6 +383,31 @@ pub fn copies_running(install_dir: &Path) -> bool {
     imp::copies_running(install_dir)
 }
 
+/// The note the service leaves before it runs an installer the person asked for (Close and
+/// install): the service started after the install opens Vault again for them. In the
+/// protected download folder, so nobody but SYSTEM and Administrators can leave one.
+const REOPEN_NOTE: &str = "reopen";
+
+/// Leaves the note that Vault is to be opened again after the install.
+pub fn mark_reopen() -> Result<()> {
+    let folder = prepare_folder()?;
+    std::fs::write(folder.join(REOPEN_NOTE), b"1")?;
+    Ok(())
+}
+
+/// Takes the note away: whether one was there.
+pub fn take_reopen() -> bool {
+    let note = download_folder().join(REOPEN_NOTE);
+    note.is_file() && std::fs::remove_file(&note).is_ok()
+}
+
+/// Opens `exe` (the installed app, in Program Files) for the person signed in at this
+/// computer's console, as that person (their own token and environment, never SYSTEM's), on
+/// their desktop. Used once after an install the person asked for.
+pub fn open_for_console_user(exe: &Path) -> Result<()> {
+    imp::open_for_console_user(exe)
+}
+
 /// Whether the file `path` lies directly in the folder `dir` (compared as Windows compares
 /// names).
 pub fn is_inside(path: &Path, dir: &Path) -> bool {
@@ -621,6 +646,97 @@ mod imp {
     /// The programs that are Vault's.
     const PROGRAMS: [&str; 2] = ["vault-desktop.exe", "vault.exe"];
 
+    pub(super) fn open_for_console_user(exe: &Path) -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::{
+                Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+                RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken},
+                Threading::{
+                    CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, PROCESS_INFORMATION,
+                    STARTUPINFOW,
+                },
+            },
+        };
+        // SAFETY: a plain call.
+        #[allow(unsafe_code)]
+        let session = unsafe { WTSGetActiveConsoleSessionId() };
+        if session == u32::MAX {
+            bail!("nobody is signed in at the console");
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: `token` receives a handle, closed below exactly once.
+        #[allow(unsafe_code)]
+        if unsafe { WTSQueryUserToken(session, &mut token) } == 0 {
+            return Err(std::io::Error::last_os_error()).context("the console user's token");
+        }
+        let mut environment: *mut core::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `environment` receives a block freed below; `token` is the user's.
+        #[allow(unsafe_code)]
+        let has_environment = unsafe { CreateEnvironmentBlock(&mut environment, token, 0) } != 0;
+        let wide = |text: &std::ffi::OsStr| -> Vec<u16> { text.encode_wide().chain([0]).collect() };
+        let application = wide(exe.as_os_str());
+        let mut command_line: Vec<u16> = {
+            let mut quoted = std::ffi::OsString::from("\"");
+            quoted.push(exe.as_os_str());
+            quoted.push("\"");
+            wide(&quoted)
+        };
+        let mut desktop = wide(std::ffi::OsStr::new("winsta0\\default"));
+        let directory = exe.parent().map(|dir| wide(dir.as_os_str()));
+        // SAFETY: zeroed plain structures, sized as Windows wants.
+        #[allow(unsafe_code)]
+        let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        startup.cb = u32::try_from(std::mem::size_of::<STARTUPINFOW>()).unwrap_or(0);
+        startup.lpDesktop = desktop.as_mut_ptr();
+        // SAFETY: as above.
+        #[allow(unsafe_code)]
+        let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: every buffer is alive and terminated for the call; the token and the
+        // environment are the user's, released below; the handles returned are closed.
+        #[allow(unsafe_code)]
+        let started = unsafe {
+            CreateProcessAsUserW(
+                token,
+                application.as_ptr(),
+                command_line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                CREATE_UNICODE_ENVIRONMENT,
+                if has_environment {
+                    environment
+                } else {
+                    std::ptr::null()
+                },
+                directory
+                    .as_ref()
+                    .map_or(std::ptr::null(), |dir| dir.as_ptr()),
+                &startup,
+                &mut process,
+            )
+        } != 0;
+        let error = std::io::Error::last_os_error();
+        // SAFETY: each handle and block made above, released exactly once.
+        #[allow(unsafe_code)]
+        unsafe {
+            if has_environment {
+                DestroyEnvironmentBlock(environment);
+            }
+            CloseHandle(token);
+            if started {
+                CloseHandle(process.hThread);
+                CloseHandle(process.hProcess);
+            }
+        }
+        if started {
+            Ok(())
+        } else {
+            Err(error).context("opening Vault for the console user")
+        }
+    }
+
     pub(super) fn copies_running(install_dir: &Path) -> bool {
         // SAFETY: a plain call; the snapshot handle is checked and closed exactly once below.
         #[allow(unsafe_code)]
@@ -696,6 +812,10 @@ mod imp {
 
     pub(super) fn copies_running(_install_dir: &Path) -> bool {
         true
+    }
+
+    pub(super) fn open_for_console_user(_exe: &Path) -> Result<()> {
+        bail!("the update service runs on Windows only")
     }
 }
 
