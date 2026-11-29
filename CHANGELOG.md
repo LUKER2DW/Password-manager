@@ -4,7 +4,11 @@ What each release brought, newest first. A version's section is the text of its 
 release (`.github/workflows/release.yml`), so write it for the people who install it. Alpha:
 never use the apps with real passwords yet.
 
-## [Unreleased]
+## [0.6.0] - 2026-11-29
+
+Vaults are saved in format v13 (the order of the Authenticator's codes, kept in the vault so
+every device shares it): update every device that opens the same vault. The browser extension
+must be 0.6.0 too; the app hands it its new version.
 
 ### Added
 - **The `vault` command, complete, on Windows and Linux (x64, arm64), over SSH too:** run
@@ -27,6 +31,42 @@ never use the apps with real passwords yet.
   Secret Key stays on each computer, and a new version is put in place on a click.
 - **What's new:** after every update, the bell in the title bar and Windows' notification say
   what the new version brings, and Settings → About shows it at any time.
+- **Updates:** every start looks for a new version, an update that is ready asks to restart now
+  or later, and after Close and install the update service opens Vault again for you.
+- **Phone, autofill:** logins in the keyboard's bar (Android 11+); an app that a website lists
+  (its Digital Asset Links file, checked online) can use that site's login and passkey, and can
+  be linked to it so it shares the password and the two-step code; the code of a login is
+  offered in a site's or app's code field. Linked apps show on the item page, on the phone and
+  the computer, and `app:` finds them.
+- **Browser extension:** a card is filled only after you type its security code (never filled
+  from the vault); a site whose certificate Windows doesn't trust is said, and filled only after
+  Fill anyway; cards and addresses are offered only where the page asks for them, cards with
+  their network's mark; codes show their seconds, pie and line before they are opened, and a
+  click copies them.
+- **Sync server:** `vault-server serve --tailscale` puts Tailscale's HTTPS in front by itself,
+  and `compose.tailscale.yaml` runs Tailscale beside the server in Docker.
+
+### Changed
+- **Password health** redrawn: the leak check, what the score means and the score side by side;
+  a card for each problem; the logins in one table (on the phone, each login's problems as
+  tags in their colours).
+- **Authenticator:** the seconds by the code, then its pie, a line along each code that runs
+  out, and codes dragged into an order kept in the vault.
+- **One right answer lasts** in the browser too, and **filling while locked** works with
+  Windows Hello's quick unlock.
+- **The secure desktop's field** is a line again, wider, and its crossed eye is drawn properly
+  on Windows 10.
+- **Phone:** the vault's filters keep their whole names, favourites, passkeys and the trash sit
+  beside Folders, and Folders always shows (with "Create your first folder" when there is
+  none); the fingerprint key works only while the phone is unlocked.
+
+### Fixed
+- Add to a browser opens the extensions page (the address is typed into the new tab).
+- The phone's sideways drag on a code acts when the finger lets go.
+- The passkey provider no longer signs a client data hash an app sent, and an app's new
+  passkey no longer replaces a site's.
+- Autofill's windows are always kept out of screenshots, and a change-password form saves the
+  new password.
 
 ## [0.5.0] - 2026-11-29
 
