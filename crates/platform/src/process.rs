@@ -349,6 +349,82 @@ pub fn private_new_files() {
     }
 }
 
+/// From now on Ctrl+C (and Ctrl+Break on Windows, SIGINT and SIGQUIT on Unix) no longer ends
+/// this process, while the programs it starts afterwards get them as usual: `vault run` stays
+/// to pass its program's output on (masked) and its exit code back, and the program decides
+/// what Ctrl+C means. A handler that does nothing, not "ignored": an ignored signal would be
+/// inherited by the program, a handler is reset when it starts.
+pub fn outlast_interrupts() -> bool {
+    #[cfg(unix)]
+    {
+        extern "C" fn nothing(_signal: libc::c_int) {}
+        let mut done = true;
+        for signal in [libc::SIGINT, libc::SIGQUIT] {
+            // SAFETY: a zeroed sigaction is a valid starting value; the handler is an
+            // `extern "C"` function that does nothing (async-signal-safe), and the struct is
+            // alive for the call.
+            #[allow(unsafe_code)]
+            unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = nothing as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                action.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&raw mut action.sa_mask);
+                done &= libc::sigaction(signal, &raw const action, std::ptr::null_mut()) == 0;
+            }
+        }
+        done
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{
+            CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
+        };
+        // SAFETY: the signature Windows calls a console control handler with; it reads nothing
+        // but its argument.
+        #[allow(unsafe_code)]
+        unsafe extern "system" fn handler(event: u32) -> windows_sys::core::BOOL {
+            // Taken (so not ended) for Ctrl+C and Ctrl+Break; closing the console, signing
+            // out and shutting down still end the process.
+            i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+        }
+        // SAFETY: the handler is a plain function that touches nothing; it stays valid for
+        // the whole process.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetConsoleCtrlHandler(Some(handler), 1) != 0
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
+/// Windows: this process's standard input, output and error are no longer handed to the
+/// programs it starts (they get the ones `Command` gives them). A detached program (the agent of
+/// `vault unlock`) would otherwise hold the pipes of whoever started this one open for as long
+/// as it runs. Elsewhere nothing to do: Unix programs get only the descriptors they are given.
+pub fn stop_inheriting_std_handles() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
+            System::Console::{
+                GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+            },
+        };
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: GetStdHandle returns this process's handle (or null / invalid, which
+            // SetHandleInformation refuses harmlessly); only its inherit flag changes.
+            #[allow(unsafe_code)]
+            unsafe {
+                let handle = GetStdHandle(which);
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+
 #[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     /// Elsewhere the loader doesn't look next to the program first.

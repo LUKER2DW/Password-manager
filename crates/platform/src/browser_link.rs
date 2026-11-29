@@ -181,6 +181,13 @@ pub fn cli_pipe_name() -> Result<String> {
     imp::cli_pipe_name()
 }
 
+/// The pipe of the `vault unlock` agent holding the vault `vault_id` open for the signed-in
+/// user (Windows; the `vault` command's `agent.rs`). Made with [`Server::bind`], so only that
+/// user may open it, remote clients are refused, and only the agent's own program gets answers.
+pub fn cli_agent_pipe_name(vault_id: &str) -> Result<String> {
+    imp::cli_agent_pipe_name(vault_id)
+}
+
 /// The app's end of the pipe.
 #[derive(Debug)]
 pub struct Server {
@@ -467,6 +474,16 @@ mod imp {
         Ok(format!(r"\\.\pipe\vault-desktop-cli-{}", user_sid()?))
     }
 
+    pub(super) fn cli_agent_pipe_name(vault_id: &str) -> Result<String> {
+        if vault_id.is_empty() || !vault_id.chars().all(|c| c.is_ascii_hexdigit()) {
+            bail!("not a vault id");
+        }
+        Ok(format!(
+            r"\\.\pipe\vault-cli-agent-{}-{vault_id}",
+            user_sid()?
+        ))
+    }
+
     /// Full path of the program running as process `pid`.
     pub(crate) fn process_image(pid: u32) -> Option<PathBuf> {
         // SAFETY: plain call; a null handle (no such process, no access) is handled.
@@ -751,6 +768,10 @@ mod imp {
 
     pub(super) fn cli_pipe_name() -> Result<String> {
         bail!("the vault command's link to the app is available on Windows only for now")
+    }
+
+    pub(super) fn cli_agent_pipe_name(_vault_id: &str) -> Result<String> {
+        bail!("the agent's pipe is Windows' (Unix systems use a socket, `local_socket`)")
     }
 
     pub(super) fn same_program(_a: &Path, _b: &Path) -> bool {
