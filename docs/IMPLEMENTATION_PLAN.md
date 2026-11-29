@@ -1369,6 +1369,42 @@ password's row; every editor in sections under a large icon tile).
   passkeys, sync) and the device that wrote it, and pages with ‹ › (ten lines a page) instead
   of "Show older".
 
+The maintainer's fourth round (2026-11-29). U49–U51 (the portable build, the installer with
+its update service, what's new after an update) are a delegated batch of their own.
+
+- ✅ U52. The secure desktop's field: a line under it again instead of a box, wider (860 px at
+  100 %), and the crossed eye drawn as the open one with a stroke (the font's Hide glyph is
+  missing from Windows 10's copy and showed an empty box).
+- ✅ U53. Add to a browser: Chromium refuses its own pages from the command line, so after the
+  blank tab opens the app types the extensions page's address into it (Ctrl+L, the address,
+  Enter), only into that browser's own window showing about:blank, for five seconds at most.
+- ✅ U54. Codes on the desktop: the seconds right by the code, then the pie (as on the phone),
+  a line along each row's bottom shorter each second (also on the phone), and the rows held
+  and dragged into the order the person wants (kept in the vault, format v13, so the phone and every device share it).
+- ✅ U55. The phone's sideways drag on a code acts when the finger lets go (the handler had
+  already stopped swiping by then, so the drag read as none), and 44 px is enough.
+- ✅ U56. Password health rebuilt again: a tile per problem (count, icon, a red edge while an
+  urgent one has any), the logins in one table with its filter named above it, the
+  suggestions and settings in panels.
+- ✅ U57. The extension's codes: the seconds, the pie and the line show before the code does
+  (the listing carries each code's period, nothing secret), and a click on the code copies it.
+- ✅ U58. One right answer lasts in the browser too: a PIN, password or Windows Hello answered
+  for the extension keeps the item lock open (or every use asking quiet) for the minute or
+  five Settings gives, and the app's relock timer closes it.
+- ✅ U59. Filling while locked works with Windows Hello's quick unlock as well as the item
+  lock's (then only logins outside the item lock are kept), the file is made at a Hello
+  unlock, and asked for once after any unlock when it is missing.
+- ✅ U60. Cards and addresses in the extension only where the page asks for them (payment or
+  address fields), cards with their network's mark and name, identities with a person's
+  picture; the security code is never filled from the vault: the person types it in the
+  extension's window, and nothing of a card with a saved one is given without it (it confirms the card).
+- ✅ U61. A site whose certificate Windows doesn't trust (self-signed, expired, another name):
+  the app looks once per site and run (Settings → Browser extension, on by default), the
+  extension warns and fills a login or a card only after "Fill anyway".
+- ✅ U62. The server and Tailscale: `serve --tailscale` puts `tailscale serve` in front by
+  itself and keeps the ts.net address for `invite`; `compose.tailscale.yaml` runs Tailscale
+  in a container beside the server.
+
 ## Engineering practices
 
 - Tests: unit + known-answer vectors + property tests (`proptest`) + fuzzing (`cargo-fuzz`).

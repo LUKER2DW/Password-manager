@@ -126,7 +126,8 @@ screen-capture blocking (`screen.rs`), typed secrets (`secure_buffer.rs`) kept i
 locked in RAM, and the Windows key shield (`secure_memory.rs`), the global allocator that wipes
 every block it frees (`wiping_alloc.rs`),
 the leak check and the leak watch's sealed memory (`leak_check.rs`), a Brazilian address
-found from its CEP on a click (`postal_code.rs`, ViaCEP),
+found from its CEP on a click (`postal_code.rs`, ViaCEP), a site's certificate checked against Windows'
+trust store before the extension fills there (`site_check.rs`),
 Windows Hello quick unlock (`quick_unlock.rs`), the master password typed away from the
 normal desktop (`secure_desktop.rs`: Windows' own secure screen where its policy puts the
 credential prompt there, `secure_desktop/credential_prompt.rs`, else a desktop of the app's
@@ -497,7 +498,9 @@ The APK and the browser build have their own scripts, `apps/mobile-android/build
    (setting, off by default), the leak check (button; k-anonymous, 5 hex chars of SHA-1,
    padded) and the leak watch (the same check once a day; setting, off by default), an icon
    site or picture link chosen for an item or folder, a Brazilian CEP looked up on a click
-   (`vault_platform::postal_code`, the eight digits only), sync to a place the person set up
+   (`vault_platform::postal_code`, the eight digits only), the certificate of the site the
+   browser extension is on, checked once per site and run against Windows' trust store before
+   a fill (`vault_platform::site_check`; a setting, on by default), sync to a place the person set up
    (sealed copies only), the apps' updates (GitHub's release list, one anonymous request:
    looked at by the desktop and the phone every hour while they run and on the **Check for
    updates** button, a setting on by default so a fix reaches everyone, told on each app's

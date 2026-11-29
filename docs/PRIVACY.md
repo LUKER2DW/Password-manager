@@ -16,6 +16,7 @@ off. Anything not listed here is not sent.
 | The leak check: the first 5 characters (hex) of each password's SHA-1 fingerprint, never a password; the answers are padded so their size says nothing | Have I Been Pwned (`api.pwnedpasswords.com`) | When you press **Check** on Password health; once a day with the leak watch on | Off until you ask; the leak watch is off by default |
 | Website icons: a request for each saved website's icon | Each website itself, at its own address over HTTPS (never a third-party icon service) | While website icons are on | Off by default (**Settings → Privacy**) |
 | An icon or picture link you choose for an item or folder | That address | When you choose it | Only when you do |
+| One HTTPS request (`HEAD /`, no cookies, nothing of the vault) to see whether Windows trusts the site's certificate | The site the browser extension is on, at its own address | The first time the extension lists or fills there while the app runs | **On by default** while the browser extension is: **Settings → Browser extension → Check a site's certificate before filling** |
 | A Brazilian postal code (CEP): its eight digits, nothing else | ViaCEP (`viacep.com.br`) | When you press **Fill in from the CEP** on an identity | Only when you do |
 | Your vault, sealed (the same encrypted file, never your keys) | Your own folder, WebDAV host or sync server | When the vault opens, after each save, every 5 minutes and when you press **Sync now** | Off until you set sync up (**Settings → Sync**) |
 
