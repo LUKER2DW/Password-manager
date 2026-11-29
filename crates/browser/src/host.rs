@@ -103,8 +103,12 @@ mod tests {
     fn the_ids_the_host_accepts_are_the_extensions_own() {
         let manifest: serde_json::Value =
             serde_json::from_str(include_str!("../../../apps/extension/manifest.json")).unwrap();
+        let firefox: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../apps/extension/manifest.firefox.json"
+        ))
+        .unwrap();
         assert_eq!(
-            manifest["browser_specific_settings"]["gecko"]["id"],
+            firefox["browser_specific_settings"]["gecko"]["id"],
             vault_platform::browser_link::GECKO_ID
         );
         // Chrome's id: the first 16 bytes of the SHA-256 of the manifest's public key, one
