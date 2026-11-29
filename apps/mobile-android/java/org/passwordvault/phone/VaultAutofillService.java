@@ -96,18 +96,30 @@ public class VaultAutofillService extends AutofillService {
         if (fields.password != null) {
             String strong = Autofill.suggest();
             if (strong != null) {
+                // Into every field that takes the new password (its confirmation too), and
+                // never into a change form's current password.
                 Dataset.Builder suggestion = new Dataset.Builder();
-                suggestion.setValue(fields.password, AutofillValue.forText(strong),
-                        Autofill.row(this, Autofill.word(this, "autofill_suggest"),
-                                Autofill.word(this, "autofill_suggest_detail")));
+                android.widget.RemoteViews row = Autofill.row(this,
+                        Autofill.word(this, "autofill_suggest"),
+                        Autofill.word(this, "autofill_suggest_detail"));
+                for (AutofillId field : fields.newPasswords()) {
+                    suggestion.setValue(field, AutofillValue.forText(strong), row);
+                }
                 response.addDataset(suggestion.build());
                 any = true;
             }
             int types = SaveInfo.SAVE_DATA_TYPE_PASSWORD
                     | (fields.username != null ? SaveInfo.SAVE_DATA_TYPE_USERNAME : 0);
             SaveInfo.Builder save = new SaveInfo.Builder(types, new AutofillId[] {fields.password});
+            // The username and the other password fields: what is saved may be the new one.
+            AutofillId[] others = fields.otherPasswords();
+            AutofillId[] optional = new AutofillId[others.length + (fields.username != null ? 1 : 0)];
+            System.arraycopy(others, 0, optional, 0, others.length);
             if (fields.username != null) {
-                save.setOptionalIds(new AutofillId[] {fields.username});
+                optional[others.length] = fields.username;
+            }
+            if (optional.length > 0) {
+                save.setOptionalIds(optional);
             }
             // A legacy package-only facet is rebound only through this explicit save. Show the
             // complete signer that will be recorded so package text is never the whole identity.
@@ -167,8 +179,8 @@ public class VaultAutofillService extends AutofillService {
         Bundle state = request.getClientState();
         AutofillId password = state == null ? null : state.getParcelable(AutofillActivity.PASSWORD);
         Fields fields = password == null ? null : Fields.holding(structure, password);
-        if (fields != null && (fields.passwordValue == null || fields.passwordValue.isEmpty()
-                || fields.framedByAnotherSite())) {
+        String typed = fields == null ? null : fields.savedPassword();
+        if (fields != null && (typed == null || typed.isEmpty() || fields.framedByAnotherSite())) {
             callback.onSuccess();
             return;
         }
@@ -179,7 +191,7 @@ public class VaultAutofillService extends AutofillService {
             // Another app, or another page, than the one it was offered in: not saved.
             if (place != null && place.same(Place.read(this, state))) {
                 String user = fields.usernameValue == null ? "" : fields.usernameValue;
-                saved = Autofill.save(home, place, user, fields.passwordValue);
+                saved = Autofill.save(home, place, user, typed);
             }
             if (saved == Autofill.NOT_SAVED) {
                 callback.onFailure(Autofill.word(this, "autofill_not_saved"));

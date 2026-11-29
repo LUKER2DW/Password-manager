@@ -40,7 +40,7 @@ public class AutofillActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        Shield.guard(getWindow());
+        Shield.guardAlways(getWindow());
         Intent intent = getIntent();
         Place place = Place.read(this, intent.getExtras());
         String recipient = place == null || !place.app.equals(getCallingPackage())
@@ -112,11 +112,14 @@ public class AutofillActivity extends Activity {
             String user = found[i * 3 + 1];
             names[i] = user.isEmpty() ? found[i * 3] : user + " · " + found[i * 3];
         }
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(Autofill.word(this, "autofill_title"))
-                .setItems(names, (dialog, which) -> fill(found[which * 3 + 1], found[which * 3 + 2]))
-                .setOnCancelListener(dialog -> done(null))
-                .show();
+                .setItems(names, (shown, which) -> fill(found[which * 3 + 1], found[which * 3 + 2]))
+                .setOnCancelListener(shown -> done(null))
+                .create();
+        // The usernames and titles: out of screenshots, and no overlay over the list.
+        Shield.guard(dialog);
+        dialog.show();
     }
 
     private void fill(String username, String password) {

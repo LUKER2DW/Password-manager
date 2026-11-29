@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.passwordvault.phone;
 
+import android.app.Dialog;
 import android.os.Build;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 
 /**
  * What every window of the app gets, from its first frame (VaultActivity, AutofillActivity,
@@ -23,9 +25,29 @@ import android.view.Window;
  * came through another window: hiding the overlays is what keeps such taps away. Android 12, the
  * oldest the app installs on, also blocks by itself taps that pass through another app's
  * window (all but an overlay drawn at most 80% opaque, which is hidden here).
+ *
+ * The windows that only stand in front of another app for a moment (autofill's and the passkey
+ * provider's, {@link #guardAlways}) and the dialogs they show ({@link #guard(Dialog)}) are also
+ * kept out of screenshots, screen recordings, casting and the recent apps view, whatever
+ * Settings says of the app's own screens: they name the logins and accounts there are for the
+ * app or site asking. A dialog is a window of its own: the activity's flags don't reach it.
  */
 final class Shield {
     private Shield() {}
+
+    /** {@link #guard(Window)}, and never in a screenshot or a recording. */
+    static void guardAlways(Window window) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        guard(window);
+    }
+
+    /** A dialog's own window, guarded as {@link #guardAlways} before it shows. */
+    static void guard(Dialog dialog) {
+        Window window = dialog.getWindow();
+        if (window != null) {
+            guardAlways(window);
+        }
+    }
 
     static void guard(Window window) {
         window.setHideOverlayWindows(true);

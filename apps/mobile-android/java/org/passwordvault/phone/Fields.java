@@ -19,6 +19,11 @@ import java.util.Objects;
  * hints, input types, HTML attributes), then by their names; a password field with no named
  * username takes the text field just before it.
  *
+ * A form may have more than one password field: a sign-up's password and its confirmation, or
+ * a change of password (the current one, the new one, the new one again). A login fills the
+ * first; a strong password made by the app goes into the new ones ({@link #newPasswords}); and
+ * what is saved afterwards is the new password ({@link #savedPassword}), not the current one.
+ *
  * A form's fields are all of one origin: the app's own, or one web view's fields of one domain
  * and scheme. A screen may show several (a page with another site's frame in it, an app's own
  * fields next to a web page); a domain counts only for the fields under the node that gives it,
@@ -44,6 +49,12 @@ final class Fields {
     /** What the fields hold (for "Save to Vault?"). */
     String usernameValue;
     String passwordValue;
+
+    /** Every password field of the form, in order, with what each holds and whether the app
+     *  or page says it takes a new password. */
+    private final List<AutofillId> passwords = new ArrayList<>();
+    private final List<String> passwordValues = new ArrayList<>();
+    private final List<Boolean> newPassword = new ArrayList<>();
 
     /** The outermost node of the web view the fields are in; null for the app's own. */
     private ViewNode web;
@@ -163,6 +174,52 @@ final class Fields {
         }
     }
 
+    /**
+     * The fields a new password goes into: those the app or page says take one; else, by their
+     * order, the only password field, a sign-up's two (the password and its confirmation), or
+     * the last two of three or more (a change: the current password stays as it is).
+     */
+    AutofillId[] newPasswords() {
+        List<AutofillId> named = new ArrayList<>();
+        for (int i = 0; i < passwords.size(); i++) {
+            if (newPassword.get(i)) {
+                named.add(passwords.get(i));
+            }
+        }
+        if (named.isEmpty()) {
+            int count = passwords.size();
+            named.addAll(count <= 2 ? passwords : passwords.subList(count - 2, count));
+        }
+        return named.toArray(new AutofillId[0]);
+    }
+
+    /** The other password fields, which Android should watch for the save as well. */
+    AutofillId[] otherPasswords() {
+        return passwords.size() <= 1 ? new AutofillId[0]
+                : passwords.subList(1, passwords.size()).toArray(new AutofillId[0]);
+    }
+
+    /**
+     * The password to save once the form is sent: the first new one typed (as the app or page
+     * names it, else the second of three or more); else the only one.
+     */
+    String savedPassword() {
+        for (int i = 0; i < passwords.size(); i++) {
+            String value = passwordValues.get(i);
+            if (newPassword.get(i) && value != null && !value.isEmpty()) {
+                return value;
+            }
+        }
+        int count = passwords.size();
+        if (count >= 3) {
+            String value = passwordValues.get(count - 2);
+            if (value != null && !value.isEmpty()) {
+                return value;
+            }
+        }
+        return passwordValue;
+    }
+
     /** The fields found, for an offer that covers them all. */
     AutofillId[] ids() {
         List<AutofillId> ids = new ArrayList<>();
@@ -182,6 +239,9 @@ final class Fields {
                 && node.getVisibility() == View.VISIBLE && isTextInput(node)) {
             String value = textOf(node);
             if (isPassword(node)) {
+                passwords.add(id);
+                passwordValues.add(value);
+                newPassword.add(takesNewPassword(node));
                 if (password == null) {
                     password = id;
                     passwordValue = value;
@@ -233,6 +293,15 @@ final class Fields {
         }
         return (input & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
                 && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    }
+
+    /** The app or page says the field takes a new password (a sign-up, a change). */
+    private static boolean takesNewPassword(ViewNode node) {
+        if (hinted(node, "new-password") || hinted(node, "newPassword")) {
+            return true;
+        }
+        String complete = htmlAttribute(node, "autocomplete");
+        return complete != null && complete.toLowerCase(Locale.ROOT).contains("new-password");
     }
 
     private static boolean isUsername(ViewNode node) {

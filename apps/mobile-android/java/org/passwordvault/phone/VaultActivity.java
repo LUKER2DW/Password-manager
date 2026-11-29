@@ -9,9 +9,11 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.view.View;
 import android.view.WindowManager;
 import android.view.autofill.AutofillManager;
 import com.google.mlkit.vision.barcode.common.Barcode;
@@ -146,18 +148,16 @@ public class VaultActivity extends NativeActivity {
     /**
      * Reads a vault file another app handed over, off the main thread, and gives it to the app
      * as the picker's file would be ({@link #brought}): the app opens it the same way, asking
-     * for its master password. A file:// path into this app's own folder is refused: another
-     * app could name one to have this app read its own files.
+     * for its master password. A file:// path is read only from the phone's shared storage:
+     * another app could name one in this app's own folders (its files, its device-protected
+     * ones) or in /proc to have this app read what only it may, and a file anywhere else isn't
+     * one this app could read without permissions it doesn't have anyway.
      */
     private void readBrought(Uri uri) {
         new Thread(() -> {
             try {
-                if ("file".equalsIgnoreCase(uri.getScheme())) {
-                    String path = new File(uri.getPath() == null ? "" : uri.getPath()).getCanonicalPath();
-                    String own = getDataDir().getCanonicalPath();
-                    if (path.equals(own) || path.startsWith(own + File.separator)) {
-                        throw new Exception("not a file this app opens");
-                    }
+                if ("file".equalsIgnoreCase(uri.getScheme()) && !inSharedStorage(uri)) {
+                    throw new Exception("not a file this app opens");
                 }
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
                     brought(displayName(uri), readAll(in), null);
@@ -166,6 +166,17 @@ public class VaultActivity extends NativeActivity {
                 brought(null, null, String.valueOf(e.getMessage()));
             }
         }).start();
+    }
+
+    /** Whether a file:// link names a file in shared storage, once its links are followed. */
+    private static boolean inSharedStorage(Uri uri) {
+        try {
+            String path = new File(uri.getPath() == null ? "" : uri.getPath()).getCanonicalPath();
+            String shared = Environment.getExternalStorageDirectory().getCanonicalPath();
+            return path.startsWith("/storage/") || path.startsWith(shared + File.separator);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // ---- SSH keys ----
@@ -279,6 +290,10 @@ public class VaultActivity extends NativeActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Shield.guard(getWindow());
+        // Nothing of the app's screens for an autofill service, Vault's own or another one (a
+        // master password saved to another manager): the app never fills itself.
+        getWindow().getDecorView()
+                .setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         current = new WeakReference<>(this);
         // The recent apps view never shows what was on screen, screenshots allowed or not.
         if (Build.VERSION.SDK_INT >= 33) {
