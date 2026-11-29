@@ -1477,6 +1477,34 @@ The maintainer's answers to the Android review (2026-11-29).
   counter-based code isn't offered (each use moves its counter, which only the app saves).
   Left: hand tests (a site's code step, an app's).
 
+The maintainer's decisions on the next Android batch (2026-11-29). Counter-based codes stay in
+the app (U69 already offers time-based codes only).
+
+- 🚧 U70. Digital Asset Links' `include`: a site's file that includes another file of
+  statements is followed one level only (an included file's own includes are not), at most
+  four includes per file, each fetched under the site file's rules (`fetch_include`: HTTPS on
+  a plain host name, no port, user, query or IP address, no redirect, JSON, 128 KiB, 10 s) and
+  counted in the site's one kept answer. Left: a hand test with a site whose file includes.
+- 🚧 U71. An app linked to its site's login: a login saved from an app that its site lists,
+  when the vault has one login of that site for the same username (not behind the item lock),
+  is followed by "Link this app to the <site> login?" (`LinkActivity`, Android's save flow
+  opening it through `onSuccess(IntentSender)`). Yes adds the app's signed address to the
+  site's login, so autofill offers that login and its one-time code in the app, and moves the
+  app's own login to the trash; with different passwords, the yes says it takes the app's (the
+  site's old one in its history), and nothing is linked without it. No keeps both. The offer
+  is kept in the app's memory, answered once, checked again before anything changes, and
+  noted in the security log. No format change: the app's address is one more of the login's
+  addresses. Left: hand tests (Xiaomi, test vault) with an app its site lists.
+- 🚧 U72. A login's Android apps, seen and changed: the item page shows each as a row of its
+  own (the package name; never a website, a link or an icon fetched), on the desktop and the
+  phone; the editor removes one, or adds one by package name (saved without its
+  certificate, so filled only after a login is saved from that app, which proves its
+  signature); `app:` in the search finds the logins apps use (`app:` alone, every one), and a
+  package name is searched like a title. An app's address is no website anywhere: no host for
+  icons, health's HTTPS advice or the sites' lists (`vault_core::app_address`), never matched
+  to a page by the extension or the desktop (`vault_browser::origin`, tested). Left: hand
+  tests on the desktop.
+
 ### M12 — The `vault` command, complete 🚧 (`apps/cli`, [docs/CLI.md](CLI.md))
 
 The command reviewed against other managers' (1Password's `op`, Bitwarden's `bw`,

@@ -827,17 +827,29 @@ On top of that:
   its package name and the SHA-256 of a certificate Android proved the app is signed with
   (`vault_mobile::asset_links`). The file is fetched over HTTPS only, with no redirect
   followed, as JSON, 128 KiB and 10 seconds at most (`vault_platform::asset_links`), and read
-  strictly: anything else, an `include` of another file among them, lists nobody. It is
+  strictly: anything else lists nobody. A statement `{"include": "https://…"}` is followed
+  one level only (an included file's own includes are not), at most four per file, each
+  under the same rules (HTTPS on a plain host name, no port, user, query or IP address, no
+  redirect, JSON, 128 KiB, 10 s), and counted in the site's one answer (M11 U70). It is
   fetched when the person taps a field or a sign-in in that app (the autofill service's or
   the passkey provider's own thread), and the answer is kept in the app's private folder, a
   yes for 24 hours and a no or a failure for one hour; every later question of that request
   reads only what was kept. Fail closed: no network, no file, bad JSON or no match, and the
   app gets only its own logins, as before. A login saved from such an app is saved for the
-  app, and changes only the app's own logins. Residual risks: whoever controls the site's
+  app, and changes only the app's own logins. When the vault has that site's login for the
+  same username (one, not behind the item lock), the phone asks in a window of its own
+  (`LinkActivity`, not exported, out of screenshots, no overlay over it) whether the app
+  should use that login instead: only a yes adds the app's signed address to the site's
+  login and moves the app's own to the trash, and only a yes that says so replaces the site
+  login's password with the app's (the old one kept in its history); the offer lives in the
+  app's memory under a number, is answered once, and both logins are checked again before
+  anything changes (M11 U71). Residual risks: whoever controls the site's
   HTTPS (its host, a mis-issued certificate) can list any app; an app on the phone chooses
   which site the phone asks, so it can make the phone send one GET to a site of its choice
-  (no cookie, nothing of the vault); the answer kept for a day means an app the site stops
-  listing keeps its logins up to a day.
+  (no cookie, nothing of the vault), and through an `include` up to four more GETs to
+  addresses the site's file names; the answer kept for a day means an app the site stops
+  listing keeps its logins up to a day, and an app linked to a login keeps it until the person
+  removes it from the login (the item page lists it; the editor removes it).
 - **Previews of attached files on the phone**: pictures and text are decoded in the app's own
   memory. A PDF is drawn by Android's renderer, which needs a file: the decrypted PDF sits in
   the app's private cache (closed to other apps) while its pages are drawn, then is overwritten
