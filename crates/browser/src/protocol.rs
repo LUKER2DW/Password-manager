@@ -25,7 +25,12 @@ pub use crate::lookalike::Lookalike;
 /// to 0.4.7 signs its requests instead of sealing them and names no version, and is refused
 /// whatever this says ([`asked`]); an unreleased build calling itself 0.4.7 is refused here.
 /// Every extension that names a version seals its requests and agrees its key by ECDH.
-pub const MIN_EXTENSION_VERSION: &str = "0.5.0";
+///
+/// 0.6.0: a card is filled only with the security code the person types in the extension's
+/// window (`security_code_needed`, `wrong_security_code`), and a site whose certificate
+/// Windows refuses is said and filled only after "Fill anyway" (`untrusted_certificate`): an
+/// older extension knows neither answer.
+pub const MIN_EXTENSION_VERSION: &str = "0.6.0";
 
 /// Whether `version` (an extension's, `x.y.z`) is one the app answers.
 pub fn accepted_version(version: &str) -> bool {
@@ -1018,7 +1023,7 @@ mod tests {
             )
         };
         // The request comes out as it went in, byte for byte (escapes too).
-        for version in [MIN_EXTENSION_VERSION, "0.5.1", "0.10.0", "1.0.0"] {
+        for version in [MIN_EXTENSION_VERSION, "0.6.1", "0.10.0", "1.0.0"] {
             assert_eq!(
                 asked(wrapped(version).as_bytes()),
                 Ok(&request[..]),
@@ -1028,6 +1033,8 @@ mod tests {
         // Older, no version (an extension from before versions: a bare request), or one that
         // isn't `x.y.z`.
         for version in [
+            "0.5.0",
+            "0.5.9",
             "0.4.7",
             "0.4.10",
             "0.4.6",
