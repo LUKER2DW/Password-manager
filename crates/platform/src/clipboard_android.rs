@@ -4,6 +4,11 @@
 //!
 //! The text passes through a Java string on its way to the clipboard; that copy belongs to the
 //! system and can't be wiped from here (THREAT_MODEL.md, the clipboard).
+//!
+//! The app takes a copied secret back after the seconds Settings says ([`clear_if`]), also when
+//! it is in the background and can't read the clipboard; an app Android froze in the background
+//! runs nothing, so the phone app also leaves an alarm with Android that clears it then
+//! (`ClipboardClear.java`).
 
 use anyhow::{Context, Result, anyhow};
 use jni::{
@@ -154,12 +159,20 @@ pub fn paste_text() -> Option<Zeroizing<String>> {
     Some(Zeroizing::new(first.to_owned()))
 }
 
+/// Clears the clipboard unless it visibly holds something else now. Android 10 and later
+/// let an app read the clipboard only while it is in front with the focus: in the background
+/// (the person went to paste the secret in another app, the usual case) the read gives nothing,
+/// as for an empty clipboard. Waiting for a read that is refused would leave the secret there
+/// for good, so a clipboard that can't be read is cleared too: the secret leaves it on time, at
+/// the cost of clearing something copied in another app in the meantime, which is what other
+/// password managers do on Android.
 pub fn clear_if(expected: &str) -> bool {
-    let still_ours = get().is_some_and(|current| current.as_str() == expected);
-    still_ours
-        && with_clipboard(|env, _, manager| {
-            env.call_method(manager, "clearPrimaryClip", "()V", &[])?;
-            Ok(())
-        })
-        .is_ok()
+    if get().is_some_and(|current| current.as_str() != expected) {
+        return false;
+    }
+    with_clipboard(|env, _, manager| {
+        env.call_method(manager, "clearPrimaryClip", "()V", &[])?;
+        Ok(())
+    })
+    .is_ok()
 }
