@@ -1264,6 +1264,31 @@ password's row; every editor in sections under a large icon tile).
   is kept as "Field". A card's details, an SSH key's own fields and an identity's details stay
   in their own boxes (`controller/extra_fields.rs`). An authenticator item's editor has no
   such card: its fields are kept as they are.
+- ✅ U24. The extension's window opens for the person only: Windows Hello, or the item lock's
+  PIN or password typed in it, before the app lists the vault or shows, copies or opens
+  anything there (`crates/browser/src/window.rs`, `open_window`, the window's token in the
+  sealed request; `apps/extension/popup/window.js`, `window-worker.js`). The token lasts as
+  the item lock's "one right answer lasts" says (one use: until the window closes), 30 minutes
+  at most, and ends at each lock. The card under a field and the save card work as before
+  (THREAT_MODEL.md).
+- ✅ U25. Windows Hello's prompt comes up in front when the extension asks: the native host
+  hands the app the right to come forward before relaying (`browser_link::request`), and the
+  app keeps the prompt forward until it is (`quick_unlock.rs`).
+- ✅ U26. Chrome and Edge show no error for the extension: `manifest.json` is the Chromium
+  browsers' (a service worker only), `manifest.firefox.json` Firefox's (an event page, its
+  add-on id); the app writes each into a folder of its own (`browser-extension`,
+  `browser-extension-firefox`) from the same signed zip, and the release also builds
+  `vault-extension-firefox-<version>.zip` to load by hand.
+- ✅ U27. The extension's window redrawn after the apps: a rail of places on the left (This
+  site, All, Favorites, Codes, Generator; Lock and Settings), the place's name above the view,
+  a login's page as one card of rows, codes as the phone draws them. A one-time code shown
+  stays shown as it changes (the next five minutes of codes come with it, never the key), its
+  seconds always written beside it, until hidden or the vault locks. New: Favorites (starred
+  in the app), Open in Vault (`show_item`), typing anywhere searches, the words in Brazilian
+  Portuguese. The frame in pages, the save card and the suggested password are unchanged.
+- ⬜ U28. At the next release (every app's version raised), raise
+  `vault_browser::protocol::MIN_EXTENSION_VERSION` to it: extensions from before U24 (unreleased
+  builds of 0.4.7) don't name the window's token and only hear `unverified`.
 - ✅ U30. The desktop's item page, third round: the tags as chips and one quiet line under
   everything ("Password changed 3 months ago · 2 earlier versions", the expiry), then the
   actions in one bar (Auto-type, Change password, Versions) with Archive and Move to the

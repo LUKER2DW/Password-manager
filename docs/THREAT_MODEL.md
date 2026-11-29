@@ -299,6 +299,50 @@ On top of that:
   notice in the app). The same program could already read an unlocked vault's memory (S3
   closes the easy way to), so the link adds no new reach; asking every time keeps the link
   from being the easy way.
+- **The extension's window opens for the person only** (M11 U24, `crates/browser/src/window.rs`).
+  Against someone at an unlocked computer who opens the extension's window (and against
+  devtools on an unpacked extension), the app answers nothing of that window's own (the
+  vault's list, a password or code shown or copied, the vault's icons, a site's rules changed,
+  "Open in Vault") without a token it hands the window once the person is verified there:
+  Windows Hello (the system's prompt: the item lock's key, else the quick unlock key, used for
+  presence only and opening nothing), or the item lock's PIN or password typed in the window,
+  on the app's count of wrong answers (five lock the vault). The master password is never
+  typed in the browser: with only that, the window says to turn on Windows Hello or set a PIN.
+  The token rides inside the sealed request (`{"version","window","request"}`), is 128 random
+  bits compared in constant time, lives in the app's memory and in the browser's session
+  storage (memory only, never on disk, closed to content scripts), and lasts:
+  - a minute to be claimed (the popup closes as soon as the Hello prompt takes the focus, so
+    the worker keeps the answer for the window opened next);
+  - after its last request, as long as the item lock's "one right answer lasts" (a minute or
+    five); with one use, until the window that holds it closes (the worker sees its port
+    close and ends it in the app), or five idle minutes;
+  - 30 minutes at most, and never past a lock of the vault, a new connection or the app's
+    restart.
+  What still works without it, as before: the card under a sign-in field (the logins of that
+  one site, by username), filling one (each locked login asks for its own check), the save and
+  update cards, the warnings, a site's passkeys, the card and address lists for a page's own
+  fields and allowing a payment frame there ("Fill there?"). Those are what the pages
+  themselves get, which the maintainer keeps as they are; a program with the extension's key or
+  devtools can still ask them for a site it names, which is why the item lock (on by default)
+  asks again for each locked login. Opening the window is one use: showing or copying a
+  locked login's secret there asks again, as in the app. While the vault is locked the window
+  opens only with Windows Hello, and only where logins are kept for filling while locked;
+  otherwise it says the vault is locked (the generator still works). Limits: the token can be
+  read from the browser's session storage by code running as the extension (devtools of an
+  unpacked extension) while it lasts; the app ends it at the lock.
+- **A one-time code shown in the extension's window** stays shown as it changes: the app hands
+  the window the current code and those of the next five minutes (`ShownCode.next`), never the
+  key that makes them, so it needn't ask again every 30 seconds. They go with the window, its
+  eye or another view; while one is shown the window asks the app every few seconds whether
+  the vault is still open and hides it when it isn't. Five minutes of codes are no more than
+  the person could read off the screen meanwhile.
+- **Windows Hello's prompt in front** (M11 U25): a prompt the app asks for the extension
+  opened behind the browser, where the person had to find it in the taskbar, and could miss
+  that it was Vault's at all. The native host, started by the browser in front, now hands the
+  right to come forward to the pipe's server once it has checked that server is the app
+  (`AllowSetForegroundWindow` with its process id, `browser_link::request`), and the app
+  passes it on to the prompt's own process. The right lasts until the person's next input and
+  is given only to the app's process, never to any other.
 - **The frame shown inside pages** (since extension 0.2) brings back the risk the extension's
   own window avoided: a page can draw over it, make it see-through or move it under the
   pointer (extension clickjacking). What limits it: the frame is the extension's page in a
@@ -435,7 +479,9 @@ On top of that:
   the document tells it the request again when a field is focused; a request named that way
   but that the document doesn't hold is never answered (the document is asked first).
 - **The extension's folder** (Settings → Browser extension → Add to a browser): the desktop app
-  writes the extension's files into `<app dir>/browser-extension`, which the person loads in the
+  writes the extension's files into `<app dir>/browser-extension` (Chrome, Edge and the other
+  Chromium browsers) or `<app dir>/browser-extension-firefox` (Firefox, with its own manifest:
+  M11 U26), which the person loads in the
   browser (Developer mode and Load unpacked; in Firefox a temporary add-on). No browser lets a
   program add an extension from outside its store by itself on a normal Windows computer, which
   is why the person does it. An extension loaded that way runs whatever the folder holds, read

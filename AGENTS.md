@@ -205,10 +205,13 @@ never fill, no passkeys, the payment frames allowed; kept in the device state),
 app (and the oldest extension the app answers, `MIN_EXTENSION_VERSION`: every sealed request
 names the extension's version), `pairing.rs` is the connection key and the sealing of every
 request and answer, `service.rs` answers
-from an open vault (with the item lock as a `Gate`), `host.rs` is the native host's relay
+from an open vault (with the item lock as a `Gate`), `window.rs` the token that opens the extension's window
+for the person (Windows Hello or the item lock's answer first), `host.rs` is the native host's relay
 between the browser and the app's pipe, run by the desktop app's own executable when a browser
 starts it with the extension's origin (`apps/desktop/src/main.rs`). In `apps/extension/`,
-`popup.js` is the extension's window (its views and their rules in `popup/`), `link.js` its connection key (agreed with the app by
+`manifest.json` is the Chromium browsers' manifest and `manifest.firefox.json` Firefox's (the app
+writes each into a folder of its own), `popup.js` is the extension's window (its views and their
+rules in `popup/`; `popup/window.js` and `window-worker.js` its verify view and token), `link.js` its connection key (agreed with the app by
 ECDH), the sealing of each request and the opening of each answer, and
 `fill.js` the function that types a login into a page, `card-fill.js` and `cards.js` the
 payment fields and the cards typed into them (another site's frames only once approved),

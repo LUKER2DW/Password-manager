@@ -43,26 +43,36 @@ not in a store yet). Test with a test vault.
   a locked vault (for the field's list) and security keys go to the browser as before. On the
   item page in the app you see a login's passkeys; the editor takes one out. Turn it off in
   the extension's Settings: "Vault keeps passkeys, not the browser".
-- **Its window** (the toolbar button or Ctrl+Shift+L) has four tabs, and says above a list
-  what Vault will ask for (your PIN, your item password, or Windows Hello where the app offers
-  it) before anything is shown, copied or filled:
+- **Its window** (the toolbar button or Ctrl+Shift+L) opens for you only: before Vault shows
+  anything there, Windows Hello asks (its prompt comes up at once and in front), or you type
+  the item lock's PIN or password in the window. One right answer keeps the window open for
+  as long as the app's Settings → Item lock → "One right answer lasts" says once you close it
+  (one use: until it closes; a minute; five minutes), 30 minutes at most, and never past a
+  lock of the vault. The generator works without it. Down its left side, as the app's index:
   - *This site*: the logins for the page in front, to fill; *Code* fills a login's one-time
-    code; the arrow opens the login.
-  - *All logins*: search the whole vault; open a login to show its password (as text you can
-    select, back to dots after 15 seconds) or its one-time code (with a ring counting down,
-    back to dots when it runs out), copy username, password or code, or fill it. *New* adds
-    a login by hand.
+    code; the arrow opens the login. With none, *Search all logins*.
+  - *All*: search the whole vault (typing anywhere in the window, or `/`, searches too); a
+    star marks the logins starred in the app. *+* adds a login by hand.
+  - *Favorites*: the logins starred in the app.
   - *Codes*: every login with a one-time code, each behind dots and an eye, with *Copy*, and
-    *Fill* for the page in front.
+    *Fill* for the page in front. A code shown stays shown, changing with the clock, its
+    seconds written beside it and a bar draining under it, until you hide it (its eye,
+    another place, closing the window) or the vault locks.
   - *Generator*: a password from the app's generator, made again while the length slider
     moves (4 to 128 characters, or 3 to 20 words), with its strength in a word and in bits;
     *Copy* or *Use for a new login*. It works with the vault locked too: making a password
     needs no vault, and one you used joins the app's history once the vault is open again.
+  - *Lock* locks the vault in the app; *Settings* are the extension's own.
 
-  Nothing shown is kept: it goes after its time, when the window shows something else, and
-  when it closes. *Lock* at the bottom locks the vault in the app. When the browser's worker
-  has learned of a newer extension, a notice at the top says so (with *Update now* where it
-  can put it in place itself).
+  A login's page is one card, as in the app: username, password, one-time code and website,
+  each with its eye or *Copy*; *Fill on this page* when it belongs to the page in front, and
+  *Open in Vault*, which brings the app forward on that login. It says above the card what
+  Vault will ask for (your PIN, your item password, or Windows Hello) before a secret is
+  shown, copied or filled: opening the window is one use, a secret another. A password shown
+  goes back to dots after 15 seconds. Nothing shown is kept: it goes when the window shows
+  something else and when it closes. When the browser's worker has learned of a newer
+  extension, a notice at the top says so (with *Update now* where it can put it in place
+  itself).
 - Copying is done **by the app**: the value never reaches the browser, it stays out of
   Windows clipboard history, and it is cleared after the time set in the app.
 - **Site icons** come first from the app, when its Settings → Website icons is on: the icons
@@ -201,6 +211,17 @@ not in a store yet). Test with a test vault.
 - A login behind the item lock (every item, by default, for new vaults) needs **Windows Hello**
   (the system's own prompt) or the item lock's PIN, typed in the extension's window, for each
   fill, show or copy. Five wrong tries lock the vault, as in the app.
+- **The window's token.** The app answers nothing of the window's own (the vault's list, a
+  secret shown or copied, icons, a rule changed, *Open in Vault*) without the token it handed
+  the window once you were verified there (`crates/browser/src/window.rs`). The window names it
+  inside each sealed request; the worker keeps it in session storage (memory only, closed to
+  content scripts) for the window opened next, because a popup closes when the Hello prompt
+  takes the focus (`window-worker.js`), and ends a one-use token when its window's port
+  closes. Only the extension's own window may ask for one. The card under a field, the save
+  card and passkeys need no token: they work as before, each locked login with its own check.
+- **A one-time code shown in the window** comes with the codes of the next five minutes from
+  the app (never the key that makes them), so it follows the clock without asking again; while
+  one is shown the window asks the app every few seconds whether the vault is still open.
 - The frame in pages is the extension's own page in a cross-origin iframe: the page can't read
   or script it. A click there counts only once the browser reports the frame fully visible,
   with nothing drawn over it (against extension clickjacking). It never shows a password
@@ -277,8 +298,13 @@ one below it (`*.amazonaws.com` doesn't cover `x.s3.amazonaws.com`, someone else
 
 ## Install
 
-The desktop app writes the extension into a folder of its own,
-`%LOCALAPPDATA%\vault\browser-extension`, which the browser loads. Where the files come from:
+The desktop app writes the extension into a folder of its own, which the browser loads:
+`%LOCALAPPDATA%\vault\browser-extension` for Chrome, Edge and the other Chromium browsers,
+`%LOCALAPPDATA%\vault\browser-extension-firefox` for Firefox. Each holds the manifest its browser
+reads as `manifest.json` (here: `manifest.json` for the Chromium browsers, a service worker;
+`manifest.firefox.json` for Firefox, an event page and its add-on id), so neither browser shows
+an error about the other's keys. The app splits them from the same files, release or built in.
+Where the files come from:
 
 - **By default, the newest GitHub release** of the project: its `vault-extension-<version>.zip`,
   downloaded when the app looks for its own updates (Settings → About, every hour and on
@@ -351,10 +377,13 @@ you allow in it.
 
 ## Firefox
 
-The same folder runs in Firefox 153 or later (desktop). Firefox reads `background.scripts`
-(an event page) where Chrome reads `background.service_worker`, and ignores `key`,
-`minimum_chrome_version`, `use_dynamic_url` and the `favicon` permission (with a warning on
-`about:debugging`).
+Firefox 153 or later (desktop) loads its own folder, `browser-extension-firefox`, whose
+`manifest.json` is this folder's `manifest.firefox.json`: `background.scripts` (an event page)
+where Chrome reads `background.service_worker`, its add-on id, and none of Chrome's own keys
+(`key`, `minimum_chrome_version`, `use_dynamic_url`, the `favicon` permission). A test keeps the
+two manifests the same everywhere else. The release also has
+`vault-extension-firefox-<version>.zip` to load by hand; for development, use the app's *Use a
+folder on this computer instead…* with this folder, so it writes Firefox's.
 
 1. Step 1 above: the app's setting points Firefox at the host too.
 2. Add to a browser → Firefox opens `about:debugging#/runtime/this-firefox`: choose *Load
@@ -389,14 +418,16 @@ What differs in Firefox:
 
 | File | Role |
 |---|---|
-| `manifest.json` | Manifest V3 for Chrome, Edge and Firefox: `activeTab`, `scripting`, `nativeMessaging`, `storage`, `favicon` (Chrome, Edge), `privacy`; https pages for the content scripts; `inline.html` the one page a page may load, at this session's address only (`use_dynamic_url`) |
-| `popup.html`, `popup.css`, `popup.js` | The extension's window: this site, all logins, codes, generator, new login, settings |
-| `popup/*.js` | Its views (`site.js`, `vault.js`, `entry.js`, `codes.js`, `generator.js`, `new-login.js`, `prefs.js`, `pairing.js`) and the rules they share, each testable on its own (`throttle.js`, `countdown.js`, `asks.js`, `cells.js`, `strength.js`, `options.js`, `version.js`, `tint.js`, `icon-pages.js`, `site-rule.js`); `rules.js` the site's rules, `cards-view.js` the cards for the page in front, `favicons.js` the icons (the app's first) |
+| `manifest.json` | Manifest V3 for Chrome, Edge and the other Chromium browsers: `activeTab`, `scripting`, `nativeMessaging`, `storage`, `favicon`, `privacy`; https pages for the content scripts; `inline.html` the one page a page may load, at this session's address only (`use_dynamic_url`) |
+| `manifest.firefox.json` | Firefox's: the same, with `background.scripts` and its add-on id, without Chrome's own keys (the app writes it as `manifest.json` into Firefox's folder) |
+| `popup.html`, `popup.css`, `popup.js` | The extension's window: a rail of places (this site, all logins, favorites, codes, generator, lock, settings), a login's page, a new login, the verify view |
+| `popup/*.js` | Its views (`site.js`, `vault.js`, `entry.js`, `codes.js`, `generator.js`, `new-login.js`, `prefs.js`, `pairing.js`, `window.js` the verify view and the window's token) and the rules they share, each testable on its own (`throttle.js`, `countdown.js`, `asks.js`, `cells.js`, `strength.js`, `options.js`, `version.js`, `tint.js`, `icon-pages.js`, `site-rule.js`); `rules.js` the site's rules, `cards-view.js` the cards for the page in front, `favicons.js` the icons (the app's first) |
 | `content.js`, `fields.js` | Content script: sign-in and new-password fields, submitted forms, a password pasted into a password field, placing the frame and the warnings |
 | `kit.js` | Content script in every https document, frames too, at `document_start`: the emergency kit's keys refused in pages |
 | `agent.js` | Whether an AI agent or a program drives the browser (`navigator.webdriver`, or the person's setting): loaded before `passkeys.js`, `content.js` and `inline.js`, which then show nothing in pages |
 | `inline.html`, `inline.css`, `inline.js` | The frame under a field (logins, the site's passkeys, or a new password), the save offer, and the warnings (a lookalike page, another site's password pasted or sent, a key of the kit) |
 | `background.js` | The worker between the content script, the frame and the app |
+| `window-worker.js` | The worker's side of opening the window: asks the app, keeps the token for the window opened next, ends a one-use token when its window closes |
 | `passkeys-page.js` | In the page's own world: stands in front of `navigator.credentials` for passkeys |
 | `passkeys.js` | Content script: relays passkey requests between the page and the worker, and holds a request for a field's suggestions while it waits |
 | `passkey-worker.js` | The worker's side of passkeys: asks the app, opens the passkey window, answers the page |
@@ -411,7 +442,7 @@ What differs in Firefox:
 | `signals.js` | A site's Signal API call, checked and bounded for the app |
 | `generator.js` | Reads a field's password rules for the app's generator |
 | `tokens.css` | Colours and shared pieces (the desktop app's tokens) |
-| `_locales/en/messages.json` | Every text shown |
+| `_locales/en/messages.json`, `_locales/pt_BR/messages.json` | Every text shown, in English and Brazilian Portuguese (a test keeps the second complete) |
 | `test/*.test.mjs` | Tests: `node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs apps/extension/test/popup.test.mjs apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs` |
 | `test/preview.html`, `test/preview-app.js` | Visual review of the window and the frames with fixed test data (a stand-in for the app through an import map) |
 | `test/pages/clickjacking.html` | Manual test page that tries to steal a fill |
