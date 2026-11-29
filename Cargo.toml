@@ -15,6 +15,7 @@ members = [
     "apps/mobile-android",
     "apps/mobile-web",
     "apps/server",
+    "apps/updater",
     # Tools
     "tools/release",
 ]

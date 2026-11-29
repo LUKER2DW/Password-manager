@@ -1,0 +1,34 @@
+[package]
+name = "vault-updater"
+version = "0.5.0"
+description = "The update service of an installed Vault (Windows): looks for signed releases and runs their installer"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vault-updater"
+path = "src/main.rs"
+
+# No `unsafe` here at all (the workspace's `forbid`): every Windows call that needs it lives in
+# vault-platform (update_service.rs), reviewed there.
+[lints]
+workspace = true
+
+[dependencies]
+vault-platform = { path = "../../crates/platform" }
+vault-sync-wire = { path = "../../crates/sync-wire" }
+
+# Running as a Windows service: the service control manager's calls (Mullvad's crate).
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+
+[build-dependencies]
+# The version information in the .exe (Windows resource, ../windows-version-info.rs).
+embed-resource = "3"
+
+[dev-dependencies]
+tempfile = "3.27"
+# Releases signed with test keys: never the project's keys.
+vault-sync-wire = { path = "../../crates/sync-wire", features = ["test-signing"] }
