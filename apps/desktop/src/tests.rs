@@ -156,6 +156,7 @@ fn app_home(home: &Path) -> MutexGuard<'static, ()> {
     #[allow(unsafe_code)]
     unsafe {
         std::env::set_var("VAULT_HOME", home);
+        std::env::set_var("VAULT_TEST_CREDENTIALS", home.join("credentials"));
     }
     turn
 }

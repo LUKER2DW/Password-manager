@@ -110,6 +110,10 @@ fn wrapper() -> Option<Arc<dyn KeyWrapper>> {
 }
 
 fn system_wrapper() -> Option<Arc<dyn KeyWrapper>> {
+    // The tests' own store: no keys in the real chip either.
+    if test_folder().is_some() {
+        return None;
+    }
     #[cfg(windows)]
     {
         crate::tpm::Tpm::open().map(|tpm| Arc::new(tpm) as Arc<dyn KeyWrapper>)
@@ -420,6 +424,26 @@ fn ready() -> Result<()> {
         .copied()
 }
 
+/// The tests' own credential store: a folder named by `VAULT_TEST_CREDENTIALS`, one file per
+/// entry, so test runs (the `vault` command's tests start the program itself) never fill the
+/// computer's real store. Only in a debug build: a release build has no such switch, and
+/// reads nothing from the environment here.
+fn test_folder() -> Option<std::path::PathBuf> {
+    if cfg!(debug_assertions) {
+        std::env::var_os("VAULT_TEST_CREDENTIALS")
+            .map(std::path::PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+    } else {
+        None
+    }
+}
+
+/// An entry's file in the tests' store: its account name, hex-encoded.
+fn test_file(dir: &std::path::Path, account: &str) -> std::path::PathBuf {
+    let name: String = account.bytes().map(|b| format!("{b:02x}")).collect();
+    dir.join(name)
+}
+
 fn text_entry(account: &str) -> Result<Entry> {
     ready()?;
     // On Windows the entries stay on this computer: the store's default ("Enterprise")
@@ -436,12 +460,24 @@ fn text_entry(account: &str) -> Result<Entry> {
 }
 
 fn store_text(account: &str, text: &str) -> Result<()> {
+    if let Some(dir) = test_folder() {
+        std::fs::create_dir_all(&dir)?;
+        return std::fs::write(test_file(&dir, account), text)
+            .context("saving in the tests' credential store");
+    }
     text_entry(account)?
         .set_password(text)
         .context("saving in the OS credential store")
 }
 
 fn load_text(account: &str) -> Result<Option<Zeroizing<String>>> {
+    if let Some(dir) = test_folder() {
+        return match std::fs::read_to_string(test_file(&dir, account)) {
+            Ok(text) => Ok(Some(Zeroizing::new(text))),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(anyhow!(err).context("reading the tests' credential store")),
+        };
+    }
     match text_entry(account)?.get_password() {
         Ok(text) => Ok(Some(Zeroizing::new(text))),
         Err(StoreError::NoEntry) => Ok(None),
@@ -450,6 +486,13 @@ fn load_text(account: &str) -> Result<Option<Zeroizing<String>>> {
 }
 
 fn forget_text(account: &str) -> Result<bool> {
+    if let Some(dir) = test_folder() {
+        return match std::fs::remove_file(test_file(&dir, account)) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(anyhow!(err).context("deleting from the tests' credential store")),
+        };
+    }
     match text_entry(account)?.delete_credential() {
         Ok(()) => Ok(true),
         Err(StoreError::NoEntry) => Ok(false),

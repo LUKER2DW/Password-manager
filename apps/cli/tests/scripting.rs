@@ -49,6 +49,7 @@ impl Env {
             })
             .args(args)
             .env("VAULT_HOME", &self.home)
+            .env("VAULT_TEST_CREDENTIALS", test_credentials())
             .env_remove("VAULT_FILE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -407,4 +408,12 @@ fn an_agent_keeps_the_vault_open_for_a_while() {
     let output = env.run_as(&["read", "vault://Mail/password"], &[], false);
     assert_eq!(output.status.code(), Some(5));
     assert!(!socket.exists(), "the socket goes with the agent");
+}
+
+/// The credential store these tests share, as the computer's real one was shared before: a
+/// folder of this run's own (the program reads it in a debug build only), so the tests never
+/// fill the computer's store. Every device of a test sees what another wrote, as on one PC.
+fn test_credentials() -> &'static std::path::Path {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| tempfile::tempdir().unwrap()).path()
 }

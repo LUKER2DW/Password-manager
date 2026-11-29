@@ -319,6 +319,13 @@ fn rule(value: &Wanted, moment: &str) -> Rule {
 
 fn look_into_the_app() {
     let dir = tempfile::tempdir().unwrap();
+    // The Secret Key in a credential store of this test's own (read by a debug build only),
+    // here and in the app's copy alike: never in the computer's real one.
+    // SAFETY: set before any thread of this test starts; nothing else reads it meanwhile.
+    #[allow(unsafe_code)]
+    unsafe {
+        std::env::set_var("VAULT_TEST_CREDENTIALS", dir.path().join("credentials"));
+    }
     let path = dir.path().join("memory.vault");
     let keyfile_path = dir.path().join("memory.keyfile");
 
@@ -385,6 +392,7 @@ fn look_into_the_app() {
         .env(FILE, &path)
         .env(KEYFILE, &keyfile_path)
         .env("VAULT_HOME", dir.path().join("home"))
+        .env("VAULT_TEST_CREDENTIALS", dir.path().join("credentials"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
