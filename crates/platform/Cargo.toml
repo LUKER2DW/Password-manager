@@ -81,8 +81,9 @@ android-native-keyring-store = "1"
 jni = "0.21"
 ndk-context = "0.1"
 
-# The time since the device started (unlock attempts, device.rs): CLOCK_BOOTTIME.
-[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+# The time since the device started (unlock attempts, device.rs): CLOCK_BOOTTIME; on Linux,
+# the `vault` command's private files, its agent's socket and its process hardening.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

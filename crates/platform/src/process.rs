@@ -335,16 +335,56 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// Files and folders the process creates from now on are its user's alone (Linux and other
+/// Unix systems: the file mode creation mask 077, so 0600 files and 0700 folders): the vault,
+/// its backup, the device state, the agent's socket. Windows gives a user's files to that user
+/// already (the profile's access lists).
+pub fn private_new_files() {
+    #[cfg(unix)]
+    // SAFETY: umask only changes this process's file mode creation mask; it can't fail and
+    // touches no memory.
+    #[allow(unsafe_code)]
+    unsafe {
+        libc::umask(0o077);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     /// Elsewhere the loader doesn't look next to the program first.
     pub(super) fn restrict_dll_search() -> bool {
         true
     }
 
-    /// Only the Windows app does this for now.
+    /// Only Windows and Linux do this for now.
     pub(super) fn protect_memory() -> bool {
         false
+    }
+
+    pub(super) fn apply_mitigations() {}
+}
+
+/// Linux: no core dump (it would hold the keys in memory), and the process not "dumpable", so
+/// other programs of the same user can't attach to it with ptrace or read `/proc/<pid>/mem`
+/// (root still can). The command and its agent do this first thing.
+#[cfg(target_os = "linux")]
+mod imp {
+    pub(super) fn restrict_dll_search() -> bool {
+        true
+    }
+
+    pub(super) fn protect_memory() -> bool {
+        let none = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: setrlimit reads the struct passed by reference, alive for the call.
+        #[allow(unsafe_code)]
+        let core = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } == 0;
+        // SAFETY: prctl(PR_SET_DUMPABLE, 0) takes plain integers and changes only this process.
+        #[allow(unsafe_code)]
+        let dumpable = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } == 0;
+        core && dumpable
     }
 
     pub(super) fn apply_mitigations() {}
@@ -521,6 +561,7 @@ mod tests {
     }
 
     /// Turns SeDebugPrivilege off in this test process's token, if it holds it at all.
+    #[cfg(windows)]
     fn turn_off_debug_privilege() {
         use windows_sys::Win32::{
             Foundation::{CloseHandle, GetLastError, HANDLE, LUID},

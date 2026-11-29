@@ -27,6 +27,8 @@ pub mod install_mode;
 pub mod keyfile;
 pub mod kit_pdf;
 pub mod leak_check;
+#[cfg(unix)]
+pub mod local_socket;
 pub mod locale;
 pub mod os_notice;
 pub mod part_picture;

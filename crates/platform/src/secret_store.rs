@@ -127,6 +127,17 @@ pub fn use_key_wrapper(wrapper: Option<Arc<dyn KeyWrapper>>) {
     *WRAPPER.write().unwrap_or_else(PoisonError::into_inner) = Some(wrapper);
 }
 
+/// Whether the OS credential store answers: on Linux, a Secret Service (GNOME Keyring,
+/// KWallet, KeePassXC) on the session's D-Bus. A server reached over SSH usually has none; the
+/// `vault` command then asks for the Secret Key, or opens it from a file the person sealed it
+/// in (docs/CLI.md).
+pub fn reachable() -> bool {
+    static ANSWERS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // A store that was set up may still not answer (a session bus with no Secret Service
+    // behind it): asked once for an entry that is never there.
+    *ANSWERS.get_or_init(|| ready().is_ok() && load_text("reachable-probe").is_ok())
+}
+
 /// Keeps `key` for the vault `vault_id` on this device: under the chip when there is one
 /// that takes it (checked by reading it back), else in the credential store as it is.
 pub fn store(vault_id: &str, key: &SecretKey) -> Result<()> {

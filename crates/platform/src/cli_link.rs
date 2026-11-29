@@ -43,6 +43,36 @@ impl Reference {
     }
 }
 
+/// The value of `field` in `item`: `password`, `username` (or `user`), `totp` (or `code`, `otp`:
+/// its code now), `url` (or `website`: the first one), `notes`, or a custom field by name (case
+/// aside). `None` when there is none or it is empty, and for a counter-based code (it moves on
+/// when used, so only an app shows it). What a `vault://` reference reads, in the app and in
+/// the command alike.
+pub fn field_value(item: &vault_core::ItemData, field: &str) -> Option<zeroize::Zeroizing<String>> {
+    use zeroize::Zeroizing;
+    let value = match field.to_ascii_lowercase().as_str() {
+        "password" => Zeroizing::new(item.password.clone()),
+        "username" | "user" => Zeroizing::new(item.username.clone()),
+        "totp" | "code" | "otp" => {
+            let totp = vault_core::totp::Totp::parse(&item.totp).ok()?;
+            if totp.is_counter_based() {
+                return None;
+            }
+            totp.now().0
+        }
+        "url" | "website" => Zeroizing::new(item.urls.first()?.clone()),
+        "notes" => Zeroizing::new(item.notes.clone()),
+        _ => Zeroizing::new(
+            item.custom_fields
+                .iter()
+                .find(|f| f.name.eq_ignore_ascii_case(field))?
+                .value
+                .clone(),
+        ),
+    };
+    (!value.is_empty()).then_some(value)
+}
+
 /// What the command asks.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
