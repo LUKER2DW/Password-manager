@@ -2,7 +2,8 @@
 # libraries' own. The protections the app's manifest sets are in it (no backup and no copy to a
 # new phone, no task affinity, other apps' overlays hidden, Android 12 at least, no plain http),
 # it asks for no permission but those listed here, and no part of it is open to other apps but
-# the launcher screen and the two services only Android may bind to. The launcher screen
+# the launcher screen and the two services only Android may bind to. Nor is it debuggable or
+# test-only. The launcher screen
 # answers nothing but the launcher and a .vault file to open (VIEW of content:// or file://
 # data, never from a web page). A library that adds a
 # permission or an exported component on its next version stops the build here, until that is
@@ -39,6 +40,13 @@ foreach ($name in $wanted.Keys) {
 }
 if (-not $app.GetAttribute("dataExtractionRules", $android)) {
     $problems += "the application has no dataExtractionRules"
+}
+# A debuggable build lets anyone with adb run code as the app and read its folder (run-as),
+# and a test-only one installs only through adb: neither is ever published.
+foreach ($name in @("debuggable", "testOnly")) {
+    if ($app.GetAttribute($name, $android) -eq "true") {
+        $problems += "the application is $name"
+    }
 }
 
 # What the app asks for (AndroidManifest.xml says why), and what the libraries add: the
