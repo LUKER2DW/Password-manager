@@ -271,7 +271,7 @@ export global Messages {
     public pure function secure-prompt(part: int) -> string {
         if (part == 0) { return @tr("Master password"); }
         if (part == 1) { return @tr("Vault switched to a desktop of its own, where other programs can't see the keys you type or the screen. Type your master password. Your desktop comes back right after."); }
-        if (part == 2) { return @tr("Enter unlocks · Esc goes back without unlocking · after 2 minutes it goes back by itself"); }
+        if (part == 2) { return @tr("Enter unlocks · Esc or the Windows key goes back without unlocking · after 2 minutes it goes back by itself"); }
         if (part == 3) { return @tr("Caps Lock is on"); }
         if (part == 4) { return @tr("Unlock Vault"); }
         return "";
@@ -524,7 +524,7 @@ export global Messages {
         if (code == 142) { return @tr("Type your master password: it's asked once each time the app starts. Windows Hello works after that."); }
         if (code == 94) { return @tr("Type the expiry date as year-month-day, for example 2027-03-31."); }
         if (code == 95) { return @tr("The secure desktop couldn't be shown ({}). Type the master password in the field instead.", detail); }
-        if (code == 240) { return @tr("The screen left the secure desktop before you pressed Enter: another program switched it, or Ctrl+Alt+Del was pressed. Nothing typed there was kept. If a prompt that looked like it came back on its own, don't trust it."); }
+        if (code == 240) { return @tr("The screen left the secure desktop before you pressed Enter: Windows locked, Ctrl+Alt+Del was pressed, or another program switched it. Nothing typed there was kept. If a prompt that looked like it came back on its own, don't trust it."); }
         return @tr("Something went wrong: {}", detail);
     }
 

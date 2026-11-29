@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: vault-desktop-ui VERSION\n"
-"POT-Creation-Date: 2026-11-29 00:27+0000\n"
+"POT-Creation-Date: 2026-11-29 01:07+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1906,8 +1906,8 @@ msgstr ""
 #: ui/model.slint:274
 msgctxt "Messages"
 msgid ""
-"Enter unlocks · Esc goes back without unlocking · after 2 minutes it goes "
-"back by itself"
+"Enter unlocks · Esc or the Windows key goes back without unlocking · after "
+"2 minutes it goes back by itself"
 msgstr ""
 
 #: ui/model.slint:275
@@ -3046,9 +3046,10 @@ msgstr ""
 #: ui/model.slint:527
 msgctxt "Messages"
 msgid ""
-"The screen left the secure desktop before you pressed Enter: another program "
-"switched it, or Ctrl+Alt+Del was pressed. Nothing typed there was kept. If a "
-"prompt that looked like it came back on its own, don't trust it."
+"The screen left the secure desktop before you pressed Enter: Windows locked, "
+"Ctrl+Alt+Del was pressed, or another program switched it. Nothing typed "
+"there was kept. If a prompt that looked like it came back on its own, don't "
+"trust it."
 msgstr ""
 
 #: ui/model.slint:528

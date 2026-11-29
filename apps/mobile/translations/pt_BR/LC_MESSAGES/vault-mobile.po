@@ -3921,8 +3921,8 @@ msgid "Vault switched to a desktop of its own, where other programs can't see th
 msgstr "O Vault mudou para uma área de trabalho só dele, onde outros programas não veem as teclas que você digita nem a tela. Digite sua senha mestra. Sua área de trabalho volta logo em seguida."
 
 msgctxt "Messages"
-msgid "Enter unlocks · Esc goes back without unlocking · after 2 minutes it goes back by itself"
-msgstr "Enter destranca · Esc volta sem destrancar · depois de 2 minutos volta sozinho"
+msgid "Enter unlocks · Esc or the Windows key goes back without unlocking · after 2 minutes it goes back by itself"
+msgstr "Enter destranca · Esc ou a tecla Windows volta sem destrancar · depois de 2 minutos volta sozinho"
 
 msgctxt "Messages"
 msgid "An entry that couldn't be read: it was altered, or written with another key"
@@ -4077,8 +4077,8 @@ msgid "The secure desktop couldn't be shown ({}). Type the master password in th
 msgstr "A área de trabalho segura não pôde ser mostrada ({}). Digite a senha mestra no campo."
 
 msgctxt "Messages"
-msgid "The screen left the secure desktop before you pressed Enter: another program switched it, or Ctrl+Alt+Del was pressed. Nothing typed there was kept. If a prompt that looked like it came back on its own, don't trust it."
-msgstr "A tela saiu da área de trabalho segura antes de você apertar Enter: outro programa a trocou, ou Ctrl+Alt+Del foi apertado. Nada do que foi digitado lá foi guardado. Se um aviso parecido com ela voltou sozinho, não confie nele."
+msgid "The screen left the secure desktop before you pressed Enter: Windows locked, Ctrl+Alt+Del was pressed, or another program switched it. Nothing typed there was kept. If a prompt that looked like it came back on its own, don't trust it."
+msgstr "A tela saiu da área de trabalho segura antes de você apertar Enter: o Windows bloqueou, Ctrl+Alt+Del foi apertado, ou outro programa a trocou. Nada do que foi digitado lá foi guardado. Se um aviso parecido com ela voltou sozinho, não confie nele."
 
 msgctxt "Messages"
 msgid "Caps Lock is on"
