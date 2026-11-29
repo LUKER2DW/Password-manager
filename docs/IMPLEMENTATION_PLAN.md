@@ -1431,6 +1431,22 @@ its update service, what's new after an update) are a delegated batch of their o
 - ✅ U62. The server and Tailscale: `serve --tailscale` puts `tailscale serve` in front by
   itself and keeps the ts.net address for `invite`; `compose.tailscale.yaml` runs Tailscale
   in a container beside the server.
+- ✅ U63. The Android app reviewed (security, autofill, passkeys). The passkey provider no
+  longer signs a client data hash an app sends: the Credential Manager lets any app send one,
+  and its client data could name another site's origin, so an app could have had an answer
+  that site takes; only a listed browser, given the page's origin by Android, has its hash
+  signed. An app no longer replaces a passkey in the vault (it could name any site and account
+  and the site's own passkey would be gone): its passkey goes in beside. The windows autofill
+  and the passkey provider show, and autofill's account list (a dialog, a window of its own),
+  are always out of screenshots and hide other apps' overlays (`Shield.guardAlways`); no
+  autofill service, Vault's or another manager's, sees the app's own screens.
+- ✅ U64. Autofill with several password fields: "Use a strong password" goes into every new
+  password field (the form's own word, else the only one, both of two, or the last two of three
+  or more), never into a change form's current password; "Save to Vault?" keeps the new
+  password, where it used to keep the current one.
+- ✅ U65. A .vault file opened by a file:// link is read only from shared storage: a link into
+  the app's device-protected folder or `/proc` is refused, as one into its own folder was.
+- ✅ U66. `check-manifest.ps1` refuses a debuggable or test-only APK.
 
 ## Engineering practices
 

@@ -775,7 +775,12 @@ On top of that:
   domain above it that isn't a public suffix, as in a browser. Any other app answers for
   itself: the signed client data names the app's own origin (`android:apk-key-hash:` and its
   certificate), which the site checks against the apps it trusts, so an app that asks for
-  another site's passkey gets an answer that site refuses. Residual risk: a site that doesn't
+  another site's passkey gets an answer that site refuses. That holds only because the client
+  data is always written by the app for such a caller: a client data hash an app sends (the
+  Credential Manager lets any app send one) is ignored, since its client data could name the
+  site's origin; only a browser this app lists, given the page's origin by Android, has its
+  hash signed (M11 U63). Nor does an app replace a passkey already in the vault: it could name
+  any site and account, and the site's own passkey would be gone; its passkey goes in beside. Residual risk: a site that doesn't
   check the origin of an answer (a broken site) would take such an answer; Digital Asset Links
   can't be checked offline. With the vault locked, the fingerprint opens the vault file for
   that one request: the passkeys it finds stay in the app's memory for a minute at most, for
