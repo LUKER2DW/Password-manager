@@ -74,13 +74,18 @@ function codeRow(entry, listing) {
   copy.type = "button";
   copy.className = "plain small";
   copy.textContent = t("copyButton");
-  copy.addEventListener("click", async () => {
+  const copyCode = async () => {
     const reply = await guarded(entry, listing, { type: "copy", id: entry.id, what: "code" }, t("copyButton"), showCodes);
     if (!reply) return;
     if (reply.type !== "copied") return explainRefusal(reply, listing);
     if ($("codes").hidden) showCodes();
     toast(reply.seconds ? t("copiedSecret", String(reply.seconds)) : t("copied"));
-  });
+  };
+  copy.addEventListener("click", copyCode);
+  // A click on the code (its dots too) copies it, as Copy does.
+  digits.classList.add("copies");
+  digits.title = t("copyButton");
+  digits.addEventListener("click", copyCode);
   copy.className = "icon";
   copy.textContent = "";
   copy.title = t("copyButton");

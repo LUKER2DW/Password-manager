@@ -106,6 +106,9 @@ export function showEntry(entry, listing, back) {
     shown: () => !$("entry").hidden,
   });
   $("copy-code").onclick = copy("code");
+  // A click on the code (its dots too) copies it, as Copy does.
+  $("code-digits").classList.add("copies");
+  $("code-digits").onclick = copy("code");
 
   // ---- website ----
   const url = siteUrl(entry.site);

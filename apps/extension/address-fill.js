@@ -6,6 +6,35 @@
 // document only: an address goes to the page in front, never to a frame of another site.
 
 /**
+ * How many fields of the document it runs in ask for an address (a street, city, postal code,
+ * region or country: marked for the browser's autofill, or named like one). A sign-in form's
+ * email or name alone doesn't count, so a login page isn't offered addresses.
+ *
+ * @returns {number}
+ */
+export function addressFieldsHere() {
+  const ADDRESS = /street-address|address-line|address-level|postal-code|country/;
+  const NAMED = /address|street|addr|endere[cç]o|logradouro|city|cidade|zip|postal|postcode|cep|province|bairro/;
+  let count = 0;
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    if (el.disabled || el.readOnly) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) continue;
+    const type = (el.type || "").toLowerCase();
+    if (el.tagName === "INPUT" && !["text", "tel", "number", "", "search"].includes(type)) continue;
+    const auto = (el.getAttribute("autocomplete") || "").toLowerCase();
+    if (/password|cc-|one-time-code|username|email/.test(auto)) continue;
+    const text = [auto, el.name, el.id, el.getAttribute("placeholder"), el.getAttribute("aria-label")]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    if (/e-?mail|pass|user|login|search/.test(text)) continue;
+    if (ADDRESS.test(auto) || NAMED.test(text)) count += 1;
+  }
+  return count;
+}
+
+/**
  * Types identity `who` into the address fields of the page, when the page is still
  * `expectedOrigin` and isn't sandboxed. Only fields that read as address fields get anything
  * (marked for the browser's autofill, or named like one); a form that sends over plain `http:`

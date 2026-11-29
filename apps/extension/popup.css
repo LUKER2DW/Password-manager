@@ -833,6 +833,50 @@ label.search:focus-within {
   color: var(--seal);
 }
 
+.code-clock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.code-clock[hidden] {
+  display: none;
+}
+
+/* The pie beside the seconds: a ring emptying from the top, as in the app. */
+.code-clock .pie {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+.code-clock .pie circle {
+  fill: none;
+  stroke-width: 3;
+}
+
+.code-clock .pie .ring {
+  stroke: currentColor;
+  opacity: 0.22;
+}
+
+.code-clock .pie .left {
+  stroke: currentColor;
+  stroke-linecap: round;
+  transition: stroke-dasharray 250ms linear;
+}
+
+/* A code is copied by a click on it. */
+.code-digits.copies {
+  cursor: pointer;
+}
+
+.code-digits.copies:hover {
+  color: var(--ink);
+}
+
 .code-bar {
   position: absolute;
   left: 0;
@@ -1527,4 +1571,78 @@ body.bare #toast {
 /* The vault's cards and identities for the page's payment and address fields. */
 .cards {
   margin-top: 6px;
+}
+
+/* A card network's mark in the cards' rows, as the app draws it: a small card. */
+.card-mark {
+  flex: none;
+  width: 36px;
+  height: 24px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--ui, sans-serif);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  background: #f4f4f2;
+  color: #1a1f71;
+}
+
+.card-mark svg {
+  width: 26px;
+  height: 18px;
+}
+
+.card-mark.visa {
+  font-style: italic;
+  font-size: 11px;
+  color: #1a1f71;
+}
+
+.card-mark.americanexpress {
+  background: #2e77bc;
+  color: #fff;
+}
+
+.card-mark.elo {
+  background: #111;
+  color: #ffcb05;
+  font-size: 12px;
+}
+
+.card-mark.hipercard {
+  background: #b3131b;
+  color: #fff;
+}
+
+.card-mark.plain {
+  background: var(--panel-2, #2a313b);
+}
+
+.card-mark.person {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--panel-2, #2a313b);
+  color: var(--graphite);
+}
+
+.card-mark.person svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* The card's security code, typed before a card is filled. */
+#site-cards-csc input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0;
+  font-family: var(--mono);
+  letter-spacing: 3px;
+}
+
+.offer p.error-line {
+  color: var(--seal);
 }

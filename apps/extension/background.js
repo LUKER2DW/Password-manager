@@ -232,7 +232,7 @@ async function fillFromFrame(tab, id, offer) {
   if (reply.type !== "fill") {
     // Windows Hello is not set up, or was closed: the PIN is typed in the extension's own
     // window, never inside a page.
-    const popup = reply.code === "item_locked" && (await continueInPopup());
+    const popup = (reply.code === "item_locked" || reply.code === "untrusted_certificate") && (await continueInPopup());
     return { done: false, popup };
   }
   const now = await chrome.tabs.get(tab.id);
@@ -335,7 +335,10 @@ async function cardFromFrame(tab, id) {
   );
   if (outcome.waiting?.length) cardWaits.set(tab.id, { id, origin: originOf(tab.url), waiting: outcome.waiting });
   else cardWaits.delete(tab.id);
-  if (outcome.reply?.code === "item_locked") return { done: false, popup: await continueInPopup() };
+  // The PIN, a card's security code (typed to confirm it, never in a page) or a certificate
+  // Windows doesn't trust: asked in the extension's window.
+  const asks = ["item_locked", "security_code_needed", "untrusted_certificate"];
+  if (asks.includes(outcome.reply?.code)) return { done: false, popup: await continueInPopup() };
   return { done: outcome.done, waiting: outcome.waiting };
 }
 

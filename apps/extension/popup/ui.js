@@ -225,7 +225,7 @@ export function siteIcon(site, title, size = 28) {
  * every login asks the same (`marks: false`). `onPick` runs for a click on the row; `extra`
  * buttons sit beside it (fill the code, details).
  */
-export function loginRow(entry, listing, { detail, site, onPick, extra = [], marks = true, star = false }) {
+export function loginRow(entry, listing, { detail, site, onPick, extra = [], marks = true, star = false, picture }) {
   const wrap = document.createElement("div");
   wrap.className = "login-row";
   const button = document.createElement("button");
@@ -237,7 +237,7 @@ export function loginRow(entry, listing, { detail, site, onPick, extra = [], mar
   const sub = document.createElement("span");
   sub.className = "detail";
   sub.textContent = detail || t("noUsername");
-  button.append(siteIcon(site ?? entry.site, entry.title || entry.username), title, sub);
+  button.append(picture ?? siteIcon(site ?? entry.site, entry.title || entry.username), title, sub);
   if (star) button.append(icon("star", "ic star", t("place_fav")));
   const kind = asksFor(entry, listing);
   if (marks && kind !== "none") {

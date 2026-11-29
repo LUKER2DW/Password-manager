@@ -55,6 +55,7 @@ export function showSite() {
   showOffer();
   showRules();
   showCardsHere(showSite);
+  showUntrusted(reply);
   const empty = reply.items.length === 0;
   $("site-empty").hidden = !empty;
   $("list").hidden = empty;
@@ -105,6 +106,26 @@ export function showSite() {
   if (!here.pending) $("list").querySelector("button.login:enabled")?.focus();
 }
 
+/**
+ * Windows doesn't trust the site's certificate (self-signed, expired, another name): the
+ * browser's warning may have been clicked past. Said above the logins; nothing is filled until
+ * the person says "Fill anyway" (for this window only).
+ */
+function showUntrusted(reply) {
+  const box = $("site-untrusted");
+  const untrusted = reply.untrusted_certificate === true && !here.trustAnyway;
+  box.hidden = !untrusted;
+  if (!untrusted) return;
+  $("site-untrusted-title").textContent = t("untrustedTitle");
+  $("site-untrusted-text").textContent = t("untrustedText", siteName(reply.origin));
+  const anyway = $("site-untrusted-anyway");
+  anyway.textContent = t("untrustedAnyway");
+  anyway.onclick = () => {
+    here.trustAnyway = true;
+    showSite();
+  };
+}
+
 function disableRows() {
   for (const button of document.querySelectorAll("#list button")) button.disabled = true;
 }
@@ -114,8 +135,18 @@ function disableRows() {
 /** Fills `entry` into the page in front; `back` shows where the person was. */
 export async function fill(entry, back) {
   const tab = here.tab;
-  const reply = await guarded(entry, here.site, { type: "fill", url: tab.url, id: entry.id }, t("fillButton"), back);
+  if (here.site?.untrusted_certificate === true && !here.trustAnyway) {
+    $("site-untrusted-anyway")?.focus();
+    return showSite();
+  }
+  const request = { type: "fill", url: tab.url, id: entry.id };
+  if (here.trustAnyway) request.anyway = true;
+  const reply = await guarded(entry, here.site, request, t("fillButton"), back);
   if (!reply) return;
+  if (reply.code === "untrusted_certificate") {
+    here.site = { ...here.site, untrusted_certificate: true };
+    return showSite();
+  }
   if (reply.type !== "fill") return explainRefusal(reply, here.site);
   // The tab may have navigated while the app answered: look again, and let the page-side
   // function check once more where it really runs.

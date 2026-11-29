@@ -23,13 +23,62 @@ const WATCH_MS = 8_000;
 /** What hides each shown code sooner (its eye clicked again), by its eye. */
 const hiders = new WeakMap();
 
-/** The seconds beside a shown code, and the bar under it, for a code drawn by script. */
+/** The seconds beside a code and its pie (as in the app), for a code drawn by script. */
 export function codeClockElement() {
   const clock = document.createElement("span");
   clock.className = "code-clock";
   clock.setAttribute("role", "timer");
   clock.hidden = true;
+  const seconds = document.createElement("span");
+  seconds.className = "secs";
+  clock.append(seconds, pieElement());
   return clock;
+}
+
+/** The pie: a ring that empties with the code's period. */
+function pieElement() {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "pie");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("aria-hidden", "true");
+  const ring = document.createElementNS(SVG, "circle");
+  ring.setAttribute("class", "ring");
+  const left = document.createElementNS(SVG, "circle");
+  left.setAttribute("class", "left");
+  for (const circle of [ring, left]) {
+    circle.setAttribute("cx", "10");
+    circle.setAttribute("cy", "10");
+    circle.setAttribute("r", "8");
+  }
+  svg.append(ring, left);
+  return svg;
+}
+
+/** The clock's seconds, pie and bar at `seconds` left, `fraction` of the period (1 → 0). */
+function setClock(parts, seconds, fraction) {
+  const secs = parts.clock.querySelector(".secs") ?? parts.clock;
+  secs.textContent = t("secondsBeside", seconds);
+  parts.clock.setAttribute("aria-label", t("secondsShort", seconds));
+  parts.clock.classList.toggle("ending", seconds <= 5);
+  const left = parts.clock.querySelector(".pie .left");
+  // The ring's length is 2π·8 ≈ 50.27: what is left of it, drawn from the top.
+  if (left) left.style.strokeDasharray = `${(50.27 * fraction).toFixed(2)} 60`;
+  if (parts.bar) {
+    parts.bar.hidden = false;
+    parts.bar.firstElementChild.style.transform = `scaleX(${fraction.toFixed(3)})`;
+    parts.bar.classList.toggle("ending", seconds <= 5);
+  }
+}
+
+/**
+ * The time a code has left while it is still dots: the same for everyone (the clock and the
+ * code's period, never its key), so it shows before the code does, as in the app.
+ */
+export function idleTime(period, now) {
+  const span = Math.max(1, Number(period) || 30);
+  const into = (now / 1000) % span;
+  const seconds = Math.max(1, Math.ceil(span - into));
+  return { seconds, fraction: Math.min(1, (span - into) / span) };
 }
 
 /** The bar under a shown code that drains with its period. */
@@ -79,9 +128,12 @@ function reset(parts) {
   if (!parts) return;
   parts.digits.textContent = CODE_DOTS;
   parts.digits.classList.remove("shown");
-  parts.clock.hidden = true;
-  parts.clock.textContent = "";
-  if (parts.bar) parts.bar.hidden = true;
+  parts.clock.hidden = !parts.period;
+  if (parts.bar) parts.bar.hidden = !parts.period;
+  if (parts.period) {
+    const idle = idleTime(parts.period, Date.now());
+    setClock(parts, idle.seconds, idle.fraction);
+  }
   parts.eye.hidden = !here.showsCodes;
   eye(parts.eye, false);
 }
@@ -120,14 +172,8 @@ function show(parts, reply) {
     if (now.expired) return hide();
     parts.digits.textContent = spacedCode(now.code);
     if (now.seconds === undefined) return;
-    // Always the seconds in words beside the code; the bar under it for a glance.
-    parts.clock.textContent = t("secondsBeside", now.seconds);
-    parts.clock.setAttribute("aria-label", t("secondsShort", now.seconds));
-    parts.clock.classList.toggle("ending", now.seconds <= 5);
-    if (parts.bar) {
-      parts.bar.firstElementChild.style.transform = `scaleX(${now.fraction.toFixed(3)})`;
-      parts.bar.classList.toggle("ending", now.seconds <= 5);
-    }
+    // Always the seconds in words beside the code, its pie, and the bar under it.
+    setClock(parts, now.seconds, now.fraction);
   };
   tick();
   const timer = line.counter ? 0 : setInterval(tick, 250);
@@ -152,8 +198,25 @@ function show(parts, reply) {
  * whether that view is on screen (not the PIN form).
  */
 export function codeControl(entry, listing, { find, again, isHere, shown }) {
-  const parts = find();
+  // The period, when the app said it (`code_period`; 0 for a counter-based code: no clock).
+  const period = Number(entry.code_period) > 0 ? Number(entry.code_period) : 0;
+  const found = () => {
+    const parts = find();
+    if (parts) parts.period = period;
+    return parts;
+  };
+  const parts = found();
   reset(parts);
+  // While dots: the time left still moves, until the row leaves the window.
+  if (period && parts) {
+    const idle = setInterval(() => {
+      const now = found();
+      if (!now || !now.digits.isConnected) return clearInterval(idle);
+      if (now.digits.classList.contains("shown")) return;
+      const time = idleTime(period, Date.now());
+      setClock(now, time.seconds, time.fraction);
+    }, 500);
+  }
   parts.eye.onclick = async () => {
     const hide = hiders.get(parts.eye);
     if (hide) return hide();
@@ -165,12 +228,12 @@ export function codeControl(entry, listing, { find, again, isHere, shown }) {
       for (const name of Object.keys(reply)) reply[name] = undefined;
       here.showsCodes = false;
       if (!shown()) again();
-      else reset(find());
+      else reset(found());
       return;
     }
     if (reply.type !== "code_shown") return explainRefusal(reply, listing);
     if (!shown()) again();
-    const now = find();
+    const now = found();
     if (now) show(now, reply);
     reply.code = "";
     if (Array.isArray(reply.next)) reply.next.fill("");

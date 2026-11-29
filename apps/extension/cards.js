@@ -69,13 +69,17 @@ export async function cardFrames(tabId) {
  * with payment fields that were left out for want of an approval, `reply` is the app's answer
  * when it refused.
  */
-export async function fillCardInTab(tab, id, rule, send = ask) {
+export async function fillCardInTab(tab, id, rule, send = ask, securityCode = "", anyway = false) {
   const top = originOf(tab.url);
   const frames = await cardFrames(tab.id);
   const { allowed, waiting } = cardTargets(frames, top, rule?.card_frames ?? []);
   // Nothing to fill here: the card's details are not even asked for.
   if (allowed.length === 0) return { done: false, waiting, none: waiting.length === 0 };
-  const reply = await send({ type: "card_fill", url: tab.url, id });
+  // The security code only as the person typed it (the app checks it against the saved one).
+  const request = { type: "card_fill", url: tab.url, id };
+  if (securityCode) request.security_code = securityCode;
+  if (anyway) request.anyway = true;
+  const reply = await send(request);
   if (reply?.type !== "card_fill") return { done: false, waiting, reply };
   const now = await chrome.tabs.get(tab.id);
   if (originOf(now.url) !== reply.origin) return { done: false, waiting, changed: true };

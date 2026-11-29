@@ -760,6 +760,20 @@
   "codesAsksApp": {
     "message": "Estes logins estão atrás da trava de itens, que só a senha mestra abre, no Vault."
   },
+  "untrustedTitle": {
+    "message": "O certificado deste site não é confiável"
+  },
+  "untrustedText": {
+    "message": "O Windows não confia no certificado de $ONE$ (autoassinado, vencido ou de outro nome). Alguém pode estar lendo esta conexão. Preencha só se você souber o motivo.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "untrustedAnyway": {
+    "message": "Preencher mesmo assim"
+  },
   "lookalikeTitle": {
     "message": "Confira o endereço"
   },
@@ -952,6 +966,20 @@
         "content": "$1"
       }
     }
+  },
+  "cardCscAsk": {
+    "message": "Digite o código de segurança de $ONE$ para confirmar que é você. O Vault nunca o preenche sozinho.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "cardCscLabel": {
+    "message": "Código de segurança (CVV)"
+  },
+  "cardCscWrong": {
+    "message": "Esse não é o código de segurança deste cartão."
   },
   "cardFrameWindowYes": {
     "message": "Permitir e preencher"

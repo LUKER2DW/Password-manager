@@ -760,6 +760,20 @@
   "codesAsksApp": {
     "message": "These logins are behind the item lock, which only your master password opens, in Vault."
   },
+  "untrustedTitle": {
+    "message": "This site's certificate isn't trusted"
+  },
+  "untrustedText": {
+    "message": "Windows doesn't trust the certificate of $ONE$ (self-signed, expired or for another name). Someone may be reading this connection. Fill only if you know why.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "untrustedAnyway": {
+    "message": "Fill anyway"
+  },
   "lookalikeTitle": {
     "message": "Check the address"
   },
@@ -952,6 +966,20 @@
         "content": "$1"
       }
     }
+  },
+  "cardCscAsk": {
+    "message": "Type the security code of $ONE$ to confirm it's you. Vault never fills it by itself.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "cardCscLabel": {
+    "message": "Security code (CVV)"
+  },
+  "cardCscWrong": {
+    "message": "That isn't this card's security code."
   },
   "cardFrameWindowYes": {
     "message": "Allow and fill"
