@@ -3,7 +3,10 @@
 //! fields.
 //!
 //! The private key is always kept the way OpenSSH writes it, without a passphrase: the vault
-//! is its protection (as other managers keep them). A new key is Ed25519. A key brought in
+//! is its protection (as other managers keep them). A new key is Ed25519 unless the editor
+//! asks for ECDSA P-256 or P-384 ([`generate`]: the scalar from the OS randomness, checked by
+//! the curve's own crate) or RSA 4096 (made by the operating system and handed over as numbers,
+//! [`from_rsa_numbers`], checked by the `rsa` crate). A key brought in
 //! (pasted or read from a file) is read in each common form: OpenSSH's own, with or without
 //! a passphrase (asked for, used once to open it, never kept), PKCS#8 (`BEGIN PRIVATE KEY`),
 //! PKCS#1 for RSA and SEC1 for ECDSA; anything but OpenSSH's own form is written in it.
@@ -113,6 +116,107 @@ pub fn generate_ed25519(comment: &str) -> Result<SshKeyPair> {
     let private = PrivateKey::new(KeypairData::Ed25519(keypair), comment.trim())
         .map_err(|_| crate::Error::InvalidKeyFormat)?;
     pair_of(&private).ok_or(crate::Error::InvalidKeyFormat)
+}
+
+/// The kinds of key the editor makes. RSA 4096 is made by the operating system (Windows' CNG,
+/// `vault_platform::ssh_keys`) and handed here as numbers ([`from_rsa_numbers`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewKey {
+    Ed25519,
+    EcdsaP256,
+    EcdsaP384,
+    Rsa4096,
+}
+
+impl NewKey {
+    /// In the order the editor offers them.
+    pub const ALL: [NewKey; 4] = [
+        NewKey::Ed25519,
+        NewKey::EcdsaP256,
+        NewKey::EcdsaP384,
+        NewKey::Rsa4096,
+    ];
+
+    /// The editor's choice `index`; Ed25519 for anything else.
+    pub fn from_index(index: i32) -> Self {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(NewKey::Ed25519)
+    }
+
+    /// The key's type as [`SshKeyPair::key_type`] names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            NewKey::Ed25519 => "Ed25519",
+            NewKey::EcdsaP256 => "ECDSA P-256",
+            NewKey::EcdsaP384 => "ECDSA P-384",
+            NewKey::Rsa4096 => "RSA 4096",
+        }
+    }
+}
+
+/// A new key of a type made here (Ed25519, ECDSA P-256 or P-384), with `comment` in both
+/// halves. RSA isn't made here: it comes from the operating system ([`from_rsa_numbers`]).
+pub fn generate(kind: NewKey, comment: &str) -> Result<SshKeyPair> {
+    let keypair = match kind {
+        NewKey::Ed25519 => return generate_ed25519(comment),
+        NewKey::EcdsaP256 => {
+            let key = random_scalar(|bytes: &[u8; 32]| p256::SecretKey::from_slice(bytes).ok())?;
+            p256_keypair(&key).map_err(|_| crate::Error::InvalidKeyFormat)?
+        }
+        NewKey::EcdsaP384 => {
+            let key = random_scalar(|bytes: &[u8; 48]| p384::SecretKey::from_slice(bytes).ok())?;
+            p384_keypair(&key).map_err(|_| crate::Error::InvalidKeyFormat)?
+        }
+        NewKey::Rsa4096 => return Err(crate::Error::InvalidKeyFormat),
+    };
+    let private = PrivateKey::new(KeypairData::Ecdsa(keypair), comment.trim())
+        .map_err(|_| crate::Error::InvalidKeyFormat)?;
+    pair_of(&private).ok_or(crate::Error::InvalidKeyFormat)
+}
+
+/// An ECDSA private scalar from the OS randomness: random bytes of the curve's size, taken
+/// when the curve's own crate accepts them as a key (not zero, below the group order), drawn
+/// again otherwise (as the curve crates' own `random` does; for P-256 a redraw happens about
+/// once in 2^32 keys).
+fn random_scalar<const N: usize, K>(take: impl Fn(&[u8; N]) -> Option<K>) -> Result<K> {
+    for _ in 0..64 {
+        let bytes = random::secret_array::<N>()?;
+        if let Some(key) = take(&bytes) {
+            return Ok(key);
+        }
+    }
+    Err(crate::Error::InvalidKeyFormat)
+}
+
+/// An RSA key made elsewhere (the operating system), given as its numbers, big-endian:
+/// modulus `n`, public exponent `e`, private exponent `d`, primes `p` and `q`. The `rsa`
+/// crate checks them (`from_components`: the primes multiply to `n`, `d` inverts `e`) before
+/// `ssh-key` writes the key in OpenSSH's form, with `comment` in both halves. Keys under 2048
+/// bits aren't taken.
+pub fn from_rsa_numbers(
+    n: &[u8],
+    e: &[u8],
+    d: &[u8],
+    p: &[u8],
+    q: &[u8],
+    comment: &str,
+) -> std::result::Result<SshKeyPair, KeyProblem> {
+    let number = |bytes: &[u8]| {
+        let bits = u32::try_from(bytes.len().div_ceil(8) * 64).map_err(|_| KeyProblem::NotAKey)?;
+        rsa::BoxedUint::from_be_slice(bytes, bits).map_err(|_| KeyProblem::NotAKey)
+    };
+    let key = rsa::PrivateKey::from_components(
+        number(n)?,
+        number(e)?,
+        number(d)?,
+        vec![number(p)?, number(q)?],
+    )
+    .map_err(|_| KeyProblem::NotAKey)?;
+    let mut private = rsa_key(&key)?;
+    private.set_comment(comment.trim());
+    pair_of(&private).ok_or(KeyProblem::NotAKey)
 }
 
 /// The text written for `private`, and its public half.
@@ -524,6 +628,115 @@ pub fn agent_sign(
         .encode(&mut blob)
         .map_err(|_| SignProblem::Unsupported)?;
     Ok(blob)
+}
+
+/// Whether `signature` (in SSH's wire form, as [`agent_sign`] answers) is `public_key`'s
+/// (`ssh-ed25519 AAAA…`) over `data`, checked by each key type's own crate (`ed25519-dalek`,
+/// `p256`, `p384`, `rsa` with SHA-256 or SHA-512). The signature's algorithm must be the
+/// key's. Anything unreadable is `false`.
+pub fn agent_verify(public_key: &str, data: &[u8], signature: &[u8]) -> bool {
+    use ssh_key::{Algorithm, EcdsaCurve, Signature, public::KeyData};
+    let Ok(public) = PublicKey::from_openssh(public_key.trim()) else {
+        return false;
+    };
+    let Ok(signature) = Signature::decode(&mut &signature[..]) else {
+        return false;
+    };
+    let bytes = signature.as_bytes();
+    match (public.key_data(), signature.algorithm()) {
+        (KeyData::Ed25519(key), Algorithm::Ed25519) => {
+            let (Ok(verifying), Ok(bytes)) = (
+                ed25519_dalek::VerifyingKey::from_bytes(&key.0),
+                <[u8; 64]>::try_from(bytes),
+            ) else {
+                return false;
+            };
+            verifying
+                .verify_strict(data, &ed25519_dalek::Signature::from_bytes(&bytes))
+                .is_ok()
+        }
+        (
+            KeyData::Ecdsa(key @ EcdsaPublicKey::NistP256(_)),
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256,
+            },
+        ) => {
+            use p256::ecdsa::signature::Verifier;
+            let Some((r, s)) = ecdsa_scalars::<32>(bytes) else {
+                return false;
+            };
+            let (Ok(verifying), Ok(signature)) = (
+                p256::ecdsa::VerifyingKey::from_sec1_bytes(key.as_sec1_bytes()),
+                p256::ecdsa::Signature::from_scalars(r, s),
+            ) else {
+                return false;
+            };
+            verifying.verify(data, &signature).is_ok()
+        }
+        (
+            KeyData::Ecdsa(key @ EcdsaPublicKey::NistP384(_)),
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP384,
+            },
+        ) => {
+            use p384::ecdsa::signature::Verifier;
+            let Some((r, s)) = ecdsa_scalars::<48>(bytes) else {
+                return false;
+            };
+            let (Ok(verifying), Ok(signature)) = (
+                p384::ecdsa::VerifyingKey::from_sec1_bytes(key.as_sec1_bytes()),
+                p384::ecdsa::Signature::from_scalars(r, s),
+            ) else {
+                return false;
+            };
+            verifying.verify(data, &signature).is_ok()
+        }
+        (KeyData::Rsa(key), Algorithm::Rsa { hash: Some(hash) }) => {
+            use rsa::signature::Verifier;
+            let (Some(n), Some(e)) = (key.n.as_positive_bytes(), key.e.as_positive_bytes()) else {
+                return false;
+            };
+            let number = |bytes: &[u8]| {
+                let bits = u32::try_from(bytes.len().div_ceil(8) * 64).ok()?;
+                rsa::BoxedUint::from_be_slice(bytes, bits).ok()
+            };
+            let (Some(n), Some(e)) = (number(n), number(e)) else {
+                return false;
+            };
+            let Ok(verifying) = rsa::PublicKey::new(n, e) else {
+                return false;
+            };
+            let Ok(signature) = rsa::pkcs1v15::Signature::try_from(bytes) else {
+                return false;
+            };
+            match hash {
+                HashAlg::Sha512 => rsa::pkcs1v15::VerifyingKey::<sha2::Sha512>::new(verifying)
+                    .verify(data, &signature)
+                    .is_ok(),
+                HashAlg::Sha256 => rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(verifying)
+                    .verify(data, &signature)
+                    .is_ok(),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// The r and s of an ECDSA signature as SSH writes it (two `mpint`s), each padded to the
+/// curve's `SIZE`.
+fn ecdsa_scalars<const SIZE: usize>(bytes: &[u8]) -> Option<([u8; SIZE], [u8; SIZE])> {
+    let mut reader = bytes;
+    let mut scalar = || -> Option<[u8; SIZE]> {
+        let number = Mpint::decode(&mut reader).ok()?;
+        let digits = number.as_positive_bytes()?;
+        let mut out = [0u8; SIZE];
+        out.get_mut(SIZE.checked_sub(digits.len())?..)?
+            .copy_from_slice(digits);
+        Some(out)
+    };
+    let (r, s) = (scalar()?, scalar()?);
+    reader.is_empty().then_some((r, s))
 }
 
 /// An ECDSA signature as SSH writes it inside the signature (RFC 5656 §3.1.2): r and s as
@@ -964,6 +1177,76 @@ mod tests {
         );
         assert!(public_key_of("hello").is_none());
         assert!(fingerprint("ssh-ed25519 not-base64!").is_none());
+    }
+
+    /// Each type made here: written in OpenSSH's form, read back the same (public key,
+    /// fingerprint, type), and a signature the agent makes with it verifies.
+    #[test]
+    fn new_keys_of_each_type_made_here_read_back_and_sign() {
+        let data = b"test-only session data";
+        for kind in [NewKey::Ed25519, NewKey::EcdsaP256, NewKey::EcdsaP384] {
+            let pair = generate(kind, " test@example.invalid ").unwrap();
+            assert_eq!(pair.key_type, kind.name());
+            assert!(pair.public_key.ends_with(" test@example.invalid"));
+            let back = import(&pair.private_key, None, "").unwrap();
+            assert_eq!(
+                (&back.public_key, &back.fingerprint, &back.key_type),
+                (&pair.public_key, &pair.fingerprint, &pair.key_type)
+            );
+            assert_eq!(fingerprint(&pair.public_key).unwrap(), pair.fingerprint);
+            let signature = agent_sign(&pair.private_key, data, 0).unwrap();
+            assert!(agent_verify(&pair.public_key, data, &signature), "{kind:?}");
+            assert!(!agent_verify(&pair.public_key, b"other data", &signature));
+            // Another key of the type: another key, and its signature isn't this one's.
+            let other = generate(kind, "").unwrap();
+            assert_ne!(other.fingerprint, pair.fingerprint);
+            assert!(!agent_verify(&other.public_key, data, &signature));
+        }
+        // RSA isn't made here (the operating system makes it).
+        assert!(generate(NewKey::Rsa4096, "").is_err());
+        assert_eq!(NewKey::from_index(3), NewKey::Rsa4096);
+        assert_eq!(NewKey::from_index(9), NewKey::Ed25519);
+        assert_eq!(NewKey::from_index(-1), NewKey::Ed25519);
+    }
+
+    /// An RSA key handed over as numbers (as Windows' CNG gives them) is checked and written
+    /// in OpenSSH's form: the test key's own numbers give back the same key; a private
+    /// exponent or a prime that doesn't belong is refused.
+    #[test]
+    fn an_rsa_key_from_its_numbers_is_checked() {
+        let rsa_openssh = include_str!("../testdata/ssh/rsa-2048-openssh.txt");
+        let key = PrivateKey::from_openssh(rsa_openssh).unwrap();
+        let KeypairData::Rsa(pair) = key.key_data() else {
+            panic!("not RSA");
+        };
+        let bytes = |m: &Mpint| m.as_positive_bytes().unwrap().to_vec();
+        let (n, e, d, p, q) = (
+            bytes(&pair.public.n),
+            bytes(&pair.public.e),
+            bytes(&pair.private.d),
+            bytes(&pair.private.p),
+            bytes(&pair.private.q),
+        );
+        let made = from_rsa_numbers(&n, &e, &d, &p, &q, "test@example.invalid").unwrap();
+        assert_eq!(made.key_type, "RSA 2048");
+        assert_eq!(
+            made.fingerprint,
+            fingerprint(&public_key_of(rsa_openssh).unwrap()).unwrap()
+        );
+        assert!(made.public_key.ends_with(" test@example.invalid"));
+        let signature = agent_sign(&made.private_key, b"data", AGENT_RSA_SHA2_512).unwrap();
+        assert!(agent_verify(&made.public_key, b"data", &signature));
+        let signature = agent_sign(&made.private_key, b"data", AGENT_RSA_SHA2_256).unwrap();
+        assert!(agent_verify(&made.public_key, b"data", &signature));
+
+        let mut wrong_d = d.clone();
+        let last = wrong_d.len() - 1;
+        wrong_d[last] ^= 2;
+        assert!(from_rsa_numbers(&n, &e, &wrong_d, &p, &q, "").is_err());
+        let mut wrong_p = p.clone();
+        wrong_p[0] ^= 1;
+        assert!(from_rsa_numbers(&n, &e, &d, &wrong_p, &q, "").is_err());
+        assert!(from_rsa_numbers(&n, &e, &d, &q, &q, "").is_err());
     }
 
     /// A predictable source for the passphrase's salt in a test (never for keys).
