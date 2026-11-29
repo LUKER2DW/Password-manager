@@ -361,6 +361,7 @@ pub fn show(
         } else {
             "•".repeat(12)
         };
+        // codeql[rust/cleartext-logging] `vault show`'s output: the password only with --reveal.
         println!("  password:  {shown}");
     }
     for url in &item.urls {
@@ -371,6 +372,7 @@ pub fn show(
         if reveal {
             let totp = Totp::parse(&item.totp).map_err(explain)?;
             let (code, remaining) = totp.now();
+            // codeql[rust/cleartext-logging] `vault show --reveal`'s output: the current code.
             println!("  totp:      {} ({remaining} s left)", code.as_str());
         } else {
             println!("  totp:      (hidden; use --reveal, or `vault totp`)");
@@ -490,6 +492,7 @@ pub fn generate(recipe: &Recipe, copy: bool) -> Result<()> {
     if copy {
         clipboard::copy_and_clear(&password, "Password")
     } else {
+        // codeql[rust/cleartext-logging] `vault generate`'s output: the password asked for.
         println!("{}", password.as_str());
         Ok(())
     }
@@ -506,6 +509,7 @@ pub fn totp(ctx: &Context, prompter: &mut Prompter, query: &str, copy: bool) -> 
     if copy {
         clipboard::copy_and_clear(&code, "Code")
     } else {
+        // codeql[rust/cleartext-logging] `vault totp`'s output: the code asked for.
         println!("{}  ({remaining} s left)", code.as_str());
         Ok(())
     }
@@ -819,6 +823,7 @@ pub fn kit(
 pub fn kit_pdf_password(ctx: &Context, prompter: &mut Prompter) -> Result<()> {
     let session = ctx.unlock(prompter)?;
     let password = session.vault.kit_pdf_password(&session.secret_key);
+    // codeql[rust/cleartext-logging] `vault kit --pdf-password`'s output: the password asked for.
     println!(
         "PDF password of this kit's saved files: {}",
         password.as_str()
@@ -883,6 +888,7 @@ fn save_kit_pdf(session: &Session, path: &std::path::Path) -> Result<()> {
         bail!("the saved kit didn't open with its password, so it was removed");
     }
     println!("Saved the kit's Secret Key page to {}.", path.display());
+    // codeql[rust/cleartext-logging] `vault kit --pdf`'s output: the saved file's password.
     println!("  PDF password:  {}", password.as_str());
     println!("  Type it in the PDF viewer to open or print the file: without it, a copy of the");
     println!("  file opens nothing. `vault kit --pdf-password` shows it again.");
