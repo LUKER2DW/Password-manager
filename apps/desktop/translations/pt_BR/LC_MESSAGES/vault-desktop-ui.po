@@ -5605,6 +5605,10 @@ msgid "The master password was changed"
 msgstr "A senha mestra foi trocada"
 
 msgctxt "Messages"
+msgid "Autofill filled a one-time code"
+msgstr "O preenchimento automático preencheu um código de uso único"
+
+msgctxt "Messages"
 msgid "Autofill filled a password"
 msgstr "O preenchimento automático preencheu uma senha"
 

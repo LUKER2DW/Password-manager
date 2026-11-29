@@ -326,6 +326,7 @@ export global Messages {
         if (kind == 14 && detail == "key") { return @tr("The log started again: its key had been replaced, so what was written to it since couldn't be read"); }
         if (kind == 14) { return @tr("The log started again: the one before couldn't be read"); }
         if (kind == 15) { return @tr("The master password was changed"); }
+        if (kind == 16 && detail == "code") { return @tr("Autofill filled a one-time code"); }
         if (kind == 16 && detail == "password") { return @tr("Autofill filled a password"); }
         if (kind == 16) { return @tr("Autofill filled a login"); }
         if (kind == 17) { return @tr("A passkey signed in"); }
