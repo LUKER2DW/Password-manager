@@ -5087,3 +5087,59 @@ msgstr "Válido até"
 msgctxt "CardFace"
 msgid "The security code is on the back of the card."
 msgstr "O código de segurança fica no verso do cartão."
+
+msgctxt "Words"
+msgid "Remove this field?"
+msgstr "Remover este campo?"
+
+msgctxt "Words"
+msgid "Remove the field “{}”?"
+msgstr "Remover o campo “{}”?"
+
+msgctxt "Words"
+msgid "Show this field in clear?"
+msgstr "Mostrar este campo às claras?"
+
+msgctxt "Words"
+msgid "Show “{}” in clear?"
+msgstr "Mostrar “{}” às claras?"
+
+msgctxt "Words"
+msgid "Its name and value leave this item when you save it."
+msgstr "O nome e o valor saem deste item quando você salvar."
+
+msgctxt "Words"
+msgid "It stops being hidden: its value shows on the item's page for anyone who looks at the screen, and copies without a check. The phone asks it's you first."
+msgstr "Ele deixa de ser oculto: o valor aparece na página do item para quem olhar a tela e é copiado sem verificação. Antes, o celular confirma que é você."
+
+msgctxt "Words"
+msgid "Show in clear"
+msgstr "Mostrar às claras"
+
+msgctxt "Words"
+msgid "Show this field"
+msgstr "Mostrar este campo"
+
+msgctxt "Words"
+msgid "Show this field in clear"
+msgstr "Mostrar este campo às claras"
+
+msgctxt "ExtraFieldLine"
+msgid "Name, like Account number"
+msgstr "Nome, como Número da conta"
+
+msgctxt "ExtraFieldLine"
+msgid "Remove this field"
+msgstr "Remover este campo"
+
+msgctxt "ExtraFieldLine"
+msgid "Value"
+msgstr "Valor"
+
+msgctxt "ExtraFieldLine"
+msgid "Hidden"
+msgstr "Oculto"
+
+msgctxt "PhoneWindow"
+msgid "Add a field"
+msgstr "Adicionar um campo"

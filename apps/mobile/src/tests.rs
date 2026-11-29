@@ -4481,3 +4481,218 @@ fn a_code_linked_to_a_login_goes_into_it_asking_before_it_replaces_one() {
     let bank = items.iter().find(|i| i.title == "Bank").unwrap();
     assert_eq!(bank.totp, "KRSXG5CTMVRXEZLU");
 }
+
+// ---- the editor's extra fields (M11 U23) ----
+
+#[test]
+fn extra_fields_are_added_edited_hidden_and_removed_in_the_editor() {
+    let phone = Phone::open(sections_vault);
+    let (app, controller) = (&phone.app, &phone.controller);
+    let system = CheckingSystem::with_screen_lock(true);
+    controller.set_system(system.clone());
+    let secrets = app.global::<Secrets>();
+    phone.open_item("Bank");
+    app.invoke_edit_item();
+    controller.person_checked(Ok(()));
+    assert_eq!(app.get_page(), Page::Editor);
+    assert_eq!(app.get_ed_fields().row_count(), 0);
+    assert_eq!(app.get_ed_extra_from(), 0);
+
+    // Two new rows: a plain one, renamed and typed in; one that becomes hidden.
+    app.invoke_ed_field_add();
+    app.invoke_ed_field_add();
+    assert_eq!(app.get_ed_fields().row_count(), 2);
+    app.invoke_ed_field_renamed(0, "Branch".into());
+    app.invoke_ed_id_edited(0, "0001".into());
+    app.invoke_ed_field_renamed(0, "Branch code".into());
+    app.invoke_ed_field_renamed(1, "Card PIN".into());
+    app.invoke_ed_field_hidden(1, true);
+    let row = app.get_ed_fields().row_data(1).unwrap();
+    assert!(row.hidden && row.value.is_empty());
+    // Its value is typed in the hidden field and never reaches the model.
+    app.invoke_ed_id_hidden_edit(1, false);
+    assert_eq!(app.get_ed_hidden_active(), 1);
+    type_secret(app, 16, "9876");
+    assert_eq!(app.get_ed_fields().row_data(1).unwrap().value, "");
+    // The eye in it asks the phone first, and shows only once it said yes.
+    let asked = system.asked();
+    secrets.invoke_toggle_shown(16);
+    assert_eq!(system.asked(), asked + 1);
+    assert_eq!(system.asked.borrow().last().unwrap(), "Show this field");
+    assert_eq!(secrets.get_shown().row_data(16).unwrap(), "");
+    controller.person_checked(Ok(()));
+    assert_eq!(secrets.get_shown().row_data(16).unwrap(), "9876");
+    // Hidden again without asking.
+    secrets.invoke_toggle_shown(16);
+    assert_eq!(secrets.get_shown().row_data(16).unwrap(), "");
+    assert_eq!(system.asked(), asked + 1);
+    // The dots' own eye (on a field not being typed in) asks too.
+    app.invoke_ed_field_add();
+    app.invoke_ed_field_hidden(2, true);
+    app.invoke_ed_id_hidden_edit(2, false);
+    assert_eq!(app.get_ed_hidden_active(), 2);
+    let row = app.get_ed_fields().row_data(1).unwrap();
+    assert_eq!((row.value.as_str(), row.length), ("", 4), "its dots");
+    app.invoke_ed_id_hidden_edit(1, true);
+    assert_eq!(app.get_ed_hidden_active(), 1);
+    assert_eq!(secrets.get_shown().row_data(16).unwrap(), "", "asked first");
+    controller.person_checked(Ok(()));
+    assert_eq!(secrets.get_shown().row_data(16).unwrap(), "9876");
+    secrets.invoke_toggle_shown(16);
+
+    // Turning "Hidden" off on a field with a value asks first, then the phone's check.
+    app.invoke_ed_field_hidden(1, false);
+    assert_eq!(app.get_confirming(), 251);
+    assert_eq!(app.get_ed_field_asking_name(), "Card PIN");
+    assert!(app.get_ed_fields().row_data(1).unwrap().hidden, "not yet");
+    // Cancelled: it stays hidden, and a late answer does nothing.
+    app.invoke_sheet_closed(251);
+    app.set_confirming(0);
+    app.invoke_ed_field_confirmed(251);
+    assert!(app.get_ed_fields().row_data(1).unwrap().hidden);
+    app.invoke_ed_field_hidden(1, false);
+    let asked = system.asked();
+    app.invoke_confirmed(251);
+    assert_eq!(app.get_confirming(), 0);
+    assert_eq!(system.asked(), asked + 1);
+    assert_eq!(
+        system.asked.borrow().last().unwrap(),
+        "Show this field in clear"
+    );
+    assert!(
+        app.get_ed_fields().row_data(1).unwrap().hidden,
+        "after the check"
+    );
+    controller.person_checked(Ok(()));
+    let row = app.get_ed_fields().row_data(1).unwrap();
+    assert_eq!((row.hidden, row.value.as_str()), (false, "9876"));
+    assert_eq!(app.get_ed_hidden_active(), -1);
+    // Hidden again at once (nothing to ask).
+    app.invoke_ed_field_hidden(1, true);
+    assert!(app.get_ed_fields().row_data(1).unwrap().hidden);
+    // An empty hidden one turns plain without asking.
+    app.invoke_ed_field_hidden(2, false);
+    assert_eq!(app.get_confirming(), 0);
+    assert!(!app.get_ed_fields().row_data(2).unwrap().hidden);
+
+    // Removing asks first (an empty row goes at once).
+    app.invoke_ed_field_remove(2);
+    assert_eq!(app.get_ed_fields().row_count(), 2);
+    app.invoke_ed_field_add();
+    app.invoke_ed_field_renamed(2, "Old note".into());
+    app.invoke_ed_field_remove(2);
+    assert_eq!(app.get_confirming(), 250);
+    assert_eq!(app.get_ed_field_asking_name(), "Old note");
+    assert_eq!(app.get_ed_fields().row_count(), 3, "not yet");
+    app.invoke_confirmed(250);
+    assert_eq!(app.get_ed_fields().row_count(), 2);
+    // A row left with neither name nor value is dropped on save; one with a value only gets
+    // a name.
+    app.invoke_ed_field_add();
+    app.invoke_ed_field_add();
+    app.invoke_ed_id_edited(3, "no name".into());
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    let item = items_of(&phone.file())
+        .into_iter()
+        .find(|item| item.title == "Bank")
+        .unwrap();
+    let fields: Vec<(&str, &str, bool)> = item
+        .custom_fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.value.as_str(), f.sensitive))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("Branch code", "0001", false),
+            ("Card PIN", "9876", true),
+            ("Field", "no name", false),
+        ]
+    );
+    // Read back in the editor, in their order, the hidden one's value still out of the model.
+    app.invoke_edit_item();
+    controller.person_checked(Ok(()));
+    let rows = app.get_ed_fields();
+    assert_eq!(rows.row_count(), 3);
+    let row = rows.row_data(1).unwrap();
+    assert_eq!(
+        (
+            row.name.as_str(),
+            row.value.as_str(),
+            row.hidden,
+            row.length
+        ),
+        ("Card PIN", "", true, 4)
+    );
+    assert_eq!(rows.row_data(0).unwrap().value, "0001");
+}
+
+#[test]
+fn a_cards_and_an_identitys_own_details_stay_out_of_the_extra_fields() {
+    let phone = Phone::open(|vault, _| {
+        let mut visa = ItemData::new(ItemKind::Card, "Visa");
+        for (name, value, sensitive) in [
+            (vault_core::card::NUMBER, "4111111111111111", true),
+            ("Bank line", "0800 test", false),
+        ] {
+            visa.custom_fields.push(vault_core::CustomField {
+                name: name.into(),
+                value: value.into(),
+                sensitive,
+            });
+        }
+        vault.add_item(&visa).unwrap();
+        let mut me = vault_core::identity::new("Me");
+        vault_core::identity::set(&mut me, vault_core::identity::CITY, "Test City");
+        me.custom_fields.push(vault_core::CustomField {
+            name: "Club".into(),
+            value: "Chess test".into(),
+            sensitive: false,
+        });
+        vault_core::identity::tidy(&mut me);
+        vault.add_item(&me).unwrap();
+    });
+    let app = &phone.app;
+    phone.open_item("Visa");
+    app.invoke_edit_item();
+    let rows = app.get_ed_fields();
+    assert_eq!(rows.row_count(), 1, "the card's number has its own box");
+    assert_eq!(rows.row_data(0).unwrap().name, "Bank line");
+    app.invoke_ed_field_add();
+    app.invoke_ed_field_renamed(1, "Limit".into());
+    app.invoke_ed_id_edited(1, "test limit".into());
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    let items = items_of(&phone.file());
+    let visa = items.iter().find(|item| item.title == "Visa").unwrap();
+    assert_eq!(
+        vault_core::card::CardDetails::from_item(visa).number,
+        "4111111111111111"
+    );
+    let names: Vec<&str> = visa.custom_fields.iter().map(|f| f.name.as_str()).collect();
+    assert!(names.ends_with(&["Bank line", "Limit"]), "{names:?}");
+    app.invoke_close_item();
+
+    phone.open_item("Me");
+    app.invoke_edit_item();
+    let from = usize::try_from(app.get_ed_extra_from()).unwrap();
+    assert_eq!(from, vault_core::identity::FIELDS.len());
+    let rows = app.get_ed_fields();
+    assert_eq!(rows.row_count(), 1, "only the identity's own extra field");
+    assert_eq!(rows.row_data(0).unwrap().name, "Club");
+    app.invoke_ed_field_renamed(i32::try_from(from).unwrap(), "Chess club".into());
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    let items = items_of(&phone.file());
+    let me = items.iter().find(|item| item.title == "Me").unwrap();
+    assert_eq!(
+        vault_core::identity::get(me, vault_core::identity::CITY),
+        "Test City"
+    );
+    assert!(
+        me.custom_fields
+            .iter()
+            .any(|f| f.name == "Chess club" && f.value == "Chess test")
+    );
+}

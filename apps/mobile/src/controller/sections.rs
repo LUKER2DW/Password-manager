@@ -14,7 +14,7 @@ use vault_core::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{Controller, Use, editor, error, field, notice, sheet};
+use super::{Controller, Use, editor, error, extra_fields, field, notice, sheet};
 use crate::{
     platform::{
         clipboard,
@@ -72,7 +72,7 @@ pub(super) fn field_value(item: &ItemData, name: &str) -> String {
 }
 
 /// An SSH key's own fields, shown in their boxes rather than among the other details.
-fn is_ssh_own(name: &str) -> bool {
+pub(super) fn is_ssh_own(name: &str) -> bool {
     [
         ssh::PUBLIC_KEY_FIELD,
         ssh::FINGERPRINT_FIELD,
@@ -394,7 +394,8 @@ impl Controller {
             state.edit_fields = match item {
                 Some(item) if identity => identity_layout(item),
                 None if identity => identity_layout(&ItemData::new(ItemKind::Identity, "")),
-                _ => Vec::new(),
+                Some(item) => extra_fields::extra_fields_of(item),
+                None => Vec::new(),
             };
             state.id_layout = identity;
         }
@@ -443,8 +444,11 @@ impl Controller {
             }
             state.edit_fields.clear();
             state.id_layout = false;
+            state.field_asking = None;
         }
-        self.app().set_ed_id_fields(ModelRc::default());
+        let app = self.app();
+        app.set_ed_id_fields(ModelRc::default());
+        app.set_ed_fields(ModelRc::default());
     }
 
     /// The details on screen: a hidden one's value never goes into the screens' model.
@@ -475,6 +479,7 @@ impl Controller {
                 .unwrap_or(-1);
             (rows, active)
         };
+        self.show_extra_fields(&rows);
         let app = self.app();
         app.set_ed_id_fields(ModelRc::new(VecModel::from(rows)));
         app.set_ed_hidden_active(active);
@@ -492,9 +497,18 @@ impl Controller {
         }
     }
 
-    /// A hidden detail tapped (or its eye): it becomes the one typed in secret field 16,
-    /// shown when its eye was the tap.
+    /// A hidden detail tapped (or its eye): it becomes the one typed in secret field 16; its
+    /// eye shows it only after the phone's check (`each_use`).
     pub(super) fn id_hidden_edit(&self, index: i32, show: bool) {
+        self.hidden_edit_now(index, false);
+        if show && self.state.borrow().hidden_active == usize::try_from(index).ok() {
+            self.show_hidden_field();
+        }
+    }
+
+    /// The hidden detail at `index` becomes the one typed in secret field 16, shown when
+    /// `show` (its check passed).
+    pub(super) fn hidden_edit_now(&self, index: i32, show: bool) {
         let Some(i) = usize::try_from(index).ok().filter(|&i| {
             self.state
                 .borrow()
@@ -545,9 +559,16 @@ impl Controller {
         self.app().set_ed_hidden_active(-1);
     }
 
-    /// The details as the identity keeps them, whose documents they are among them.
+    /// The details as the identity keeps them, whose documents they are among them, then
+    /// its extra fields as edited.
     pub(super) fn identity_fields_into(&self, item: &mut ItemData) {
-        let fields = self.state.borrow().edit_fields.clone();
+        let from = self.extra_from();
+        let fields = {
+            let state = self.state.borrow();
+            let mut fields = state.edit_fields[..from].to_vec();
+            fields.extend(extra_fields::kept(&state.edit_fields[from..]));
+            fields
+        };
         item.custom_fields = fields;
         identity::set(
             item,

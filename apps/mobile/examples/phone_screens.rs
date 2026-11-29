@@ -568,10 +568,37 @@ fn main() {
     );
     app.invoke_close_item();
 
-    // A note.
+    // A note (found again: the list grew since).
+    let note = (0..app.get_items().row_count())
+        .find(|&i| app.get_items().row_data(i).unwrap().title == "Wi-Fi at home")
+        .unwrap();
     app.invoke_open_item(i32::try_from(note).unwrap());
     app.invoke_edit_item();
+    // Extra fields (M11 U23): a plain one and a hidden one, then the question before showing
+    // the hidden one in clear.
+    app.invoke_ed_field_add();
+    app.invoke_ed_field_renamed(0, "Router".into());
+    app.invoke_ed_id_edited(0, "Living room".into());
+    app.invoke_ed_field_add();
+    app.invoke_ed_field_renamed(1, "Admin PIN".into());
+    app.invoke_ed_field_hidden(1, true);
+    app.invoke_ed_id_hidden_edit(1, false);
+    type_secret(&app, 16, "0000");
+    app.global::<Secrets>().set_focused(-1);
+    app.set_notice_code(0);
     camera.shot("editor-note", "A note's editor");
+    camera.drag(700.0, 260.0);
+    camera.shot(
+        "editor-fields",
+        "Extra fields: a name and a value, a hidden one as dots",
+    );
+    app.invoke_ed_field_hidden(1, false);
+    camera.shot(
+        "editor-field-unhide",
+        "Showing a hidden field in clear: asked first, then the phone's check",
+    );
+    app.invoke_sheet_closed(251);
+    app.set_confirming(0);
     app.invoke_cancel_edit();
     app.invoke_close_item();
 

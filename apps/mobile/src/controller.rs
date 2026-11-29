@@ -195,6 +195,10 @@ mod sheet {
     pub const REMOVE_AFTER_FAILURES: i32 = 21;
     /// Linking a code to a login that has one already: replace it?
     pub const REPLACE_CODE: i32 = 23;
+    /// The editor: an extra field taken out, and a hidden one shown in clear from now on
+    /// (`extra_fields`).
+    pub const REMOVE_FIELD: i32 = 250;
+    pub const UNHIDE_FIELD: i32 = 251;
 }
 
 /// Where the line of a scanned QR code goes (the screens' `scan-invite` purpose).
@@ -226,6 +230,7 @@ mod attachments;
 mod attempts;
 mod each_use;
 use each_use::{Ask, Use};
+mod extra_fields;
 mod filling;
 mod folders;
 mod generated;
@@ -625,10 +630,13 @@ struct State {
     show_setup_key: bool,
     strength: Option<(ItemId, i64, i32)>,
     /// The editor: an identity's details in their places (`sections::identity_layout`), and
-    /// whether they are laid out; the hidden one being typed (secret field 16).
+    /// whether they are laid out, then the item's extra fields (every one of them for another
+    /// kind); the hidden one being typed (secret field 16); the extra field a question is
+    /// about (removing it, showing it in clear).
     edit_fields: Vec<vault_core::CustomField>,
     id_layout: bool,
     hidden_active: Option<usize>,
+    field_asking: Option<usize>,
     /// The CEP look-up: ViaCEP, or the tests' stand-in (they never reach the network).
     postal_lookup: sections::PostalLookup,
     /// The editor of a code: the login it goes into, the logins its search lists, and the
@@ -779,6 +787,7 @@ impl Controller {
                 edit_fields: Vec::new(),
                 id_layout: false,
                 hidden_active: None,
+                field_asking: None,
                 postal_lookup: sections::POSTAL_LOOKUP,
                 link_to: None,
                 link_rows: Vec::new(),
@@ -1044,6 +1053,12 @@ impl Controller {
         on!(on_ed_id_hidden_edit, |c, index, show| c
             .id_hidden_edit(index, show));
         on!(on_ed_cep_fill, |c| c.cep_fill());
+        on!(on_ed_field_add, |c| c.field_add());
+        on!(on_ed_field_renamed, |c, index, text| c
+            .field_renamed(index, &text));
+        on!(on_ed_field_hidden, |c, index, on| c.field_hidden(index, on));
+        on!(on_ed_field_remove, |c, index| c.field_remove(index));
+        on!(on_ed_field_confirmed, |c, kind| c.field_confirmed(kind));
         on!(on_ed_ssh_toggle_private, |c| c.ssh_toggle_private());
         on!(on_ed_ssh_copy, |c, which| c.ssh_copy(which));
         on!(on_ed_link_search_edited, |c, text| c.link_search(&text));
@@ -1157,6 +1172,10 @@ impl Controller {
             if let Some(c) = weak.upgrade()
                 && let Some(index) = usize::try_from(id).ok().filter(|i| *i < field::COUNT)
             {
+                // A hidden field's value shows only after the phone's check.
+                if index == field::HIDDEN_FIELD && !c.state.borrow().showing[index] {
+                    return c.show_hidden_field();
+                }
                 {
                     let mut state = c.state.borrow_mut();
                     state.showing[index] = !state.showing[index];
@@ -2433,6 +2452,9 @@ impl Controller {
         if kind == sheet::USE_CHECK {
             self.use_check_dropped();
         }
+        if kind == sheet::REMOVE_FIELD || kind == sheet::UNHIDE_FIELD {
+            self.state.borrow_mut().field_asking = None;
+        }
         self.set_error(error::NONE, "");
     }
 
@@ -3520,6 +3542,8 @@ impl Controller {
         }
         if item.kind == ItemKind::Identity {
             self.identity_fields_into(&mut item);
+        } else {
+            self.extra_fields_into(&mut item);
         }
         if item.kind == ItemKind::SshKey {
             self.connection_into(&mut item);

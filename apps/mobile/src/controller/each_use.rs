@@ -3,8 +3,9 @@
 //! remembered between two uses. A use is showing or copying a password (a card's PIN, an SSH
 //! private key), showing or copying a one-time code (shown only until that code runs out),
 //! showing or copying a card's number or security code, showing a secure note, viewing or
-//! saving an attached file, opening an item in the editor (which shows every field), and
-//! showing or copying the generator's history.
+//! saving an attached file, opening an item in the editor (which shows every field), showing
+//! a hidden field in the editor (its eye, or "Hidden" turned off), and showing or copying the
+//! generator's history.
 //!
 //! The check is Android's prompt (a strong biometric or the screen lock, `System::check_person`).
 //! A phone with no screen lock can't ask it: the item lock's PIN or password is asked instead,
@@ -59,6 +60,10 @@ pub(super) enum Use {
     ShowSetupKey,
     /// The editor's eye on an SSH key's private key.
     EditPrivateKey,
+    /// The editor's eye on a hidden field (its place among the edited fields), and a hidden
+    /// extra field shown in clear from now on ("Hidden" turned off, once confirmed).
+    ShowEditField(i32),
+    UnhideField(i32),
 }
 
 impl Use {
@@ -67,7 +72,12 @@ impl Use {
     fn on_item_page(self) -> bool {
         !matches!(
             self,
-            Self::CopyCode(_) | Self::ShowCodeOf(_) | Self::ShowGenerated | Self::CopyGenerated(_)
+            Self::CopyCode(_)
+                | Self::ShowCodeOf(_)
+                | Self::ShowGenerated
+                | Self::CopyGenerated(_)
+                | Self::ShowEditField(_)
+                | Self::UnhideField(_)
         )
     }
 
@@ -91,6 +101,8 @@ impl Use {
             Self::CopyField(_) => 15,
             Self::ShowSetupKey => 16,
             Self::EditPrivateKey => 17,
+            Self::ShowEditField(_) => 250,
+            Self::UnhideField(_) => 251,
             Self::Copy(_) => 0,
         }
     }
@@ -282,6 +294,7 @@ impl Controller {
                         .as_ref()
                         .zip(match act {
                             Use::CopyCode(id) => Some(id),
+                            Use::ShowEditField(_) | Use::UnhideField(_) => state.editing,
                             _ if act.on_item_page() => state.selected,
                             _ => None,
                         })
@@ -468,6 +481,8 @@ impl Controller {
             Use::CopyField(index) => self.copy_field_now(index),
             Use::ShowSetupKey => self.show_setup_key_now(),
             Use::EditPrivateKey => self.ssh_show_private_now(),
+            Use::ShowEditField(index) => self.show_hidden_field_now(index),
+            Use::UnhideField(index) => self.unhide_field_now(index),
         }
     }
 

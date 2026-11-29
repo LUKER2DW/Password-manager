@@ -251,6 +251,8 @@ export global Words {
         if (kind == 19) { return @tr("Use the renewed vault key"); }
         if (kind == 21) { return @tr("Remove this phone's copy after 10 failed tries?"); }
         if (kind == 23) { return @tr("Replace the code in “{}”?", arg); }
+        if (kind == 250) { return arg == "" ? @tr("Remove this field?") : @tr("Remove the field “{}”?", arg); }
+        if (kind == 251) { return arg == "" ? @tr("Show this field in clear?") : @tr("Show “{}” in clear?", arg); }
         return "";
     }
     pure public function confirm-text(kind: int, arg: string) -> string {
@@ -274,6 +276,8 @@ export global Words {
         if (kind == 18) { return @tr("A newer version of this app is out. Android asks you before it installs it, and installs it only if it is signed like the app you have. Later, it waits in Settings, Updates."); }
         if (kind == 19) { return @tr("Another device renewed the vault key and printed a new kit. Type the Secret Key from that kit, and your master password: this phone then keeps the new key and syncs again. Unlock with the phone turns off until you turn it on again."); }
         if (kind == 23) { return @tr("That login has a one-time code of its own. Its setup key is replaced by this one, and the code on its own goes to the trash."); }
+        if (kind == 250) { return @tr("Its name and value leave this item when you save it."); }
+        if (kind == 251) { return @tr("It stops being hidden: its value shows on the item's page for anyone who looks at the screen, and copies without a check. The phone asks it's you first."); }
         if (kind == 21) { return @tr("After 10 failed tries in a row to unlock this vault here, this phone deletes its copy of the vault file, its unlock with the phone and the key in the phone's secure hardware behind it, the Secret Key kept on this phone, and this phone's sync key for the vault. Nothing is sent to your sync server: its copies stay, and your other devices keep the vault. To use it here again, join it again with an invite from another device."); }
         return "";
     }
@@ -300,6 +304,8 @@ export global Words {
         if (kind == 19) { return @tr("Use the new key"); }
         if (kind == 21) { return @tr("Turn it on"); }
         if (kind == 23) { return @tr("Replace"); }
+        if (kind == 250) { return @tr("Remove"); }
+        if (kind == 251) { return @tr("Show in clear"); }
         return "";
     }
     // How many failed unlocks there were on this phone before the right one, and since when
@@ -335,6 +341,8 @@ export global Words {
         if (what == 15) { return @tr("Copy this detail"); }
         if (what == 16) { return @tr("Show the setup key"); }
         if (what == 17) { return @tr("Show the private key"); }
+        if (what == 250) { return @tr("Show this field"); }
+        if (what == 251) { return @tr("Show this field in clear"); }
         if (what == 13) { return @tr("Show the one-time code"); }
         return @tr("Confirm it's you");
     }
@@ -2259,6 +2267,71 @@ component IdLine inherits VerticalLayout {
     }
 }
 
+// An extra field in the editor: its name, its value (typed in clear, or hidden: dots, typed in
+// the one hidden field, secure field 16), a "Hidden" switch and Remove. `index` is its place
+// among the edited fields.
+component ExtraFieldLine inherits VerticalLayout {
+    in property <EditField> field;
+    in property <int> index;
+    in property <int> hidden-active;
+    callback renamed(int, string);
+    callback edited(int, string);
+    callback hidden-edit(int, bool);
+    callback hidden-changed(int, bool);
+    callback remove(int);
+    spacing: 8px;
+    Rule { }
+    HorizontalLayout {
+        spacing: 4px;
+        LineField {
+            horizontal-stretch: 1;
+            placeholder: @tr("Name, like Account number");
+            text: root.field.name;
+            edited(text) => { root.renamed(root.index, text); }
+        }
+        RowButton { icon: "trash"; label: @tr("Remove this field"); clicked => { root.remove(root.index); } }
+    }
+    if !root.field.hidden: LineField {
+        placeholder: @tr("Value");
+        text: root.field.value;
+        edited(text) => { root.edited(root.index, text); }
+    }
+    if root.field.hidden && root.hidden-active == root.index: SecretField {
+        field: 16;
+        eye: true;
+        placeholder: @tr("Value");
+        min-width: 60px;
+        init => { self.focus(); }
+    }
+    if root.field.hidden && root.hidden-active != root.index: HiddenValue {
+        length: root.field.length;
+        placeholder: @tr("Value");
+        min-width: 60px;
+        edit => { root.hidden-edit(root.index, false); }
+        show => { root.hidden-edit(root.index, true); }
+    }
+    Rectangle {
+        min-height: 40px;
+        accessible-role: AccessibleRole.checkbox;
+        accessible-checked: root.field.hidden;
+        accessible-label: @tr("Hidden");
+        accessible-action-default => { root.hidden-changed(root.index, !root.field.hidden); }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: @tr("Hidden"); font-size: Theme.body; color: Theme.ink; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch { checked: root.field.hidden; }
+            }
+        }
+        TouchArea { clicked => { root.hidden-changed(root.index, !root.field.hidden); } }
+    }
+}
+
 // A line to copy, not to type in (an SSH key's public half, its fingerprint).
 component ReadLine inherits VerticalLayout {
     in property <string> label;
@@ -2611,6 +2684,17 @@ export component PhoneWindow inherits Window {
     callback ed-id-edited(int, string);
     callback ed-id-hidden-edit(int, bool);
     callback ed-cep-fill();
+    // Extra fields (any kind): their rows after an identity's details (`ed-extra-from` is the
+    // first one's place among the edited fields, which the callbacks name), the one a
+    // question is about. A hidden one's value stays in Rust (typed in secure field 16).
+    in property <[EditField]> ed-fields;
+    in property <int> ed-extra-from;
+    in property <string> ed-field-asking-name;
+    callback ed-field-add();
+    callback ed-field-renamed(int, string);
+    callback ed-field-hidden(int, bool);
+    callback ed-field-remove(int);
+    callback ed-field-confirmed(int);
     pure function id-label(i: int) -> string { return Messages.identity-label(i, root.ed-documents-br); }
     // An SSH key: where it connects; its private key in its field only while shown (after the
     // phone's check).
@@ -2787,6 +2871,7 @@ export component PhoneWindow inherits Window {
         : root.confirming == 13 ? root.d-title
         : root.confirming == 18 ? root.update-version
         : root.confirming == 23 ? root.ed-linked-title
+        : root.confirming == 250 || root.confirming == 251 ? root.ed-field-asking-name
         : "";
     // Security: fingerprint (or face) unlock, whether the phone has it, whether this vault uses
     // it; on the unlock screen, whether it can open the vault now, or waits for the master
@@ -2988,6 +3073,7 @@ export component PhoneWindow inherits Window {
         if (kind == 13) { root.unlock-item(); }
         if (kind == 20) { root.use-checked(); }
         if (kind == 23) { root.replace-code(); }
+        if (kind == 250 || kind == 251) { root.ed-field-confirmed(kind); }
     }
     // Closes the sheet without its action (Cancel, a tap outside, Back).
     function close-sheet() {
@@ -7331,6 +7417,21 @@ export component PhoneWindow inherits Window {
                                 placeholder: root.ed-kind == 1 ? @tr("The bank's phone, the limit") : root.ed-kind == 4 ? @tr("What this server is") : "";
                                 text <=> root.ed-notes;
                             }
+                            // Extra fields: a name and a value each, a hidden one a secret.
+                            for f[i] in root.ed-fields: ExtraFieldLine {
+                                field: f;
+                                index: root.ed-extra-from + i;
+                                hidden-active: root.ed-hidden-active;
+                                renamed(index, text) => { root.ed-field-renamed(index, text); }
+                                edited(index, text) => { root.ed-id-edited(index, text); }
+                                hidden-edit(index, show) => { root.ed-id-hidden-edit(index, show); }
+                                hidden-changed(index, on) => { root.ed-field-hidden(index, on); }
+                                remove(index) => { root.ed-field-remove(index); }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                QuietButton { icon: "plus"; text: @tr("Add a field"); clicked => { root.ed-field-add(); } }
+                            }
                             // Files kept with the item: encrypted with it, and locked with it.
                             for file[index] in root.ed-files: HorizontalLayout {
                                 spacing: 8px;
@@ -7632,7 +7733,7 @@ export component PhoneWindow inherits Window {
                 + (root.export-notes == "" ? "" : "\n\n" + root.export-notes)
                 + (root.export-notes != "" && root.export-recounted ? "\n\n" + @tr("This was counted again because the vault changed. Tap Export again to make the file.") : "");
         action: root.confirming == 20 ? @tr("Confirm") : Words.confirm-action(root.confirming);
-        danger: root.confirming <= 5 || root.confirming == 9 || root.confirming == 14 || root.confirming == 15 || root.confirming == 22 || root.confirming == 23;
+        danger: root.confirming <= 5 || root.confirming == 9 || root.confirming == 14 || root.confirming == 15 || root.confirming == 22 || root.confirming == 23 || root.confirming == 250;
         fields: root.sheet-fields;
         read-first: root.confirming >= 6 && root.confirming <= 8;
         asks-leak-check: root.confirming == 12;
