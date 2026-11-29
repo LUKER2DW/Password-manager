@@ -907,7 +907,7 @@ component Tag inherits Rectangle {
     in property <string> text;
     in property <color> tone;
     height: 22px;
-    border-radius: 11px;
+    border-radius: 4px;
     background: root.tone.transparentize(0.84);
     HorizontalLayout {
         padding-left: 8px;
@@ -923,8 +923,8 @@ component Tag inherits Rectangle {
     }
 }
 
-// The share of logins that are fine, as a ring that fills clockwise from twelve: green when
-// most are, through yellow, to red when few are.
+// The share of logins that are fine, out of 100, in a ring drawn by hand that fills clockwise
+// from twelve: green when most are, through yellow, to red when few are (as the computer's).
 component HealthRing inherits Rectangle {
     in property <float> share;
     in property <length> size: 76px;
@@ -935,45 +935,110 @@ component HealthRing inherits Rectangle {
     height: root.size;
     accessible-role: progress-indicator;
     accessible-value: Math.round(root.share * 100);
+    // The track, drawn by hand.
     Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 24;
-        viewbox-height: 24;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: Sketch.ring;
+        stroke: Theme.rule;
+        stroke-width: 2px;
         fill: transparent;
-        stroke: Theme.field;
-        stroke-width: root.size * 0.09;
-        commands: "M 12 2.5 A 9.5 9.5 0 1 1 11.99 2.5";
     }
     if root.share > 0.005: Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 24;
-        viewbox-height: 24;
+        viewbox-width: 100;
+        viewbox-height: 100;
         fill: transparent;
         stroke: root.tone;
-        stroke-width: root.size * 0.09;
+        stroke-width: root.size * 0.07;
         stroke-line-cap: round;
         commands: root.share >= 0.995
-            ? "M 12 2.5 A 9.5 9.5 0 1 1 11.99 2.5"
-            : "M 12 2.5 A 9.5 9.5 0 " + (root.share > 0.5 ? "1" : "0") + " 1 "
-                + (12 + 9.5 * Math.sin(root.share * 360deg)) + " "
-                + (12 - 9.5 * Math.cos(root.share * 360deg));
+            ? "M 50 8 A 42 42 0 1 1 49.99 8"
+            : "M 50 8 A 42 42 0 " + (root.share > 0.5 ? "1" : "0") + " 1 "
+                + (50 + 42 * Math.sin(root.share * 360deg)) + " "
+                + (50 - 42 * Math.cos(root.share * 360deg));
     }
-    Text {
-        text: Math.round(root.share * 100) + "%";
-        font-size: Theme.lead;
-        font-weight: 600;
-        color: Theme.ink;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    VerticalLayout {
+        alignment: center;
+        Text {
+            text: Math.round(root.share * 100);
+            font-size: root.size * 0.32;
+            font-weight: 300;
+            color: Theme.ink;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: @tr("of 100");
+            font-size: Theme.small;
+            color: Theme.graphite;
+            horizontal-alignment: center;
+        }
     }
 }
 
-// The health page's head: the share of logins that are fine, what to do first, and a count
-// of each problem. A count is a filter too: tapped, the list shows only those logins; tapped
-// again, all of them.
-component HealthSummary inherits Rectangle {
+// One kind of problem, as a card of its own: how many logins have it, its icon and name. An
+// urgent one with any has its count in red and its edge in a dark red; the one the list shows
+// is lighter, with the hand-drawn stroke under its name. Tapped: the list shows only those
+// logins; tapped again, all of them.
+component HealthFact inherits Rectangle {
+    in property <string> name;
+    in property <int> count;
+    in property <string> glyph;
+    in property <bool> urgent;
+    in property <bool> active;
+    callback tapped;
+    property <bool> alarm: root.urgent && root.count > 0;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    border-radius: Theme.radius;
+    background: tile.pressed ? Theme.hover : root.active ? Theme.selected : Theme.panel;
+    border-width: 1px;
+    border-color: root.active ? Theme.graphite : root.alarm ? Theme.seal.transparentize(0.65) : Theme.rule;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-value: root.count;
+    VerticalLayout {
+        padding: 10px;
+        padding-bottom: 6px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.count;
+                font-size: Theme.lead;
+                font-weight: 600;
+                color: root.alarm ? Theme.seal : root.count > 0 ? Theme.ink : Theme.faint;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: start;
+                Glyph { width: 15px; height: 15px; name: root.glyph; tint: root.count > 0 ? FieldColors.of(root.glyph) : Theme.graphite; }
+            }
+        }
+        Text {
+            text: root.name;
+            font-size: Theme.small;
+            font-weight: root.alarm || root.active ? 600 : 400;
+            color: root.alarm || root.active ? Theme.ink : Theme.graphite;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            alignment: start;
+            MarkStroke { width: 40px; variant: 1; opacity: root.active ? 1 : 0; }
+        }
+    }
+    tile := TouchArea {
+        enabled: root.count > 0 || root.active;
+        clicked => { root.tapped(); }
+    }
+}
+
+// The health page's head: what the share of fine logins means and what to do first, beside
+// the score, then a card for each problem. A card is a filter too.
+component HealthSummary inherits VerticalLayout {
     in property <int> logins;
     in property <int> score;
     in property <int> weak;
@@ -984,19 +1049,19 @@ component HealthSummary inherits Rectangle {
     in-out property <int> filter: -1;
     callback filtered(int);
     property <float> fine: root.logins == 0 ? 1 : (root.logins - root.score) / root.logins;
-    border-radius: Theme.radius + 4px;
-    background: Theme.panel;
-    border-width: 1px;
-    border-color: Theme.rule;
-    VerticalLayout {
-        padding: 16px;
-        spacing: 16px;
+    function pick(i: int) {
+        root.filter = root.filter == i ? -1 : i;
+        root.filtered(root.filter);
+    }
+    spacing: 8px;
+    Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.rule;
         HorizontalLayout {
-            spacing: 16px;
-            VerticalLayout {
-                alignment: center;
-                HealthRing { share: root.fine; }
-            }
+            padding: 16px;
+            spacing: 14px;
             VerticalLayout {
                 alignment: center;
                 spacing: 4px;
@@ -1005,8 +1070,8 @@ component HealthSummary inherits Rectangle {
                 Text {
                     text: root.score == 0 ? @tr("Every password looks fine")
                         : @tr("{} of {} logins need a look", root.score, root.logins);
-                    font-size: Theme.title;
-                    font-weight: 300;
+                    font-size: Theme.lead;
+                    font-weight: 600;
                     color: Theme.ink;
                     wrap: word-wrap;
                 }
@@ -1021,48 +1086,18 @@ component HealthSummary inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            for fact[i] in [
-                { name: @tr("Leaked"), count: root.leaked, glyph: "leaked" },
-                { name: @tr("Weak"), count: root.weak, glyph: "warning" },
-                { name: @tr("Reused"), count: root.reused, glyph: "reused" },
-                { name: @tr("Old"), count: root.old, glyph: "expired" },
-            ]: Rectangle {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                border-radius: Theme.radius;
-                background: tile.pressed ? Theme.hover : root.filter == i ? Theme.selected : Theme.field;
-                border-width: root.filter == i ? 1.5px : 0px;
-                border-color: Theme.marker;
-                accessible-role: button;
-                accessible-label: fact.name;
-                accessible-value: fact.count;
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 4px;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Glyph { width: 15px; height: 15px; name: fact.glyph; tint: fact.count > 0 ? FieldColors.of(fact.glyph) : Theme.graphite; }
-                        Text {
-                            text: fact.count;
-                            font-size: Theme.lead;
-                            font-weight: 600;
-                            color: fact.count > 0 ? Theme.ink : Theme.graphite;
-                        }
-                    }
-                    Text { text: fact.name; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
-                }
-                tile := TouchArea {
-                    enabled: fact.count > 0 || root.filter == i;
-                    clicked => {
-                        root.filter = root.filter == i ? -1 : i;
-                        root.filtered(root.filter);
-                    }
-                }
+            VerticalLayout {
+                alignment: center;
+                HealthRing { share: root.fine; size: 80px; }
             }
         }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        HealthFact { name: @tr("Leaked"); count: root.leaked; glyph: "leaked"; urgent: true; active: root.filter == 0; tapped => { root.pick(0); } }
+        HealthFact { name: @tr("Weak"); count: root.weak; glyph: "warning"; urgent: true; active: root.filter == 1; tapped => { root.pick(1); } }
+        HealthFact { name: @tr("Reused"); count: root.reused; glyph: "reused"; urgent: true; active: root.filter == 2; tapped => { root.pick(2); } }
+        HealthFact { name: @tr("Old"); count: root.old; glyph: "expired"; active: root.filter == 3; tapped => { root.pick(3); } }
     }
 }
 
@@ -4184,7 +4219,12 @@ export component PhoneWindow inherits Window {
                                         // harder past `reach`. To the right it shows Edit on the
                                         // left; to the left, Copy on the right. Let go past
                                         // `reach` and that happens.
-                                        property <length> reach: 64px;
+                                        property <length> reach: 44px;
+                                        // The last sideways move while swiping: when the finger
+                                        // lets go the handler is no longer swiping, so `dx` is
+                                        // back to 0 by then and can't say whether it was armed.
+                                        property <length> last-dx;
+                                        property <bool> last-armed: Math.abs(self.last-dx / 1px) * 1px >= self.reach;
                                         // From where the drag became a swipe (8 px out), so the
                                         // card starts moving under the finger without a jump.
                                         property <length> raw-dx: swipe.current-position.x - swipe.pressed-position.x;
@@ -4217,14 +4257,19 @@ export component PhoneWindow inherits Window {
                                             handle-swipe-left: true;
                                             moved => {
                                                 if (self.swiping && !Gesture.holding) { Gesture.holding = true; }
+                                                if (self.swiping) { slot.last-dx = slot.dx; }
                                             }
                                             cancelled => {
                                                 if (root.code-drag < 0) { Gesture.holding = false; }
+                                                slot.last-dx = 0px;
                                             }
                                             swiped => {
                                                 if (root.code-drag < 0) { Gesture.holding = false; }
-                                                if (slot.armed) {
-                                                    if (slot.to-edit) {
+                                                let armed = slot.armed || slot.last-armed;
+                                                let to-edit = slot.dx != 0px ? slot.to-edit : slot.last-dx > 0px;
+                                                slot.last-dx = 0px;
+                                                if (armed) {
+                                                    if (to-edit) {
                                                         root.edit-code(index);
                                                     } else if (row.code != "") {
                                                         root.copy-code(index);
@@ -4395,6 +4440,16 @@ export component PhoneWindow inherits Window {
                                                     x: root.gutter;
                                                     width: parent.width - root.gutter;
                                                     visible: root.code-drag != index;
+                                                }
+                                                // The time left as a line along the card's bottom,
+                                                // shorter each second (as in the browser extension).
+                                                if row.code != "" && !row.counter: Rectangle {
+                                                    x: 0px;
+                                                    y: parent.height - 2px;
+                                                    height: 2px;
+                                                    width: parent.width * Math.max(0, Math.min(1, row.left / Math.max(1, row.period)));
+                                                    background: row.left <= 5 ? Theme.seal : row.left * 2 > row.period ? Theme.good : Theme.marker;
+                                                    animate width { duration: 1s; }
                                                 }
                                             }
                                         }
@@ -6057,21 +6112,31 @@ export component PhoneWindow inherits Window {
                                                             spacing: 5px;
                                                             horizontal-stretch: 1;
                                                             min-width: 0px;
-                                                            Text {
-                                                                text: row.username != "" ? row.title + "  ·  " + row.username : row.title;
-                                                                font-size: Theme.body;
-                                                                color: Theme.ink;
-                                                                overflow: elide;
+                                                            VerticalLayout {
+                                                                spacing: 1px;
+                                                                Text {
+                                                                    text: row.title;
+                                                                    font-size: Theme.body;
+                                                                    font-weight: 600;
+                                                                    color: Theme.ink;
+                                                                    overflow: elide;
+                                                                }
+                                                                if row.username != "": Text {
+                                                                    text: row.username;
+                                                                    font-size: Theme.small;
+                                                                    color: Theme.graphite;
+                                                                    overflow: elide;
+                                                                }
                                                             }
                                                             HorizontalLayout {
                                                                 spacing: 6px;
                                                                 alignment: start;
                                                                 min-width: 0px;
                                                                 if row.leaked: Tag { text: @tr("Leaked"); tone: Theme.seal; }
-                                                                if row.weak: Tag { text: @tr("Weak"); tone: Theme.seal; }
+                                                                if row.weak: Tag { text: @tr("Weak"); tone: FieldColors.of("expired"); }
                                                                 if row.reused > 0: Tag {
                                                                     text: @tr("Reused ×{}", row.reused + 1);
-                                                                    tone: Theme.accent-stroke;
+                                                                    tone: FieldColors.of("reused");
                                                                 }
                                                                 if row.old-years > 0: Tag {
                                                                     text: @tr("{n} year old" | "{n} years old" % row.old-years);

@@ -3232,14 +3232,20 @@ impl Controller {
             };
             let mut summaries = vault.summaries().unwrap_or_default();
             summaries.retain(|item| item.has_totp && item.is_active());
-            // In the order the person gave them (held and dragged), the rest after them by
-            // title.
-            let order = state
-                .prefs
-                .code_order
-                .get(&vault.id_hex())
-                .cloned()
-                .unwrap_or_default();
+            // In the order the person gave them (held and dragged, here or on another device:
+            // kept in the vault; an order this phone kept before, until one is given), the rest
+            // after them by title.
+            let kept = &vault.settings().code_order;
+            let order: Vec<String> = if kept.is_empty() {
+                state
+                    .prefs
+                    .code_order
+                    .get(&vault.id_hex())
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                kept.iter().map(ItemId::to_hex).collect()
+            };
             summaries.sort_by_cached_key(|item| {
                 let hex = item.id.to_hex();
                 (
@@ -3297,28 +3303,39 @@ impl Controller {
         self.app().set_codes(ModelRc::new(VecModel::from(rows)));
     }
 
-    /// A code's card was held and dragged from place `from` to place `to`: the Codes page
-    /// keeps that order (on this phone).
+    /// A code's card was held and dragged from place `from` to place `to`: the order is kept
+    /// in the vault, so sync takes it to the vault's other devices (the order this phone kept
+    /// before it is dropped).
     fn move_code(&self, from: i32, to: i32) {
         let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
             return;
         };
-        let order = {
-            let state = self.state.borrow();
-            let Some(vault) = state.vault.as_ref() else {
-                return;
-            };
-            let mut ids: Vec<String> = state.code_ids.iter().map(ItemId::to_hex).collect();
+        let applied = {
+            let mut state = self.state.borrow_mut();
+            let mut ids = state.code_ids.clone();
             if from >= ids.len() || to >= ids.len() || from == to {
                 return;
             }
             let moved = ids.remove(from);
             ids.insert(to, moved);
-            (vault.id_hex(), ids)
+            let Some(vault) = state.vault.as_mut() else {
+                return;
+            };
+            let id = vault.id_hex();
+            let mut settings = vault.settings().clone();
+            settings.code_order = ids;
+            vault.set_settings(settings).map(|()| id)
         };
-        self.change_prefs(move |prefs| {
-            prefs.code_order.insert(order.0, order.1);
-        });
+        match applied {
+            Ok(id) => {
+                if self.save() {
+                    self.change_prefs(move |prefs| {
+                        prefs.code_order.remove(&id);
+                    });
+                }
+            }
+            Err(err) => self.set_error(error::NOT_SAVED, &err.to_string()),
+        }
         self.refresh_codes();
     }
 

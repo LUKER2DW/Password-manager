@@ -5267,3 +5267,7 @@ msgstr "Ed25519 é curta, rápida e aceita pela maioria dos servidores. Escolha 
 msgctxt "PhoneWindow"
 msgid "Cards show their number, CVV and PIN one at a time, each after your fingerprint, and “One right answer lasts” asks less often. One-time codes stay shown until you hide them, always with their seconds, and run on time. Vault opens .vault files from your file manager, makes RSA keys, keeps notes with authenticator codes and clears a copied secret even from the background."
 msgstr "Os cartões mostram o número, o CVV e o PIN um de cada vez, cada um depois da sua digital, e “Uma resposta certa vale por” pergunta menos vezes. Os códigos de uso único ficam à mostra até você ocultá-los, sempre com os segundos, e chegam na hora. O Vault abre arquivos .vault pelo gerenciador de arquivos, cria chaves RSA, guarda notas nos códigos do autenticador e limpa um segredo copiado mesmo em segundo plano."
+
+msgctxt "HealthRing"
+msgid "of 100"
+msgstr "de 100"
