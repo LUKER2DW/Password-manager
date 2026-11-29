@@ -424,7 +424,10 @@ file        = postcard(pk, sealed_key, [entry…])
   asks for nothing and cannot read back what it wrote. At most 200 entries wait.
 - The phone does the same for logins Android's autofill saves while the vault is locked, in
   `autofill-drop-<vault id>.json` next to the vault (JSON instead of postcard, same keys and
-  sealing).
+  sealing). An app's entry also carries the app's earlier signers and, when the website its
+  fields named listed the app at the save (Digital Asset Links), that site: after the unlock,
+  once the site's list says so again, the app's login is offered that site's login
+  (MOBILE.md). An entry without them is read as before.
 - At the next unlock the app opens `sealed_key`, then each entry (checking the vault id
   prefix), adds the logins that aren't there yet as items (§3.2 for the item lock) and empties
   the list. A key that doesn't open (another vault, damage) replaces the file.

@@ -443,14 +443,20 @@ What is in this first build (M7.1):
   box (CRYPTO.md §3.5). The offers show under the field and, when the keyboard asks, in its
   bar. An app that names a website gets that site's logins and passkeys only when the site's
   Digital Asset Links file lists it (`src/asset_links.rs`; an `include` followed one level,
-  four at most). A login saved from such an app, when the vault has the site's login for the
+  four at most). A login saved from such an app, when the vault has the site's logins for the
   same username, is followed by a question (`LinkActivity`): "Link this app to the <site>
-  login?"; yes puts the app's address into the site's login (its password and one-time code
-  then fill in the app; a different password is replaced only when the yes says so) and moves
-  the app's own login to the trash, no keeps both. The item page lists a login's apps as rows
-  of their own (the package name, never a link), the editor removes them or adds one by
-  package name (filled once a login is saved from that app, which proves its signature), and
-  `app:` in the search finds the logins apps use. Autofill offers time-based codes only: a
+  login?", with a list to pick from when there are several (none behind the item lock: the
+  save prompt can't ask for its check, and its password isn't compared); yes puts the app's
+  address into the login chosen (its password and one-time code then fill in the app; a
+  different password is replaced only when the yes says so) and moves the app's own login to
+  the trash, no keeps both. A login saved from such an app while the vault was locked waits in
+  the drop box with the site it named; after the unlock adds it, and once the site's list says
+  so again (the kept answer, else its file fetched off the UI thread), the app asks the same
+  question in a sheet of its own (`LinkSheet`). The item page lists a login's apps as rows of
+  their own (the package name, never a link), the editor removes them or adds one by package
+  name (nothing fills in that app until a login saved from it, through Android's save prompt,
+  shows its signature; the field's (?) hint says so), and `app:` in the search finds the
+  logins apps use. Autofill offers time-based codes only: a
   counter-based one keeps the app's Next button. The service and its activities are
   declared in `AndroidManifest.xml`.
 - **Sync as on a computer:** Add a device (QR code and line), change the server's address,

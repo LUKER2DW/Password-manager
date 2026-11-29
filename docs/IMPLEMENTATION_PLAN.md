@@ -1505,6 +1505,35 @@ the app (U69 already offers time-based codes only).
   to a page by the extension or the desktop (`vault_browser::origin`, tested). Left: hand
   tests on the desktop.
 
+The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format change.
+
+- 🚧 U73. The linking offer for a login that waited in the drop box: a login saved from an app
+  while the vault was locked keeps, in its sealed entry, the site its fields named when that
+  site listed the app at the save (`Dropped::site`, absent in older entries). The unlock adds
+  it as before and then asks the site's list again, the same check and kept answer as autofill
+  (`DropLink::proven`: the answer kept since the save, a day for yes, else the site's file
+  fetched off the UI thread); with the site's yes and the site's logins for that username, the
+  app asks in a sheet of its own after the unlock ("Link this app to the <site> login?",
+  `LinkSheet`, one offer at a time): the same rules as the save prompt's question, nothing
+  linked without the proof or the yes, "Link and update the password" when the passwords
+  differ, Back or a tap outside keeps them apart. Left: a hand test (Xiaomi, test vault) with
+  an app its site lists, saved while locked.
+- 🚧 U74. Several logins of the site for the same username: the question lists them (title,
+  username, the address that fits the site, by title) and the person picks one or keeps them
+  apart, in `LinkActivity` (a list of radio buttons, the yes's words following the login
+  chosen) and in the app's sheet. Logins behind the item lock are left out of the list (and
+  with only those, nothing is asked): the save prompt runs outside the app, where the item
+  lock's PIN or password can't be typed, and neither the unlock nor another app's save is that
+  login's check; comparing its password with the app's would tell something of a secret behind
+  the lock. The person adds the app to such a login in its editor, after its check. Left: a
+  hand test with two logins of the site.
+- 🚧 U75. An app added in the editor stays without a certificate: the editor's Android app
+  field says so in its (?) hint (nothing fills in that app until a login saved from it, through
+  Android's save prompt, shows its signature; from then on that login fills in that app
+  only), and a test holds it (`an_app_added_in_the_editor_fills_only_after_a_save_proves_its_signer`:
+  never offered before, another account's save binds nothing, the account's save binds it to
+  that signer and keeps the website, another signer gets nothing).
+
 ### M12 — The `vault` command, complete 🚧 (`apps/cli`, [docs/CLI.md](CLI.md))
 
 The command reviewed against other managers' (1Password's `op`, Bitwarden's `bw`,
