@@ -43,6 +43,12 @@ public class VaultCredentialService extends CredentialProviderService {
     }
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        Autofill.useFolder(getFilesDir().getAbsolutePath());
+    }
+
+    @Override
     public void onBeginCreateCredentialRequest(BeginCreateCredentialRequest request,
             CancellationSignal cancel,
             OutcomeReceiver<BeginCreateCredentialResponse, CreateCredentialException> callback) {
@@ -79,6 +85,8 @@ public class VaultCredentialService extends CredentialProviderService {
                     continue;
                 }
                 BeginGetPublicKeyCredentialOption passkey = (BeginGetPublicKeyCredentialOption) option;
+                // An app: does the site it names list it? (network, kept)
+                Passkeys.checkLinks(asker, passkey.getRequestJson());
                 String[] offers = Passkeys.offers(asker, passkey.getRequestJson());
                 if (offers == null) {
                     locked = true;

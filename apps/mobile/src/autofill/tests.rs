@@ -804,3 +804,239 @@ fn a_frame_counts_only_inside_its_own_site() {
         assert!(!same_site(top, frame), "{top} / {frame}");
     }
 }
+
+/// A site list that names one app for one site.
+struct Lists {
+    site: &'static str,
+    package: &'static str,
+    signer: [u8; 32],
+}
+
+impl Links for Lists {
+    fn lists(&self, site: &str, package: &str, signers: &[[u8; 32]]) -> bool {
+        site == self.site && package == self.package && signers.contains(&self.signer)
+    }
+}
+
+#[test]
+fn an_app_gets_a_site_s_logins_only_when_the_site_lists_it() {
+    let mut vault = test_vault();
+    let signer = [1; 32];
+    for (title, url) in [
+        ("Bank", "https://bank.example".to_owned()),
+        ("Shop", "https://shop.example".to_owned()),
+        ("Bank's app", app_address("com.example.bank", signer)),
+    ] {
+        vault
+            .add_item(&ItemData::login(title, "me", "test-pw", &url))
+            .unwrap();
+    }
+    let lists = Lists {
+        site: "bank.example",
+        package: "com.example.bank",
+        signer,
+    };
+    let titles = |asker: &Asker| -> Vec<String> {
+        Recipient::of_linked(asker, &lists)
+            .map(|to| logins_for(&vault, &to))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|login| login.title)
+            .collect()
+    };
+    let bank_app = Asker {
+        app: "com.example.bank".into(),
+        signers: vec![signer],
+        browser: false,
+        domain: Some("bank.example".into()),
+        scheme: None,
+    };
+    assert_eq!(titles(&bank_app), ["Bank", "Bank's app"]);
+    // Its own fields with no web domain, or a web view's https page: the same.
+    let https = Asker {
+        scheme: Some("https".into()),
+        ..bank_app.clone()
+    };
+    assert_eq!(titles(&https), ["Bank", "Bank's app"]);
+    // Another site the app names isn't listed: its own logins only.
+    let shop = Asker {
+        domain: Some("shop.example".into()),
+        ..bank_app.clone()
+    };
+    assert_eq!(titles(&shop), ["Bank's app"]);
+    // Another signer, or another package with the same claim: not listed.
+    let resigned = Asker {
+        signers: vec![[2; 32]],
+        ..bank_app.clone()
+    };
+    assert!(titles(&resigned).is_empty());
+    // A browser's word about a page is never checked this way.
+    let browser = Asker {
+        browser: true,
+        ..bank_app.clone()
+    };
+    assert!(titles(&browser).is_empty());
+    assert_eq!(Recipient::linkable(&in_chrome("bank.example")), None);
+    // A page that isn't https gets nothing at all.
+    let http = Asker {
+        scheme: Some("http".into()),
+        ..bank_app.clone()
+    };
+    assert!(titles(&http).is_empty());
+    // Nothing a site can't be: an address, a name without a dot.
+    for bad in ["10.0.0.1", "intranet", ""] {
+        let asker = Asker {
+            domain: Some(bad.into()),
+            ..bank_app.clone()
+        };
+        assert_eq!(Recipient::linkable(&asker), None, "{bad}");
+    }
+    // Without the site's word (NoLinks), only the app.
+    let to = Recipient::of_linked(&bank_app, &crate::asset_links::NoLinks).unwrap();
+    assert_eq!(to, Recipient::of(&bank_app).unwrap());
+}
+
+#[test]
+fn a_save_from_a_listed_app_changes_only_the_app_s_logins() {
+    let mut vault = test_vault();
+    let signer = [1; 32];
+    let site_id = vault
+        .add_item(&ItemData::login(
+            "Bank",
+            "me",
+            "site-pw",
+            "https://bank.example",
+        ))
+        .unwrap();
+    let lists = Lists {
+        site: "bank.example",
+        package: "com.example.bank",
+        signer,
+    };
+    let to = Recipient::of_linked(
+        &Asker {
+            app: "com.example.bank".into(),
+            signers: vec![signer],
+            browser: false,
+            domain: Some("bank.example".into()),
+            scheme: None,
+        },
+        &lists,
+    )
+    .unwrap();
+    assert_eq!(logins_for(&vault, &to).len(), 1);
+    assert_eq!(
+        save_into(&mut vault, &to, "me", "new-pw").unwrap(),
+        Kept::Added
+    );
+    assert_eq!(vault.get_item(&site_id).unwrap().password, "site-pw");
+    assert_eq!(place_of(&to).1, app_address("com.example.bank", signer));
+}
+
+/// RFC 6238's key ("12345678901234567890" in Base32).
+const RFC_KEY: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+#[test]
+fn a_code_field_offers_the_current_code_of_the_place_s_logins() {
+    let mut vault = test_vault();
+    let mut with_code = ItemData::login("Example", "me", "test-pw", "https://example.com");
+    with_code.totp = RFC_KEY.into();
+    let id = vault.add_item(&with_code).unwrap();
+    // A login with no code, one with a counter-based code, one for another site.
+    vault
+        .add_item(&ItemData::login(
+            "No code",
+            "me",
+            "test-pw",
+            "https://example.com",
+        ))
+        .unwrap();
+    let mut counter = ItemData::login("Counter", "me", "test-pw", "https://example.com");
+    counter.totp = format!("otpauth://hotp/x?secret={RFC_KEY}&counter=1");
+    vault.add_item(&counter).unwrap();
+    let mut elsewhere = ItemData::login("Elsewhere", "me", "test-pw", "https://other.example");
+    elsewhere.totp = RFC_KEY.into();
+    vault.add_item(&elsewhere).unwrap();
+    // Kept out of autofill.
+    let mut kept_out = ItemData::login("Kept out", "me", "test-pw", "https://example.com");
+    kept_out.totp = RFC_KEY.into();
+    kept_out.no_browser = true;
+    vault.add_item(&kept_out).unwrap();
+
+    let example = site("example.com");
+    let codes = codes_for(&vault, &example, 59);
+    assert_eq!(codes.len(), 1);
+    assert_eq!(codes[0].title, "Example");
+    // RFC 6238's SHA-1 vector at T = 59: 94287082, six digits.
+    assert_eq!(codes[0].code.as_str(), "287082");
+    let chosen = code_by_id(&vault, &id.to_hex(), &example, 59).unwrap();
+    assert_eq!(chosen.code.as_str(), "287082");
+    // Not for another place.
+    assert!(code_by_id(&vault, &id.to_hex(), &site("other.example"), 59).is_none());
+    assert!(code_by_id(&vault, &id.to_hex(), &app("com.example.app"), 59).is_none());
+}
+
+#[test]
+fn a_code_behind_the_item_lock_is_not_offered() {
+    let mut vault = test_vault();
+    vault
+        .set_item_guard(false, GuardCheck::Pin, Some("4821"), None)
+        .unwrap();
+    let mut item = ItemData::login("Guarded", "me", "guarded-pw", "https://example.com");
+    item.reprompt = true;
+    item.totp = RFC_KEY.into();
+    let id = vault.add_item(&item).unwrap();
+    let example = site("example.com");
+    assert!(codes_for(&vault, &example, 59).is_empty());
+    assert!(code_by_id(&vault, &id.to_hex(), &example, 59).is_none());
+}
+
+#[test]
+fn code_fields_are_told_by_hints_autocomplete_and_names() {
+    for hints in [
+        "smsOTPCode",
+        "2faAppOTPCode",
+        "emailOTPCode",
+        "one-time-code",
+        "x\nOTP",
+    ] {
+        assert!(is_code_field(hints, "", "", false), "{hints}");
+    }
+    assert!(is_code_field("", "one-time-code", "", false));
+    assert!(is_code_field("", "section-x One-Time-Code", "", false));
+    for names in [
+        "otp",
+        "totpPin",
+        "app_2fa_code",
+        "Two-factor code",
+        "Verification code sent to your phone",
+        "Código de verificação",
+        "mfa-input",
+    ] {
+        assert!(is_code_field("", "", names, false), "{names}");
+    }
+    // "Code" alone counts next to a sign-in only.
+    assert!(is_code_field("", "", "code", true));
+    assert!(!is_code_field("", "", "code", false));
+    assert!(is_code_field("", "", "Security token", true));
+    // Other codes never do.
+    for names in [
+        "zip code",
+        "postal_code",
+        "promo code",
+        "coupon",
+        "card security code",
+        "cvc",
+        "country code",
+        "captcha code",
+        "card verification code",
+    ] {
+        assert!(!is_code_field("", "", names, true), "{names}");
+    }
+    assert!(!is_code_field(
+        "username\npassword",
+        "current-password",
+        "user",
+        true
+    ));
+}

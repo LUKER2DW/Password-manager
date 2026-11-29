@@ -15,11 +15,13 @@ import android.service.autofill.FillCallback;
 import android.service.autofill.FillContext;
 import android.service.autofill.FillRequest;
 import android.service.autofill.FillResponse;
+import android.service.autofill.InlinePresentation;
 import android.service.autofill.SaveCallback;
 import android.service.autofill.SaveInfo;
 import android.service.autofill.SaveRequest;
 import android.view.autofill.AutofillId;
 import android.view.autofill.AutofillValue;
+import android.view.inputmethod.InlineSuggestionsRequest;
 import android.widget.Toast;
 import java.util.List;
 
@@ -28,7 +30,9 @@ import java.util.List;
  * asks; this finds its fields ({@link Fields}) and who is behind them ({@link Place}): the app,
  * what it is signed with, and the domain of the web page they are in. A website's logins are
  * offered only in a browser known by its certificate, on an https page; other browsers and
- * pages get nothing, other apps only what was saved for the app itself.
+ * pages get nothing, other apps only what was saved for the app itself, and a website's logins
+ * too when the fields name that website and its Digital Asset Links file lists the app for its
+ * sign-ins ({@link Autofill#checkLinks}, asked once per request on this service's thread).
  *
  * - With the vault open in the app, each login saved for exactly that place is offered by its
  *   username and title; nothing secret leaves until one is chosen and the person confirms with
@@ -36,6 +40,11 @@ import java.util.List;
  * - With the vault locked, the offer is "Unlock Vault to fill": a fingerprint opens the vault
  *   just long enough to read the logins for that place.
  * - On a password field, "Use a strong password" fills one made by the app's generator.
+ * - On a one-time code's field, each login for that place with a time-based code is offered;
+ *   the code is made and filled only once one is chosen and confirmed, never copied.
+ * - The offers are in the dropdown under the field, and in the keyboard's bar as well when the
+ *   keyboard asks for them (Android 11 on, {@link Autofill#inline}): the same titles and
+ *   usernames, nothing secret.
  * - After a sign-in or sign-up, Android asks "Save to Vault?"; the login goes into the open
  *   vault, or, while it is locked, into its drop box for the next unlock. It is saved for the
  *   place the offer was made for, or not at all; a login behind the item lock isn't changed
@@ -51,6 +60,12 @@ public class VaultAutofillService extends AutofillService {
     private static int requests;
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        Autofill.useFolder(getFilesDir().getAbsolutePath());
+    }
+
+    @Override
     public void onFillRequest(FillRequest request, CancellationSignal cancel, FillCallback callback) {
         List<FillContext> contexts = request.getFillContexts();
         AssistStructure structure = contexts.get(contexts.size() - 1).getStructure();
@@ -61,35 +76,66 @@ public class VaultAutofillService extends AutofillService {
         }
         Fields fields = Fields.find(structure);
         // A frame of another site than the page around it: nothing is offered (Fields).
-        if ((fields.password == null && fields.username == null) || fields.framedByAnotherSite()) {
+        if ((fields.password == null && fields.username == null && fields.code == null)
+                || fields.framedByAnotherSite()) {
             callback.onSuccess(null);
             return;
         }
+        // Null when the keyboard shows no suggestions of its own.
+        InlineSuggestionsRequest inline = request.getInlineSuggestionsRequest();
         new Thread(() -> {
             try {
                 Place place = Place.of(this, app, fields);
+                // An app whose fields name a website: does the site list it? (network, kept)
+                Autofill.checkLinks(place);
                 String recipient = Autofill.recipient(place);
-                callback.onSuccess(recipient == null ? null : respond(fields, place, recipient));
+                callback.onSuccess(recipient == null ? null
+                        : fields.asksForCode() ? respondCode(fields, place, inline)
+                        : respond(fields, place, recipient, inline));
             } catch (Exception e) {
                 callback.onFailure(String.valueOf(e.getMessage()));
             }
         }).start();
     }
 
-    private FillResponse respond(Fields fields, Place place, String recipient) {
+    /** The offers for a one-time code's field: each login for the place that has a code. */
+    private FillResponse respondCode(Fields fields, Place place, InlineSuggestionsRequest inline) {
+        FillResponse.Builder response = new FillResponse.Builder();
+        // id, title, username for each login with a code (no code until one is chosen).
+        String[] codes = Autofill.openCodes(place);
+        String detail = Autofill.word(this, "autofill_code_detail");
+        if (codes == null) {
+            response.addDataset(lockedCode(fields, place, null,
+                    Autofill.word(this, "autofill_unlock"), detail, inline, 0));
+            return response.build();
+        }
+        int shown = 0;
+        for (int i = 0; i + 2 < codes.length; i += 3) {
+            String user = codes[i + 2];
+            String first = codes[i + 1];
+            response.addDataset(lockedCode(fields, place, codes[i], first,
+                    user.isEmpty() ? detail : user, inline, shown++));
+        }
+        return shown == 0 ? null : response.build();
+    }
+
+    private FillResponse respond(Fields fields, Place place, String recipient,
+            InlineSuggestionsRequest inline) {
         FillResponse.Builder response = new FillResponse.Builder();
         boolean any = false;
+        int shown = 0;
         // id, title, username for each login (no passwords until one is chosen and confirmed).
         String[] logins = Autofill.openLogins(place);
         if (logins == null) {
             response.addDataset(locked(fields, place, null,
-                    Autofill.word(this, "autofill_unlock"), null));
+                    Autofill.word(this, "autofill_unlock"), null, inline, shown++));
             any = true;
         } else {
             for (int i = 0; i + 2 < logins.length; i += 3) {
                 String user = logins[i + 2];
                 response.addDataset(locked(fields, place, logins[i],
-                        user.isEmpty() ? logins[i + 1] : user, user.isEmpty() ? null : logins[i + 1]));
+                        user.isEmpty() ? logins[i + 1] : user, user.isEmpty() ? null : logins[i + 1],
+                        inline, shown++));
                 any = true;
             }
         }
@@ -99,11 +145,16 @@ public class VaultAutofillService extends AutofillService {
                 // Into every field that takes the new password (its confirmation too), and
                 // never into a change form's current password.
                 Dataset.Builder suggestion = new Dataset.Builder();
-                android.widget.RemoteViews row = Autofill.row(this,
-                        Autofill.word(this, "autofill_suggest"),
-                        Autofill.word(this, "autofill_suggest_detail"));
+                String first = Autofill.word(this, "autofill_suggest");
+                String second = Autofill.word(this, "autofill_suggest_detail");
+                android.widget.RemoteViews row = Autofill.row(this, first, second);
+                InlinePresentation chip = Autofill.inline(this, inline, shown++, first, second);
                 for (AutofillId field : fields.newPasswords()) {
-                    suggestion.setValue(field, AutofillValue.forText(strong), row);
+                    if (chip != null) {
+                        suggestion.setValue(field, AutofillValue.forText(strong), row, chip);
+                    } else {
+                        suggestion.setValue(field, AutofillValue.forText(strong), row);
+                    }
                 }
                 response.addDataset(suggestion.build());
                 any = true;
@@ -141,29 +192,57 @@ public class VaultAutofillService extends AutofillService {
     /**
      * An offer whose values come only after {@link AutofillActivity} confirms: one login
      * ({@code item}), or, with the vault locked ({@code item} null), whichever the person picks.
+     * {@code index}: its place among the offers, for the keyboard's bar.
      */
-    private Dataset locked(Fields fields, Place place, String item, String first, String second) {
-        Bundle asked = new Bundle();
-        place.write(asked);
-        Intent intent = new Intent(this, AutofillActivity.class)
-                .putExtras(asked)
-                .putExtra(AutofillActivity.ITEM, item)
+    private Dataset locked(Fields fields, Place place, String item, String first, String second,
+            InlineSuggestionsRequest inline, int index) {
+        Intent intent = asking(place, item)
                 .putExtra(AutofillActivity.USERNAME, fields.username)
                 .putExtra(AutofillActivity.PASSWORD, fields.password);
+        Dataset.Builder dataset = new Dataset.Builder();
+        android.widget.RemoteViews row = Autofill.row(this, first, second);
+        InlinePresentation chip = Autofill.inline(this, inline, index, first, second);
+        for (AutofillId field : fields.ids()) {
+            if (chip != null) {
+                dataset.setValue(field, null, row, chip);
+            } else {
+                dataset.setValue(field, null, row);
+            }
+        }
+        dataset.setAuthentication(pending(intent).getIntentSender());
+        return dataset.build();
+    }
+
+    /** {@link #locked} for a one-time code's field: the code comes after the confirmation. */
+    private Dataset lockedCode(Fields fields, Place place, String item, String first,
+            String second, InlineSuggestionsRequest inline, int index) {
+        Intent intent = asking(place, item).putExtra(AutofillActivity.CODE, fields.code);
+        Dataset.Builder dataset = new Dataset.Builder();
+        android.widget.RemoteViews row = Autofill.row(this, first, second);
+        InlinePresentation chip = Autofill.inline(this, inline, index, first, second);
+        if (chip != null) {
+            dataset.setValue(fields.code, null, row, chip);
+        } else {
+            dataset.setValue(fields.code, null, row);
+        }
+        dataset.setAuthentication(pending(intent).getIntentSender());
+        return dataset.build();
+    }
+
+    /** The activity that confirms, for this place and login. */
+    private Intent asking(Place place, String item) {
+        Bundle asked = new Bundle();
+        place.write(asked);
+        return new Intent(this, AutofillActivity.class)
+                .putExtras(asked)
+                .putExtra(AutofillActivity.ITEM, item);
+    }
+
+    private PendingIntent pending(Intent intent) {
         // Android adds the form to this intent when the offer is chosen: it must stay mutable.
         // What is put here stays as it is: an intent filled in keeps its own extras.
         int flags = PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_MUTABLE;
-        PendingIntent pending = PendingIntent.getActivity(this, ++requests, intent, flags);
-        Dataset.Builder dataset = new Dataset.Builder();
-        android.widget.RemoteViews row = Autofill.row(this, first, second);
-        if (fields.username != null) {
-            dataset.setValue(fields.username, null, row);
-        }
-        if (fields.password != null) {
-            dataset.setValue(fields.password, null, row);
-        }
-        dataset.setAuthentication(pending.getIntentSender());
-        return dataset.build();
+        return PendingIntent.getActivity(this, ++requests, intent, flags);
     }
 
     @Override

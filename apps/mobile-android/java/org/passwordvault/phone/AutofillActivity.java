@@ -24,6 +24,8 @@ import java.util.Arrays;
  * - The vault locked: with fingerprint unlock on, a fingerprint opens the vault file here just
  *   long enough to read the logins for this place (several: the person picks one); otherwise
  *   the app opens, to be unlocked first.
+ * - A one-time code's field ({@link #CODE}): the same, with the login's current code (made
+ *   here, filled, never copied) instead of its username and password.
  */
 public class AutofillActivity extends Activity {
     static {
@@ -33,14 +35,17 @@ public class AutofillActivity extends Activity {
     static final String ITEM = "org.passwordvault.phone.ITEM";
     static final String USERNAME = "org.passwordvault.phone.USERNAME";
     static final String PASSWORD = "org.passwordvault.phone.PASSWORD";
+    static final String CODE = "org.passwordvault.phone.CODE";
 
     private AutofillId usernameField;
     private AutofillId passwordField;
+    private AutofillId codeField;
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Shield.guardAlways(getWindow());
+        Autofill.useFolder(getFilesDir().getAbsolutePath());
         Intent intent = getIntent();
         Place place = Place.read(this, intent.getExtras());
         String recipient = place == null || !place.app.equals(getCallingPackage())
@@ -52,10 +57,15 @@ public class AutofillActivity extends Activity {
         String item = intent.getStringExtra(ITEM);
         usernameField = intent.getParcelableExtra(USERNAME);
         passwordField = intent.getParcelableExtra(PASSWORD);
+        codeField = intent.getParcelableExtra(CODE);
         String shown = place.shown(recipient);
         String title = Autofill.word(this, "autofill_title");
         String cancel = Autofill.word(this, "autofill_cancel");
 
+        if (codeField != null) {
+            fillCode(place, item, title, shown, cancel);
+            return;
+        }
         if (item != null) {
             Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
                 if (ok == null) {
@@ -93,6 +103,85 @@ public class AutofillActivity extends Activity {
                 choose(found);
             }
         });
+    }
+
+    /** A one-time code's field: one login's code, or (the vault locked) the person picks one. */
+    private void fillCode(Place place, String item, String title, String shown, String cancel) {
+        if (item != null) {
+            Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
+                if (ok == null) {
+                    refuse(error);
+                    return;
+                }
+                // Made now, so it is the current one; null when the vault was locked meanwhile.
+                String code = Autofill.openCode(item, place);
+                if (code == null) {
+                    openApp();
+                } else {
+                    code(code);
+                }
+            });
+            return;
+        }
+        String home = getFilesDir().getAbsolutePath();
+        String vault = Autofill.lockedVault(home);
+        byte[] sealed = vault == null ? null : Autofill.lockedSealed(home);
+        if (sealed == null || !Biometrics.available(this)) {
+            openApp();
+            return;
+        }
+        Biometrics.open(this, vault, sealed, title, shown, cancel, (secret, error) -> {
+            if (secret == null) {
+                refuse(error);
+                return;
+            }
+            // title, username, code for each login with one.
+            String[] found = Autofill.codesWithSecret(home, secret, place);
+            Arrays.fill(secret, (byte) 0);
+            if (found == null) {
+                openApp();
+            } else {
+                chooseCode(found);
+            }
+        });
+    }
+
+    private void chooseCode(String[] found) {
+        int count = found.length / 3;
+        if (count == 0) {
+            Toast.makeText(this, Autofill.word(this, "autofill_no_code"), Toast.LENGTH_LONG).show();
+            done(null);
+            return;
+        }
+        if (count == 1) {
+            code(found[2]);
+            return;
+        }
+        String[] names = new String[count];
+        for (int i = 0; i < count; i++) {
+            String user = found[i * 3 + 1];
+            names[i] = user.isEmpty() ? found[i * 3] : user + " · " + found[i * 3];
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(Autofill.word(this, "autofill_title"))
+                .setItems(names, (shown, which) -> code(found[which * 3 + 2]))
+                .setOnCancelListener(shown -> done(null))
+                .create();
+        Shield.guard(dialog);
+        dialog.show();
+    }
+
+    private void code(String code) {
+        Place current = Place.read(this, getIntent().getExtras());
+        if (current == null || !current.app.equals(getCallingPackage())
+                || Autofill.recipient(current) == null || code.isEmpty()) {
+            done(null);
+            return;
+        }
+        Dataset.Builder dataset = new Dataset.Builder();
+        android.widget.RemoteViews row = Autofill.row(this, Autofill.word(this, "autofill_code_detail"), null);
+        dataset.setValue(codeField, AutofillValue.forText(code), row);
+        done(dataset.build());
     }
 
     /** Several logins for this place: the person picks one. */

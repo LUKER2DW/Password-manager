@@ -5,6 +5,11 @@
 //! vault open, the controller answers on the UI thread; with the vault locked, the vault file
 //! is opened here with the device secret a fingerprint released, and the passkeys it reads for
 //! one sign-in are kept for a minute at most ([`HELD`]).
+//!
+//! An app (not a browser with a page) gets passkeys only for a site that lists it (Digital
+//! Asset Links): [`Java_org_passwordvault_phone_Passkeys_checkLinks`] asks the site, off the
+//! UI thread, before anything is offered or made; every other question reads only the answer
+//! kept.
 
 use std::{path::PathBuf, ptr, sync::Mutex};
 
@@ -13,6 +18,7 @@ use jni::{
     objects::{JByteArray, JClass, JString},
     sys::{jboolean, jobjectArray, jstring},
 };
+use vault_mobile::asset_links::{self, Cached, Checked, NoLinks, Online};
 use vault_mobile::passkeys::{self, Asker, Caller, Held, Made, Offer, Refusal};
 use zeroize::Zeroizing;
 
@@ -23,16 +29,11 @@ use crate::shell::{bytes, string};
 /// [`Held::FOR_SECONDS`] pass.
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
 
-/// Who the Java side's parts stand for; `None` when no passkey answers there.
-fn caller(
-    env: &mut JNIEnv,
-    app: &JString,
-    signers: &JByteArray,
-    origin: &JString,
-) -> Option<Caller> {
+/// What the Java side's parts say of who asks.
+fn asker(env: &mut JNIEnv, app: &JString, signers: &JByteArray, origin: &JString) -> Asker {
     let signers = bytes(env, signers).unwrap_or_default();
     let (digests, rest) = signers.as_chunks::<32>();
-    Caller::of(&Asker {
+    Asker {
         app: string(env, app).unwrap_or_default(),
         // Cut short, they are nobody's.
         signers: if rest.is_empty() {
@@ -41,7 +42,66 @@ fn caller(
             Vec::new()
         },
         origin: string(env, origin),
-    })
+    }
+}
+
+/// Who the Java side's parts stand for, for one request (an app linked to the site it names
+/// only when that site's list, as kept, says so); `None` when no passkey answers there.
+fn caller(
+    env: &mut JNIEnv,
+    app: &JString,
+    signers: &JByteArray,
+    origin: &JString,
+    request: &str,
+) -> Option<Caller> {
+    let asker = asker(env, app, signers, origin);
+    match asset_links::folder() {
+        Some(folder) => Caller::of_request(
+            &asker,
+            request,
+            &Cached {
+                folder: &folder,
+                now: now(),
+            },
+        ),
+        None => Caller::of_request(&asker, request, &NoLinks),
+    }
+}
+
+/// `Passkeys.checkLinks`: for an app, asks the site its request names whether it lists the
+/// app (once, kept a day for yes and an hour for no). Blocks: called off the UI thread, for
+/// the sign-in or new passkey the person asked for.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Passkeys_checkLinks<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    origin: JString<'local>,
+    request: JString<'local>,
+) -> jboolean {
+    let asker = asker(&mut env, &app, &signers, &origin);
+    let request = string(&mut env, &request).unwrap_or_default();
+    let Some(folder) = asset_links::folder() else {
+        return 0;
+    };
+    // A page in a browser, or nobody: nothing to ask.
+    if !matches!(Caller::of(&asker), Some(Caller::App { .. })) {
+        return 0;
+    }
+    let checked = Checked {
+        folder: &folder,
+        now: now(),
+        fetch: Online,
+    };
+    jboolean::from(matches!(
+        Caller::of_request(&asker, &request, &checked),
+        Some(Caller::App {
+            linked: Some(_),
+            ..
+        })
+    ))
 }
 
 /// A client data hash the browser sent, or none.
@@ -113,7 +173,7 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_caller<'local>(
     signers: JByteArray<'local>,
     origin: JString<'local>,
 ) -> jstring {
-    match caller(&mut env, &app, &signers, &origin) {
+    match caller(&mut env, &app, &signers, &origin, "") {
         Some(caller) => text(&mut env, caller.name()),
         None => ptr::null_mut(),
     }
@@ -130,10 +190,10 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_offers<'local>(
     origin: JString<'local>,
     request: JString<'local>,
 ) -> jobjectArray {
-    let Some(to) = caller(&mut env, &app, &signers, &origin) else {
+    let request = string(&mut env, &request).unwrap_or_default();
+    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
         return ptr::null_mut();
     };
-    let request = string(&mut env, &request).unwrap_or_default();
     match ask_app(move |c| c.passkey_offers(&to, &request)) {
         Some(offers) => offered(&mut env, &offers),
         None => ptr::null_mut(),
@@ -154,12 +214,12 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_sign<'local>(
     request: JString<'local>,
     hash: JByteArray<'local>,
 ) -> jstring {
-    let Some(to) = caller(&mut env, &app, &signers, &origin) else {
+    let request = string(&mut env, &request).unwrap_or_default();
+    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
         return ptr::null_mut();
     };
     let item = string(&mut env, &item).unwrap_or_default();
     let credential = string(&mut env, &credential).unwrap_or_default();
-    let request = string(&mut env, &request).unwrap_or_default();
     let hash = sent_hash(&mut env, &hash);
     let answer =
         ask_app(move |c| c.passkey_assertion(&to, &item, &credential, &request, hash.as_deref()));
@@ -182,10 +242,10 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_create<'local>(
     request: JString<'local>,
     hash: JByteArray<'local>,
 ) -> jobjectArray {
-    let Some(to) = caller(&mut env, &app, &signers, &origin) else {
+    let request = string(&mut env, &request).unwrap_or_default();
+    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
         return made(&mut env, Err(Refusal::WrongSite));
     };
-    let request = string(&mut env, &request).unwrap_or_default();
     let hash = sent_hash(&mut env, &hash);
     match ask_app(move |c| c.passkey_create(&to, &request, hash.as_deref())) {
         Some(result) => made(&mut env, result),
@@ -211,10 +271,10 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_hold<'local>(
     let Some(secret) = bytes(&mut env, &secret).map(Zeroizing::new) else {
         return ptr::null_mut();
     };
-    let Some(to) = caller(&mut env, &app, &signers, &origin) else {
+    let request = string(&mut env, &request).unwrap_or_default();
+    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
         return ptr::null_mut();
     };
-    let request = string(&mut env, &request).unwrap_or_default();
     let now = now();
     let Some((held, offers)) = Held::open(&home, &secret, &to, &request, now) else {
         return ptr::null_mut();
@@ -240,12 +300,12 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_signHeld<'local>(
     request: JString<'local>,
     hash: JByteArray<'local>,
 ) -> jstring {
-    let Some(to) = caller(&mut env, &app, &signers, &origin) else {
+    let request = string(&mut env, &request).unwrap_or_default();
+    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
         return ptr::null_mut();
     };
     let item = string(&mut env, &item).unwrap_or_default();
     let credential = string(&mut env, &credential).unwrap_or_default();
-    let request = string(&mut env, &request).unwrap_or_default();
     let hash = sent_hash(&mut env, &hash);
     let now = now();
     let answer = HELD.lock().ok().and_then(|mut kept| {
@@ -284,10 +344,10 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_createWithSecret<'l
     let Some(secret) = bytes(&mut env, &secret).map(Zeroizing::new) else {
         return made(&mut env, Err(Refusal::NotKept));
     };
-    let Some(to) = caller(&mut env, &app, &signers, &origin) else {
+    let request = string(&mut env, &request).unwrap_or_default();
+    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
         return made(&mut env, Err(Refusal::WrongSite));
     };
-    let request = string(&mut env, &request).unwrap_or_default();
     let hash = sent_hash(&mut env, &hash);
     let result =
         passkeys::create_with_secret(&home, &secret, &to, &request, hash.as_deref(), now());

@@ -4,8 +4,16 @@
 //! leaves.
 
 use vault_core::VaultSnapshot;
+use zeroize::Zeroizing;
 
-use crate::autofill::{self, Kept, Login, Recipient};
+use crate::autofill::{self, Code, Kept, Login, Recipient};
+
+/// Seconds since 1970, for a code.
+fn now_seconds() -> u64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 use super::{Controller, notice};
 
@@ -31,6 +39,35 @@ impl Controller {
             super::security::gave::LOGIN,
         );
         Some(login)
+    }
+
+    /// The logins of the open vault saved for `to` with a time-based code (no code in them:
+    /// an offer); `None` while the vault is locked.
+    pub fn autofill_codes(&self, to: &Recipient) -> Option<Vec<Code>> {
+        let state = self.state.borrow();
+        let vault = state.vault.as_ref()?;
+        let mut codes = autofill::codes_for(vault, to, now_seconds());
+        for code in &mut codes {
+            code.code = Zeroizing::new(String::new());
+        }
+        Some(codes)
+    }
+
+    /// The current code of one login of the open vault, only while it still belongs to `to`
+    /// (the shell confirmed with the phone's check first). Filled, never copied.
+    pub fn autofill_code(&self, id: &str, to: &Recipient) -> Option<Code> {
+        let code = {
+            let state = self.state.borrow();
+            let vault = state.vault.as_ref()?;
+            autofill::code_by_id(vault, id, to, now_seconds())?
+        };
+        self.log_event(
+            super::security::kind::AUTOFILL_GAVE,
+            to.name(),
+            &code.title,
+            super::security::gave::CODE,
+        );
+        Some(code)
     }
 
     /// "Save to Vault?" from another app, with the vault open: the login is added (or its

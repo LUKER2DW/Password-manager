@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What Android's autofill settings show for the app: its settings open the app itself. -->
+<!-- What Android's autofill settings show for the app: its settings open the app itself. The
+     offers may also be shown in the keyboard's bar (Android 11 on), when the keyboard can. -->
 <autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:settingsActivity="org.passwordvault.phone.VaultActivity" />
+    android:settingsActivity="org.passwordvault.phone.VaultActivity"
+    android:supportsInlineSuggestions="true" />

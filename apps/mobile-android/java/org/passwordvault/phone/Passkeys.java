@@ -125,6 +125,18 @@ final class Passkeys {
         return createWithSecret(home, secret, asker.app, asker.signers, asker.origin, request, hash);
     }
 
+    /**
+     * For an app: asks the site its request names whether it lists the app for its sign-ins
+     * (Digital Asset Links; a request over the network, kept a day for yes and an hour for no).
+     * Off the UI thread only. A page in a browser asks nothing.
+     */
+    static boolean checkLinks(Asker asker, String request) {
+        return checkLinks(asker.app, asker.signers, asker.origin, request);
+    }
+
+    private static native boolean checkLinks(String app, byte[] signers, String origin,
+            String request);
+
     /** The browsers Android may tell a page's origin to, as {@code getOrigin} reads them. */
     static native String privilegedBrowsers();
 

@@ -35,6 +35,13 @@ final class Fields {
     AutofillId username;
     AutofillId password;
     /**
+     * A field that takes a one-time code (Android's OTP hints, HTML's {@code one-time-code},
+     * or its names; {@code Autofill.isCodeField} decides), or null.
+     */
+    AutofillId code;
+    /** The field of this form that has the focus, or null. */
+    AutofillId focusedField;
+    /**
      * The domain of the page the fields are in ("accounts.example.com"), as the web view around
      * them gives it ("" for a page with none); null for the app's own fields.
      */
@@ -62,6 +69,9 @@ final class Fields {
     private String lastTextValue;
     private AutofillId beforePassword;
     private String beforePasswordValue;
+    /** Text fields whose names only say "code" (or "token"): one when the form signs in too. */
+    private final List<AutofillId> maybeCodes = new ArrayList<>();
+    private final List<String[]> maybeCodeNames = new ArrayList<>();
 
     /**
      * The form to fill: the one with the focus; else (the focus is on no sign-in form) the first
@@ -126,6 +136,7 @@ final class Fields {
             if (node.isFocused()) {
                 // The innermost one: a web view has the focus along with the field in it.
                 focused = here;
+                here.focusedField = node.getAutofillId();
             }
             here.take(node);
             for (int i = 0; i < node.getChildCount(); i++) {
@@ -164,13 +175,33 @@ final class Fields {
     }
 
     private boolean signsIn() {
-        return password != null || username != null;
+        return password != null || username != null || code != null;
+    }
+
+    /**
+     * The code field is what to fill: it has the focus, or the form has no password and its
+     * username (if any) hasn't the focus either.
+     */
+    boolean asksForCode() {
+        return code != null && (code.equals(focusedField)
+                || password == null && (username == null || !username.equals(focusedField)));
     }
 
     private void finish() {
         if (password != null && username == null) {
             username = beforePassword;
             usernameValue = beforePasswordValue;
+        }
+        // A field named only "code", in a form that signs in.
+        if (code == null && (password != null || username != null)) {
+            for (int i = 0; i < maybeCodes.size(); i++) {
+                AutofillId id = maybeCodes.get(i);
+                String[] said = maybeCodeNames.get(i);
+                if (!id.equals(username) && Autofill.isCodeField(said[0], said[1], said[2], true)) {
+                    code = id;
+                    break;
+                }
+            }
         }
     }
 
@@ -248,6 +279,8 @@ final class Fields {
                     beforePassword = lastText;
                     beforePasswordValue = lastTextValue;
                 }
+            } else if (takeCode(node, id)) {
+                // A one-time code's field: never the username, nor the one before a password.
             } else if (isUsername(node)) {
                 if (username == null) {
                     username = id;
@@ -258,6 +291,29 @@ final class Fields {
                 lastTextValue = value;
             }
         }
+    }
+
+    /**
+     * Whether the node is a one-time code's field by what it says of itself; one whose names
+     * only say "code" is kept for {@link #finish}, which knows whether the form signs in.
+     */
+    private boolean takeCode(ViewNode node, AutofillId id) {
+        String[] hints = node.getAutofillHints();
+        String hinted = hints == null ? "" : String.join("\n", hints);
+        String complete = htmlAttribute(node, "autocomplete");
+        String names = node.getIdEntry() + " " + node.getHint() + " "
+                + htmlAttribute(node, "name") + " " + htmlAttribute(node, "id") + " "
+                + htmlAttribute(node, "placeholder") + " " + htmlAttribute(node, "aria-label");
+        complete = complete == null ? "" : complete;
+        if (Autofill.isCodeField(hinted, complete, names, false)) {
+            if (code == null) {
+                code = id;
+            }
+            return true;
+        }
+        maybeCodes.add(id);
+        maybeCodeNames.add(new String[] {hinted, complete, names});
+        return false;
     }
 
     private static String textOf(ViewNode node) {

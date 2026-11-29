@@ -5,6 +5,11 @@
 //! controller on the UI thread and its answer comes back within two seconds; without it
 //! (Android started the process for autofill alone) the vault counts as locked, and only
 //! fingerprint unlock or the drop box are used.
+//!
+//! An app that names a website gets that site's logins only when the site lists it (Digital
+//! Asset Links): [`Java_org_passwordvault_phone_Autofill_checkLinks`] asks the site once per
+//! fill request, off the UI thread, and every other question reads only the answer kept
+//! (`vault_mobile::asset_links::Cached`).
 
 use std::{
     path::PathBuf,
@@ -20,6 +25,7 @@ use jni::{
 };
 use vault_mobile::{
     Controller,
+    asset_links::{self, Cached, Checked, Links, NoLinks, Online},
     autofill::{self, Asker, Kept, Recipient},
 };
 use zeroize::Zeroizing;
@@ -71,18 +77,18 @@ pub(crate) fn text(env: &mut JNIEnv, value: &str) -> jstring {
         .map_or(ptr::null_mut(), JString::into_raw)
 }
 
-/// Who a place's parts (`Place.java`) stand for; `None` when nothing is offered or saved there.
-fn recipient(
+/// What a place's parts (`Place.java`) say of who asks.
+fn asker(
     env: &mut JNIEnv,
     app: &JString,
     signers: &JByteArray,
     browser: jboolean,
     domain: &JString,
     scheme: &JString,
-) -> Option<Recipient> {
+) -> Asker {
     let signers = bytes(env, signers).unwrap_or_default();
     let (digests, rest) = signers.as_chunks::<32>();
-    Recipient::of(&Asker {
+    Asker {
         app: string(env, app).unwrap_or_default(),
         // Cut short, they are nobody's.
         signers: if rest.is_empty() {
@@ -93,7 +99,76 @@ fn recipient(
         browser: browser != 0,
         domain: string(env, domain),
         scheme: string(env, scheme),
-    })
+    }
+}
+
+/// The answers of sites' lists of apps kept so far (never a request); none without the app's
+/// folder.
+fn kept_links(now: i64, ask: impl FnOnce(&dyn Links) -> Option<Recipient>) -> Option<Recipient> {
+    match asset_links::folder() {
+        Some(folder) => ask(&Cached {
+            folder: &folder,
+            now,
+        }),
+        None => ask(&NoLinks),
+    }
+}
+
+/// Who a place's parts (`Place.java`) stand for; `None` when nothing is offered or saved there.
+fn recipient(
+    env: &mut JNIEnv,
+    app: &JString,
+    signers: &JByteArray,
+    browser: jboolean,
+    domain: &JString,
+    scheme: &JString,
+) -> Option<Recipient> {
+    let asker = asker(env, app, signers, browser, domain, scheme);
+    kept_links(now(), |links| Recipient::of_linked(&asker, links))
+}
+
+/// `Autofill.useFolder`: the app's own folder, where the answers of sites' lists are kept.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_useFolder<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    home: JString<'local>,
+) {
+    if let Some(home) = string(&mut env, &home).filter(|h| !h.is_empty()) {
+        asset_links::use_folder(PathBuf::from(home));
+    }
+}
+
+/// `Autofill.checkLinks`: for an app whose fields name a website, asks that site whether it
+/// lists the app (once, kept a day for yes and an hour for no). Blocks: the autofill service
+/// calls it on its own thread, for the request the person made by tapping a field.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_checkLinks<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jboolean {
+    let asker = asker(&mut env, &app, &signers, browser, &domain, &scheme);
+    let Some(folder) = asset_links::folder() else {
+        return 0;
+    };
+    if Recipient::linkable(&asker).is_none() {
+        return 0;
+    }
+    let checked = Checked {
+        folder: &folder,
+        now: now(),
+        fetch: Online,
+    };
+    let linked = Recipient::of_linked(&asker, &checked)
+        .is_some_and(|to| Recipient::of(&asker).as_ref() != Some(&to));
+    jboolean::from(linked)
 }
 
 /// `Autofill.recipient`: the website or app the place stands for, for the prompt; null when
@@ -165,6 +240,111 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openLogin<'local>(
         &mut env,
         &[login.username.as_str(), login.password.as_str()],
     )
+}
+
+/// `Autofill.openCodes`: id, title, username of each login for the place with a time-based
+/// code, from the open vault; null when locked.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_openCodes<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jobjectArray {
+    let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
+        return ptr::null_mut();
+    };
+    let Some(codes) = ask_app(move |c| c.autofill_codes(&to)) else {
+        return ptr::null_mut();
+    };
+    let flat: Vec<&str> = codes
+        .iter()
+        .flat_map(|c| [c.id.as_str(), c.title.as_str(), c.username.as_str()])
+        .collect();
+    strings(&mut env, &flat)
+}
+
+/// `Autofill.openCode`: the current code of one login of the open vault, after the person
+/// confirmed (the activity asked).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_openCode<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    item: JString<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jstring {
+    let item = string(&mut env, &item).unwrap_or_default();
+    let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
+        return ptr::null_mut();
+    };
+    match ask_app(move |c| c.autofill_code(&item, &to)) {
+        Some(code) => text(&mut env, &code.code),
+        None => ptr::null_mut(),
+    }
+}
+
+/// `Autofill.codesWithSecret`: title, username, current code of each login for the place with
+/// a time-based code, opening the vault with the device secret the fingerprint released.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_codesWithSecret<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    home: JString<'local>,
+    secret: JByteArray<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jobjectArray {
+    let home = PathBuf::from(string(&mut env, &home).unwrap_or_default());
+    let Some(secret) = bytes(&mut env, &secret).map(Zeroizing::new) else {
+        return ptr::null_mut();
+    };
+    let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
+        return ptr::null_mut();
+    };
+    let Some(codes) = autofill::codes_with_secret(&home, &secret, &to, now()) else {
+        return ptr::null_mut();
+    };
+    let flat: Vec<&str> = codes
+        .iter()
+        .flat_map(|c| [c.title.as_str(), c.username.as_str(), c.code.as_str()])
+        .collect();
+    strings(&mut env, &flat)
+}
+
+/// `Autofill.isCodeField`: whether a text field takes a one-time code
+/// (`autofill::is_code_field`).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_isCodeField<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    hints: JString<'local>,
+    autocomplete: JString<'local>,
+    names: JString<'local>,
+    sign_in: jboolean,
+) -> jboolean {
+    let hints = string(&mut env, &hints).unwrap_or_default();
+    let autocomplete = string(&mut env, &autocomplete).unwrap_or_default();
+    let names = string(&mut env, &names).unwrap_or_default();
+    jboolean::from(autofill::is_code_field(
+        &hints,
+        &autocomplete,
+        &names,
+        sign_in != 0,
+    ))
 }
 
 /// `Autofill.lockedVault`: the vault with a fresh fingerprint unlock, while the app is locked.

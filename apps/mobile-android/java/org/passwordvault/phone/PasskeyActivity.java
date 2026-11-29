@@ -57,6 +57,7 @@ public class PasskeyActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Shield.guardAlways(getWindow());
+        Autofill.useFolder(getFilesDir().getAbsolutePath());
         String action = getIntent().getAction();
         if (GET.equals(action)) {
             get();
@@ -218,6 +219,14 @@ public class PasskeyActivity extends Activity {
         }
         String json = asked.getRequestJson();
         byte[] hash = asked.getClientDataHash();
+        // An app: the site it names must list it (asked over the network, off this thread).
+        new Thread(() -> {
+            Passkeys.checkLinks(asker, json);
+            runOnUiThread(() -> confirmCreate(asker, name, json, hash));
+        }).start();
+    }
+
+    private void confirmCreate(Passkeys.Asker asker, String name, String json, byte[] hash) {
         String title = Autofill.word(this, "passkey_title_create");
         String cancel = Autofill.word(this, "autofill_cancel");
         if (Passkeys.vaultOpen()) {

@@ -5,9 +5,10 @@
 //!
 //! - Who would receive a login ([`Recipient`]): a website only when a browser this app knows
 //!   by its certificate names it, over https; else the app itself, by its package and signing
-//!   identity; else nobody. A domain in any other app's view tree is only that app's word
-//!   (Digital Asset Links, which tie an app to a site, can't be checked offline), so it counts
-//!   for nothing.
+//!   identity; else nobody. A domain in any other app's view tree is only that app's word: it
+//!   counts only when the site's Digital Asset Links file lists the app for its sign-ins
+//!   ([`Recipient::of_linked`], `crate::asset_links`), and then the app gets the site's logins
+//!   as well as its own.
 //! - Which logins belong there: the website's exact domain (or everything under a saved
 //!   `*.example.com`), or an app by the `androidapp://<certificate>@<package>` address saved in
 //!   the login.
@@ -25,10 +26,11 @@ use vault_core::{
     ItemData, ItemId, ItemKind, Vault,
     drop_box::{self, DropBoxKey, PUBLIC_KEY_LEN},
     generator::{PasswordOptions, generate_password},
+    totp::Totp,
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::{bio, platform::files, prefs};
+use crate::{asset_links::Links, bio, platform::files, prefs};
 
 /// A login offered to a form.
 #[derive(Clone)]
@@ -79,6 +81,8 @@ enum To {
     Site(String),
     /// An app, by its package and Android-verified signing lineage.
     App(App),
+    /// An app, and the website its fields name, which lists the app (Digital Asset Links).
+    Linked(App, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,19 +148,26 @@ impl To {
         item.urls.iter().any(|url| match self {
             Self::Site(domain) => site_matches(url, domain),
             Self::App(app) => app.matches(url),
+            Self::Linked(app, domain) => app.matches(url) || site_matches(url, domain),
         })
+    }
+
+    /// The app, when an app is who receives it.
+    fn app(&self) -> Option<&App> {
+        match self {
+            Self::Site(_) => None,
+            Self::App(app) | Self::Linked(app, _) => Some(app),
+        }
     }
 
     /// Whether `item` has the old package-only facet for this app. This is used only after the
     /// person explicitly accepts Android's save prompt, never when choosing what to fill.
     fn fits_legacy(&self, item: &ItemData) -> bool {
-        match self {
-            Self::Site(_) => false,
-            Self::App(app) => item
-                .urls
+        self.app().is_some_and(|app| {
+            item.urls
                 .iter()
-                .any(|url| legacy_app_matches(url, &app.package)),
-        }
+                .any(|url| legacy_app_matches(url, &app.package))
+        })
     }
 }
 
@@ -207,11 +218,39 @@ impl Recipient {
         }
     }
 
+    /// [`Self::of`], and for an app whose fields name a website (a web view's page, or the
+    /// web domain an app gives its own fields), that website too when it lists the app for
+    /// its sign-ins (`links`, Digital Asset Links). Without that, the app is only itself.
+    pub fn of_linked(asker: &Asker, links: &dyn Links) -> Option<Self> {
+        let found = Self::of(asker)?;
+        let To::App(app) = &found.0 else {
+            return Some(found);
+        };
+        let Some(site) = Self::linkable(asker) else {
+            return Some(found);
+        };
+        if links.lists(&site, &app.package, &app.signers) {
+            return Some(Self(To::Linked(app.clone(), site)));
+        }
+        Some(found)
+    }
+
+    /// The website an app's fields name, when one may be checked: a plain host name with a
+    /// dot, of a page that is https (or that gives no scheme: an app's own fields).
+    pub fn linkable(asker: &Asker) -> Option<String> {
+        if asker.browser || known_browser(asker.app.trim()).is_some() {
+            return None;
+        }
+        let site = plain_host(asker.domain.as_deref()?)?;
+        let numeric = site.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+        (site.contains('.') && !numeric).then_some(site)
+    }
+
     /// The website's domain or the app's package, for the prompt that asks the person.
     pub fn name(&self) -> &str {
         match &self.0 {
             To::Site(domain) => domain,
-            To::App(app) => &app.package,
+            To::App(app) | To::Linked(app, _) => &app.package,
         }
     }
 }
@@ -515,6 +554,141 @@ pub fn login_by_id(vault: &Vault, id: &str, to: &Recipient) -> Option<Login> {
         .find(|login| ItemId::from_hex(&login.id) == Some(id))
 }
 
+// ---- one-time codes ----
+
+/// A one-time code offered to a code field: whose it is, and (once chosen) the code.
+#[derive(Clone)]
+pub struct Code {
+    /// The login's id (hex).
+    pub id: String,
+    pub title: String,
+    pub username: String,
+    /// The current code; empty in an offer.
+    pub code: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Code")
+            .field("title", &self.title)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The time-based key a login has (its own, or the authenticator's linked into it). A
+/// counter-based one isn't offered: each code moves its counter on, which only the app saves.
+fn time_key(item: &ItemData) -> Option<Totp> {
+    if item.totp.trim().is_empty() {
+        return None;
+    }
+    Totp::parse(&item.totp)
+        .ok()
+        .filter(|totp| !totp.is_counter_based())
+}
+
+/// The logins of `vault` saved for `to` with a time-based code, by title, their codes at
+/// `now` (seconds since 1970). The same rules as [`logins_for`]: none behind the item lock,
+/// none kept out of autofill.
+pub fn codes_for(vault: &Vault, to: &Recipient, now: u64) -> Vec<Code> {
+    let mut found: Vec<Code> = vault
+        .item_ids()
+        .filter_map(|id| {
+            let item = vault.get_item(&id).ok()?;
+            let usable = item.kind == ItemKind::Login
+                && item.is_active()
+                && !item.no_browser
+                && !behind_lock(vault, &item)
+                && to.0.fits(&item);
+            if !usable {
+                return None;
+            }
+            let key = time_key(&item)?;
+            Some(Code {
+                id: id.to_hex(),
+                title: item.title.clone(),
+                username: item.username.clone(),
+                code: key.code_at(now),
+            })
+        })
+        .collect();
+    found.sort_by_key(|code| code.title.to_lowercase());
+    found
+}
+
+/// The current code of one login by its id, only if it still belongs to `to`.
+pub fn code_by_id(vault: &Vault, id: &str, to: &Recipient, now: u64) -> Option<Code> {
+    let id = ItemId::from_hex(id)?;
+    codes_for(vault, to, now)
+        .into_iter()
+        .find(|code| ItemId::from_hex(&code.id) == Some(id))
+}
+
+/// Whether a form's text field takes a one-time code, from what the app or page says of it:
+/// `hints` (Android's autofill hints, one per line: `smsOTPCode`, `2faAppOTPCode`,
+/// `emailOTPCode`, `one-time-code`), `autocomplete` (HTML's attribute) and `names` (its id,
+/// name, label and hint text). A name that says only "code" or "token" counts when the form
+/// signs in too (`sign_in_nearby`); words of other codes (postal, promotion, card, phone…)
+/// never do.
+pub fn is_code_field(hints: &str, autocomplete: &str, names: &str, sign_in_nearby: bool) -> bool {
+    const HINTS: [&str; 4] = [
+        "smsotpcode",
+        "2faappotpcode",
+        "emailotpcode",
+        "one-time-code",
+    ];
+    let hinted = hints.lines().map(|h| h.trim().to_lowercase()).any(|hint| {
+        HINTS.contains(&hint.as_str()) || hint.contains("otp") || hint.contains("one-time")
+    });
+    if hinted
+        || autocomplete
+            .split_ascii_whitespace()
+            .any(|token| token.eq_ignore_ascii_case("one-time-code"))
+    {
+        return true;
+    }
+    let names = names.to_lowercase();
+    // Not "phone": an SMS code's field says where the code was sent.
+    const OTHER: [&str; 16] = [
+        "postal", "zip", "promo", "coupon", "voucher", "discount", "gift", "country", "area",
+        "card", "cvc", "cvv", "csc", "captcha", "invite", "referral",
+    ];
+    if OTHER.iter().any(|word| names.contains(word)) {
+        return false;
+    }
+    const STRONG: [&str; 14] = [
+        "otp",
+        "totp",
+        "2fa",
+        "mfa",
+        "one-time",
+        "onetime",
+        "one_time",
+        "two-factor",
+        "twofactor",
+        "two_factor",
+        "authenticator",
+        "verification code",
+        "verificationcode",
+        "verification_code",
+    ];
+    const STRONG_PT: [&str; 3] = [
+        "código de verificação",
+        "codigo de verificacao",
+        "autenticador",
+    ];
+    if STRONG
+        .iter()
+        .chain(&STRONG_PT)
+        .any(|word| names.contains(word))
+    {
+        return true;
+    }
+    sign_in_nearby
+        && ["code", "token", "código", "codigo"]
+            .iter()
+            .any(|word| names.contains(word))
+}
+
 /// A strong password for a new-password field (the generator's defaults: 20 characters of
 /// every kind).
 pub fn suggest() -> Option<Zeroizing<String>> {
@@ -541,6 +715,18 @@ pub fn locked_unlock(home: &Path, now: i64) -> Option<(String, Vec<u8>)> {
     let id = Vault::inspect(&bytes).ok()?.id_hex;
     let unlock = bio::read(home, &id).filter(|b| b.fresh(now))?;
     Some((id, unlock.hardware))
+}
+
+/// Opens that vault with the device secret the fingerprint released and reads the current
+/// codes for `to` (see [`codes_for`]). The vault leaves memory when this returns.
+pub fn codes_with_secret(
+    home: &Path,
+    secret: &[u8],
+    to: &Recipient,
+    now: i64,
+) -> Option<Vec<Code>> {
+    let vault = open_locked(home, secret, now)?;
+    Some(codes_for(&vault, to, u64::try_from(now).ok()?))
 }
 
 /// Opens that vault with the device secret the fingerprint released and reads the logins for
@@ -639,7 +825,8 @@ fn place_of(from: &Recipient) -> (String, String) {
             let title = domain.strip_prefix("www.").unwrap_or(domain).to_owned();
             (title, format!("https://{domain}"))
         }
-        To::App(app) => (app.package.clone(), app.address()),
+        // An app's login is saved for the app, even when the site lists it.
+        To::App(app) | To::Linked(app, _) => (app.package.clone(), app.address()),
     }
 }
 
@@ -665,10 +852,11 @@ pub fn keep_locked(home: &Path, from: &Recipient, username: &str, password: &str
         title,
         username: username.to_owned(),
         password: password.to_owned(),
-        app_signer_history: match &from.0 {
-            To::Site(_) => Vec::new(),
-            To::App(app) => app.signers[1..].to_vec(),
-        },
+        app_signer_history: from
+            .0
+            .app()
+            .map(|app| app.signers[1..].to_vec())
+            .unwrap_or_default(),
     };
     let Ok(plain) = serde_json::to_vec(&dropped).map(Zeroizing::new) else {
         return false;
@@ -789,6 +977,16 @@ pub(crate) fn save_into(
     if password.is_empty() {
         return Ok(Kept::Same);
     }
+    // A save from an app that a site lists changes only the app's own logins: the site's
+    // word lets the app sign in with them, not rewrite them.
+    let own;
+    let from = match &from.0 {
+        To::Linked(app, _) => {
+            own = Recipient(To::App(app.clone()));
+            &own
+        }
+        _ => from,
+    };
     let mut current = Vec::new();
     let mut legacy = Vec::new();
     for (id, item) in account_logins(vault, username) {
@@ -817,7 +1015,7 @@ pub(crate) fn save_into(
             if locked.is_empty()
                 && legacy_open.len() == 1
                 && let Some((id, mut item)) = legacy_open.pop()
-                && let To::App(app) = &from.0
+                && let Some(app) = from.0.app()
                 && app.bind_legacy(&mut item)
             {
                 item.password = password.to_owned();

@@ -29,6 +29,7 @@ pub(super) mod how {
 #[allow(dead_code)]
 pub(super) mod gave {
     pub const LOGIN: &str = "login";
+    pub const CODE: &str = "code";
     pub const PASSKEY: &str = "passkey";
 }
 

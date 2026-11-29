@@ -10,8 +10,10 @@
 //!   site a passkey may be made or used for, as on the desktop
 //!   (`vault_browser::origin::passkey_site`). Any other app speaks only for itself: its answer
 //!   names the app's own origin (`android:apk-key-hash:` and its certificate's SHA-256), which
-//!   the site checks against the apps it trusts, so an app that asks for another site's
-//!   passkey gets an answer that site refuses.
+//!   the site checks against the apps it trusts. Before that, the site must list the app for
+//!   its sign-ins in its Digital Asset Links file (`crate::asset_links`,
+//!   [`Caller::of_request`]): an app the site doesn't name gets no passkey of it, and makes
+//!   none for it.
 //! - Only logins offer passkeys, and none behind the item lock.
 //! - Nothing is signed or made before the person confirms with a fingerprint or the phone's
 //!   lock (the Java side asks first).
@@ -32,6 +34,7 @@ use vault_core::passkey::attestation_object;
 use vault_core::{ItemData, ItemId, ItemKind, Passkey, Vault};
 use zeroize::Zeroizing;
 
+use crate::asset_links::Links;
 use crate::autofill;
 use crate::platform::files;
 
@@ -62,8 +65,13 @@ pub struct Asker {
 pub enum Caller {
     /// A web page, by its origin, in a browser known by its certificate.
     Page(Origin),
-    /// An app, by its package and the SHA-256 of its signing certificate.
-    App { package: String, signer: [u8; 32] },
+    /// An app, by its package and the SHA-256 of its signing certificate; `linked`: the one
+    /// site that lists it for its sign-ins, the one its request names.
+    App {
+        package: String,
+        signer: [u8; 32],
+        linked: Option<String>,
+    },
 }
 
 impl Caller {
@@ -86,8 +94,25 @@ impl Caller {
             None => Some(Self::App {
                 package: app.to_owned(),
                 signer: *asker.signers.first()?,
+                linked: None,
             }),
         }
+    }
+
+    /// [`Self::of`] for one request: an app is linked to the site the request names when that
+    /// site lists it (`links`, Digital Asset Links), and may use or make passkeys for that
+    /// site only then.
+    pub fn of_request(asker: &Asker, request: &str, links: &dyn Links) -> Option<Self> {
+        let mut caller = Self::of(asker)?;
+        if let Self::App {
+            package, linked, ..
+        } = &mut caller
+            && let Some(site) = requested_site(request)
+            && links.lists(&site, package, &asker.signers)
+        {
+            *linked = Some(site);
+        }
+        Some(caller)
     }
 
     /// The origin the answer names: the page's, or the app's own.
@@ -107,8 +132,12 @@ impl Caller {
     pub fn site(&self, rp_id: &str) -> Option<String> {
         match self {
             Self::Page(origin) => passkey_site(rp_id, origin),
-            // The rule a saved `*.example.com` follows: a name with a dot, not a public suffix.
-            Self::App { .. } => wildcard_base(&format!("*.{}", rp_id.trim())),
+            // The rule a saved `*.example.com` follows: a name with a dot, not a public suffix;
+            // and the site must list the app.
+            Self::App { linked, .. } => {
+                let site = wildcard_base(&format!("*.{}", rp_id.trim()))?;
+                (linked.as_deref() == Some(site.as_str())).then_some(site)
+            }
         }
     }
 
@@ -225,6 +254,26 @@ struct User {
 struct Algorithm {
     #[serde(default)]
     alg: i64,
+}
+
+/// The site (relying party id) a request names, sign-in or new passkey alike, as an app's
+/// request is checked against the site's list of apps: a name with a dot, never a public
+/// suffix or an address. `None` when it names none.
+pub fn requested_site(request: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Named {
+        #[serde(default)]
+        rp_id: String,
+        #[serde(default)]
+        rp: Option<Party>,
+    }
+    let named: Named = read(request)?;
+    let rp_id = match named.rp {
+        Some(party) if named.rp_id.is_empty() => party.id,
+        _ => named.rp_id,
+    };
+    wildcard_base(&format!("*.{}", rp_id.trim()))
 }
 
 fn read<T: for<'de> Deserialize<'de>>(request: &str) -> Option<T> {
@@ -659,13 +708,31 @@ mod tests {
         .unwrap()
     }
 
-    fn app(package: &str) -> Caller {
-        Caller::of(&Asker {
+    fn app_asker(package: &str) -> Asker {
+        Asker {
             app: package.into(),
             signers: vec![[9; 32]],
             origin: None,
-        })
-        .unwrap()
+        }
+    }
+
+    /// An app no site lists.
+    fn app(package: &str) -> Caller {
+        Caller::of(&app_asker(package)).unwrap()
+    }
+
+    /// Every site lists every app.
+    struct ListsAll;
+
+    impl Links for ListsAll {
+        fn lists(&self, _: &str, _: &str, _: &[[u8; 32]]) -> bool {
+            true
+        }
+    }
+
+    /// An app that `rp`'s list of apps names.
+    fn linked_app(package: &str, rp: &str) -> Caller {
+        Caller::of_request(&app_asker(package), &get_request(rp), &ListsAll).unwrap()
     }
 
     fn vault() -> Vault {
@@ -753,12 +820,62 @@ mod tests {
         for other in ["evil.example", "example", "com", "co.uk", "127.0.0.1"] {
             assert!(login.site(other).is_none(), "{other}");
         }
-        // An app may name a site (its answers carry its own origin), never a public suffix.
-        let shop = app("com.example.shop");
+        // An app speaks for the one site that lists it (its answers carry its own origin).
+        let shop = linked_app("com.example.shop", "Shop.Example");
         assert_eq!(shop.site("Shop.Example").as_deref(), Some("shop.example"));
-        for other in ["", "com", "github.io", "127.0.0.1", "a b"] {
+        for other in ["", "com", "github.io", "127.0.0.1", "a b", "other.example"] {
             assert!(shop.site(other).is_none(), "{other:?}");
         }
+        // One no site lists speaks for none.
+        assert!(app("com.example.shop").site("shop.example").is_none());
+        // Never a public suffix, even with the word of a list.
+        for other in ["com", "github.io", "127.0.0.1"] {
+            assert!(linked_app("com.example.shop", other).site(other).is_none());
+        }
+    }
+
+    #[test]
+    fn an_app_uses_and_makes_passkeys_only_for_a_site_that_lists_it() {
+        struct Lists;
+        impl Links for Lists {
+            fn lists(&self, site: &str, package: &str, signers: &[[u8; 32]]) -> bool {
+                site == "shop.example" && package == "com.example.shop" && signers == [[9; 32]]
+            }
+        }
+        let mut vault = vault();
+        let shop = page("https://shop.example");
+        create(
+            &mut vault,
+            &shop,
+            &create_request("shop.example", "me"),
+            None,
+        )
+        .unwrap();
+        let ask = |package: &str, request: &str| {
+            Caller::of_request(&app_asker(package), request, &Lists).unwrap()
+        };
+        let get = get_request("shop.example");
+        assert_eq!(
+            offers(&vault, &ask("com.example.shop", &get), &get).len(),
+            1
+        );
+        // Another app, or the same app asking for another site: nothing.
+        assert!(offers(&vault, &ask("com.example.other", &get), &get).is_empty());
+        let elsewhere = get_request("other.example");
+        assert!(offers(&vault, &ask("com.example.shop", &elsewhere), &get).is_empty());
+        // A new passkey for a site that doesn't list the app is refused.
+        let new = create_request("other.example", "me");
+        assert_eq!(
+            create(&mut vault, &ask("com.example.shop", &new), &new, None).err(),
+            Some(Refusal::WrongSite)
+        );
+        let new = create_request("shop.example", "you");
+        assert!(create(&mut vault, &ask("com.example.shop", &new), &new, None).is_ok());
+        // The site a request names, either shape.
+        assert_eq!(requested_site(&get).as_deref(), Some("shop.example"));
+        assert_eq!(requested_site(&new).as_deref(), Some("shop.example"));
+        assert_eq!(requested_site(&get_request("com")), None);
+        assert_eq!(requested_site("not json"), None);
     }
 
     #[test]
@@ -842,7 +959,7 @@ mod tests {
             .is_none()
         );
         // An app gets an answer, but one that names the app: the site refuses it.
-        let other = app("com.example.other");
+        let other = linked_app("com.example.other", "shop.example");
         let foreign = assertion(
             &vault,
             &other,
@@ -922,7 +1039,7 @@ mod tests {
         .unwrap();
         // An app names the site and sends a hash of client data it wrote itself (with the
         // site's origin in it, say): the answer is over the client data written here.
-        let other = app("com.example.app");
+        let other = linked_app("com.example.app", "shop.example");
         let offer = offers_for(&vault, &other, "shop.example").remove(0);
         let hash = [5u8; 32];
         let signed = assertion(
@@ -971,7 +1088,7 @@ mod tests {
         // The same when it makes one.
         let made = create(
             &mut vault,
-            &other,
+            &linked_app("com.example.app", "app.example"),
             &create_request("app.example", "me"),
             Some(&hash),
         )
@@ -996,7 +1113,7 @@ mod tests {
         // Another app makes one for the same site and account: the page's stays, beside it.
         create(
             &mut vault,
-            &app("com.example.app"),
+            &linked_app("com.example.app", "shop.example"),
             &create_request("shop.example", "me"),
             None,
         )
@@ -1138,7 +1255,7 @@ mod tests {
         assert!(sign(&shop, 1_001 + Held::FOR_SECONDS).is_none(), "too late");
         assert!(sign(&shop, 999).is_none(), "a clock gone back");
         assert!(sign(&page("https://evil.example"), 1_010).is_none());
-        assert!(sign(&app("com.example.shop"), 1_010).is_none());
+        assert!(sign(&linked_app("com.example.shop", "shop.example"), 1_010).is_none());
         // What it holds is counted, never shown.
         assert!(format!("{held:?}").ends_with("passkeys: 1 }"), "{held:?}");
     }

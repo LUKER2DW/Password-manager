@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.passwordvault.phone;
 
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
+import android.graphics.drawable.Icon;
+import android.service.autofill.InlinePresentation;
 import android.view.View;
+import android.view.inputmethod.InlineSuggestionsRequest;
 import android.widget.RemoteViews;
+import android.widget.inline.InlinePresentationSpec;
+import androidx.autofill.inline.UiVersions;
+import androidx.autofill.inline.v1.InlineSuggestionUi;
+import java.util.List;
 
 /**
  * What autofill asks of the app (a Rust library, src/autofill.rs), and the rows of its offers.
@@ -44,6 +53,36 @@ final class Autofill {
         return openWithSecret(home, secret, at.app, at.signers, at.browser, at.domain, at.scheme);
     }
 
+    /**
+     * Asks the website an app's fields name whether it lists the app for its sign-ins (Digital
+     * Asset Links): a request over the network, kept a day (yes) or an hour (no). Off the UI
+     * thread only. True when the app gets the site's logins too.
+     */
+    static boolean checkLinks(Place at) {
+        return checkLinks(at.app, at.signers, at.browser, at.domain, at.scheme);
+    }
+
+    /**
+     * id, title, username of each login for this place with a time-based one-time code, in the
+     * vault open in the app; null when locked.
+     */
+    static String[] openCodes(Place at) {
+        return openCodes(at.app, at.signers, at.browser, at.domain, at.scheme);
+    }
+
+    /** The current code of one of those logins; null when the vault is locked or it doesn't fit. */
+    static String openCode(String item, Place at) {
+        return openCode(item, at.app, at.signers, at.browser, at.domain, at.scheme);
+    }
+
+    /**
+     * title, username, code of each login for this place with a time-based code, opening the
+     * vault with the device secret; null when it can't.
+     */
+    static String[] codesWithSecret(String home, byte[] secret, Place at) {
+        return codesWithSecret(home, secret, at.app, at.signers, at.browser, at.domain, at.scheme);
+    }
+
     /** Saves a login from another app: into the open vault, or its drop box while locked. */
     static int save(String home, Place from, String username, String password) {
         return save(home, from.app, from.signers, from.browser, from.domain, from.scheme,
@@ -64,6 +103,31 @@ final class Autofill {
 
     private static native int save(String home, String app, byte[] signers, boolean browser,
             String domain, String scheme, String username, String password);
+
+    private static native boolean checkLinks(String app, byte[] signers, boolean browser,
+            String domain, String scheme);
+
+    private static native String[] openCodes(String app, byte[] signers, boolean browser,
+            String domain, String scheme);
+
+    private static native String openCode(String item, String app, byte[] signers,
+            boolean browser, String domain, String scheme);
+
+    private static native String[] codesWithSecret(String home, byte[] secret, String app,
+            byte[] signers, boolean browser, String domain, String scheme);
+
+    /**
+     * The app's own folder, where the answers of sites' lists of apps are kept: each entry
+     * point (the services, their screens) says it first.
+     */
+    static native void useFolder(String home);
+
+    /**
+     * Whether a text field takes a one-time code: its autofill hints (one per line), its HTML
+     * autocomplete, its names (id, name, label, hint), and whether its form signs in too.
+     */
+    static native boolean isCodeField(String hints, String autocomplete, String names,
+            boolean signIn);
 
     /** The vault the app opened last, when fingerprint unlock is on for it and fresh. */
     static native String lockedVault(String home);
@@ -90,6 +154,40 @@ final class Autofill {
             row.setTextViewText(id(context, "id", "second"), second);
         }
         return row;
+    }
+
+    /**
+     * The same offer as a suggestion in the keyboard's bar (Android 11 on), when the keyboard
+     * asked for them: the {@code index}th of the request, in the style the keyboard gave.
+     * Null when it didn't ask, has room for no more, or draws none of the styles this knows:
+     * the offer is then in the dropdown under the field only. Nothing in it is secret: the
+     * same title and username as {@link #row}.
+     */
+    static InlinePresentation inline(Context context, InlineSuggestionsRequest request,
+            int index, String first, String second) {
+        if (request == null || index >= request.getMaxSuggestionCount()) {
+            return null;
+        }
+        List<InlinePresentationSpec> specs = request.getInlinePresentationSpecs();
+        if (specs == null || specs.isEmpty()) {
+            return null;
+        }
+        InlinePresentationSpec spec = specs.get(Math.min(index, specs.size() - 1));
+        if (!UiVersions.getVersions(spec.getStyle()).contains(UiVersions.INLINE_UI_VERSION_1)) {
+            return null;
+        }
+        // A long press on the suggestion opens the app: nothing else, and nothing in it.
+        PendingIntent attribution = PendingIntent.getActivity(context, 0,
+                new Intent(context, VaultActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        InlineSuggestionUi.Content.Builder content = InlineSuggestionUi.newContentBuilder(attribution)
+                .setTitle(first)
+                .setContentDescription(second == null ? first : first + ", " + second)
+                .setStartIcon(Icon.createWithResource(context, id(context, "mipmap", "ic_launcher")));
+        if (second != null) {
+            content.setSubtitle(second);
+        }
+        return new InlinePresentation(content.build().getSlice(), spec, false);
     }
 
     /** The signed app identity shown when Android asks whether to save or rebind a login. */

@@ -13,6 +13,8 @@ pub mod ui {
     slint::include_modules!();
 }
 
+// Whether a website lists an app for its sign-ins (Digital Asset Links).
+pub mod asset_links;
 pub mod autofill;
 mod bio;
 mod controller;
