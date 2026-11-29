@@ -174,7 +174,10 @@ final class Biometrics {
                 .setInvalidatedByBiometricEnrollment(true)
                 // Every use needs its own check: a strong biometric or the screen lock.
                 .setUserAuthenticationParameters(0,
-                        KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL);
+                        KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                // Not usable at all while the phone's screen is locked, even by code that
+                // reaches the Keystore under the system: only an unlocked phone opens it.
+                .setUnlockedDeviceRequired(true);
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE);
         try {
             spec.setIsStrongBoxBacked(true);
@@ -183,6 +186,14 @@ final class Biometrics {
         } catch (Exception e) {
             // No StrongBox on this phone: the Keystore's own secure hardware.
             spec.setIsStrongBoxBacked(false);
+        }
+        try {
+            generator.init(spec.build());
+            return generator.generateKey();
+        } catch (Exception e) {
+            // A Keystore that refuses keys tied to an unlocked phone: one without that rule
+            // still needs the fingerprint or screen lock for every use.
+            spec.setUnlockedDeviceRequired(false);
             generator.init(spec.build());
             return generator.generateKey();
         }
