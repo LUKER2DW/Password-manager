@@ -4,6 +4,74 @@ What each release brought, newest first. A version's section is the text of its 
 release (`.github/workflows/release.yml`), so write it for the people who install it. Alpha:
 never use the apps with real passwords yet.
 
+## [0.5.0] - 2026-11-29
+
+The biggest release so far: the desktop app updates itself, the master password can be typed
+on a secure desktop, every use of a secret can ask first, and the browser extension opens only
+for you. Two rounds of the maintainer's own testing went into it.
+
+### Added
+- **The desktop app updates itself:** it looks for a new release every hour (Settings →
+  About), downloads it, checks it against the release's signed manifest and swaps it in; you
+  choose when it restarts. This release is the first one most people will take that way.
+- **A signed release manifest:** every app takes an update only when the release's
+  manifest.json carries a signature by one of the project's keys, and the package matches the
+  size and SHA-256 it lists (desktop, phone, browser extension, sync server).
+- **Type the master password on a secure desktop** (Windows): Windows' own secure screen where
+  its policy puts the password prompt there, else a desktop of the app's own that other
+  programs can't watch, now with a cursor you can move with the arrows or a click.
+- **Every use can ask first:** with the item lock on, showing or copying a password, a code, a
+  card's number or a hidden field asks for Windows Hello (or the fingerprint on the phone) or
+  the item lock's PIN; "One right answer lasts" one use, 1 or 5 minutes.
+- **A security log** of what was done with the vault on each device (unlocks, wrong
+  passwords, what the browser extension was given, exports, the kit, devices), with where each
+  line came from and the device's name and address; kept for two weeks.
+- **Item pages and editors redesigned** on the desktop and the phone; tags, expiry dates,
+  templates, an archive, a trash that empties after 30 days, and earlier versions of every
+  item that you can restore (vault format v11), and a vault icon of its own (format v12).
+- **Identities** with Brazilian documents and the address filled from its CEP on a click.
+- **SSH keys:** make Ed25519, ECDSA or RSA 4096 keys in the editor, an SSH agent that asks
+  before each signature, and OpenSSH pointed at it in one click (Windows).
+- **Auto-type** of a login into the window behind the app (it never presses Enter).
+- **Password health** redesigned, with checks made offline: sites that offer one-time codes or
+  passkeys you don't use yet, websites saved without HTTPS, and warnings you can ignore.
+- **Authenticator:** paste a screenshot of a QR code (Ctrl+V), read even when small or on a
+  dark page; the issuer and the account go into the code's notes.
+- **The browser extension** redrawn to match the apps, opened with Windows Hello or the item
+  lock's PIN, with favourites, search from anywhere, "Open in Vault", cards and addresses
+  filled from the vault, rules per site, and a manifest of its own for Firefox.
+- **The `vault` command** asks the open app for secrets: `vault run`, `vault inject` and git's
+  credential helper, each use approved in the app.
+- **Import and export:** the Credential Exchange Format (CXF), a KeePass (KDBX 4) export, and
+  other authenticator apps' exports.
+- **On the phone:** Vault opens .vault files from the file manager; RSA 4096 SSH keys; notes
+  on authenticator codes; a card's number, CVV and PIN shown one at a time, each after the
+  fingerprint, with "One right answer lasts" so it asks less often; an eye on each of the
+  kit's parts in Forgot password.
+- **The sync server updates itself** when run as a program (`--self-update`, or
+  `vault-server update` once), and `vault-server status` says what it holds.
+
+### Changed
+- One-time codes stay shown until you hide them again (desktop, phone and extension), with
+  their seconds left always in view.
+- The emergency kit's PDF can be saved protected by a password derived from your keys.
+- "Add to a browser" opens a new tab in Chrome and Edge and copies the extensions page's
+  address (they refuse to open it for another program).
+
+### Security
+- Unlock attempts are counted on each device, with a growing wait after the fifth wrong one
+  (on the phone, optionally removing its copy after ten).
+- The app's window is kept out of screenshots and screen sharing unless you allow it, and
+  never while a secret is on screen.
+- The extension's window gets nothing from the app until you are verified in it.
+
+### Fixed
+- The phone clears a copied secret from the clipboard even while it is in the background
+  (Android refused the check it made first, so the secret often stayed).
+- The phone's one-time codes no longer run up to a second late.
+- The phone: a login's password no longer moves into a card's PIN when the kind changes; a
+  code no longer says "Copied" when nothing was copied.
+
 ## [0.4.7] - 2026-11-27
 
 Passkeys on the phone, in the field's suggestions and in Firefox; the protected export keeps

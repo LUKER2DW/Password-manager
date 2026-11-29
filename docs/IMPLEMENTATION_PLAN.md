@@ -1286,9 +1286,8 @@ password's row; every editor in sections under a large icon tile).
   seconds always written beside it, until hidden or the vault locks. New: Favorites (starred
   in the app), Open in Vault (`show_item`), typing anywhere searches, the words in Brazilian
   Portuguese. The frame in pages, the save card and the suggested password are unchanged.
-- ⬜ U28. At the next release (every app's version raised), raise
-  `vault_browser::protocol::MIN_EXTENSION_VERSION` to it: extensions from before U24 (unreleased
-  builds of 0.4.7) don't name the window's token and only hear `unverified`.
+- ✅ U28. 0.5.0 raised `vault_browser::protocol::MIN_EXTENSION_VERSION` to itself: extensions
+  from before U24 (unreleased builds of 0.4.7) don't name the window's token and are refused.
 - ✅ U30. The desktop's item page, third round: the tags as chips and one quiet line under
   everything ("Password changed 3 months ago · 2 earlier versions", the expiry), then the
   actions in one bar (Auto-type, Change password, Versions) with Archive and Move to the
