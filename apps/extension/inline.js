@@ -613,4 +613,5 @@ const views = new Map([
   ["identities", showIdentities],
 ]);
 // Outside the page's own document nothing is shown and nothing is asked.
+// codeql[js/unvalidated-dynamic-method-call] Only the five cards above; else the logins.
 if (direct) (views.get(mode) ?? showLogins)();
