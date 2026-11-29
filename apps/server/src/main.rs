@@ -38,6 +38,13 @@ enum Command {
         /// Off when not given.
         #[arg(long, env = "VAULT_SERVER_APP_UPDATES", value_name = "OWNER/NAME")]
         app_updates: Option<String>,
+        /// Put Tailscale's HTTPS in front of this server for your tailnet only (runs
+        /// `tailscale serve --bg --https=443` on this machine, where Tailscale is installed
+        /// and signed in), and print the `https://<machine>.<tailnet>.ts.net` address the
+        /// devices use; `invite` then uses it without `--address`. Needs `--listen` on
+        /// 127.0.0.1 (the default).
+        #[arg(long, env = "VAULT_SERVER_TAILSCALE")]
+        tailscale: bool,
         /// Update this server by itself: every 6 hours a newer release's server program for
         /// this platform is downloaded, checked against the release's signed manifest and put
         /// in place of this one; then the server stops with exit code 75 so its service
@@ -116,7 +123,28 @@ async fn main() -> Result<()> {
             tls_names,
             app_updates,
             self_update,
+            tailscale,
         } => {
+            if tailscale {
+                if !listen.ip().is_loopback() || tls {
+                    anyhow::bail!(
+                        "--tailscale puts Tailscale's HTTPS in front: listen on 127.0.0.1 \
+                         (the default), without --tls"
+                    );
+                }
+                let command = vault_server::tailscale::command().context(
+                    "the tailscale command wasn't found: install Tailscale on this machine and \
+                     sign it in (or use compose.tailscale.yaml with Docker)",
+                )?;
+                let address = vault_server::tailscale::serve(&command, listen.port())?;
+                vault_server::tailscale::remember(&cli.data, &address)?;
+                eprintln!(
+                    "vault-server: Tailscale's HTTPS is in front, for your tailnet only. The \
+                     devices reach this server at:"
+                );
+                println!("  {address}");
+                eprintln!("vault-server: vault-server invite prints a link and a QR code with it.");
+            }
             if !listen.ip().is_loopback() && !tls {
                 eprintln!(
                     "vault-server: listening on {listen}. Keep this port off the open internet \
@@ -269,9 +297,14 @@ async fn main() -> Result<()> {
                     }
                 }
             }
+            // The address `serve --tailscale` found, when none is given (no pin: Tailscale's
+            // certificate is a public one).
+            let from_tailscale = address.is_none();
+            let address = address.or_else(|| vault_server::tailscale::remembered(&cli.data));
             match address {
                 Some(address) => {
-                    let server = vault_server::link_address(&cli.data, &address, !no_pin)?;
+                    let pin = !no_pin && !(from_tailscale && address.ends_with(".ts.net"));
+                    let server = vault_server::link_address(&cli.data, &address, pin)?;
                     let link = vault_sync_wire::InviteLink {
                         server,
                         vault: vault.unwrap_or_default(),

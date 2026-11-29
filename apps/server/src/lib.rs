@@ -9,6 +9,7 @@
 pub mod api;
 pub mod connections;
 pub mod store;
+pub mod tailscale;
 pub mod tls;
 pub mod updates;
 

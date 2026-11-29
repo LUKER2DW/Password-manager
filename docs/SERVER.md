@@ -52,7 +52,10 @@ personal use) gives your devices a private network and real HTTPS certificates.
    arm64 such as a Raspberry Pi), listens on `127.0.0.1:8750` of that machine only and follows
    the project's releases for the phone app's updates (below). `up -d --build` builds the
    same image from the copy instead.
-3. Put HTTPS in front of it, for your tailnet only:
+3. Put HTTPS in front of it, for your tailnet only (or let the server do it: without Docker,
+   `vault-server serve --tailscale` runs the same `tailscale serve` itself, prints the
+   `https://<machine>.<your-tailnet>.ts.net` address and keeps it, so `invite` needs no
+   `--address`; with Docker and nothing else installed, see *Tailscale in Docker* below):
 
    ```sh
    tailscale serve --bg --https=443 http://127.0.0.1:8750
@@ -91,6 +94,18 @@ Without Docker: take `vault-server-linux-x64`, `vault-server-linux-arm64` or
 (or `cargo build --release -p vault-server`), then
 `vault-server --data /var/lib/vault-server serve --app-updates LUKER2DW/Password-manager`
 under a service manager, with the same `tailscale serve` in front.
+
+### Tailscale in Docker
+
+`apps/server/compose.tailscale.yaml` runs Tailscale in a container beside the server, so the
+machine needs Docker only. Tailscale joins your tailnet as a machine named `vault`, gets the
+HTTPS certificate of `vault.<your-tailnet>.ts.net` and passes the requests to the server, which
+is reachable nowhere else (not even on the machine's own network).
+
+1. In Tailscale's admin console: **DNS** → MagicDNS and HTTPS certificates on; **Settings →
+   Keys** → generate an auth key.
+2. `TS_AUTHKEY=tskey-auth-… docker compose -f apps/server/compose.tailscale.yaml up -d`
+3. `docker compose -f apps/server/compose.tailscale.yaml exec vault-server vault-server invite --address https://vault.<your-tailnet>.ts.net --no-pin`
 
 Plain `http://` is accepted by the apps only to this computer or to a Tailscale address
 (`100.64.0.0/10`), where WireGuard already encrypts the traffic. Anything else must be

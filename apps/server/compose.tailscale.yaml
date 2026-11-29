@@ -1,0 +1,86 @@
+# vault-server with Tailscale in a container of its own (docs/SERVER.md): nothing to install on
+# the machine but Docker. Tailscale joins your tailnet as its own machine, gets a real HTTPS
+# certificate for its *.ts.net name and passes the requests to the server; nothing is published
+# on the machine's own network.
+#
+#   1. In Tailscale's admin console: DNS → turn on MagicDNS and HTTPS certificates; Settings →
+#      Keys → generate an auth key (reusable off, ephemeral off).
+#   2. TS_AUTHKEY=tskey-auth-… docker compose -f apps/server/compose.tailscale.yaml up -d
+#      (or put TS_AUTHKEY in a .env file beside this one; it is used once, to join).
+#   3. docker compose -f apps/server/compose.tailscale.yaml exec vault-server vault-server invite \
+#        --address https://vault.<your-tailnet>.ts.net --no-pin
+#
+# A newer server: pull, then up -d again.
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: vault
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY to a Tailscale auth key}
+      TS_HOSTNAME: vault
+      TS_STATE_DIR: /var/lib/tailscale
+      # No kernel network device: Tailscale in user space, no extra privileges.
+      TS_USERSPACE: "true"
+      # HTTPS on 443 of the tailnet name, passed to the server beside it.
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    configs:
+      - source: serve
+        target: /config/serve.json
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  vault-server:
+    image: ghcr.io/luker2dw/vault-server:latest
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    # In Tailscale's network only: reached through its HTTPS, never from the machine's network.
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+    volumes:
+      - vault-data:/data
+    environment:
+      VAULT_SERVER_LISTEN: 127.0.0.1:8750
+      # Follow the project's releases for the phone app's updates (remove to stop it).
+      VAULT_SERVER_APP_UPDATES: LUKER2DW/Password-manager
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 512m
+    pids_limit: 128
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 4096
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    stop_grace_period: 30s
+
+configs:
+  serve:
+    content: |
+      {
+        "TCP": { "443": { "HTTPS": true } },
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": { "/": { "Proxy": "http://127.0.0.1:8750" } }
+          }
+        }
+      }
+
+volumes:
+  vault-data:
+  tailscale-state:
