@@ -4,6 +4,21 @@ What each release brought, newest first. A version's section is the text of its 
 release (`.github/workflows/release.yml`), so write it for the people who install it. Alpha:
 never use the apps with real passwords yet.
 
+## [Unreleased]
+
+### Added
+- **An installer for Windows** (`Vault-Setup-<version>.exe`): Vault in Program Files for
+  everyone on the computer, where only an administrator can change it, in English or
+  Brazilian Portuguese, with a Start menu shortcut, an optional desktop one and the `vault`
+  command optionally on PATH. A small update service installs each new release, signed by the
+  project's key, once Vault is closed or when you choose Install now; Settings → About turns
+  that off for the computer.
+- **A portable copy** (`Vault-portable-<version>.zip`): everything it keeps stays in its
+  folder, for a USB stick; nothing changes on the computer unless you turn it on there, your
+  Secret Key stays on each computer, and a new version is put in place on a click.
+- **What's new:** after every update, the bell in the title bar and Windows' notification say
+  what the new version brings, and Settings → About shows it at any time.
+
 ## [0.5.0] - 2026-11-29
 
 The biggest release so far: the desktop app updates itself, the master password can be typed

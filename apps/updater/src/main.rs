@@ -1,6 +1,6 @@
 //! `vault-updater`: the update service of an installed Vault (Windows), installed by
 //! `Vault-Setup-<version>.exe` as the service `VaultUpdater`, running as LocalSystem
-//! (docs/ARCHITECTURE.md, "Three ways to run it"; THREAT_MODEL.md §2.6).
+//! (docs/ARCHITECTURE.md, "Three ways to run it"; THREAT_MODEL.md §2.2).
 //!
 //! Every hour (unless the computer's choice says only when asked) it reads GitHub's newest
 //! release of the project, takes it only with its manifest signed by one of

@@ -39,6 +39,7 @@ apps/
   mobile-android/       vault-mobile-android: the phone app as an APK (cargo + Gradle, Java activity)
   mobile-web/           vault-mobile-web: the phone app in a browser page (WebAssembly), demo vault
   server/               vault-server: the self-hosted sync server (AGPL-3.0), Docker files
+  updater/              vault-updater: an installed copy's update service (Windows, LocalSystem)
   extension/            the browser extension (Manifest V3, plain JavaScript; Chrome, Edge, Firefox)
   windows-version-info.rs  the version information every Windows program carries (build scripts)
 crates/
@@ -156,7 +157,10 @@ secure wiping (`files.rs`), app paths (`paths.rs`), the apps' updates from GitHu
 (`updates.rs`: the release list, taken only with its manifest signed, and the phone's package
 and the extension's zip checked against that manifest; `self_update.rs`: the desktop app's
 program downloaded, checked against that manifest and swapped in place of the running one,
-undone if that fails; `os_notice.rs`: a notification of Windows' own, counts only), sync targets and one sync
+undone if that fails; `os_notice.rs`: a notification of Windows' own, counts only), how this copy runs
+(`install_mode.rs`: installed, portable with its `data\` folder and a folder per computer, or loose),
+what the app and the update service say (`update_service.rs`: fixed commands over a pipe owned by
+SYSTEM, the machine-wide choices, the protected download folder), sync targets and one sync
 round (`sync.rs`: the folder target, fetch, merge, this device joining the vault;
 `sync/server.rs` the sync server client, `sync/webdav.rs` WebDAV, `sync/http.rs` which
 addresses are allowed). The server key and the WebDAV password live in the credential store
@@ -264,6 +268,7 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `src/controller/each_use.rs` | Every use asks: how long one right answer to the item lock lasts on this computer (one use, 1 or 5 minutes; device state), the lock closed again after a look, a copy or an auto-type, the wait after wrong answers (kept in the device state, counted down) and their lines in the security log |
 | `src/controller/capture.rs` | Screen capture (kept out unless Settings allows it, and out again while a secret shows) and the window leaving the screen (secrets hidden, eyes closed, a frame drawn first; covered for the secure desktop) |
 | `src/controller/updates.rs` | Updates: GitHub's newest release, looked for every hour (Settings → About → Look for updates by itself) and on Check for updates; a newer one installs itself (Install updates by itself, or Install now: `vault_platform::self_update`), each step shown in the title bar and About, then Restart now or Later |
+| `src/controller/distribution.rs` | How this copy runs (`vault_platform::install_mode`): an installed one asks the update service (`vault_platform::update_service`: status, Check, Install now, the computer's two switches, Close and install), a portable one installs only on a click, keeps its registrations per computer (the browser link, `.vault` files on a switch) and is told once what that means, a loose one is told once of the installer; what's new after an update (the alert, Windows' notification, the card) |
 | `src/controller/toolbar.rs` | The title bar's toolbar: the sidebar hidden or shown (device setting), search from anywhere (Ctrl+F), the vault's name and its icon (in the vault since format v12, last seen per file in device state for the vault menu while locked; an older per-computer icon moved into the vault at the first unlock), the alerts (marked as read for a week, by count, in device state) and Windows' own notification of new leaks |
 | `src/controller/security.rs` | The security log (what is recorded, Settings → Security → Security log) and the unlock screen's secure desktop |
 | `src/controller/site_rules.rs` | Settings → Browser extension → Site rules |
@@ -288,6 +293,9 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `ui/strength.slint` | The strength meter (shared with the phone) |
 | `ui/card.slint` | A payment card drawn as one, front and back (shared with the phone) |
 | `ui/tray.slint` | The notification area's menu window |
+| `ui/whats_new.slint` | Each version's notes (`WhatsNew.releases`, through `@tr()`), the What's new card and the one-time "how this copy runs" notice |
+| `installer/vault.iss` | The Inno Setup installer (per-machine, the update service, the uninstaller) |
+| `portable/README.txt` | The portable zip's README |
 | `ui/welcome.slint`, `vault.slint`, `pages.slint`, `kit.slint`, `app.slint` | Screens; right-click menus live in `app.slint` |
 | `ui/brand/` | The logo, the lock screen's scene and the open vault's texture |
 | `translations/` | gettext catalogues compiled into the app (see its README) |
@@ -337,6 +345,18 @@ the launcher icon and the words and layouts of autofill and the passkey provider
 `apps/mobile-android/build.ps1` (docs/MOBILE.md §7.2), which runs `check-library.ps1` (the
 native library loads on Android 12, the oldest it installs on) and `check-manifest.ps1` (the
 built APK's manifest keeps its protections and opens nothing else); the release runs both.
+
+### 2.6.1 `apps/updater` (vault-updater)
+
+The update service of an installed copy (Windows, the service `VaultUpdater`, LocalSystem),
+installed by `apps/desktop/installer/vault.iss`. `src/engine.rs` decides (a signed, newer
+release's own installer only; downloaded, checked, held unwritable while it starts; once no
+copy of Vault runs, by itself or after Install now) behind a `Machine` trait, tested in
+`src/engine/tests.rs` with releases signed by test keys; `src/service.rs` is the service control
+manager's side, the pipe's thread and the real `Machine`. No `unsafe`: the Windows calls are in
+`vault_platform::update_service`. It takes no path, link or argument from anyone
+(THREAT_MODEL.md §2.2, docs/ARCHITECTURE.md "Three ways to run it"). Tests: `cargo test -p
+vault-updater`; nothing installs a service, touches HKLM or needs an administrator.
 
 ### 2.7 `crates/sync-wire` and `apps/server`
 
@@ -505,7 +525,9 @@ The APK and the browser build have their own scripts, `apps/mobile-android/build
    looked at by the desktop and the phone every hour while they run and on the **Check for
    updates** button, a setting on by default so a fix reaches everyone, told on each app's
    first screen with its switch (docs/PRIVACY.md); the phone may take them from its sync
-   server instead; `vault_platform::updates`), with the desktop app taking the browser
+   server instead; an installed desktop copy leaves them to its update service, `apps/updater`,
+   whose hourly look and installing are the computer's two switches;
+   `vault_platform::updates`), with the desktop app taking the browser
    extension's zip of that release when it is newer than the extension it has (unless the
    person chose a folder of theirs), checked against the size and SHA-256 the release's
    signed manifest lists (`vault_platform::extension_source`). Every updater fails closed: a
@@ -556,10 +578,14 @@ The APK and the browser build have their own scripts, `apps/mobile-android/build
   commit of the maintainer's and the pull request closed, so every commit on `main` has the one
   author.
 - Releases: bump the version in every app (`.github/workflows/release.yml` lists the files),
-  add the phone's notes for it (`apps/mobile/ui/app.slint`, with its pt_BR translation) and
-  write its section in `CHANGELOG.md`; the push to `main` builds, signs and publishes
-  `v<version>` (the desktop exe, the CLI, the server for Linux and Windows and its image on
-  ghcr.io, the APK, the extension, and `manifest.json` with its signature), once the
+  add the phone's notes for it (`apps/mobile/ui/app.slint`, with its pt_BR translation), add
+  the desktop's notes for it the same way (`WhatsNew.releases` in
+  `apps/desktop/ui/whats_new.slint`, newest first, with its pt_BR translation: the card every
+  copy shows once it has updated) and write its section in `CHANGELOG.md`; the push to `main`
+  builds, signs and publishes `v<version>` (the desktop's installer `Vault-Setup-<version>.exe`
+  with the update service, its portable zip and its exe, the CLI, the server for Linux and
+  Windows and its image on ghcr.io, the APK, the extension, and `manifest.json` with its
+  signature), once the
   maintainer approves the run's two signing jobs (the APK's and the manifest's,
   docs/CODE_SIGNING.md).
 - The manifest keys are in `RELEASE_KEYS` (`crates/sync-wire/src/releases.rs`) and pinned by

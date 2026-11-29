@@ -59,6 +59,7 @@ was removed. It is done on a computer (the desktop app's Emergency kit page or
 | A10 | Someone on the network who reaches the sync server, with no device key | Floods it, opens connections and never finishes a request, sends huge or slow requests, guesses invites, races requests, uses a leaked admin invite | **Yes**: unsigned requests and failures are rate-limited per address (an IPv6 /64 counts as one), a copy is read only once its whole signature is checked (64 KiB for any other body), open connections are capped in all and per address and closed when the headers or the reading of an answer stall, requests in flight and their time are capped, invites are 128 random bits used once under one lock, an admin invite only starts a new vault, an enrolled device's place can't be taken by another enrollment (docs/SERVER.md, "How it holds up") |
 | A11 | A website saved in the vault, with the website icons on | Its page links to, or redirects to, this computer or the local network (a router's page, a service on localhost) | **Yes**: a site on the internet makes the icon fetcher reach public addresses only, checked at each name lookup; a site saved with a local address is asked only where its name pointed when the fetch began |
 | A12 | Someone who takes a token of the project's GitHub account, pushes to it, or tampers with its releases or its CI | Swaps or adds a file in a release, publishes a release of their own making, runs a workflow, hides a release | **Partially**: the apps take a release, and any file of it, only with its manifest signed by the manifest key (CRYPTO.md §9), which only a release run on `main` gets, after the maintainer's approval for that run (admins included); the workflow checks the signature with the apps' own keys before publishing, and published releases are immutable. **Not stopped**: whoever holds the whole account, approval included, or the maintainer's signing folder with its passwords, can sign a release the apps take; anyone in control of GitHub can withhold one (docs/CODE_SIGNING.md) |
+| A13 | A program running as a standard user on a computer where Vault is installed | Talks to the update service's pipe, squats its name, plants files or links in `%ProgramData%`, races the installer's download, hopes for an older release | **Yes**: the service takes no path, link or argument from anyone, only a signed, newer release's own installer, into a folder only SYSTEM and Administrators can write, checked again through a handle nobody can write while it starts (§2.2) |
 
 ### 2.1 A hostile sync place (A2, A3), as tested
 
@@ -88,6 +89,94 @@ on another device, which takes nothing without the master password and a typed S
 That is denial of service, out of scope (§4). Found by these tests: the phone app doesn't say
 when it refuses a copy, and neither app names a copy it couldn't read (only the device's last
 sync shows it).
+
+### 2.2 The update service of an installed copy (A13)
+
+An installed Vault (`Vault-Setup-<version>.exe`, Program Files) carries `vault-updater.exe`, a
+Windows service running as **LocalSystem** (`apps/updater`). It is the only part of Vault with
+that much power, so everything about it is chosen for an attacker who already runs code as a
+standard user on the same computer and wants SYSTEM, or wants to keep an old, vulnerable Vault
+in place.
+
+- **What it takes.** It downloads only GitHub's newest release of the project, and takes it only
+  with `manifest.json` signed by one of `RELEASE_KEYS` and naming its version (CRYPTO.md §9);
+  only when that version is newer than the service's own (never the same, never older: no
+  downgrade); only that release's `Vault-Setup-<version>.exe`, at the size and SHA-256 the
+  manifest lists (at most 192 MiB). Anything else is refused, the computer left as it was.
+- **What the app may ask.** A pipe, `\\.\pipe\vault-updater`, made by the service: owned by
+  SYSTEM, open to SYSTEM and Administrators, and to interactive users for reading and writing
+  data only (`FILE_GENERIC_READ | FILE_WRITE_DATA`: not `FILE_CREATE_PIPE_INSTANCE`), one
+  instance, remote clients refused. A message is one of seven fixed words (`status`, `check`,
+  `install`, `auto-check on|off`, `auto-install on|off`), compared byte for byte, at most 32
+  bytes; anything else gets the status and does nothing. **It never takes a path, a link, a file
+  name or an argument from a client**, so no client can make it download, run or write anything
+  of the client's choosing. The worst an interactive user can do through it is ask for a look,
+  install the newest signed release now (once no copy of Vault runs), or turn the computer's
+  looking or installing by itself off, which only delays an update (see "Not covered").
+- **Pipe squatting.** A program that takes the pipe's name while the service is stopped could
+  answer the app. The app checks the pipe's owner is SYSTEM before it says anything, which a
+  standard user can't make a pipe's owner; the service creates the pipe with
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, so it never shares a name someone took first (it tries again
+  later). A squatter could at most lie to the app about the update's state; the app sends it
+  nothing secret, and nothing it answers is run or opened.
+- **The download folder.** `%ProgramData%\Vault\updates`. Users may make folders in
+  `%ProgramData%`, so before every download the service checks that neither
+  `%ProgramData%\Vault` nor `updates` is a link (a symbolic link or a junction: opened with
+  `FILE_FLAG_OPEN_REPARSE_POINT` and its attributes read) and that both belong to SYSTEM or
+  Administrators, and gives both an access list of SYSTEM and Administrators only, nothing
+  inherited. A folder that fails the check is refused: nothing is downloaded (the app shows the
+  failure). The installer creates `%ProgramData%\Vault` as an administrator; one a user made
+  before Vault was installed stays theirs and is refused until an administrator deletes it.
+- **TOCTOU.** The installer is written with a handle that lets others only read it, created new
+  (never through an existing file or link), hashed as it is written and again from disk, and
+  checked a third time just before it runs, through a handle that lets nobody write, delete or
+  rename it (not even an administrator's program) while it is held; the installer is started
+  while that handle is open, and the system's own image section keeps it unchanged afterwards.
+  Only SYSTEM and Administrators can write in the folder in the first place.
+- **What it runs.** Only that file, with fixed arguments (`/VERYSILENT /SUPPRESSMSGBOXES
+  /NORESTART /SP- /FORCECLOSEAPPLICATIONS /LOG=<the folder>\install.log`), never anything a
+  client said. An installer that ends without installing is not run again by itself (Install
+  now still may), so a broken release can't loop.
+- **DLL planting.** The service's program is in Program Files (administrators only); it loads
+  DLLs by name from System32 only (`process::restrict_dll_search`, and the linker's
+  `/DEPENDENTLOADFLAG`, checked by `check-exe.ps1`). The installer runs from the protected
+  download folder, where nobody else can put a DLL beside it.
+- **No files of its own elsewhere.** The service writes nothing outside the checked folder (no
+  log of its own: a log file someone replaced with a link would let SYSTEM write anywhere).
+- **The uninstaller** deletes `%ProgramData%\Vault` only when neither it nor `updates` is a
+  link.
+- **Not covered.** An administrator (A9) can do anything, the service included. Any interactive
+  user can turn off the computer's looking or installing by itself (the app says the switches
+  are for everyone on the computer); a release with a vulnerability stays until a newer one is
+  out. Whoever holds the manifest key and the maintainer's approval (A12) can sign a release
+  this service installs as SYSTEM: the same trust every updater gives its publisher, which
+  Authenticode (pending, docs/CODE_SIGNING.md) will narrow further once the installer is
+  signed and checked.
+
+### 2.3 A portable copy (`portable` next to the program)
+
+A portable copy keeps everything it writes in `data\` next to its program
+(`vault_platform::install_mode`), so it can run from a USB stick. Its trade-offs, told once when
+it first starts and in its `README.txt`:
+
+- **Its program can be changed by any program of the user** (or of anyone who has the stick),
+  where the installed version's can't. Malware could replace `vault-desktop.exe` with one that
+  records the master password. The vault itself is as protected as anywhere (A1: the master
+  password **and** the Secret Key), but typing the master password into a replaced program on a
+  computer you don't trust gives it away. Don't use a portable copy on a computer you don't
+  trust.
+- **The Secret Key is not on the stick.** It stays in each computer's credential store (under
+  the TPM where there is one), so a lost stick with the vault on it is A1, not worse. What only
+  one computer can open (Windows Hello's wrapped keys, files sealed with DPAPI, the browser
+  host's manifests) is kept per computer (`data\pc\<id>`); on another computer it is simply
+  missing, never used.
+- **No automatic updates.** It looks for releases like a loose copy, but installs one only when
+  the person clicks Install now (the same signed-manifest checks as `self_update`), so a fix
+  reaches it later than an installed copy.
+- **Registrations are per computer and off by default**: starting at sign-in, `.vault` files,
+  the browser extension's native host and SSH_AUTH_SOCK change that computer's registry for its
+  user only, and only when turned on there; they never follow the stick to another computer, and
+  a portable copy never moves an installed copy's start at sign-in or file type to itself.
 
 ## 3. Malware: the most realistic scenario
 

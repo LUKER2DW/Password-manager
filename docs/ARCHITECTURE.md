@@ -275,7 +275,9 @@ Full design: [spec/SYNC.md](spec/SYNC.md). In short:
 - A file is taken only as the manifest lists it (size and SHA-256): the phone's package, the
   browser extension's zip the desktop app keeps, and the desktop app's own program
   (`vault-desktop.exe`).
-- The desktop app replaces itself (`vault_platform::self_update`, `controller/updates.rs`):
+- A portable or loose copy of the desktop app replaces itself (`vault_platform::self_update`,
+  `controller/updates.rs`; a portable one only on a click); an installed one is updated by the
+  update service instead (below, "Three ways to run it"):
   the release read again and its manifest checked again, the program downloaded into
   `vault-desktop.exe.download` next to the running one (same folder, same volume) with its size
   capped and its SHA-256 checked as it comes and again on disk, then the running program
@@ -289,6 +291,81 @@ Full design: [spec/SYNC.md](spec/SYNC.md). In short:
   in the release workflow; `tools/release/make-manifest-keys.ps1` makes the keys
   (docs/CODE_SIGNING.md). Windows Authenticode signing through the SignPath Foundation is
   pending; every Windows program already carries the same version information.
+
+### Three ways to run it (Windows)
+
+The same `vault-desktop.exe` runs three ways; `vault_platform::install_mode` tells which when
+it starts, and the app (`controller/distribution.rs`) follows:
+
+| | Installed | Portable | Loose |
+|---|---|---|---|
+| How it got there | `Vault-Setup-<version>.exe` (Inno Setup, `apps/desktop/installer/vault.iss`), as an administrator | `Vault-portable-<version>.zip`, unzipped anywhere | `vault-desktop.exe` downloaded on its own, or a build |
+| Told by | its folder is the one the installer recorded, `HKLM\Software\Vault\InstallDir` | a file named `portable` next to the program | neither |
+| Its files | `%LOCALAPPDATA%\vault` for each user | `data\` next to the program, nothing elsewhere; what only one computer opens in `data\pc\<id>` | `%LOCALAPPDATA%\vault` |
+| The Secret Key | each computer's credential store (under its TPM where there is one), in every mode: never in `data\` | | |
+| Updates | the update service installs them, for everyone on the computer | looked for as before; installed on a click (Install now) | the program replaces itself (`self_update`) |
+| What changes Windows | as a loose copy: `.vault` files and the start at sign-in follow the program | off until turned on, then on that computer only; never takes over another copy's | `.vault` files follow the program at each start |
+| Told once | | what portable means, and its warning | that the installer or the portable zip would serve better |
+
+The installer puts the app, the `vault` command (optionally on PATH for every user) and the
+update service in `C:\Program Files\Vault`, where only an administrator can change them, with
+a Start menu shortcut (and a desktop one if chosen), in English or Brazilian Portuguese. LZMA2
+in one solid block, only those three programs and the licence. Its uninstaller stops and
+removes the service, the shortcuts, the PATH entry and the HKLM keys, `%ProgramData%\Vault`
+(unless it is a link), and for the user who uninstalls what the app registered for them (start
+at sign-in, `.vault` files, the browser extension's host, SSH_AUTH_SOCK) when it names this
+installation; other users' registrations point at a program that is gone until they turn them
+off. Each user's `%LOCALAPPDATA%\vault` and every vault file are kept.
+
+**The update service** (`apps/updater`, `vault-updater.exe`, the service `VaultUpdater`,
+LocalSystem, started at boot, restarted a minute after it fails). Two threads: one answers the
+pipe, the other turns every 20 seconds. Its decisions live in `engine.rs` behind a `Machine`
+trait (tested with releases signed by test keys); the Windows calls that need `unsafe` are in
+`vault_platform::update_service`, so the service's crate forbids `unsafe`.
+
+1. Every hour (the first look two minutes after it starts), unless the computer's choice
+   `HKLM\Software\Vault\Updates\CheckAutomatically` is 0, or when an app asks: GitHub's
+   newest release, its manifest and signature (`vault_platform::updates`), checked against
+   `RELEASE_KEYS`; nothing more unless that release is newer than the service (which is always
+   the app's version: they are installed together).
+2. `%ProgramData%\Vault\updates` checked and given its access list (`prepare_folder`), older
+   installers removed, `Vault-Setup-<version>.exe` downloaded at most its listed size and
+   checked by SHA-256 as it comes and on disk (`self_update::download_checked`).
+3. Ready. With `InstallAutomatically` 1 (the default), or once an app asked Install now, it
+   waits until no `vault-desktop.exe` or `vault.exe` runs from the install folder in any
+   session, checks the file a third time through a handle that keeps it unwritable, and starts
+   it: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /FORCECLOSEAPPLICATIONS /LOG=…`.
+4. The installer stops the service (`net stop` in its `PrepareToInstall`; the installer, not
+   in any job of the service's, goes on), replaces the programs, points the service at them
+   again and starts it. The new service, now at the release's version, finds nothing newer and
+   empties the folder. An installer that ended while the service still runs didn't install:
+   told as a failure, and not run again by itself.
+
+**Installing while the app runs.** The service never installs while a copy of Vault runs (a
+browser's native host lasts a moment per message, and `/FORCECLOSEAPPLICATIONS` closes one
+that starts during the install). In the app, an update ready shows as "Version X is downloaded
+and checked", with **Close and install**: the service is told to install, the vault locks as
+Lock now does, Windows' notification says to open Vault again in a minute, and the app quits.
+Later leaves it to the next time no copy runs (or, with installing by itself off, to Install
+now). The service doesn't start the app again afterwards: that would mean starting a program
+in a user's session from SYSTEM, which it is kept from doing.
+
+**The machine-wide choices.** In an installed copy, Settings → About's two switches ("Look for
+updates by itself", "Install updates by itself") are the computer's, and say so: the app sends
+`auto-check on|off` and `auto-install on|off` to the service, which writes them under
+`HKLM\Software\Vault\Updates` (only SYSTEM and administrators can write there); the installer
+writes the defaults (both on) and keeps them on an upgrade. Any interactive user may change
+them: turning them off only delays updates, and is shown to everyone in About. The app's own
+per-user settings of the same name apply to portable and loose copies only. An installed app
+asks GitHub nothing itself: the newer browser extension comes with the new version of the app.
+
+**What's new.** The device state keeps the version that last ran (`last_app_version`). A
+start on a newer one keeps `whats_new` until it is read: an alert in the title bar ("Vault
+updated to X"), Windows' own notification three seconds after the start, and the card
+(`ui/whats_new.slint`) with that version's notes and, with Earlier, those since the version
+before. Settings → About opens the card at any time. The notes are written in `.slint` through
+`@tr()`, so they are translated like every other text; each release adds its own
+(AGENTS.md §4.3).
 
 ## 7. User interface: native Rust with Slint
 

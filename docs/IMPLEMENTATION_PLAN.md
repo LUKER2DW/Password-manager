@@ -1368,6 +1368,33 @@ password's row; every editor in sections under a large icon tile).
 - ✅ U48. The phone's security log: each line's tag (this app, the phone's autofill and
   passkeys, sync) and the device that wrote it, and pages with ‹ › (ten lines a page) instead
   of "Show older".
+- 🚧 U49. A portable copy (the maintainer's choice of 2026-11-29): the same
+  `vault-desktop.exe` and `vault.exe` with a file named `portable` beside them keep everything
+  in `data\` there (`vault_platform::install_mode`, `paths::app_dir`), what one computer only
+  opens in `data\pc\<id>` (Windows Hello's wrapped keys, DPAPI-sealed files, the browser
+  host's manifests), the Secret Key in each computer's credential store. Registrations off by
+  default and per computer (the browser link on where its registration names this copy;
+  `.vault` files on a switch in Settings → Appearance; the start at sign-in never moved to
+  it). No updates by itself: looked for, installed on Install now (`self_update`). Told once
+  (`HowItRunsDialog`). Release: `Vault-portable-<version>.zip` (Vault\ with both programs,
+  `portable` and `README.txt`). Left: hand tests (the swap on a stick, a second computer).
+- 🚧 U50. The installer and the update service: `apps/desktop/installer/vault.iss` (Inno
+  Setup 6, per-machine into Program Files, LZMA2 solid, English and Brazilian Portuguese,
+  Start menu and optional desktop shortcut, the `vault` command optionally on PATH, a clean
+  uninstaller, a SignTool hook); `apps/updater` (`vault-updater.exe`, the service
+  `VaultUpdater`, LocalSystem): signed, newer releases only, their installer downloaded into
+  `%ProgramData%\Vault\updates` (checked, protected), run silently once no copy of Vault runs;
+  the app asks it over a pipe of fixed words (`vault_platform::update_service`), its two
+  switches the computer's choices (HKLM), Close and install. The loose program tells once that
+  the installer would serve better. Release: `Vault-Setup-<version>.exe`, Inno Setup pinned by
+  version and SHA-256. Design and threats: ARCHITECTURE.md ("Three ways to run it"),
+  THREAT_MODEL.md §2.2. Left: hand tests as an administrator (install, upgrade by the service,
+  uninstall), Authenticode once SignPath signs.
+- 🚧 U51. What's new after every update (all three ways): the version that last ran kept in
+  the device state; a start on a newer one puts "Vault updated to X" in the title bar's
+  alerts, Windows' own notification, and the card of its notes (`ui/whats_new.slint`,
+  translated through `@tr()`, with Earlier for the versions since the one before); Settings →
+  About opens it at any time. Each release adds its notes (AGENTS.md §4.3).
 
 The maintainer's fourth round (2026-11-29). U49–U51 (the portable build, the installer with
 its update service, what's new after an update) are a delegated batch of their own.

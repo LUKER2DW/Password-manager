@@ -65,6 +65,26 @@ planned and not supported yet (the server aside); macOS comes after it.
 | [`crates/sync-wire`](crates/sync-wire) | The signed requests devices and the sync server exchange |
 | [`docs`](docs) | Threat model, architecture, design, plans and the normative specs |
 
+## Installing it (Windows)
+
+Each release has three ways to run the desktop app; take one from the
+[releases page](https://github.com/LUKER2DW/Password-manager/releases/latest):
+
+- **The installer, `Vault-Setup-<version>.exe`** (the safest). It puts Vault in Program Files
+  for everyone on the computer, where only an administrator can change it, so a program you
+  run by mistake can't replace it. A small update service installs each new version once Vault
+  is closed (or when you press Install now); Settings → About turns that off.
+- **The portable zip, `Vault-portable-<version>.zip`.** Unzip it anywhere, a USB stick
+  included. Everything it keeps stays in its folder, it changes nothing on the computer unless
+  you ask, and it installs a new version when you click. Your Secret Key stays on each
+  computer you use it on, never on the stick. Any program can change a portable copy's
+  files, so don't type your master password on a computer you don't trust. Its README.txt
+  says more.
+- **`vault-desktop.exe` on its own.** Run it from where you saved it; it replaces itself when
+  a new version is out.
+
+Each one tells you, after an update, what the new version brings.
+
 ## Building and trying it
 
 Rust's stable toolchain (pinned in `rust-toolchain.toml`) is all the desktop app and the CLI

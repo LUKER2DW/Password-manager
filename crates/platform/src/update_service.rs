@@ -7,7 +7,7 @@
 //! for the whole computer. It never takes a path, a link, a file or an argument from the app:
 //! what it downloads comes from the project's newest release, taken only with its manifest
 //! signed by `releases::RELEASE_KEYS`, and only that release's installer, at the size and
-//! SHA-256 the manifest lists (THREAT_MODEL.md §2.6, docs/ARCHITECTURE.md).
+//! SHA-256 the manifest lists (THREAT_MODEL.md §2.2, docs/ARCHITECTURE.md).
 //!
 //! - The pipe (`\\.\pipe\vault-updater`) is made by the service with an access list of its own:
 //!   SYSTEM and Administrators, and interactive users allowed to read and write but not to make

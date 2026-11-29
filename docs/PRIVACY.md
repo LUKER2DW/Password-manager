@@ -20,6 +20,17 @@ off. Anything not listed here is not sent.
 | A Brazilian postal code (CEP): its eight digits, nothing else | ViaCEP (`viacep.com.br`) | When you press **Fill in from the CEP** on an identity | Only when you do |
 | Your vault, sealed (the same encrypted file, never your keys) | Your own folder, WebDAV host or sync server | When the vault opens, after each save, every 5 minutes and when you press **Sync now** | Off until you set sync up (**Settings → Sync**) |
 
+**Installed with the installer**, the app itself asks GitHub nothing about updates: Vault's
+update service does, for the whole computer.
+
+| What is sent | To | When | On or off |
+|---|---|---|---|
+| The same anonymous request for the project's newest release, its `manifest.json` and signature; when the release is newer, its installer (`Vault-Setup-<version>.exe`) | GitHub (`api.github.com`, `github.com` and GitHub's file store) | Two minutes after the computer starts, then once an hour, and when someone presses **Check for updates** | **On by default** (the installer's last page says so). **Settings → About → Look for updates by itself** turns it off for everyone on the computer; **Install updates by itself** off, the installer is still downloaded and checked but installed only on **Install now**. Uninstalling Vault removes the service |
+
+The service sends nothing about you, your vaults or this computer beyond what any download
+does (your address, the user agent `vault-password-manager`). A **portable copy** asks GitHub as
+the app does above, and downloads the new program only when you press **Install now**.
+
 The browser extension's link to the app is a local pipe on your computer, off by default.
 Links the app opens (a release page, a website) open in your browser when you click them.
 
