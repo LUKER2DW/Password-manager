@@ -1,8 +1,11 @@
 # Releases. Every push to main that changes an app builds all of them from that commit:
 #  - the phone app's APK, signed with the release key when the run publishes (else with a key
 #    made for that run, so the build is still tried end to end);
-#  - the desktop app for Windows (vault-desktop.exe, one file: it is also the browser
-#    extension's native host) and the `vault` command;
+#  - the desktop app for Windows three ways: its installer Vault-Setup-<version>.exe (Inno
+#    Setup: the app, the `vault` command and the update service vault-updater.exe, for the
+#    whole computer), the portable zip Vault-portable-<version>.zip, and vault-desktop.exe on
+#    its own (one file: it is also the browser extension's native host; what a portable or
+#    loose copy updates itself with), with the `vault` command;
 #  - the sync server for Linux (x64, arm64) and Windows;
 #  - the browser extension, as a zip to load unpacked.
 # Each run keeps them as artifacts, with a provenance attestation for every file. When the
@@ -14,9 +17,10 @@
 # tools/release): the apps take a release only with that signature, by one of the keys they
 # carry (vault_sync_wire::releases::RELEASE_KEYS). To release: bump the version in
 # apps/mobile/Cargo.toml, apps/mobile-android/Cargo.toml, apps/desktop/Cargo.toml,
-# apps/cli/Cargo.toml, apps/server/Cargo.toml and apps/extension/manifest.json (the run refuses
-# them unequal), add the phone's notes (apps/mobile/ui/app.slint) and the CHANGELOG.md section,
-# push to main. The phones and the desktop app find it by themselves within the hour.
+# apps/cli/Cargo.toml, apps/server/Cargo.toml, apps/updater/Cargo.toml and
+# apps/extension/manifest.json (the run refuses them unequal), add the phone's notes
+# (apps/mobile/ui/app.slint), the desktop's (apps/desktop/ui/whats_new.slint) and the
+# CHANGELOG.md section, push to main. The phones and the desktop app find it by themselves within the hour.
 #
 # The signing keys live only in the secrets of the `android-release` environment, which GitHub
 # hands to jobs running for main alone (the environment's branch policy), and only once the
@@ -42,6 +46,7 @@ on:
       - "apps/mobile/**"
       - "apps/mobile-android/**"
       - "apps/server/**"
+      - "apps/updater/**"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -93,7 +98,7 @@ jobs:
             echo "::error file=apps/mobile-android/Cargo.toml::No version"
             exit 1
           fi
-          for file in apps/mobile/Cargo.toml apps/desktop/Cargo.toml apps/cli/Cargo.toml apps/server/Cargo.toml; do
+          for file in apps/mobile/Cargo.toml apps/desktop/Cargo.toml apps/cli/Cargo.toml apps/server/Cargo.toml apps/updater/Cargo.toml; do
             if [ "$(crate_version "$file")" != "$version" ]; then
               echo "::error file=$file::Its version is not $version, as in apps/mobile-android/Cargo.toml"
               exit 1
@@ -242,7 +247,7 @@ jobs:
       - name: Toolchain
         run: rustup show active-toolchain
       - name: Build
-        run: cargo build --release --locked -p vault-desktop -p vault-cli -p vault-server
+        run: cargo build --release --locked -p vault-desktop -p vault-cli -p vault-server -p vault-updater
       # ASLR, DEP, Control Flow Guard and DLLs from System32 only (.cargo/config.toml) in every
       # exe, or nothing ships.
       # And the version information (apps/windows-version-info.rs). -Authenticode joins once the
@@ -253,14 +258,77 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: >-
           apps/desktop/check-exe.ps1
-          -Exe target/release/vault-desktop.exe, target/release/vault.exe, target/release/vault-server.exe
+          -Exe target/release/vault-desktop.exe, target/release/vault.exe, target/release/vault-server.exe, target/release/vault-updater.exe
           -Version $env:VERSION
+      # Inno Setup, pinned by version and SHA-256 (the runner image carries one too, at
+      # whatever version the image has), installed into a folder of the job's own.
+      - name: Inno Setup
+        shell: pwsh
+        env:
+          INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe
+          INNO_SHA256: 9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup.exe"
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $setup
+          $got = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
+          if ($got -ne $env:INNO_SHA256) {
+            Write-Output "::error::Inno Setup's installer isn't the one pinned (SHA-256 $got)"
+            exit 1
+          }
+          $dir = Join-Path $env:RUNNER_TEMP "inno"
+          $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "/DIR=$dir")
+          if ($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $dir "ISCC.exe"))) { exit 1 }
+          "ISCC=$(Join-Path $dir 'ISCC.exe')" >> $env:GITHUB_ENV
+      # The installer: the programs checked above, for the whole computer, with the update
+      # service (apps/desktop/installer/vault.iss). SignPath, once it signs the programs,
+      # signs it too (/DSignTool, docs/CODE_SIGNING.md).
+      - name: Installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $bin = Resolve-Path target/release
+          $out = New-Item -ItemType Directory -Force target/installer
+          Push-Location apps/desktop/installer
+          & $env:ISCC /Q "/DVersion=$env:VERSION" "/DBin=$bin" "/DOut=$($out.FullName)" vault.iss
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit 1 }
+          Get-Item "target/installer/Vault-Setup-$env:VERSION.exe"
+      # The portable zip: a folder Vault with both programs, the `portable` marker and its README.
+      - name: Portable zip
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "portable"
+          $dir = New-Item -ItemType Directory -Force (Join-Path $root "Vault")
+          Copy-Item target/release/vault-desktop.exe $dir
+          Copy-Item target/release/vault.exe $dir
+          Copy-Item apps/desktop/portable/README.txt $dir
+          New-Item -ItemType File -Force (Join-Path $dir "portable") | Out-Null
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path (Join-Path $root "Vault") -DestinationPath "out/Vault-portable-$env:VERSION.zip" -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path "out/Vault-portable-$env:VERSION.zip"))
+          $names = $zip.Entries | ForEach-Object FullName | Sort-Object
+          $zip.Dispose()
+          $names
+          $want = @("Vault/README.txt", "Vault/portable", "Vault/vault-desktop.exe", "Vault/vault.exe")
+          if (Compare-Object ($names -replace '\\', '/') $want) {
+            Write-Output "::error::The portable zip doesn't hold what it should"
+            exit 1
+          }
       # Names without the version: a new one replaces the old file in place, and the browsers
       # and Explorer keep pointing at it.
       - name: Collect
         shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "target/installer/Vault-Setup-$env:VERSION.exe" out/
           Copy-Item target/release/vault-desktop.exe out/vault-desktop.exe
           Copy-Item target/release/vault.exe out/vault.exe
           Copy-Item target/release/vault-server.exe out/vault-server-windows-x64.exe
@@ -491,7 +559,10 @@ jobs:
           cat >> "$notes" << EOF
 
           ### Downloads
-          - **Desktop (Windows x64):** \`vault-desktop.exe\`, one file: run it. It is also what the browser extension talks to. It needs the Microsoft Visual C++ runtime (\`vc_redist.x64.exe\`), which most computers already have; a copy of its DLL beside the exe is ignored, on purpose. Not signed for Windows yet, so SmartScreen may ask first (More info → Run anyway).
+          - **Desktop (Windows x64), installed:** \`Vault-Setup-$VERSION.exe\` puts Vault in Program Files for everyone on the computer, where only an administrator can change it, with a small update service that installs new versions once Vault is closed. The safest choice.
+          - **Desktop, portable:** \`Vault-portable-$VERSION.zip\`: unzip it anywhere (a USB stick); everything it keeps stays in its folder, and it updates on a click. See its README.txt.
+          - **Desktop, one file:** \`vault-desktop.exe\`: run it from where you saved it; it replaces itself on updates. It is also what the browser extension talks to.
+          - The desktop programs need the Microsoft Visual C++ runtime (\`vc_redist.x64.exe\`), which most computers already have; a copy of its DLL beside the exe is ignored, on purpose. Not signed for Windows yet, so SmartScreen may ask first (More info → Run anyway).
           - **Phone (Android, 64-bit ARM):** \`vault-mobile-android-$VERSION.apk\`, signed with the release certificate (SHA-256 \`$RELEASE_CERTIFICATE\`). Phones find it by themselves within the hour (Settings → About and updates), from GitHub or from a sync server that follows the releases.
           - **Browser extension (Chrome, Edge, Firefox):** \`vault-extension-$VERSION.zip\` (Chrome, Edge and the other Chromium browsers). Turn the link on in the desktop app first (Settings → Browser extension). Chrome and Edge: unzip it, open \`chrome://extensions\`, turn on Developer mode, choose *Load unpacked*. Firefox 153+: \`vault-extension-firefox-$VERSION.zip\`: open \`about:debugging#/runtime/this-firefox\`, choose *Load Temporary Add-on…* and pick that zip (it stays until Firefox closes; not signed by Mozilla yet).
           - **Sync server:** the image \`$image:$VERSION\` (amd64, arm64), or the program \`vault-server-linux-x64\`, \`vault-server-linux-arm64\`, \`vault-server-windows-x64.exe\`. With \`--app-updates $GITHUB_REPOSITORY\` (as in \`apps/server/compose.yaml\`) it hands each new phone app to your phones by itself.
