@@ -194,6 +194,7 @@ fn unpack(packed: &[u8]) -> Result<SecretBuffer> {
 
 /// Windows' prompt, on this thread.
 fn ask(words: &PromptWords) -> Result<Prompted> {
+    // codeql[rust/hard-coded-cryptographic-value] No password: only the user name filled in.
     let filled = pack(0, USER_NAME, "")?;
     let caption = wide(&words.windows_caption);
     let message = wide(&words.windows_message);
