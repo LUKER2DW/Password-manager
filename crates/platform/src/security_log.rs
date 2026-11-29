@@ -12,7 +12,11 @@
 //! happened, when, the site and the item's title, and a short detail (how it was unlocked,
 //! what the extension was given, a device's name, an export's format).
 //!
-//! Bounded: at most [`MAX_ENTRIES`], the oldest dropped first. A file that doesn't open with
+//! Each entry also says where it was done: this device's name and its address on the local
+//! network ([`here`]; found without sending anything).
+//!
+//! Bounded: entries older than [`KEEP_DAYS`] are dropped at the next unlock (only the open
+//! vault reads their dates), and at most [`MAX_ENTRIES`] are kept, the oldest dropped first. A file that doesn't open with
 //! the vault (damaged, its key replaced) is set aside as `….unreadable` and a new log starts
 //! with an entry that says so; clearing leaves one entry saying when it was cleared. Malware
 //! running as the person can still delete the file or add entries of its own (the public key
@@ -32,6 +36,8 @@ use vault_core::{
 pub const PURPOSE: &str = "security-log";
 /// The most entries kept: the oldest go first.
 pub const MAX_ENTRIES: usize = 500;
+/// How long an entry is kept: two weeks, then it goes at the next unlock.
+pub const KEEP_DAYS: i64 = 14;
 /// The longest site, title or detail kept, in characters.
 pub const MAX_TEXT: usize = 200;
 const VERSION: u8 = 1;
@@ -127,15 +133,77 @@ pub mod restarted {
 }
 
 /// One entry. Never a secret: no password, code, key or item contents but its title.
+/// One entry. The site, title and detail are cut to [`MAX_TEXT`] characters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
-    /// Unix seconds.
+    /// When (Unix seconds).
     pub at: i64,
-    /// One of [`kind`].
+    /// What happened ([`kind`]).
     pub kind: u16,
     pub site: String,
     pub title: String,
     pub detail: String,
+    /// Where it was done: this device's name and local address ([`here`]), filled in as the
+    /// entry is written. (Entries of version 2; older ones read with it empty.)
+    pub place: String,
+}
+
+/// An entry as version 1 wrote it, before `place`.
+#[derive(Deserialize)]
+struct EventV1 {
+    at: i64,
+    kind: u16,
+    site: String,
+    title: String,
+    detail: String,
+}
+
+impl EventV1 {
+    fn upgrade(self) -> Event {
+        Event {
+            at: self.at,
+            kind: self.kind,
+            site: self.site,
+            title: self.title,
+            detail: self.detail,
+            place: String::new(),
+        }
+    }
+}
+
+/// An entry's bytes read back: as written now, else as version 1 wrote them (shorter: they
+/// end where `place` would start, so they never read as the current layout).
+fn decode(plain: &[u8]) -> Option<Event> {
+    postcard::from_bytes::<Event>(plain).ok().or_else(|| {
+        postcard::from_bytes::<EventV1>(plain)
+            .ok()
+            .map(EventV1::upgrade)
+    })
+}
+
+/// This device as an entry names it: its name and its address on the local network (the
+/// address its traffic would leave from: a UDP socket pointed at a documentation address
+/// picks the route and sends nothing), each left out when unknown.
+pub fn here() -> String {
+    let name = std::env::var("COMPUTERNAME")
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    let address = local_address();
+    match (name, address) {
+        (Some(name), Some(address)) => format!("{name} · {address}"),
+        (Some(name), None) => name,
+        (None, Some(address)) => address,
+        (None, None) => String::new(),
+    }
+}
+
+fn local_address() -> Option<String> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    // TEST-NET-1 (RFC 5737): never routed anywhere; connecting a UDP socket sends nothing.
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then(|| ip.to_string())
 }
 
 impl Event {
@@ -146,7 +214,14 @@ impl Event {
             site: String::new(),
             title: String::new(),
             detail: String::new(),
+            place: String::new(),
         }
+    }
+
+    /// Where it was done, when not this device as [`here`] finds it.
+    pub fn place(mut self, place: &str) -> Self {
+        self.place = cut(place);
+        self
     }
 
     pub fn site(mut self, site: &str) -> Self {
@@ -236,7 +311,14 @@ impl SecurityLog {
     }
 
     fn seal(&self, public_key: &[u8; PUBLIC_KEY_LEN], event: &Event) -> Result<Vec<u8>> {
-        let plain = postcard::to_allocvec(event).context("writing an entry")?;
+        let plain = if event.place.is_empty() {
+            let mut stamped = event.clone();
+            stamped.place = cut(&here());
+            postcard::to_allocvec(&stamped)
+        } else {
+            postcard::to_allocvec(event)
+        }
+        .context("writing an entry")?;
         drop_box::seal_entry(public_key, &self.vault_id, &plain).context("sealing an entry")
     }
 
@@ -260,7 +342,10 @@ impl SecurityLog {
         let why = match self.load() {
             Ok(None) => None,
             Ok(Some(file)) => match DropBoxKey::open_for(vault, PURPOSE, &file.sealed_key) {
-                Ok(key) if key.public_key() == file.public_key => return Ok(key),
+                Ok(key) if key.public_key() == file.public_key => {
+                    self.drop_old(&key, vault, file, now);
+                    return Ok(key);
+                }
                 Ok(_) => Some(restarted::KEY_REPLACED),
                 Err(_) => Some(restarted::UNREADABLE),
             },
@@ -272,6 +357,22 @@ impl SecurityLog {
         }
         let first = why.map(|why| Event::new(kind::RESTARTED, now).detail(why));
         self.start(vault, first.as_ref())
+    }
+
+    /// Drops the entries older than [`KEEP_DAYS`] (an entry that doesn't open stays, as it
+    /// says something is wrong). The file is written only when something went.
+    fn drop_old(&self, key: &DropBoxKey, vault: &Vault, mut file: LogFile, now: i64) {
+        let oldest = now - KEEP_DAYS * 86_400;
+        let before = file.entries.len();
+        file.entries.retain(|sealed| {
+            key.open_entry(vault, sealed)
+                .ok()
+                .and_then(|plain| decode(&plain))
+                .is_none_or(|event| event.at >= oldest)
+        });
+        if file.entries.len() != before {
+            let _ = self.write(&file);
+        }
     }
 
     /// A new key pair and a log holding only `first`, if any.
@@ -305,7 +406,7 @@ impl SecurityLog {
             .map(|sealed| {
                 key.open_entry(vault, sealed)
                     .ok()
-                    .and_then(|plain| postcard::from_bytes::<Event>(&plain).ok())
+                    .and_then(|plain| decode(&plain))
                     .map_or(Line::Unreadable, Line::Event)
             })
             .collect())
@@ -389,7 +490,8 @@ mod tests {
         let fill = Event::new(kind::EXTENSION_GAVE, 3)
             .site("https://example.com")
             .title("Example mail")
-            .detail(gave::LOGIN);
+            .detail(gave::LOGIN)
+            .place("Test PC");
         assert!(log.record(&Event::new(kind::UNLOCK_FAILED, 1)).unwrap());
         assert!(log.record(&fill).unwrap());
         // The site and title aren't in the file in the clear.
@@ -426,7 +528,60 @@ mod tests {
 
         log.clear(&vault, 99).unwrap();
         let lines = log.read(&vault).unwrap();
-        assert_eq!(lines, [Line::Event(Event::new(kind::CLEARED, 99))]);
+        assert_eq!(lines.len(), 1);
+        assert!(matches!(&lines[0], Line::Event(e) if e.kind == kind::CLEARED && e.at == 99));
+    }
+
+    /// Entries say where they were done; those older than two weeks go at the next unlock;
+    /// an entry written before `place` existed still reads.
+    #[test]
+    fn entries_say_where_and_go_after_two_weeks() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = new_vault();
+        let log = SecurityLog::in_dir(dir.path(), &vault.id_hex());
+        let day = 86_400;
+        log.open(&vault, 0).unwrap();
+        log.record(&Event::new(kind::KIT_SHOWN, 0)).unwrap();
+        log.record(&Event::new(kind::EXPORTED, 10 * day)).unwrap();
+        log.record(&Event::new(kind::UNLOCKED, 20 * day).place("Phone"))
+            .unwrap();
+        // A version 1 entry, as an older app wrote it.
+        #[derive(Serialize)]
+        struct Old<'a> {
+            at: i64,
+            kind: u16,
+            site: &'a str,
+            title: &'a str,
+            detail: &'a str,
+        }
+        let mut file = log.load().unwrap().unwrap();
+        let old = postcard::to_allocvec(&Old {
+            at: 21 * day,
+            kind: kind::KIT_PRINTED,
+            site: "",
+            title: "",
+            detail: "",
+        })
+        .unwrap();
+        file.entries
+            .push(drop_box::seal_entry(&file.public_key, &vault.id_hex(), &old).unwrap());
+        log.write(&file).unwrap();
+
+        let lines = log.read(&vault).unwrap();
+        let read = events(&lines);
+        assert_eq!(read.len(), 4);
+        assert_eq!(read[0].kind, kind::KIT_PRINTED);
+        assert_eq!(read[0].place, "");
+        assert_eq!(read[1].place, "Phone");
+        assert_eq!(read[2].place, here());
+
+        // At an unlock on day 25, what is older than day 11 goes.
+        log.open(&vault, 25 * day).unwrap();
+        let kept: Vec<u16> = events(&log.read(&vault).unwrap())
+            .iter()
+            .map(|e| e.kind)
+            .collect();
+        assert_eq!(kept, [kind::KIT_PRINTED, kind::UNLOCKED]);
     }
 
     #[test]
@@ -455,7 +610,9 @@ mod tests {
         assert_eq!(
             lines,
             [Line::Event(
-                Event::new(kind::RESTARTED, 3).detail(restarted::KEY_REPLACED)
+                Event::new(kind::RESTARTED, 3)
+                    .detail(restarted::KEY_REPLACED)
+                    .place(&here())
             )]
         );
         assert!(log.path().with_extension("bin.unreadable").exists());
@@ -467,7 +624,9 @@ mod tests {
         assert_eq!(
             log.read(&vault).unwrap(),
             [Line::Event(
-                Event::new(kind::RESTARTED, 5).detail(restarted::UNREADABLE)
+                Event::new(kind::RESTARTED, 5)
+                    .detail(restarted::UNREADABLE)
+                    .place(&here())
             )]
         );
     }
