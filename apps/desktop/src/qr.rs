@@ -69,7 +69,82 @@ pub fn key_in_pixels(
     key_in_grey(&grey)
 }
 
+/// The largest side a picture is enlarged to for a second look.
+const MAX_ENLARGED_SIDE: u32 = 6000;
+
+/// Looks for a key in the picture as it is and in plain black and white, then in the picture
+/// enlarged and smoothed (a screenshot often shrinks a code to three or four pixels a module,
+/// blended at the edges, which the finder misses at that size) and that in black and white,
+/// then the same in its negative (a light code on a page in a dark theme).
 fn key_in_grey(grey: &image::GrayImage) -> Result<Zeroizing<String>, Problem> {
+    let mut negative = grey.clone();
+    image::imageops::invert(&mut negative);
+    for picture in [grey, &negative] {
+        let (width, height) = picture.dimensions();
+        for scale in [1, 2, 3] {
+            if scale > 1 && width.max(height) * scale > MAX_ENLARGED_SIDE {
+                break;
+            }
+            let enlarged;
+            let seen = if scale == 1 {
+                picture
+            } else {
+                enlarged = image::imageops::resize(
+                    picture,
+                    width * scale,
+                    height * scale,
+                    image::imageops::FilterType::Triangle,
+                );
+                &enlarged
+            };
+            if let Some(key) = key_in(seen).or_else(|| key_in(&black_and_white(seen))) {
+                return Ok(key);
+            }
+        }
+    }
+    Err(Problem::NoCode)
+}
+
+/// The picture in black and white, split at the grey level that best parts its dark pixels
+/// from its light ones (Otsu's method).
+fn black_and_white(grey: &image::GrayImage) -> image::GrayImage {
+    let mut counts = [0u64; 256];
+    for pixel in grey.pixels() {
+        counts[usize::from(pixel.0[0])] += 1;
+    }
+    let total: u64 = counts.iter().sum();
+    let sum: f64 = (0..256)
+        .map(|level| level as f64 * counts[level] as f64)
+        .sum();
+    let (mut dark_sum, mut dark_count, mut best, mut split) = (0f64, 0u64, 0f64, 128u8);
+    for level in 0..=255u8 {
+        let count = counts[usize::from(level)];
+        dark_count += count;
+        let light_count = total - dark_count;
+        if dark_count == 0 {
+            continue;
+        }
+        if light_count == 0 {
+            break;
+        }
+        dark_sum += f64::from(level) * count as f64;
+        let dark_mean = dark_sum / dark_count as f64;
+        let light_mean = (sum - dark_sum) / light_count as f64;
+        let between = dark_count as f64 * light_count as f64 * (dark_mean - light_mean).powi(2);
+        if between > best {
+            best = between;
+            split = level;
+        }
+    }
+    let mut out = grey.clone();
+    for pixel in out.pixels_mut() {
+        pixel.0[0] = if pixel.0[0] > split { 255 } else { 0 };
+    }
+    out
+}
+
+/// The first code in the picture that holds a key, read as the picture is.
+fn key_in(grey: &image::GrayImage) -> Option<Zeroizing<String>> {
     let (width, height) = grey.dimensions();
     let mut prepared =
         rqrr::PreparedImage::prepare_from_greyscale(width as usize, height as usize, |x, y| {
@@ -87,10 +162,10 @@ fn key_in_grey(grey: &image::GrayImage) -> Result<Zeroizing<String>, Problem> {
         if text.get(..8).is_some_and(|p| {
             p.eq_ignore_ascii_case("otpauth:") || p.eq_ignore_ascii_case("otpauth-")
         }) {
-            return Ok(Zeroizing::new(text.to_owned()));
+            return Some(Zeroizing::new(text.to_owned()));
         }
     }
-    Err(Problem::NoCode)
+    None
 }
 
 #[cfg(test)]
@@ -156,6 +231,47 @@ pub(crate) mod tests {
             key_in_pixels(9000, 1, &vec![0; 9000 * 4]),
             Err(Problem::Unreadable(_))
         ));
+    }
+
+    /// A QR code of `text` one pixel a module with its quiet border, shrunk or grown to
+    /// `tenths` / 10 pixels a module and smoothed, as a screenshot of a page holds one.
+    fn soft_code(text: &str, tenths: u32) -> image::GrayImage {
+        let code = qrcode::QrCode::new(text.as_bytes()).unwrap();
+        let (side, border) = (code.width(), 4);
+        let size = (side + 2 * border) as u32;
+        let colors = code.to_colors();
+        let sharp = image::GrayImage::from_fn(size, size, |x, y| {
+            let (x, y) = (x as usize, y as usize);
+            let inside = |v: usize| v >= border && v < border + side;
+            let dark = inside(x)
+                && inside(y)
+                && colors[(y - border) * side + (x - border)] == qrcode::Color::Dark;
+            image::Luma([if dark { 0 } else { 255 }])
+        });
+        let to = size * tenths / 10;
+        image::imageops::resize(&sharp, to, to, image::imageops::FilterType::Triangle)
+    }
+
+    #[test]
+    fn small_soft_codes_and_light_ones_on_dark_are_read() {
+        let link = concat!(
+            "otpauth://totp/Example%20site:me%40example.com?issuer=Example%20site",
+            "&secret=2J5FU4PXCJ6DIXZKKWGFYL62GXBJGLMJ&algorithm=SHA1&digits=6&period=30"
+        );
+        // From 2 to 5.5 pixels a module, smoothed, dark on light and light on dark: every
+        // one is read, though the finder alone misses several of them.
+        let mut missed_alone = 0;
+        for tenths in (20..=55).step_by(3) {
+            let soft = soft_code(link, tenths);
+            if key_in(&soft).is_none() {
+                missed_alone += 1;
+            }
+            assert_eq!(key_in_grey(&soft).unwrap().as_str(), link, "{tenths}");
+            let mut negative = soft.clone();
+            image::imageops::invert(&mut negative);
+            assert_eq!(key_in_grey(&negative).unwrap().as_str(), link, "{tenths}");
+        }
+        assert!(missed_alone > 0);
     }
 
     #[test]
