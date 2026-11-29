@@ -602,11 +602,15 @@ async function showWarning() {
   fit();
 }
 
-if (!direct) {
-  // Nothing is shown and nothing is asked.
-} else if (mode === "save") showSave();
-else if (mode === "new") showNew();
-else if (mode === "warn") showWarning();
-else if (mode === "cards") showCards();
-else if (mode === "identities") showIdentities();
-else showLogins();
+// The address only picks which card is drawn, from this fixed list (an unknown word draws the
+// logins); what any card may show or do is decided by the worker, from the tab and the frame
+// that ask, never from this address.
+const views = new Map([
+  ["save", showSave],
+  ["new", showNew],
+  ["warn", showWarning],
+  ["cards", showCards],
+  ["identities", showIdentities],
+]);
+// Outside the page's own document nothing is shown and nothing is asked.
+if (direct) (views.get(mode) ?? showLogins)();
