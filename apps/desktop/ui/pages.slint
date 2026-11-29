@@ -2292,8 +2292,11 @@ component ReadOnlyLine inherits VerticalLayout {
                 mono: true;
                 font-size: Theme.small;
             }
+            // As wide as its words only, at the field's right end: the Copy of every line
+            // lines up with the one under it.
             VerticalLayout {
                 alignment: center;
+                horizontal-stretch: 0;
                 QuietButton { icon: "copy"; text: @tr("Copy"); enabled: root.text != ""; clicked => { root.copy(); } }
             }
         }
