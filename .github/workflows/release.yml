@@ -7,6 +7,7 @@
 #    its own (one file: it is also the browser extension's native host; what a portable or
 #    loose copy updates itself with), with the `vault` command;
 #  - the sync server for Linux (x64, arm64) and Windows;
+#  - the `vault` command for Linux (x64, arm64), beside the Windows one in the desktop's job;
 #  - the browser extension, as a zip to load unpacked.
 # Each run keeps them as artifacts, with a provenance attestation for every file. When the
 # version they carry has no release yet, the run publishes the GitHub release v<version>
@@ -379,6 +380,44 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  cli-linux:
+    name: Command line (Linux ${{ matrix.arch }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Ubuntu 22.04, as the server's: a C library older than most servers'.
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup show active-toolchain
+      - name: Build
+        run: cargo build --release --locked -p vault-cli
+      - name: Collect
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir out
+          cp target/release/vault "out/vault-cli-linux-$ARCH"
+          "out/vault-cli-linux-$ARCH" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-linux-${{ matrix.arch }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
   extension:
     name: Browser extension
     needs: version
@@ -428,7 +467,7 @@ jobs:
   # with the keys they carry, and every file against the manifest.
   manifest:
     name: Release manifest (signed)
-    needs: [version, apk, windows, server, extension]
+    needs: [version, apk, windows, server, cli-linux, extension]
     if: needs.version.outputs.publish == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
@@ -497,7 +536,7 @@ jobs:
 
   release:
     name: Attest and publish
-    needs: [version, apk, windows, server, extension, manifest]
+    needs: [version, apk, windows, server, cli-linux, extension, manifest]
     # Also when there is no manifest job (a run that doesn't publish); never after one failed.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
@@ -566,7 +605,7 @@ jobs:
           - **Phone (Android, 64-bit ARM):** \`vault-mobile-android-$VERSION.apk\`, signed with the release certificate (SHA-256 \`$RELEASE_CERTIFICATE\`). Phones find it by themselves within the hour (Settings → About and updates), from GitHub or from a sync server that follows the releases.
           - **Browser extension (Chrome, Edge, Firefox):** \`vault-extension-$VERSION.zip\` (Chrome, Edge and the other Chromium browsers). Turn the link on in the desktop app first (Settings → Browser extension). Chrome and Edge: unzip it, open \`chrome://extensions\`, turn on Developer mode, choose *Load unpacked*. Firefox 153+: \`vault-extension-firefox-$VERSION.zip\`: open \`about:debugging#/runtime/this-firefox\`, choose *Load Temporary Add-on…* and pick that zip (it stays until Firefox closes; not signed by Mozilla yet).
           - **Sync server:** the image \`$image:$VERSION\` (amd64, arm64), or the program \`vault-server-linux-x64\`, \`vault-server-linux-arm64\`, \`vault-server-windows-x64.exe\`. With \`--app-updates $GITHUB_REPOSITORY\` (as in \`apps/server/compose.yaml\`) it hands each new phone app to your phones by itself.
-          - **Command line (Windows x64):** \`vault.exe\`.
+          - **Command line:** \`vault.exe\` (Windows x64; the installer puts it on PATH), \`vault-cli-linux-x64\`, \`vault-cli-linux-arm64\` (glibc 2.35+; \`chmod +x\`, then put it on PATH as \`vault\`). Run \`vault\` alone for its full-screen interface; docs/CLI.md says the rest.
 
           Each file's SHA-256 is listed next to it below, and in \`manifest.json\`, signed with the project's manifest key (\`manifest.json.minisig\`): the apps take an update only with that signature. \`minisign -Vm manifest.json -P <key>\` checks it, with a key from docs/CODE_SIGNING.md. \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` checks a file was built here, from commit $GITHUB_SHA.
           EOF

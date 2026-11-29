@@ -97,6 +97,34 @@ jobs:
       - name: Tests
         run: cargo test -p vault-core -p vault-sync-wire --locked
 
+  linux-cli:
+    name: The vault command on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # A Secret Service for the tests that keep the Secret Key, as a desktop session has one:
+      # GNOME Keyring on a D-Bus session of the job's own. The tests of a server without one
+      # turn it off for their own processes.
+      - name: Keyring
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-daemon
+      - name: Clippy
+        run: cargo clippy -p vault-cli --all-targets --locked -- -D warnings
+      - name: Tests
+        run: >-
+          dbus-run-session -- sh -c 'printf "ci-only-keyring" | gnome-keyring-daemon --unlock
+          --components=secrets > /dev/null && cargo test -p vault-cli --locked &&
+          cargo test -p vault-platform --locked --lib local_socket'
+
   server-image:
     name: Server image (Docker, Linux)
     runs-on: ubuntu-latest
