@@ -930,6 +930,8 @@ export component AppWindow inherits Window {
     in property <string> ed-ssh-type;
     // A key brought in waits for its passphrase (typed in the editor, then `ssh-open`).
     in property <bool> ed-ssh-waiting;
+    in-out property <int> ed-ssh-new-type;
+    in property <bool> ed-ssh-making;
     in property <[FileRow]> ed-files;
     in property <[PasskeyRow]> ed-passkeys;
     callback passkey-remove(int);
@@ -1712,6 +1714,8 @@ export component AppWindow inherits Window {
                 ssh-fingerprint: root.ed-ssh-fingerprint;
                 ssh-type: root.ed-ssh-type;
                 ssh-waiting: root.ed-ssh-waiting;
+                ssh-new-type <=> root.ed-ssh-new-type;
+                ssh-making: root.ed-ssh-making;
                 files: root.ed-files;
                 passkeys: root.ed-passkeys;
                 passkey-remove(i) => { root.passkey-remove(i); }

@@ -655,6 +655,16 @@ fn whole_app_flow_headless() {
             && app.get_ed_ssh_public().ends_with(" deploy@test")
     );
     assert!(app.get_ed_ssh_fingerprint().starts_with("SHA256:"));
+    // Another type chosen: a key of that type (RSA 4096 is made by Windows, tested in the
+    // platform crate); then Ed25519 again for what follows.
+    app.set_ed_ssh_new_type(2);
+    app.invoke_ssh_generate();
+    assert!(!app.get_ed_ssh_making());
+    assert!(app.get_ed_ssh_public().starts_with("ecdsa-sha2-nistp384 "));
+    assert_eq!(app.get_ed_ssh_type(), "ECDSA P-384");
+    app.set_ed_ssh_new_type(0);
+    app.invoke_ssh_generate();
+    assert!(app.get_ed_ssh_public().starts_with("ssh-ed25519 "));
     let attached = dir.path().join("notes for the server.txt");
     std::fs::write(&attached, b"test attachment").unwrap();
     controller.file_add_from(&attached);

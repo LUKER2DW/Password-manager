@@ -2601,8 +2601,12 @@ msgid "Make a new key"
 msgstr "Criar uma nova chave"
 
 msgctxt "EditorPage"
-msgid "Make a key (Ed25519)"
-msgstr "Criar uma chave (Ed25519)"
+msgid "Make a key"
+msgstr "Criar uma chave"
+
+msgctxt "EditorPage"
+msgid "Making the key…"
+msgstr "Criando a chave…"
 
 msgctxt "EditorPage"
 msgid "Load from a file…"
@@ -7170,8 +7174,8 @@ msgid "Import a key file…"
 msgstr "Importar um arquivo de chave…"
 
 msgctxt "EditorPage"
-msgid "New keys are Ed25519: short, fast, and taken by most servers. An RSA or ECDSA key you already have can be imported or pasted."
-msgstr "Chaves novas são Ed25519: curtas, rápidas e aceitas pela maioria dos servidores. Uma chave RSA ou ECDSA que você já tem pode ser importada ou colada."
+msgid "Ed25519 is short, fast and taken by most servers. Choose ECDSA or RSA 4096 for a server that asks for them. A key you already have can be imported or pasted."
+msgstr "Ed25519 é curta, rápida e aceita pela maioria dos servidores. Escolha ECDSA ou RSA 4096 para um servidor que peça por elas. Uma chave que você já tem pode ser importada ou colada."
 
 msgctxt "EditorPage"
 msgid "Private key: edit or paste it right here"

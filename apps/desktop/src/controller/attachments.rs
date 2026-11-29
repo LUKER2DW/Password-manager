@@ -188,13 +188,35 @@ impl Controller {
         }
     }
 
-    /// A new Ed25519 key for the edited item, with the user field as its comment.
+    /// A new key of the type chosen (Ed25519, ECDSA P-256 or P-384, or RSA 4096 made by
+    /// Windows' CNG) for the edited item, with the user field as its comment. Made off the UI
+    /// thread (an RSA key takes a moment), then put in the editor if it is still open.
     pub(super) fn ssh_generate(&self) {
-        let comment = self.app().get_ed_username().trim().to_owned();
-        match ssh::generate_ed25519(&comment) {
-            Ok(pair) => self.take_key(pair),
-            Err(err) => self.set_error(error::OTHER, &err.to_string()),
+        let app = self.app();
+        if app.get_ed_ssh_making() {
+            return;
         }
+        let comment = app.get_ed_username().trim().to_owned();
+        let kind = ssh::NewKey::from_index(app.get_ed_ssh_new_type());
+        app.set_ed_ssh_making(true);
+        let runner = self.state.borrow().runner;
+        super::syncing::off_thread(
+            runner,
+            move || {
+                vault_platform::ssh_keys::generate(kind, &comment).map_err(|err| format!("{err:#}"))
+            },
+            |controller, made| {
+                let app = controller.app();
+                app.set_ed_ssh_making(false);
+                if app.get_panel() != crate::ui::Panel::Editor {
+                    return;
+                }
+                match made {
+                    Ok(pair) => controller.take_key(pair),
+                    Err(why) => controller.set_error(error::OTHER, &why),
+                }
+            },
+        );
     }
 
     pub(super) fn ssh_load(&self) {

@@ -2233,6 +2233,10 @@ export component EditorPage inherits Rectangle {
     in property <string> ssh-fingerprint;
     in property <string> ssh-type;
     in property <bool> ssh-waiting;
+    // The type of a new key (vault_core::ssh::NewKey's order), and a key being made (RSA
+    // takes a moment).
+    in-out property <int> ssh-new-type;
+    in property <bool> ssh-making;
     in property <bool> ssh-private-open;
     in-out property <string> ssh-private-text;
     in-out property <string> ssh-host;
@@ -3092,17 +3096,27 @@ export component EditorPage inherits Rectangle {
                 HorizontalLayout {
                     alignment: start;
                     spacing: 8px;
+                    Choice {
+                        options: ["Ed25519", "ECDSA P-256", "ECDSA P-384", "RSA 4096"];
+                        selected <=> root.ssh-new-type;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
                     QuietButton {
                         icon: "sparkle";
                         outlined: true;
-                        text: root.ssh-has-key ? @tr("Make a new key") : @tr("Make a key (Ed25519)");
+                        enabled: !root.ssh-making;
+                        text: root.ssh-making ? @tr("Making the key…")
+                            : root.ssh-has-key ? @tr("Make a new key") : @tr("Make a key");
                         clicked => { root.ssh-generate(); }
                     }
                     QuietButton { icon: "folder"; outlined: true; text: @tr("Import a key file…"); clicked => { root.ssh-load(); } }
                     QuietButton { icon: "copy"; text: @tr("Paste"); clicked => { root.ssh-paste(); } }
                 }
                 Text {
-                    text: @tr("New keys are Ed25519: short, fast, and taken by most servers. An RSA or ECDSA key you already have can be imported or pasted.");
+                    text: @tr("Ed25519 is short, fast and taken by most servers. Choose ECDSA or RSA 4096 for a server that asks for them. A key you already have can be imported or pasted.");
                     font-size: Theme.small;
                     color: Theme.graphite;
                     wrap: word-wrap;
