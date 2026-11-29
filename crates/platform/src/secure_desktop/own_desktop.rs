@@ -33,21 +33,21 @@ use windows_sys::Win32::{
             CloseDesktop, CreateDesktopW, DESKTOP_CREATEWINDOW, DESKTOP_READOBJECTS,
             DESKTOP_SWITCHDESKTOP, DESKTOP_WRITEOBJECTS, GetThreadDesktop,
             GetUserObjectInformationW, HDESK, OpenInputDesktop, SetThreadDesktop, SwitchDesktop,
-            UOI_NAME,
+            UOI_IO, UOI_NAME,
         },
         Threading::{GetCurrentProcess, GetCurrentThreadId, OpenProcessToken},
     },
     UI::{
         HiDpi::GetDpiForSystem,
-        Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CAPITAL, VK_F8},
+        Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CAPITAL, VK_F8, VK_LWIN, VK_RWIN},
         WindowsAndMessaging::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
             DispatchMessageW, GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW,
             MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
             SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
             SetForegroundWindow, SetTimer, TranslateMessage, WM_CHAR, WM_CLOSE, WM_DESTROY,
-            WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_TOPMOST,
-            WS_POPUP, WS_VISIBLE,
+            WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_PAINT, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW,
+            WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
         },
     },
 };
@@ -63,6 +63,11 @@ const TIMER: usize = 1;
 /// How often the prompt checks that its desktop still has the screen.
 const WATCH: usize = 2;
 const WATCH_MILLIS: u32 = 250;
+/// After the screen was taken from the prompt (Windows locked, Ctrl+Alt+Del): how often the
+/// way back is looked at, and how many times in a row switching back may fail before the
+/// prompt's desktop is let go.
+const RETURN_EVERY: Duration = Duration::from_millis(250);
+const RETURN_PATIENCE: u32 = 40;
 /// The group attribute of a logon session's SID (winnt.h).
 const SE_GROUP_LOGON_ID: u32 = 0xC000_0000;
 
@@ -100,8 +105,8 @@ struct Prompt {
     shown: bool,
     ended: Option<bool>,
     /// The prompt's desktop, when it was shown: watched, so that a switch away (another
-    /// program's `SwitchDesktop`, or Ctrl+Alt+Del) ends it at once.
-    watched: Option<String>,
+    /// program's `SwitchDesktop`, Windows locking, Ctrl+Alt+Del) ends it at once.
+    watched: Option<HDESK>,
     /// It ended that way.
     away: bool,
     /// Where the eye was last drawn, for clicks.
@@ -114,6 +119,13 @@ thread_local! {
 
 /// The desktop the person came from, shown again when this is dropped (also on a panic), and
 /// the prompt's own desktop closed.
+///
+/// When the switch back fails, the screen was taken from the prompt: Windows locked (Win+L,
+/// the lid, a timeout) or Ctrl+Alt+Del's screen shows, and no program may switch desktops
+/// until it is gone. Windows then comes back to the desktop it left, the prompt's, empty by
+/// now, and Winlogon holds it open, so closing it here doesn't make it go away: the person
+/// would be left on a blank screen. So both desktops are kept by a thread of their own
+/// ([`keep_until_back`]) until the screen is back, then the normal one is shown again.
 struct Desktops {
     back_to: HDESK,
     thread_had: HDESK,
@@ -123,19 +135,112 @@ struct Desktops {
 
 impl Drop for Desktops {
     fn drop(&mut self) {
-        // SAFETY: the handles were opened by this thread and are closed once, here; the
-        // thread's own windows are gone (the message loop ended) before it leaves the desktop.
+        // SAFETY: the handles were opened by this thread and are closed once, here or by the
+        // thread they are handed to; the thread's own windows are gone (the message loop
+        // ended) before it leaves the desktop.
         unsafe {
-            if self.switched {
-                SwitchDesktop(self.back_to);
-            }
+            let back = !self.switched || SwitchDesktop(self.back_to) != 0;
             SetThreadDesktop(self.thread_had);
+            if !back {
+                let kept = Kept {
+                    own: self.own,
+                    back_to: self.back_to,
+                };
+                let handed = std::thread::Builder::new()
+                    .name("secure desktop return".into())
+                    .spawn(move || keep_until_back(kept, RETURN_EVERY, RETURN_PATIENCE));
+                if handed.is_ok() {
+                    return;
+                }
+            }
             CloseDesktop(self.own);
             if !self.back_to.is_null() {
                 CloseDesktop(self.back_to);
             }
         }
     }
+}
+
+/// The two desktops kept after the screen was taken from the prompt.
+struct Kept {
+    own: HDESK,
+    back_to: HDESK,
+}
+
+// SAFETY: desktop handles belong to the process, not to the thread that opened them: any
+// thread may switch to one and close it. `Kept` is moved to one thread, which closes each
+// handle once.
+unsafe impl Send for Kept {}
+
+/// What to do about the way back, from which desktop has the screen: the prompt's, the
+/// person's, or neither (Windows locked, its secure screen, another program's desktop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Return {
+    /// The screen isn't back yet.
+    Wait,
+    /// Windows came back to the prompt's (empty) desktop: show the person's own again.
+    SwitchBack,
+    /// Windows came back to the person's desktop: nothing to do.
+    Done,
+}
+
+fn next_return(own_has_it: bool, back_to_has_it: bool) -> Return {
+    if own_has_it {
+        Return::SwitchBack
+    } else if back_to_has_it {
+        Return::Done
+    } else {
+        Return::Wait
+    }
+}
+
+/// Waits, `every` so often, until the screen is back from Windows' lock or secure screen;
+/// switches back to the person's desktop if Windows came back to the prompt's, giving up
+/// after `patience` failed switches in a row; then closes both desktops.
+fn keep_until_back(kept: Kept, every: Duration, patience: u32) {
+    let mut failed = 0;
+    loop {
+        match next_return(is_input(kept.own), is_input(kept.back_to)) {
+            Return::Wait => {}
+            Return::SwitchBack => {
+                // SAFETY: a desktop handle with DESKTOP_SWITCHDESKTOP access, still open.
+                if unsafe { SwitchDesktop(kept.back_to) } != 0 {
+                    break;
+                }
+                failed += 1;
+                if failed >= patience {
+                    break;
+                }
+            }
+            Return::Done => break,
+        }
+        std::thread::sleep(every);
+    }
+    // SAFETY: both handles were handed here open, and are closed once.
+    unsafe {
+        CloseDesktop(kept.own);
+        CloseDesktop(kept.back_to);
+    }
+}
+
+/// Whether `desktop` (a handle this process holds) is the one receiving the person's input.
+/// Asked of the handle itself: the input desktop can't be opened to read its name while it is
+/// the prompt's (its access list lets this session read nothing there), nor while Windows is
+/// locked.
+fn is_input(desktop: HDESK) -> bool {
+    let mut receiving: i32 = 0;
+    let mut needed = 0u32;
+    // SAFETY: `receiving` is a writable BOOL of the size announced; `desktop` is open.
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            desktop,
+            UOI_IO,
+            (&raw mut receiving).cast(),
+            u32::try_from(std::mem::size_of::<i32>()).unwrap_or(0),
+            &raw mut needed,
+        )
+    };
+    ok != 0 && receiving != 0
 }
 
 /// The SID of this process's logon session (`S-1-5-5-x-y`), from its token's groups.
@@ -294,13 +399,17 @@ fn make_desktop() -> Result<(HDESK, String)> {
     Ok((own, name))
 }
 
+/// Messages posted to the prompt's window in tests, instead of a person typing: each one's
+/// kind (`WM_CHAR`, `WM_KEYDOWN`) and its `wParam`.
+pub(super) type Keys = Vec<(u32, usize)>;
+
 /// The prompt. `switch`: show its desktop (tests leave it hidden and send `keys` to the
 /// window instead of a person typing).
 pub(super) fn prompt(
     words: PromptWords,
     switch: bool,
     limit: Duration,
-    keys: Option<Vec<u16>>,
+    keys: Option<Keys>,
 ) -> Result<Prompted> {
     // The desktop to come back to, which must be the normal one (only needed when the
     // prompt's is shown).
@@ -322,7 +431,7 @@ pub(super) fn prompt(
     } else {
         std::ptr::null_mut()
     };
-    let (own, own_name) = match make_desktop() {
+    let (own, _) = match make_desktop() {
         Ok(made) => made,
         Err(err) => {
             if !back_to.is_null() {
@@ -356,7 +465,7 @@ pub(super) fn prompt(
             typing: Typing::default(),
             shown: false,
             ended: None,
-            watched: switch.then_some(own_name),
+            watched: switch.then_some(own),
             away: false,
             eye: Area::default(),
         });
@@ -377,7 +486,7 @@ pub(super) fn prompt(
 }
 
 /// The window, over every screen, until Enter, Escape or the time limit.
-fn show_window(limit: Duration, keys: Option<Vec<u16>>) -> Result<()> {
+fn show_window(limit: Duration, keys: Option<Keys>) -> Result<()> {
     let class = wide(CLASS);
     // SAFETY: the class and window are made and destroyed on this thread; the window
     // procedure only touches this thread's `PROMPT`.
@@ -419,8 +528,8 @@ fn show_window(limit: Duration, keys: Option<Vec<u16>>) -> Result<()> {
             SetTimer(window, WATCH, WATCH_MILLIS, None);
         }
         if let Some(keys) = keys {
-            for unit in keys {
-                PostMessageW(window, WM_CHAR, WPARAM::from(unit), 0);
+            for (message, wparam) in keys {
+                PostMessageW(window, message, wparam, 0);
             }
         }
         let mut message: MSG = std::mem::zeroed();
@@ -472,19 +581,9 @@ fn screen() -> (Area, i32) {
 /// Another desktop (the normal one a program switched back to, Ctrl+Alt+Del's, the lock
 /// screen) means what is typed now isn't going to the prompt, and what shows may not be it.
 fn still_shown() -> bool {
-    let Some(name) = PROMPT.with(|p| p.borrow().as_ref().and_then(|p| p.watched.clone())) else {
-        return true;
-    };
-    // SAFETY: a plain call; a handle that comes back is closed at once.
-    unsafe {
-        let input = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
-        if input.is_null() {
-            return false;
-        }
-        let shown = desktop_name_of(input).is_some_and(|n| n == name);
-        CloseDesktop(input);
-        shown
-    }
+    PROMPT
+        .with(|p| p.borrow().as_ref().and_then(|p| p.watched))
+        .is_none_or(is_input)
 }
 
 fn toggle_eye(window: HWND) {
@@ -516,6 +615,14 @@ unsafe extern "system" fn procedure(
                 Step::Done => end(window, true),
                 Step::Cancel => end(window, false),
             }
+            0
+        }
+        // The Windows key, alone or with another: back to the person's desktop, as Escape, so
+        // that Windows' own shortcuts (Win+L above all) act there.
+        WM_KEYDOWN | WM_SYSKEYDOWN
+            if wparam == usize::from(VK_LWIN) || wparam == usize::from(VK_RWIN) =>
+        {
+            end(window, false);
             0
         }
         WM_KEYDOWN if wparam == usize::from(VK_F8) => {
@@ -836,6 +943,55 @@ mod tests {
         System::StationsAndDesktops::{DESKTOP_HOOKCONTROL, DESKTOP_JOURNALRECORD, OpenDesktopW},
     };
 
+    /// `text` as the characters a person typing it would send.
+    fn chars(text: &str) -> Keys {
+        text.encode_utf16()
+            .map(|unit| (WM_CHAR, usize::from(unit)))
+            .collect()
+    }
+
+    /// The name of the desktop that has the screen, when this session may read it.
+    fn input_desktop_name() -> Option<String> {
+        // SAFETY: a plain call; a handle that comes back is closed at once.
+        unsafe {
+            let input = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+            if input.is_null() {
+                return None;
+            }
+            let name = desktop_name_of(input);
+            CloseDesktop(input);
+            name
+        }
+    }
+
+    /// Shows the normal desktop again when dropped, so that a test switching the real screen
+    /// never leaves it on an empty desktop, even when an assertion fails.
+    struct BackToDefault;
+
+    impl Drop for BackToDefault {
+        fn drop(&mut self) {
+            let default = wide("Default");
+            // SAFETY: a plain call; the handle is closed at once.
+            unsafe {
+                let normal = OpenDesktopW(default.as_ptr(), 0, 0, DESKTOP_SWITCHDESKTOP);
+                if !normal.is_null() {
+                    SwitchDesktop(normal);
+                    CloseDesktop(normal);
+                }
+            }
+        }
+    }
+
+    /// The way back after the screen was taken: wait while neither desktop has it (Windows
+    /// locked), switch back when Windows came back to the prompt's, nothing to do when it came
+    /// back to the person's.
+    #[test]
+    fn the_way_back_after_windows_locked() {
+        assert_eq!(next_return(false, false), Return::Wait);
+        assert_eq!(next_return(true, false), Return::SwitchBack);
+        assert_eq!(next_return(false, true), Return::Done);
+    }
+
     #[test]
     fn this_process_has_a_logon_session() {
         let sid = logon_sid().unwrap();
@@ -925,8 +1081,8 @@ mod tests {
             keys: "Enter, Esc".into(),
             ..PromptWords::default()
         };
-        let keys: Vec<u16> = "correct horse".encode_utf16().chain([0x0D]).collect();
-        let ask = |keys: Option<Vec<u16>>, limit| {
+        let keys = chars("correct horse\r");
+        let ask = |keys: Option<Keys>, limit| {
             let words = words.clone();
             std::thread::spawn(move || prompt(words, false, limit, keys))
                 .join()
@@ -937,7 +1093,24 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(matches!(
-            ask(Some(vec![0x61, 0x1B]), Duration::from_secs(10)),
+            ask(Some(chars("a\u{1b}")), Duration::from_secs(10)),
+            Ok(Prompted::Cancelled)
+        ));
+        // The Windows key goes back like Escape: what follows it isn't typed, nor Enter.
+        for key in [VK_LWIN, VK_RWIN] {
+            let mut keys = chars("ab");
+            keys.push((WM_KEYDOWN, usize::from(key)));
+            keys.extend(chars("c\r"));
+            assert!(matches!(
+                ask(Some(keys), Duration::from_secs(10)),
+                Ok(Prompted::Cancelled)
+            ));
+        }
+        assert!(matches!(
+            ask(
+                Some(vec![(WM_SYSKEYDOWN, usize::from(VK_LWIN))]),
+                Duration::from_secs(10)
+            ),
             Ok(Prompted::Cancelled)
         ));
         assert!(matches!(
@@ -952,11 +1125,12 @@ mod tests {
     #[test]
     #[ignore = "switches the real screen"]
     fn the_prompt_switches_and_comes_back() {
+        let _back = BackToDefault;
         let words = PromptWords {
             title: "Master password".into(),
             ..PromptWords::default()
         };
-        let keys: Vec<u16> = "test-only".encode_utf16().chain([0x0D]).collect();
+        let keys = chars("test-only\r");
         let typed =
             std::thread::spawn(move || prompt(words, true, Duration::from_secs(5), Some(keys)))
                 .join()
@@ -972,6 +1146,16 @@ mod tests {
         // SAFETY: the handle opened above.
         unsafe { CloseDesktop(back) };
 
+        // Shown with nothing typed, it stays until its time limit: its watch knows its own
+        // desktop has the screen.
+        let words = PromptWords::default();
+        let waited =
+            std::thread::spawn(move || prompt(words, true, Duration::from_millis(1200), None))
+                .join()
+                .unwrap();
+        assert!(matches!(waited, Ok(Prompted::Cancelled)), "{waited:?}");
+        assert_eq!(input_desktop_name().as_deref(), Some("Default"));
+
         // Another program switching back to the normal desktop while the prompt shows: the
         // prompt ends at once and says so.
         let words = PromptWords::default();
@@ -986,5 +1170,29 @@ mod tests {
             CloseDesktop(normal);
         }
         assert!(matches!(asked.join().unwrap(), Ok(Prompted::SwitchedAway)));
+
+        // Windows coming back, after an unlock, to a prompt's desktop that is empty by then:
+        // the desktops kept bring the normal one back.
+        let (own, _) = make_desktop().unwrap();
+        // SAFETY: plain calls with handles checked; both are handed to `keep_until_back`,
+        // which closes them.
+        let back_to = unsafe {
+            let back_to = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP | DESKTOP_READOBJECTS);
+            assert!(!back_to.is_null());
+            assert_ne!(SwitchDesktop(own), 0);
+            back_to
+        };
+        assert!(is_input(own) && !is_input(back_to));
+        assert_eq!(
+            input_desktop_name(),
+            None,
+            "the prompt's desktop can't be read by name"
+        );
+        keep_until_back(
+            Kept { own, back_to },
+            Duration::from_millis(50),
+            RETURN_PATIENCE,
+        );
+        assert_eq!(input_desktop_name().as_deref(), Some("Default"));
     }
 }
