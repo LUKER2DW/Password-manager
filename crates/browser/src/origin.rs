@@ -514,4 +514,27 @@ mod tests {
             &page("https://github.com./")
         ));
     }
+
+    #[test]
+    fn an_android_app_s_address_matches_no_page() {
+        let page = |url: &str| Origin::of_page(url).unwrap();
+        let signed = format!("androidapp://{}@com.example.app", "AB".repeat(32));
+        for saved in [
+            signed.as_str(),
+            "androidapp://com.example.app",
+            "androidapp://example.com",
+            "ANDROIDAPP://example.com/",
+        ] {
+            assert_eq!(Origin::of_saved(saved), None, "{saved}");
+            assert_eq!(wildcard_base(saved), None, "{saved}");
+            for at in [
+                "https://example.com",
+                "https://com.example.app",
+                "https://example.app",
+            ] {
+                assert!(!item_matches(&[saved], &page(at)), "{saved} at {at}");
+            }
+            assert!(!wildcard_covers_host(saved, "example.com"));
+        }
+    }
 }
