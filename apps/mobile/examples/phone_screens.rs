@@ -693,6 +693,17 @@ fn main() {
             site: site.into(),
             title: title.into(),
             detail: detail.into(),
+            source: match kind {
+                3..=5 => 1,
+                10 | 11 => 3,
+                16 | 17 => 2,
+                _ => 0,
+            },
+            place: if kind == 0 {
+                "".into()
+            } else {
+                "DEMO-PC · 192.168.0.10".into()
+            },
         };
     app.set_security_log(slint::ModelRc::new(slint::VecModel::from(vec![
         line(16, "2026-11-27 21:14", "github.com", "GitHub", "login"),

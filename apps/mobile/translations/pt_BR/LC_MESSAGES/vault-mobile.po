@@ -5163,3 +5163,39 @@ msgstr "Oculto"
 msgctxt "PhoneWindow"
 msgid "Add a field"
 msgstr "Adicionar um campo"
+
+msgctxt "Messages"
+msgid "Browser extension"
+msgstr "Extensão do navegador"
+
+msgctxt "Messages"
+msgid "Sync"
+msgstr "Sincronização"
+
+msgctxt "Messages"
+msgid "SSH agent"
+msgstr "Agente SSH"
+
+msgctxt "Messages"
+msgid "Auto-type"
+msgstr "Digitação automática"
+
+msgctxt "Messages"
+msgid "This app"
+msgstr "Este app"
+
+msgctxt "Messages"
+msgid "Copied."
+msgstr "Copiado."
+
+msgctxt "Messages"
+msgid "Screenshots and screen sharing see the app from now on, except while a password or another secret is on screen. If a screenshot still comes out black, close the app and open it again."
+msgstr "Prints e compartilhamento de tela passam a ver o app, exceto enquanto uma senha ou outro segredo estiver na tela. Se um print ainda sair preto, feche o app e abra de novo."
+
+msgctxt "Messages"
+msgid "Issuer"
+msgstr "Emissor"
+
+msgctxt "Messages"
+msgid "Account"
+msgstr "Conta"

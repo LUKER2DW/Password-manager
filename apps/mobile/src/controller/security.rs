@@ -96,6 +96,12 @@ mod log {
                     site: SharedString::from(event.site.as_str()),
                     title: SharedString::from(event.title.as_str()),
                     detail: SharedString::from(event.detail.as_str()),
+                    // On the phone everything is its own doing but what sync brought.
+                    source: match event.kind {
+                        super::kind::DEVICE_JOINED | super::kind::DEVICE_REMOVED => 3,
+                        _ => 0,
+                    },
+                    place: SharedString::from(event.place.as_str()),
                 },
                 Line::Unreadable => SecurityLine::default(),
             })
