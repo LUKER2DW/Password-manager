@@ -245,6 +245,14 @@ export struct CodeRow {
     used: bool,
 }
 
+// An Android app among a login's addresses (vault_core::app_address): shown and edited as
+// its own row, never as a website.
+export struct LinkedApp {
+    package: string,  // com.example.app
+    confirmed: bool,  // saved with its signing certificate: the phone fills it
+    address: string,  // the address as the item keeps it
+}
+
 export struct DetailField {
     label: string,
     value: string,
@@ -339,6 +347,7 @@ export global Messages {
         if (kind == 21 && detail == "locked") { return @tr("A wrong answer to the item lock locked the vault"); }
         if (kind == 21 && detail == "extension") { return @tr("A wrong answer to the item lock was typed in the browser extension"); }
         if (kind == 21) { return @tr("A wrong answer to the item lock was typed"); }
+        if (kind == 22) { return @tr("An app was linked to a login of its website"); }
         return @tr("Something this version of the app doesn't know");
     }
 
@@ -499,6 +508,7 @@ export global Messages {
         if (code == 66) { return @tr("That folder already holds part {}. Keep each recovery part in a different place: two of them bring back the Secret Key, three open the vault. Nothing was saved.", detail); }
         if (code == 67) { return @tr("Another request to connect came while this one waited, so this is a new code. Connect only if the extension shows this same code; if it doesn't, refuse."); }
         if (code == 9) { return @tr("Give the item a title."); }
+        if (code == 152) { return @tr("That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."); }
         if (code == 10) { return @tr("The one-time code secret isn't valid. Paste the otpauth:// link or the key shown by the website."); }
         if (code == 11) { return @tr("The current master password is wrong."); }
         if (code == 140) { return @tr("No QR code with a one-time code key was found in that picture. Use a sharp screenshot of the whole code, or paste the setup key instead."); }

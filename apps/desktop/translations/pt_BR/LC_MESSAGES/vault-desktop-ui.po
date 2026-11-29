@@ -7692,3 +7692,39 @@ msgstr "Baixar o instalador"
 msgctxt "HowItRunsDialog"
 msgid "Got it"
 msgstr "Entendi"
+
+msgctxt "Messages"
+msgid "An app was linked to a login of its website"
+msgstr "Um app foi vinculado a um login do site dele"
+
+msgctxt "Messages"
+msgid "That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."
+msgstr "Isso não é o nome de pacote de um app Android. Digite como a página do app na loja mostra depois de id=, por exemplo com.example.app."
+
+msgctxt "DetailPage"
+msgid "Android app"
+msgstr "App Android"
+
+msgctxt "EditorPage"
+msgid "Filled on the phone once a login is saved from this app"
+msgstr "Preenchido no celular depois que um login for salvo deste app"
+
+msgctxt "EditorPage"
+msgid "Android app"
+msgstr "App Android"
+
+msgctxt "EditorPage"
+msgid "The app's package name, as its page in the store shows it after id=. The phone fills this login in that app once a login is saved from it there, which proves the app's signature."
+msgstr "O nome de pacote do app, como a página dele na loja mostra depois de id=. O celular preenche este login nesse app depois que um login for salvo dele lá, o que comprova a assinatura do app."
+
+msgctxt "EditorPage"
+msgid "Add"
+msgstr "Adicionar"
+
+msgctxt "DetailPage"
+msgid "Filled on the phone once a login is saved from this app there: that proves the app's signature."
+msgstr "Preenchido no celular depois que um login for salvo deste app lá: isso comprova a assinatura do app."
+
+msgctxt "EditorPage"
+msgid "Add an Android app"
+msgstr "Adicionar um app Android"

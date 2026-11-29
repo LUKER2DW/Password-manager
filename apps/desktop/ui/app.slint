@@ -2,7 +2,7 @@ import { Theme, Sketch, Secrets, Clip, ShownChar } from "theme.slint";
 // The monospace font, built in (see Theme.mono-font).
 import "fonts/JetBrainsMono-Regular.ttf";
 import "fonts/JetBrainsMono-SemiBold.ttf";
-import { FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
+import { FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, LinkedApp, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { OnboardingScreen, UnlockScreen, RecoverScreen } from "welcome.slint";
 import { VaultIndex, ItemList, VaultMark } from "vault.slint";
 import { DetailPage, EditorPage, GeneratorPage, SettingsPage, KitPage, TransferPage, AuthenticatorPage, HealthPage, UpdateCard } from "pages.slint";
@@ -902,6 +902,13 @@ export component AppWindow inherits Window {
     in property <int> totp-left;
     in property <int> totp-period: 30;
     in property <[string]> detail-urls;
+    in property <[LinkedApp]> detail-apps;
+    callback copy-app(int);
+    in property <[LinkedApp]> ed-apps;
+    in-out property <string> ed-new-app;
+    in-out property <bool> ed-adding-app;
+    callback ed-remove-app(int);
+    callback ed-add-app();
     in property <string> detail-notes;
     in property <[DetailField]> detail-fields;
     in property <string> detail-folder;
@@ -1663,6 +1670,8 @@ export component AppWindow inherits Window {
                 totp-left: root.totp-left;
                 totp-period: root.totp-period;
                 urls: root.detail-urls;
+                apps: root.detail-apps;
+                copy-app(i) => { root.copy-app(i); }
                 notes: root.detail-notes;
                 fields: root.detail-fields;
                 folder: root.detail-folder;
@@ -1779,6 +1788,11 @@ export component AppWindow inherits Window {
                 title <=> root.ed-title;
                 username <=> root.ed-username;
                 url <=> root.ed-url;
+                apps: root.ed-apps;
+                new-app <=> root.ed-new-app;
+                adding-app <=> root.ed-adding-app;
+                remove-app(i) => { root.ed-remove-app(i); }
+                add-app => { root.ed-add-app(); }
                 site-icon: root.ed-site-icon;
                 has-site-icon: root.ed-has-site-icon;
                 icon-url <=> root.ed-icon-url;

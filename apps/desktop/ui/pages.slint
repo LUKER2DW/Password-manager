@@ -2,7 +2,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
-import { DetailField, ItemRow, FolderRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
+import { DetailField, LinkedApp, ItemRow, FolderRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, IconLook, FolderLook } from "icons.slint";
 import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown, MenuCard, MenuEntry, MenuRule, MarkStroke } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
@@ -707,6 +707,9 @@ export component DetailPage inherits Rectangle {
     in property <int> totp-left;
     in property <int> totp-period: 30;
     in property <[string]> urls;
+    // The Android apps that use this login (on the phone), each its own row.
+    in property <[LinkedApp]> apps;
+    callback copy-app(int);
     in property <string> notes;
     in property <[DetailField]> fields;
     // Files attached to the item (none while it is locked).
@@ -1188,6 +1191,17 @@ export component DetailPage inherits Rectangle {
                 QuietButton {
                     text: @tr("Copy");
                     clicked => { root.copy-url(index); }
+                }
+            }
+            // An app is no website: its package, never a link that opens a browser.
+            for linked[index] in root.apps: FieldRow {
+                label: @tr("Android app");
+                icon: "phone";
+                value: linked.package;
+                hint: linked.confirmed ? "" : @tr("Filled on the phone once a login is saved from this app there: that proves the app's signature.");
+                QuietButton {
+                    text: @tr("Copy");
+                    clicked => { root.copy-app(index); }
                 }
             }
             }
@@ -2360,6 +2374,13 @@ export component EditorPage inherits Rectangle {
     in-out property <string> title;
     in-out property <string> username;
     in-out property <string> url;
+    // The Android apps that use this login: removed here, or added by package name.
+    in property <[LinkedApp]> apps;
+    in-out property <string> new-app;
+    // The field to add one is shown on a click (most logins have no app).
+    in-out property <bool> adding-app;
+    callback remove-app(int);
+    callback add-app();
     // The site's icon for what the Website field says (when icons are on and it was found),
     // else its letter on its colour.
     in property <image> site-icon;
@@ -2666,6 +2687,66 @@ export component EditorPage inherits Rectangle {
                     glyph-bg: root.glyph-bg;
                     text <=> root.url;
                     icon-clicked => { root.icons-open = !root.icons-open; }
+                }
+                for linked[index] in root.apps: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        FieldIcon { name: "phone"; size: 26px; }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: linked.package;
+                            font-size: Theme.body;
+                            color: Theme.ink;
+                            overflow: elide;
+                        }
+                        if !linked.confirmed: Text {
+                            text: @tr("Filled on the phone once a login is saved from this app");
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        QuietButton {
+                            text: @tr("Remove");
+                            clicked => { root.remove-app(index); }
+                        }
+                    }
+                }
+                if !root.adding-app && root.new-app == "": HorizontalLayout {
+                    alignment: start;
+                    QuietButton {
+                        icon: "phone";
+                        text: @tr("Add an Android app");
+                        clicked => { root.adding-app = true; }
+                    }
+                }
+                if root.adding-app || root.new-app != "": HorizontalLayout {
+                    spacing: 8px;
+                    LineField {
+                        horizontal-stretch: 1;
+                        label: @tr("Android app");
+                        icon: "phone";
+                        hint: @tr("The app's package name, as its page in the store shows it after id=. The phone fills this login in that app once a login is saved from it there, which proves the app's signature.");
+                        placeholder: "com.example.app";
+                        mono: true;
+                        error: root.error-code == 152;
+                        text <=> root.new-app;
+                        accepted => { root.add-app(); }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        QuietButton {
+                            text: @tr("Add");
+                            enabled: root.new-app != "";
+                            clicked => { root.add-app(); }
+                        }
+                    }
                 }
                 HorizontalLayout {
                     spacing: 12px;

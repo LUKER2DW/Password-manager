@@ -258,6 +258,8 @@ mod error {
     pub const OPENSSH_SET_UP: i32 = 181;
     /// Settings → Site rules: what was typed isn't a site (or the list is full).
     pub const SITE_RULE_ADDRESS: i32 = 150;
+    /// The editor's Android app isn't a package name (`vault_core::app_address`).
+    pub const BAD_APP_PACKAGE: i32 = 152;
     /// Auto-type found no window behind the app to type into.
     pub const AUTOTYPE_NO_WINDOW: i32 = 151;
 }
@@ -1397,6 +1399,9 @@ impl Controller {
         on!(on_reveal_field, |c, index| c.reveal_field(index));
         on!(on_open_url, |c, index| c.open_url(index));
         on!(on_copy_url, |c, index| c.copy_url(index));
+        on!(on_copy_app, |c, index| c.copy_app(index));
+        on!(on_ed_remove_app, |c, index| c.editor_remove_app(index));
+        on!(on_ed_add_app, |c| c.editor_add_app());
         on!(on_change_kdf, |c| c.change_kdf());
         on!(on_choose_keyfile, |c| c.choose_keyfile());
         on!(on_keyfile_action, |c, what| c.keyfile_action(what));
@@ -3473,6 +3478,7 @@ impl Controller {
         app.set_detail_notes(SharedString::new());
         app.set_detail_fields(ModelRc::default());
         app.set_detail_urls(ModelRc::default());
+        app.set_detail_apps(ModelRc::default());
         app.set_totp_code(SharedString::new());
         app.set_gen_result(SharedString::new());
         app.set_editor_password_shown(SharedString::new());
@@ -3481,6 +3487,9 @@ impl Controller {
         app.set_ed_title(SharedString::new());
         app.set_ed_username(SharedString::new());
         app.set_ed_url(SharedString::new());
+        app.set_ed_apps(ModelRc::default());
+        app.set_ed_new_app(SharedString::new());
+        app.set_ed_adding_app(false);
         app.set_ed_notes(SharedString::new());
         app.set_ed_recovery_codes(SharedString::new());
         app.set_ed_card_number(SharedString::new());
@@ -3830,12 +3839,13 @@ impl Controller {
         } else {
             view::plain_line_breaks(&item.notes)
         }));
-        let urls: Vec<SharedString> = item
-            .urls
-            .iter()
+        // An Android app's address is no website: it has rows of its own.
+        let urls: Vec<SharedString> = view::web_urls(&item.urls)
+            .into_iter()
             .map(|u| SharedString::from(u.as_str()))
             .collect();
         app.set_detail_urls(ModelRc::from(Rc::new(VecModel::from(urls))));
+        app.set_detail_apps(editor::app_rows(&item.urls));
         // Not for a template: it is never filled or changed on a site.
         // Only where the bundled lists know the site's change-password page: a guess at its
         // `/.well-known/change-password` leads nowhere on most sites.
@@ -4171,7 +4181,8 @@ impl Controller {
         let Some((_, item)) = self.selected_item_raw() else {
             return;
         };
-        let Some(url) = usize::try_from(index).ok().and_then(|i| item.urls.get(i)) else {
+        let websites = view::web_urls(&item.urls);
+        let Some(url) = usize::try_from(index).ok().and_then(|i| websites.get(i)) else {
             return;
         };
         if let Err(err) = files::open_web_link(url) {
@@ -4192,8 +4203,28 @@ impl Controller {
         let Some((_, item)) = self.selected_item_raw() else {
             return;
         };
-        if let Some(url) = usize::try_from(index).ok().and_then(|i| item.urls.get(i)) {
-            self.copy(Zeroizing::new(url.clone()), false, notice::WEBSITE_COPIED);
+        let websites = view::web_urls(&item.urls);
+        if let Some(url) = usize::try_from(index).ok().and_then(|i| websites.get(i)) {
+            self.copy(
+                Zeroizing::new((*url).clone()),
+                false,
+                notice::WEBSITE_COPIED,
+            );
+        }
+    }
+
+    /// Copies the package name of one of the selected item's Android apps.
+    fn copy_app(&self, index: i32) {
+        let Some((_, item)) = self.selected_item_raw() else {
+            return;
+        };
+        let apps = view::linked_apps(&item.urls);
+        if let Some(found) = usize::try_from(index).ok().and_then(|i| apps.get(i)) {
+            self.copy(
+                Zeroizing::new(found.package.clone()),
+                false,
+                notice::COPIED_PLAIN,
+            );
         }
     }
 
@@ -5448,8 +5479,14 @@ impl Controller {
         app.set_ed_title(SharedString::from(item.title.as_str()));
         app.set_ed_username(SharedString::from(item.username.as_str()));
         app.set_ed_url(SharedString::from(
-            item.urls.first().map(String::as_str).unwrap_or_default(),
+            view::web_urls(&item.urls)
+                .first()
+                .map(|url| url.as_str())
+                .unwrap_or_default(),
         ));
+        app.set_ed_apps(editor::app_rows(&item.urls));
+        app.set_ed_new_app(SharedString::new());
+        app.set_ed_adding_app(false);
         // A line icon chosen for it (`glyph:`), else a site or picture chosen as its icon.
         let look = view::IconLook::of_icon_url(&item.icon_url).unwrap_or_default();
         app.set_ed_glyph(look.name.as_str().into());
@@ -5772,12 +5809,17 @@ impl Controller {
             self.ask_confirm(confirm::kind::SAVE_PASSWORD, 0, &item.title);
             return;
         }
-        let url = app.get_ed_url().trim().to_owned();
-        match (url.is_empty(), item.urls.is_empty()) {
-            (true, _) => item.urls.clear(),
-            (false, true) => item.urls.push(url),
-            (false, false) => item.urls[0] = url,
+        // An app typed but not added yet is added now (or its mistake shown).
+        if !app.get_ed_new_app().trim().is_empty() && !self.editor_add_app() {
+            return;
         }
+        // The websites as the field says, the Android apps as the editor's rows do.
+        let apps: Vec<String> = app
+            .get_ed_apps()
+            .iter()
+            .map(|row| row.address.to_string())
+            .collect();
+        item.urls = view::edited_urls(&item.urls, &app.get_ed_url(), &apps);
         item.totp = totp.to_string();
         let glyph = app.get_ed_glyph();
         item.icon_url = if glyph.is_empty() {

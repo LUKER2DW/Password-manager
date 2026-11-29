@@ -191,7 +191,7 @@ pub fn security_source(kind: u16, detail: &str) -> i32 {
     match kind {
         k::EXTENSION_GAVE | k::EXTENSION_SAVED | k::LOCKED_FILL => 1,
         k::ITEM_LOCK_OPENED | k::ITEM_LOCK_FAILED if detail == item_lock::EXTENSION => 1,
-        k::AUTOFILL_GAVE | k::PASSKEY_USED => 2,
+        k::AUTOFILL_GAVE | k::PASSKEY_USED | k::APP_LINKED => 2,
         k::DEVICE_JOINED | k::DEVICE_REMOVED => 3,
         k::KEY_RENEWED if detail == "taken" => 3,
         k::SSH_SIGNED => 4,
@@ -556,16 +556,82 @@ pub fn in_category(summary: &ItemSummary, category: i32) -> bool {
     }
 }
 
+///
+/// `app:` finds the logins an Android app uses (`app:` alone, every one with an app;
+/// `app:example`, those whose package says it); an app's package is searched like the rest.
 pub fn matches_search(summary: &ItemSummary, query: &str) -> bool {
     let query = query.trim().to_lowercase();
+    if let Some(package) = query.strip_prefix(APP_SEARCH) {
+        let package = package.trim();
+        return summary
+            .apps
+            .iter()
+            .any(|app| app.to_lowercase().contains(package));
+    }
     query.is_empty()
         || [&summary.title, &summary.username, &summary.url]
-            .iter()
+            .into_iter()
+            .chain(&summary.apps)
             .any(|field| field.to_lowercase().contains(&query))
         || summary
             .tags
             .iter()
             .any(|tag| tag.to_lowercase().contains(query.trim_start_matches('#')))
+}
+
+/// The search that finds logins by the Android apps that use them ([`matches_search`]).
+pub const APP_SEARCH: &str = "app:";
+
+/// The websites among a login's addresses: an Android app's address isn't one, it has rows
+/// of its own ([`linked_apps`]) and never opens a browser.
+pub fn web_urls(urls: &[String]) -> Vec<&String> {
+    urls.iter()
+        .filter(|url| !vault_core::app_address::is_app(url))
+        .collect()
+}
+
+/// An Android app among a login's addresses, as its row shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppRow {
+    pub package: String,
+    /// Saved with its certificate: the phone fills it.
+    pub confirmed: bool,
+    /// The address as kept.
+    pub address: String,
+}
+
+/// The Android apps among a login's addresses, in order (an address that doesn't read as one
+/// is shown by its text, unconfirmed, so it can be removed).
+pub fn linked_apps(urls: &[String]) -> Vec<AppRow> {
+    urls.iter()
+        .filter(|url| vault_core::app_address::is_app(url))
+        .map(|url| {
+            let parsed = vault_core::app_address::parse(url);
+            AppRow {
+                package: parsed.map_or_else(|| url.trim().to_owned(), |app| app.package.to_owned()),
+                confirmed: parsed.is_some_and(|app| app.signed),
+                address: url.clone(),
+            }
+        })
+        .collect()
+}
+
+/// A login's addresses after the editor: its first website is `website` ("" takes the
+/// websites away, as the field always did), its other websites stay, then the apps the editor
+/// kept or added (`apps`, their addresses).
+pub fn edited_urls(old: &[String], website: &str, apps: &[String]) -> Vec<String> {
+    let website = website.trim();
+    let mut urls: Vec<String> = Vec::new();
+    if !website.is_empty() {
+        urls.push(website.to_owned());
+        urls.extend(web_urls(old).into_iter().skip(1).cloned());
+    }
+    for app in apps {
+        if !urls.contains(app) {
+            urls.push(app.clone());
+        }
+    }
+    urls
 }
 
 /// What a change altered, for the item's earlier versions (`Messages.change-name`): 1 the
@@ -758,6 +824,9 @@ pub fn subtitle(summary: &ItemSummary) -> String {
     }
     if !summary.username.is_empty() {
         return summary.username.clone();
+    }
+    if let Some(app) = vault_core::app_address::parse(&summary.url) {
+        return app.package.to_owned();
     }
     let url = summary
         .url
@@ -955,6 +1024,81 @@ pub fn group_code(code: &str) -> String {
         format!("{a} {b}")
     } else {
         code.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod app_tests {
+    use super::*;
+
+    fn signed(package: &str) -> String {
+        format!("androidapp://{}@{package}", "AB".repeat(32))
+    }
+
+    #[test]
+    fn apps_are_rows_of_their_own_never_websites() {
+        let urls = vec![
+            "https://bank.example".to_owned(),
+            signed("com.example.bank"),
+            "https://www.bank.example".to_owned(),
+            "androidapp://com.example.other".to_owned(),
+        ];
+        assert_eq!(
+            web_urls(&urls),
+            [&urls[0], &urls[2]],
+            "an app's address is no website"
+        );
+        let apps = linked_apps(&urls);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].package, "com.example.bank");
+        assert!(apps[0].confirmed);
+        assert_eq!(apps[1].package, "com.example.other");
+        assert!(!apps[1].confirmed);
+        // The editor: the website changed, the other website kept, one app removed.
+        assert_eq!(
+            edited_urls(&urls, "https://login.bank.example", &[urls[1].clone()]),
+            [
+                "https://login.bank.example".to_owned(),
+                "https://www.bank.example".to_owned(),
+                urls[1].clone()
+            ]
+        );
+        // The website emptied: the apps stay.
+        assert_eq!(
+            edited_urls(&urls, " ", &[urls[3].clone()]),
+            [urls[3].clone()]
+        );
+        // An app's own login keeps its address.
+        let own = vec![signed("com.example.bank")];
+        assert_eq!(edited_urls(&own, "", &own), own);
+    }
+
+    #[test]
+    fn app_search_finds_logins_by_their_apps() {
+        let mut vault = vault_core::Vault::create(
+            "pw",
+            &vault_core::SecretKey::generate().unwrap(),
+            None,
+            vault_core::KdfParams::minimum().unwrap(),
+        )
+        .unwrap();
+        let mut bank = ItemData::login("Bank", "me", "pw", "https://bank.example");
+        bank.urls.push(signed("com.example.bank"));
+        vault.add_item(&bank).unwrap();
+        vault
+            .add_item(&ItemData::login("Shop", "me", "pw", "https://shop.example"))
+            .unwrap();
+        let all = vault.summaries().unwrap();
+        let found = |query: &str| -> Vec<String> {
+            all.iter()
+                .filter(|s| matches_search(s, query))
+                .map(|s| s.title.clone())
+                .collect()
+        };
+        assert_eq!(found("app:"), ["Bank"]);
+        assert_eq!(found("APP: example.bank"), ["Bank"]);
+        assert!(found("app:shop").is_empty());
+        assert_eq!(found("com.example.bank"), ["Bank"]);
     }
 }
 

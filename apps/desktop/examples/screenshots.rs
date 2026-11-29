@@ -602,6 +602,40 @@ fn main() {
     app.set_search_text("".into());
     app.invoke_search("".into());
 
+    // ---- an Android app that uses a login ----
+    select_title(&app, "GitHub");
+    app.invoke_edit_item();
+    app.set_ed_adding_app(true);
+    camera.shot(
+        "editor-app-field",
+        "The login editor: Add an Android app opens its field",
+    );
+    app.set_ed_new_app("com.github.android".into());
+    app.invoke_ed_add_app();
+    camera.shot(
+        "editor-app",
+        "The login editor: an Android app added by package name",
+    );
+    app.invoke_save_item();
+    select_title(&app, "GitHub");
+    camera.shot(
+        "vault-linked-app",
+        "A login's Android app: its own row, not a website",
+    );
+    app.set_search_text("app:".into());
+    app.invoke_search("app:".into());
+    camera.shot(
+        "vault-app-search",
+        "Search app: lists the logins Android apps use",
+    );
+    app.set_search_text("".into());
+    app.invoke_search("".into());
+    // The app taken away again, so the editor's shots below are of a plain login.
+    select_title(&app, "GitHub");
+    app.invoke_edit_item();
+    app.invoke_ed_remove_app(0);
+    app.invoke_save_item();
+
     // ---- editor ----
     select_title(&app, "GitHub");
     app.invoke_edit_item();
@@ -611,7 +645,7 @@ fn main() {
         "The login editor: sign-in, two-step sign-in, notes and more, then one bar",
         1180,
     );
-    click(&app, 672.0, 493.0); // (?) next to "Setup key"
+    click(&app, 672.0, 539.0); // (?) next to "Setup key"
     camera.shot("editor-hint", "A (?) hint: what to type in the field");
     click(&app, 800.0, 640.0); // anywhere closes it
     app.invoke_toggle_show_password();
