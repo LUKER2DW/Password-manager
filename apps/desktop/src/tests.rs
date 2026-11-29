@@ -2349,6 +2349,14 @@ fn whole_app_flow_headless() {
     };
     let list = r#"{"type":"vault","url":"https://github.com/"}"#;
     assert_eq!(in_window(&token, list)["type"], "vault");
+    // "Open in Vault": the app shows the login's page; an unknown id, nothing.
+    app.set_panel(Panel::Generator);
+    let show = |id: &str| in_window(&token, &format!(r#"{{"type":"show_item","id":"{id}"}}"#));
+    assert_eq!(show(&"0".repeat(32))["code"], "no_match");
+    assert_eq!(app.get_panel(), Panel::Generator);
+    assert_eq!(show(&id)["type"], "shown");
+    assert_eq!(app.get_panel(), Panel::Detail);
+    assert_eq!(app.get_detail_title(), "GitHub");
     assert_eq!(
         in_window(&token, r#"{"type":"close_window"}"#)["type"],
         "window_closed"

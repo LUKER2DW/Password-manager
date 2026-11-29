@@ -452,6 +452,9 @@ impl Controller {
             self.state.borrow_mut().browser_windows.close(window);
             return Zeroizing::new(WINDOW_CLOSED.to_vec());
         }
+        if kind == "show_item" {
+            return self.browser_show_item(request);
+        }
         if let Some(refused) = self.browser_turned_off(&kind) {
             return refused;
         }
@@ -477,6 +480,37 @@ impl Controller {
         };
         let answer = self.with_browser_settings(&kind, &url, answer);
         self.with_extension_version(&kind, answer)
+    }
+
+    /// "Open in Vault" in the extension's window: the app comes forward on the login's page
+    /// (the native host gave it the right to come to the front). Only an item of the open
+    /// vault; nothing of it is answered.
+    fn browser_show_item(&self, request: &[u8]) -> Zeroizing<Vec<u8>> {
+        let Ok(protocol::Request::ShowItem { id }) =
+            serde_json::from_slice::<protocol::Request>(request)
+        else {
+            return Zeroizing::new(BAD_REQUEST.to_vec());
+        };
+        let found = {
+            let state = self.state.borrow();
+            let Some(session) = state.session.as_ref() else {
+                return Zeroizing::new(LOCKED.to_vec());
+            };
+            vault_core::ItemId::from_hex(&id).filter(|id| session.vault.get_item(id).is_ok())
+        };
+        let Some(id) = found else {
+            return Zeroizing::new(br#"{"type":"error","code":"no_match"}"#.to_vec());
+        };
+        let app = self.app();
+        app.set_category(0);
+        app.set_search_text(SharedString::new());
+        app.set_panel(crate::ui::Panel::Detail);
+        self.state.borrow_mut().selected = Some(id);
+        self.refresh_list();
+        self.show_detail();
+        self.note_place();
+        self.bring_to_front();
+        Zeroizing::new(br#"{"type":"shown"}"#.to_vec())
     }
 
     /// The Windows Hello prompt that verifies the person to open the extension's window: the
