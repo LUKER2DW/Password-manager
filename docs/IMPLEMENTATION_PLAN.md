@@ -1477,6 +1477,47 @@ The maintainer's answers to the Android review (2026-11-29).
   counter-based code isn't offered (each use moves its counter, which only the app saves).
   Left: hand tests (a site's code step, an app's).
 
+### M12 — The `vault` command, complete 🚧 (`apps/cli`, [docs/CLI.md](CLI.md))
+
+The command reviewed against other managers' (1Password's `op`, Bitwarden's `bw`,
+`keepassxc-cli`, `pass`/`gopass`), made to run on Linux servers over SSH, and given a full-screen
+interface.
+
+- ✅ C1. docs/CLI.md: what the other commands do and what was taken, every command, unlocking on
+  each platform, the interface, exit codes, security notes.
+- ✅ C2. Linux: the Secret Key in the Secret Service keyring when one answers; without one
+  (a server over SSH) typed at unlock, or sealed in a file under a passphrase of its own on
+  request (`vault remember --sealed-file`, the sealed export's construction, CRYPTO.md §2.2.2);
+  files 0600 and folders 0700 (mask 077); no core dumps, not dumpable; `clip` only with a
+  display. Windows keeps the TPM and the app link as they were.
+- ✅ C3. Secret references `vault://<item>/<field>`: `vault read`, `vault clip` (cleared after
+  the device's seconds), `vault run` with references in the environment, `--env-file` `.env`
+  files and `--env`, `vault inject` templates; an item named exactly (title or id), never
+  guessed. From the agent, the desktop app (Windows, approved there) or the vault opened here
+  once.
+- ✅ C4. `--json` on `list`, `show`, `totp`, `info`, `status` (secrets only with `--reveal`);
+  `--quiet`; `--local`; exit codes 0–5 (not found 3, refused 4, locked 5).
+- ✅ C5. No secret as an argument: no password flags; `--totp VALUE` warns loudly (`--totp -`
+  asks at a hidden prompt).
+- ✅ C6. Sessions on Linux: `vault unlock` starts a detached agent holding the vault key sealed
+  in memory (handed over a pipe), on a 0600 socket in `$XDG_RUNTIME_DIR/vault`, same-uid peers
+  only (`SO_PEERCRED`), reads only, idle timeout (10 min by default), `vault lock`, `vault
+  status`; THREAT_MODEL.md §2.4. On Windows the open desktop app is the session.
+- ✅ C7. The full-screen interface (`vault`, `vault ui`; ratatui + crossterm): unlock (asks for
+  the Secret Key, the sealed file's passphrase or a second recovery part only when needed),
+  list with live search and categories (favorites, kinds, folders), the item with masked
+  secrets (shown 15 s), copy with clearing, live one-time codes with a draining bar, the
+  generator, password health, sync now, lock; idle lock, alternate screen wiped on quit, lock
+  and crash, NO_COLOR, two panes or one by width; logic and screen snapshots tested.
+- ✅ C8. CI builds and tests the command on Linux (with a keyring of the job's own); releases
+  carry `vault-cli-linux-x64` and `vault-cli-linux-arm64`, listed in the signed manifest.
+- ⬜ C9. A Windows agent for machines without the desktop app (a named pipe of the user's,
+  as the app's), and the agent's answers to writes.
+- ⬜ C10. `vault run` masking the secrets in the program's output; shell completions; `vault
+  edit` for custom fields.
+- ⬜ C11. `tests/cli.rs` run on Linux too (written for Windows: its credential-store and path
+  expectations need a look).
+
 ## Engineering practices
 
 - Tests: unit + known-answer vectors + property tests (`proptest`) + fuzzing (`cargo-fuzz`).

@@ -178,6 +178,39 @@ it first starts and in its `README.txt`:
   user only, and only when turned on there; they never follow the stick to another computer, and
   a portable copy never moves an installed copy's start at sign-in or file type to itself.
 
+### 2.4 The `vault` command, its agent and a server over SSH
+
+The command opens the same vault with the same checks as the apps (failed-try waits, rollback,
+keyfile, item lock), and keeps what it needs in memory only (docs/CLI.md).
+
+- **Secrets never come as arguments** (shell history, the process list, `/proc/<pid>/cmdline`):
+  hidden prompts, or standard input with `--password-stdin`. A TOTP secret written after
+  `--totp` still works for older scripts, with a loud warning.
+- **No keyring (a Linux server over SSH).** The Secret Key is typed at each unlock, or kept only
+  when the person asks (`vault remember --sealed-file`) in a file sealed under a passphrase of
+  its own (the sealed export's Argon2id and XChaCha20-Poly1305, the one-factor floor, not the
+  master password). A thief of that disk (A1) then needs the passphrase **and** the master
+  password; one who also reads what is typed there (A7) gets both, as on any device.
+- **Files are the user's alone** on Linux (mask 077: 0600 files, 0700 folders), and the process
+  turns off core dumps and ptrace by other programs of the user (`PR_SET_DUMPABLE`).
+- **The session (`vault unlock`, Linux).** A detached agent of the user's keeps the vault open,
+  its key sealed under a random secret held only in its memory (handed over a pipe, never a
+  file, an environment variable or an argument). It answers on a socket in
+  `$XDG_RUNTIME_DIR/vault` (0600 in a 0700 folder), only to processes of the same user
+  (`SO_PEERCRED`), reads only (changes still ask for the master password), and ends after the
+  idle minutes (10 by default), on `vault lock`, or when the master password changed.
+  **Accepted:** while it runs, any program running as that user can read every secret through
+  it (A8 for that time), as it could with Bitwarden's session variable or `gpg-agent`; another
+  user (root aside, A9) can't. Root can read its memory, as every process's.
+- **Windows** has no agent: the open desktop app answers the command (`vault read`, `run`,
+  `inject`, `clip`), each use approved in its window, over a pipe of the user's that refuses
+  remote clients; the command talks only to `vault-desktop.exe`.
+- **The full-screen interface** draws on the terminal's alternate screen and wipes it on quit,
+  lock and crash, so nothing stays in the scrollback; it locks after the idle minutes and
+  clears what it copied. A terminal that logs its output (a recorded session, `script`, tmux's
+  history of the alternate screen with `alternate-screen off`) can still keep what was shown
+  while it was shown: secrets are masked until asked for, and shown for 15 seconds.
+
 ## 3. Malware: the most realistic scenario
 
 Common infostealers mainly steal **passwords saved in the browser** and **session cookies**.

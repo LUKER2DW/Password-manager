@@ -33,8 +33,10 @@ is optional and only ever moves sealed copies.
   other apps and browsers (a fingerprint or the phone's lock before every fill), the vault's
   passkeys in the phone's browsers and apps (Android 14+), the leak watch, and updates from
   GitHub or your own server.
-- **CLI (unfinished):** the same vault from a terminal (`vault`): items, generator, codes,
-  recovery, import and sync; SSH keys, files, export and health are still only in the apps.
+- **CLI:** the same vault from a terminal on Windows or Linux, over SSH too (`vault`): a
+  full-screen interface, items, `vault://` references for scripts (`read`, `run` with `.env`
+  files, `inject`), JSON output, generator, codes, recovery, import and sync; SSH keys, files and
+  export are still only in the apps ([docs/CLI.md](docs/CLI.md)).
 - **Sync (optional):** through a folder, a WebDAV host or a small server you run yourself
   (Docker, behind Tailscale or with its own HTTPS). The server never sees anything that opens
   the vault.
@@ -42,8 +44,9 @@ is optional and only ever moves sealed copies.
 ## Platforms
 
 Windows 10 and 11 for the desktop app and the CLI, Chrome, Edge and Firefox for the extension,
-Android 12 and later for the phone, and any machine that runs Docker for the server. Linux is
-planned and not supported yet (the server aside); macOS comes after it.
+Android 12 and later for the phone, Linux (x64, arm64) for the CLI and the server, and any
+machine that runs Docker for the server. The desktop app on Linux is planned; macOS comes after
+it.
 
 ## Repository layout
 
@@ -112,8 +115,18 @@ cargo run -p vault-cli -- generate --words 6     # passphrase from the EFF word 
 cargo run -p vault-cli -- import export.csv --dry-run
 ```
 
-The Secret Key is kept in the OS credential store (Windows Credential Manager on Windows);
-`vault forget` removes it from the device. The phone app, its APK and its web build are
+The Secret Key is kept in the OS credential store (Windows Credential Manager, under the TPM
+where there is one; the Secret Service keyring on Linux); `vault forget` removes it from the
+device. Run `vault` alone for its full-screen interface.
+
+**The command line on a computer or a server.** On Windows the installer can put `vault` on
+`PATH` (a choice during setup); every release also has `vault.exe` on its own. On Linux take
+`vault-cli-linux-x64` or `vault-cli-linux-arm64` from the release (its SHA-256 is in the signed
+`manifest.json`), `chmod +x` it and put it on `PATH` as `vault`, or build it with `cargo install
+--path apps/cli`. On a server reached over SSH there is usually no keyring: the Secret Key is
+typed at unlock, or kept sealed under a passphrase with `vault remember --sealed-file`, and
+`vault unlock` keeps the vault open for a few minutes for the next commands
+([docs/CLI.md](docs/CLI.md)). The phone app, its APK and its web build are
 described in [docs/MOBILE.md](docs/MOBILE.md) §7; the extension in its README; the server in
 [docs/SERVER.md](docs/SERVER.md).
 

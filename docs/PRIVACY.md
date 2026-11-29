@@ -67,7 +67,10 @@ downloads its manifest and the new phone app when there is one.
 
 ## The command line (`vault`)
 
-It syncs when you ask it to (`vault sync`), to the place you set up, and sends nothing else.
+It syncs when you ask it to (`vault sync`, or `s` in its full-screen interface), to the place you
+set up, checks a new master password against known breaches only with `--check-leaks` (the five
+characters above), and sends nothing else. The agent of `vault unlock` talks only to commands of
+the same user on the same computer, through a local socket.
 
 ## What GitHub, Have I Been Pwned, ViaCEP and the sites asked about apps see
 

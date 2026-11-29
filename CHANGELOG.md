@@ -7,6 +7,15 @@ never use the apps with real passwords yet.
 ## [Unreleased]
 
 ### Added
+- **The `vault` command, complete, on Windows and Linux (x64, arm64), over SSH too:** run
+  `vault` alone for a full-screen interface (search, categories, masked secrets shown for 15
+  seconds, live one-time codes, the generator, password health, sync, lock when left idle,
+  nothing left in the terminal's scrollback). For scripts: `vault read vault://item/field`,
+  `vault run` with references in `.env` files, `vault inject`, `vault clip` that clears
+  itself, `--json` and exit codes that say why. On a Linux server `vault unlock` keeps the
+  vault open for a few minutes for your next commands, and the Secret Key can be kept sealed
+  under a passphrase where there is no keyring (`vault remember --sealed-file`). See
+  docs/CLI.md.
 - **An installer for Windows** (`Vault-Setup-<version>.exe`): Vault in Program Files for
   everyone on the computer, where only an administrator can change it, in English or
   Brazilian Portuguese, with a Start menu shortcut, an optional desktop one and the `vault`

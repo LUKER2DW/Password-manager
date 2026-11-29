@@ -118,6 +118,39 @@ What this changes and what it doesn't:
   decrypt, without a prompt, as it could ask DPAPI. The gain is against taking the files away,
   not against code that runs here.
 
+### 2.2.2 A device with no keyring, and the command's agent (the `vault` command)
+
+A Linux server reached over SSH usually has no Secret Service to ask. The command then asks for
+the Secret Key at each unlock, unless the person chose `vault remember --sealed-file`, which
+keeps it in `<app dir>/keys/<vault_id_hex>.sealed` (0600 in a 0700 folder):
+
+```
+file = sealed_export::seal(passphrase, the Secret Key's printed form "S0-…")   (§3.3's layout)
+```
+
+- The passphrase is the person's own, must clear the one-factor floor (§3.3.1, with the words
+  "vault", "secret", "key", "passphrase" as context) and must differ from the master password.
+  §3.3's Argon2id at the standard level, a fresh salt and its associated data apply unchanged.
+- Opening it gives the Secret Key, which still needs the master password (and keyfile) to open
+  the vault: a thief of the disk needs the passphrase **and** the master password. A wrong
+  passphrase and a damaged file look the same (`DecryptionFailed`). `vault forget` overwrites
+  and deletes it.
+
+`vault unlock` (Unix) hands an open vault to an agent process without hashing the password
+again and without writing a key anywhere:
+
+```
+secret = 32 random bytes                   (Vault::new_device_secret)
+sealed = Vault::seal_for_device(secret)    (§3.1's construction: KEK from the secret and the
+                                            vault id, the vault key sealed under it, bound to
+                                            the header's current password slot)
+```
+
+`secret ‖ len(sealed) (u32, little-endian) ‖ sealed` goes to the agent on its standard input
+(a pipe); the agent opens the vault with `Vault::open_with_device`, again whenever the file
+changes, and keeps `secret` and `sealed` in memory only, wiped when it ends. A changed master
+password makes `sealed` stop opening (the slot it is bound to is gone), and the agent ends.
+
 ### 2.3 Recovery Key (256 bits, kits made before format v8)
 - 32 random bytes, optional, printed in the emergency kit. Opens the vault on its own, so the kit
   must be stored offline and physically safe.
