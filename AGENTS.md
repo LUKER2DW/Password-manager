@@ -346,7 +346,9 @@ public keys and invite digests as plain files (`store.rs`) behind the API in `ap
 capped, header and write time limits), with an HTTPS of its own for a home network
 (`tls.rs`), and can follow the project's releases to hand new phone apps to the phones
 (`updates.rs`, `--app-updates`; the release list is read by `vault_sync_wire::releases`, and
-the manifest and its signature kept and handed on unchanged).
+the manifest and its signature kept and handed on unchanged), and update itself from them
+(`--self-update`, `vault-server update`: its own program checked against the signed manifest,
+swapped in, exit code 75 for the service manager; never inside a container).
 Released as binaries and as an image on ghcr.io (`release.Dockerfile`). Tests:
 `cargo test -p vault-server` runs a real server with two devices. Setup:
 [docs/SERVER.md](docs/SERVER.md); Docker files next to the code.

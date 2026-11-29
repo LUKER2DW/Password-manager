@@ -203,9 +203,22 @@ has that key can make updates, so it never goes near the server.
   sure, change the master password too, and every device follows.
 - **Backups:** not needed for safety (every device has the whole vault), but a copy of the
   volume does no harm and holds nothing that opens the vault.
-- **Updates of the server:** `docker compose -f apps/server/compose.yaml pull`, then
-  `docker compose -f apps/server/compose.yaml up -d` (or, building from source: `git pull`,
-  then `up -d --build`). With `--app-updates` the log says when a newer one is out.
+- **What it holds:** `vault-server status` prints its version, the data folder, how many
+  vaults and devices, the phone app it hands on and its own certificate's pin.
+- **Updates of the server, in Docker:** `docker compose -f apps/server/compose.yaml pull`,
+  then `docker compose -f apps/server/compose.yaml up -d` (or, building from source:
+  `git pull`, then `up -d --build`). With `--app-updates` the log says when a newer one is
+  out. A container never swaps its own program: a tool that pulls new images (Watchtower,
+  for one) keeps it current by itself.
+- **Updates of the server, as a program** (the Linux or Windows program of a release, run by
+  systemd or as a Windows service): `vault-server update` takes the newest release's program
+  for this platform now; `serve --self-update` (`VAULT_SERVER_SELF_UPDATE=true`) does it by
+  itself every 6 hours. Either way the release's `manifest.json` and its signature are checked
+  against the project's manifest keys first, the program against the size and SHA-256 that
+  manifest lists, and the new program must say the release's version before it takes the old
+  one's place (kept beside it as `vault-server.old`). Under `--self-update` the server then
+  stops with exit code 75, so the service manager starts the new one: with systemd, give the
+  unit `Restart=always`. A program of your own build is replaced by the release's.
 
 ## Limits it enforces
 

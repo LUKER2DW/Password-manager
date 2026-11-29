@@ -1264,6 +1264,44 @@ password's row; every editor in sections under a large icon tile).
   is kept as "Field". A card's details, an SSH key's own fields and an identity's details stay
   in their own boxes (`controller/extra_fields.rs`). An authenticator item's editor has no
   such card: its fields are kept as they are.
+- ✅ U30. The desktop's item page, third round: the tags as chips and one quiet line under
+  everything ("Password changed 3 months ago · 2 earlier versions", the expiry), then the
+  actions in one bar (Auto-type, Change password, Versions) with Archive and Move to the
+  trash behind "…"; the earlier versions in a card of their own under the bar, a long value
+  (a note) wrapping instead of running over the next rows; a secure note's note first and no
+  empty card when it has no other field; a password's warnings right under it (FieldRow's
+  `note`); an SSH private key shown whole, its lines as the file holds them, in the mono font;
+  the one-time code hidden until its eye shows it (on the Authenticator page too), shown
+  until the eye or the lock hides it; the card editor's eye inside the field, where the hidden
+  value's own eye is; folder icons in the folder list; the notes field scrolling inside and
+  following the cursor; a notice that screenshots are allowed (and to restart the app if one
+  still comes out black).
+- ✅ U31. QR codes read from screenshots that shrink them: the picture is also read in black
+  and white, enlarged two and three times (smoothed), and as its negative (a light code on a
+  dark page) before "no code" is said (`qr.rs`). An authenticator's notes get "Issuer: …"
+  and "Account: …" from its otpauth:// link.
+- ✅ U32. Password health redesigned: one band with the score in a hand-drawn ring (green,
+  orange or red, never the yellow), a sentence saying how many logins need nothing and what to
+  change first, and the leak check under it (yellow only before the first check); the
+  problems as filter chips with their counts; "Make them stronger" for the sites' one-time
+  codes and passkeys; the settings to look at after.
+- ✅ U33. The security log: pages with ‹ › (25 lines a page), each line tagged with where it
+  came from (this app, the browser extension, a phone, sync, the SSH agent, auto-type) and the
+  device that wrote it (its name and local address, `security_log::here`, entry version 2);
+  entries older than 14 days dropped at the next unlock (CRYPTO.md §3.11).
+- ✅ U34. The secure desktop's field: a box with the text from its left, a blinking cursor,
+  the arrows (Ctrl for words), Home, End, Delete and a click to move in what is typed, the eye
+  at the box's right end drawn with Windows' own icon font (smooth), the window drawn off
+  screen first so the blink doesn't flicker.
+- ✅ U35. "Add to a browser" on Chrome, Edge and the other Chromium browsers: they refuse their
+  own pages from another program and opened an empty window; the app now opens a new tab and
+  copies the extensions page's address for it, with Copy buttons for the address and the
+  folder's path in the steps.
+- ✅ U36. The sync server updates itself (opt-in): `serve --self-update` every 6 hours and
+  `vault-server update` once take the newest release's program for this platform, checked
+  against the signed manifest and its own `--version`, put it in the running one's place and
+  stop with exit code 75 for the service manager to start it; in a container they only say
+  to pull the image (`VAULT_SERVER_IN_CONTAINER`). `vault-server status` says what it holds.
 
 ## Engineering practices
 

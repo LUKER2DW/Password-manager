@@ -769,7 +769,8 @@ its own:
 ```
 sk, pk      = X25519 key pair (sk = 32 random bytes), made at the first unlock
 sealed_key  = seal_local("security-log", sk)                     (vault-key subkey, §6)
-entry       = crypto_box_seal(pk, vault_id_hex ‖ pad(postcard(at, kind, site, title, detail)))
+entry       = crypto_box_seal(pk, vault_id_hex ‖ pad(postcard(at, kind, site, title, detail,
+                                                           place)))
 file        = postcard(version = 1, pk, sealed_key, [entry…])
 ```
 
@@ -777,8 +778,13 @@ file        = postcard(version = 1, pk, sealed_key, [entry…])
   fill while locked) and cannot read the log back; reading needs the open vault (`sk` from
   `sealed_key`, then each entry with its vault id prefix checked). Entries are padded like
   items (256-byte steps) and their texts cut to 200 characters.
-- At most 500 entries: the oldest go first. Each write replaces the file atomically and
-  removes the `.bak` copy, so what was dropped or cleared stays gone.
+- `place` says where it was done: the device's name and its address on the local network (the
+  address a UDP socket pointed at a documentation address picks; nothing is sent), filled in
+  as the entry is written. Entries written before it (without `place`) end where it would
+  start, so they never read as the current layout; they are read with it empty.
+- Entries older than 14 days are dropped at the next unlock (only the open vault reads their
+  dates), and at most 500 are kept: the oldest go first. Each write replaces the file
+  atomically and removes the `.bak` copy, so what was dropped or cleared stays gone.
 - At each unlock the file is checked: a file that doesn't parse, a `sealed_key` that doesn't
   open with this vault, or a `pk` that isn't `sk`'s (swapped by someone, so what was written
   since was sealed to their key) is set aside as `….bin.unreadable` and a new key pair starts
