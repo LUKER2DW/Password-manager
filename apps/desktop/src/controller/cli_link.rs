@@ -20,9 +20,8 @@ use slint::{ModelRc, SharedString, VecModel};
 use vault_core::{ItemData, ItemId, ItemKind, site_lists};
 use vault_platform::{
     browser_link,
-    cli_link::{self, Answer, Request, Secret},
+    cli_link::{self, Answer, Request, Secret, field_value},
 };
-use zeroize::Zeroizing;
 
 use super::{AfterUnlock, Controller, Runner, error, field, protection};
 
@@ -102,32 +101,6 @@ fn ask_app(program: PathBuf, request: Request) -> Answer {
     answer
         .recv_timeout(cli_link::ANSWER_TIME + Duration::from_secs(5))
         .unwrap_or(Answer::Denied)
-}
-
-/// The value of `field` in `item`: `password`, `username`, `totp` (its code now), `url`,
-/// `notes`, or a custom field by name (case aside). `None` when there is none or it is empty.
-fn field_value(item: &ItemData, field: &str) -> Option<Zeroizing<String>> {
-    let value = match field.to_ascii_lowercase().as_str() {
-        "password" => Zeroizing::new(item.password.clone()),
-        "username" | "user" => Zeroizing::new(item.username.clone()),
-        "totp" | "code" | "otp" => {
-            let totp = vault_core::totp::Totp::parse(&item.totp).ok()?;
-            if totp.is_counter_based() {
-                return None; // a counter-based code moves on when used: only the app gives it
-            }
-            totp.now().0
-        }
-        "url" | "website" => Zeroizing::new(item.urls.first()?.clone()),
-        "notes" => Zeroizing::new(item.notes.clone()),
-        _ => Zeroizing::new(
-            item.custom_fields
-                .iter()
-                .find(|f| f.name.eq_ignore_ascii_case(field))?
-                .value
-                .clone(),
-        ),
-    };
-    (!value.is_empty()).then_some(value)
 }
 
 /// How the question names an item: its title, its login and its site
