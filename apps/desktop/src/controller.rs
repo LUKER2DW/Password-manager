@@ -792,6 +792,8 @@ struct State {
     extension_browsers: Vec<vault_platform::browsers::Browser>,
     /// The last check of the extension's folder failed (the next failure is said).
     extension_check_failed: bool,
+    /// The kind of browser the extension was last added to (which folder "Open the folder" shows).
+    extension_flavour: vault_platform::extension_source::Flavour,
     /// The version of the extension in use, which the extension hears; a release's extension
     /// being downloaded.
     extension_version: String,
@@ -803,6 +805,9 @@ struct State {
     browser_offer: Option<vault_browser::pairing::Offer>,
     browser_pending: Option<vault_browser::pairing::Pending>,
     browser_replay: vault_browser::pairing::Replay,
+    /// The extension's windows the person was verified for (`vault_browser::window`): ended
+    /// when the vault locks or the connection changes.
+    browser_windows: vault_browser::window::Windows,
     /// An extension older than this app answers was told so in the app already (once a run).
     outdated_told: bool,
     /// Generated passwords handed to the extension, until used (see `browser.rs`).
@@ -1027,12 +1032,14 @@ impl Controller {
                 cli_allowed: Vec::new(),
                 extension_browsers: Vec::new(),
                 extension_check_failed: false,
+                extension_flavour: vault_platform::extension_source::Flavour::Chromium,
                 extension_version: extension::VERSION.to_owned(),
                 extension_fetching: false,
                 browser_pairing: None,
                 browser_offer: None,
                 browser_pending: None,
                 browser_replay: Default::default(),
+                browser_windows: Default::default(),
                 outdated_told: false,
                 browser_generated: Vec::new(),
                 generated_history: None,
@@ -3293,6 +3300,8 @@ impl Controller {
 
     fn lock(&self) {
         self.stop_sync();
+        // The extension's windows ask for the person again.
+        self.state.borrow_mut().browser_windows.clear();
         // Programs waiting for an SSH signature are refused, and approvals end.
         self.agent_refuse_all();
         self.autotype_cancel();

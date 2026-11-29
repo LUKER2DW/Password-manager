@@ -3543,6 +3543,11 @@ fn the_extension_folder_is_written_and_kept_as_the_app_wrote_it() {
     for name in ["test", "package.json", "README.md"] {
         assert!(!folder.join(name).exists(), "{name}");
     }
+    // Chrome and Edge read a service worker; Firefox, in a folder of its own, its event page
+    // and add-on id: neither manifest has a key the other browser calls an error.
+    assert!(manifest["background"].get("scripts").is_none());
+    assert!(manifest.get("browser_specific_settings").is_none());
+    assert!(!folder.join("manifest.firefox.json").exists());
     app.set_extension_steps(false);
     app.invoke_add_extension(index("Firefox"));
     assert!(app.get_extension_steps_firefox());
@@ -3550,6 +3555,17 @@ fn the_extension_folder_is_written_and_kept_as_the_app_wrote_it() {
         app.get_extension_steps_page(),
         "about:debugging#/runtime/this-firefox"
     );
+    let firefox = home.join("browser-extension-firefox");
+    assert_eq!(
+        app.get_extension_steps_folder(),
+        firefox.display().to_string()
+    );
+    let gecko: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(firefox.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(gecko["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(gecko["background"]["scripts"][0], "background.js");
+    assert!(gecko["background"].get("service_worker").is_none() && gecko.get("key").is_none());
+    assert!(firefox.join("background.js").is_file());
     assert_eq!(app.get_notice_code(), 0, "nothing was changed");
 
     // Another program changes the code the browser runs: put back at the link's next check,
@@ -3564,11 +3580,11 @@ fn the_extension_folder_is_written_and_kept_as_the_app_wrote_it() {
     app.set_notice_code(0);
     controller.check_extension_folder();
     assert_eq!(app.get_notice_code(), 0, "nothing changed since");
-    // So does adding it to a browser again.
-    std::fs::write(folder.join("manifest.json"), b"{}").unwrap();
+    // So does opening the folder (Firefox's, the browser it was last added to).
+    std::fs::write(firefox.join("manifest.json"), b"{}").unwrap();
     app.invoke_open_extension_folder();
     assert_eq!(app.get_notice_code(), 97);
-    assert!(std::fs::read(folder.join("manifest.json")).unwrap().len() > 2);
+    assert!(std::fs::read(firefox.join("manifest.json")).unwrap().len() > 2);
 
     // A folder that can't be written is said on the card: here a file of it another program
     // holds open, sharing nothing.
@@ -3694,7 +3710,7 @@ fn the_extension_follows_the_app_its_releases_or_the_persons_folder() {
             ("old.js", b"// before"),
         ],
     );
-    extension_folder::install(&older).unwrap();
+    extension_folder::install(&older, vault_platform::extension_source::Flavour::Chromium).unwrap();
     assert_eq!(in_folder(), "0.0.1");
 
     // This version starts: its extension is in the folder as the link starts (before anything

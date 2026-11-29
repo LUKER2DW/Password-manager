@@ -99,10 +99,12 @@ jobs:
               exit 1
             fi
           done
-          if [ "$(jq -r .version apps/extension/manifest.json)" != "$version" ]; then
-            echo "::error file=apps/extension/manifest.json::Its version is not $version"
-            exit 1
-          fi
+          for file in apps/extension/manifest.json apps/extension/manifest.firefox.json; do
+            if [ "$(jq -r .version "$file")" != "$version" ]; then
+              echo "::error file=$file::Its version is not $version"
+              exit 1
+            fi
+          done
           tag="v$version"
           publish=false
           if [ "$GITHUB_REF" = refs/heads/main ] && ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
@@ -330,6 +332,20 @@ jobs:
           git ls-files | grep -v -e '^test/' -e '^package\.json$' -e '^README\.md$' \
             | zip -X -q "$GITHUB_WORKSPACE/out/vault-extension-$VERSION.zip" -@
           unzip -l "$GITHUB_WORKSPACE/out/vault-extension-$VERSION.zip"
+          # Firefox's, to load by hand: the same files with its own manifest as manifest.json
+          # (the desktop app makes the same split itself from the zip above, which it takes).
+          firefox="$RUNNER_TEMP/firefox"
+          mkdir "$firefox"
+          git ls-files | grep -v -e '^test/' -e '^package\.json$' -e '^README\.md$' \
+              -e '^manifest\.json$' -e '^manifest\.firefox\.json$' \
+            | while read -r file; do
+                mkdir -p "$firefox/$(dirname "$file")"
+                cp "$file" "$firefox/$file"
+              done
+          cp manifest.firefox.json "$firefox/manifest.json"
+          (cd "$firefox" && find . -type f | sed 's|^\./||' | LC_ALL=C sort \
+            | zip -X -q "$GITHUB_WORKSPACE/out/vault-extension-firefox-$VERSION.zip" -@)
+          unzip -l "$GITHUB_WORKSPACE/out/vault-extension-firefox-$VERSION.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension
@@ -477,7 +493,7 @@ jobs:
           ### Downloads
           - **Desktop (Windows x64):** \`vault-desktop.exe\`, one file: run it. It is also what the browser extension talks to. It needs the Microsoft Visual C++ runtime (\`vc_redist.x64.exe\`), which most computers already have; a copy of its DLL beside the exe is ignored, on purpose. Not signed for Windows yet, so SmartScreen may ask first (More info → Run anyway).
           - **Phone (Android, 64-bit ARM):** \`vault-mobile-android-$VERSION.apk\`, signed with the release certificate (SHA-256 \`$RELEASE_CERTIFICATE\`). Phones find it by themselves within the hour (Settings → About and updates), from GitHub or from a sync server that follows the releases.
-          - **Browser extension (Chrome, Edge, Firefox):** \`vault-extension-$VERSION.zip\`. Turn the link on in the desktop app first (Settings → Browser extension). Chrome and Edge: unzip it, open \`chrome://extensions\`, turn on Developer mode, choose *Load unpacked*. Firefox 153+: open \`about:debugging#/runtime/this-firefox\`, choose *Load Temporary Add-on…* and pick the zip (it stays until Firefox closes; not signed by Mozilla yet).
+          - **Browser extension (Chrome, Edge, Firefox):** \`vault-extension-$VERSION.zip\` (Chrome, Edge and the other Chromium browsers). Turn the link on in the desktop app first (Settings → Browser extension). Chrome and Edge: unzip it, open \`chrome://extensions\`, turn on Developer mode, choose *Load unpacked*. Firefox 153+: \`vault-extension-firefox-$VERSION.zip\`: open \`about:debugging#/runtime/this-firefox\`, choose *Load Temporary Add-on…* and pick that zip (it stays until Firefox closes; not signed by Mozilla yet).
           - **Sync server:** the image \`$image:$VERSION\` (amd64, arm64), or the program \`vault-server-linux-x64\`, \`vault-server-linux-arm64\`, \`vault-server-windows-x64.exe\`. With \`--app-updates $GITHUB_REPOSITORY\` (as in \`apps/server/compose.yaml\`) it hands each new phone app to your phones by itself.
           - **Command line (Windows x64):** \`vault.exe\`.
 

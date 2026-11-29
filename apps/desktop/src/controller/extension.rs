@@ -24,7 +24,7 @@ use vault_browser::protocol::Response;
 use vault_platform::{
     browsers::Browser,
     clipboard, extension_folder,
-    extension_source::{self, Extension, Origin},
+    extension_source::{self, Extension, Flavour, Origin},
     files,
     updates::{self, PackageError},
 };
@@ -90,14 +90,14 @@ fn current() -> Result<(Extension, InUse), String> {
     Ok((extension, in_use))
 }
 
-/// The link's check: [`extension_folder::keep`] with what is in use. A folder the app never
-/// wrote is left alone.
+/// The link's check: [`extension_folder::keep`] with what is in use, for each kind of browser's
+/// folder. A folder the app never wrote is left alone.
 pub(super) fn keep_folder() -> (Checked, Option<InUse>) {
     match current() {
         Err(err) => (Checked::Failed(err), None),
         Ok((extension, in_use)) => {
             let checked = match extension_folder::keep(&extension) {
-                Ok(Some(kept)) if kept.tampered => Checked::PutBack,
+                Ok(kept) if kept.iter().any(|kept| kept.tampered) => Checked::PutBack,
                 Ok(_) => Checked::Fine,
                 Err(err) => Checked::Failed(format!("{err:#}")),
             };
@@ -165,7 +165,13 @@ impl Controller {
         let Some(browser) = browser else {
             return;
         };
-        let Some(folder) = self.install_extension() else {
+        let flavour = if browser.is_firefox() {
+            Flavour::Firefox
+        } else {
+            Flavour::Chromium
+        };
+        self.state.borrow_mut().extension_flavour = flavour;
+        let Some(folder) = self.install_extension(flavour) else {
             return;
         };
         let path = folder.display().to_string();
@@ -208,9 +214,11 @@ impl Controller {
         }
     }
 
-    /// "Open the folder": written first, then shown in Explorer.
+    /// "Open the folder": written first, then shown in Explorer (the folder of the kind of
+    /// browser last added to).
     pub(super) fn open_extension_folder(&self) {
-        let Some(folder) = self.install_extension() else {
+        let flavour = self.state.borrow().extension_flavour;
+        let Some(folder) = self.install_extension(flavour) else {
             return;
         };
         if self.state.borrow().runner == Runner::Inline {
@@ -223,10 +231,10 @@ impl Controller {
 
     /// Writes the folder with what is in use, or puts right what differs in it: its path, or
     /// `None` with the error shown on the card.
-    fn install_extension(&self) -> Option<std::path::PathBuf> {
+    fn install_extension(&self, flavour: Flavour) -> Option<std::path::PathBuf> {
         self.set_error(error::NONE, "");
         let written = current().and_then(|(extension, in_use)| {
-            extension_folder::install(&extension)
+            extension_folder::install(&extension, flavour)
                 .map(|kept| (kept, in_use))
                 .map_err(|err| format!("{err:#}"))
         });

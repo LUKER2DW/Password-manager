@@ -116,6 +116,68 @@ impl Extension {
         }
         hex(&hash.finalize())
     }
+
+    /// The files one kind of browser loads. Chrome and Edge (and the other Chromium browsers)
+    /// read `manifest.json`, which names a service worker; Firefox reads the extension's
+    /// `manifest.firefox.json` in its place (an event page, its add-on id), so neither browser
+    /// sees a key it reports as an error. The other manifest is left out of each folder.
+    ///
+    /// An extension that carries no Firefox manifest (releases up to 0.4.7, whose one manifest
+    /// named both) is the same files for both. A Firefox manifest of another version is refused:
+    /// the two are one extension.
+    pub fn for_browser(&self, flavour: Flavour) -> Result<Self> {
+        let firefox = self.files.iter().find(|(name, _)| name == FIREFOX_MANIFEST);
+        let Some((_, firefox)) = firefox else {
+            return Ok(self.clone());
+        };
+        let firefox_version = version_of(firefox)?;
+        if firefox_version != self.version {
+            bail!(
+                "its {FIREFOX_MANIFEST} names version {firefox_version}, its manifest.json {}",
+                self.version
+            );
+        }
+        let files = match flavour {
+            Flavour::Chromium => self
+                .files
+                .iter()
+                .filter(|(name, _)| name != FIREFOX_MANIFEST)
+                .cloned()
+                .collect(),
+            Flavour::Firefox => {
+                let mut files: Vec<(String, Vec<u8>)> = self
+                    .files
+                    .iter()
+                    .filter(|(name, _)| name != FIREFOX_MANIFEST && name != "manifest.json")
+                    .cloned()
+                    .collect();
+                files.push(("manifest.json".to_owned(), firefox.clone()));
+                files.sort_by(|a, b| a.0.cmp(&b.0));
+                files
+            }
+        };
+        Ok(Self {
+            version: self.version.clone(),
+            files,
+        })
+    }
+}
+
+/// Firefox's manifest, next to the Chromium browsers' `manifest.json` (see
+/// [`Extension::for_browser`]).
+pub const FIREFOX_MANIFEST: &str = "manifest.firefox.json";
+
+/// Which manifest a browser reads, and so which folder it loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavour {
+    /// Chrome, Edge, Brave, Opera, Vivaldi: `background.service_worker`.
+    Chromium,
+    /// Firefox: `background.scripts`, `browser_specific_settings`.
+    Firefox,
+}
+
+impl Flavour {
+    pub const ALL: [Self; 2] = [Self::Chromium, Self::Firefox];
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -570,6 +632,85 @@ pub(crate) mod tests {
             ("background.js", b"// the worker\n"),
             ("_locales/en/messages.json", b"{}"),
         ]
+    }
+
+    #[test]
+    fn each_browser_gets_its_own_manifest_and_not_the_others() {
+        let firefox: &[u8] = br#"{"manifest_version":3,"version":"1.2.4","background":{}}"#;
+        let mut both = files();
+        both.push((FIREFOX_MANIFEST, firefox));
+        let both = Extension::built_in("1.2.4", &both);
+        let chromium = both.for_browser(Flavour::Chromium).unwrap();
+        let names = |e: &Extension| e.files.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            names(&chromium),
+            [
+                "manifest.json",
+                "background.js",
+                "_locales/en/messages.json"
+            ]
+        );
+        assert_eq!(chromium.files[0].1, MANIFEST);
+        let gecko = both.for_browser(Flavour::Firefox).unwrap();
+        assert_eq!(
+            names(&gecko),
+            [
+                "_locales/en/messages.json",
+                "background.js",
+                "manifest.json"
+            ]
+        );
+        assert_eq!(gecko.files[2].1, firefox);
+        assert_ne!(chromium.digest(), gecko.digest());
+        // An older release with one manifest for both: the same files for each.
+        let one = Extension::built_in("1.2.4", &files());
+        assert_eq!(one.for_browser(Flavour::Firefox).unwrap(), one);
+        assert_eq!(one.for_browser(Flavour::Chromium).unwrap(), one);
+        // Two versions in one extension: refused.
+        let mut mixed = files();
+        mixed.push((FIREFOX_MANIFEST, br#"{"version":"1.2.3"}"#));
+        let mixed = Extension::built_in("1.2.4", &mixed);
+        assert!(mixed.for_browser(Flavour::Chromium).is_err());
+        assert!(mixed.for_browser(Flavour::Firefox).is_err());
+    }
+
+    /// The manifests in `apps/extension` are one extension: the same everywhere but where a
+    /// browser needs its own.
+    #[test]
+    fn the_repositorys_two_manifests_differ_only_where_a_browser_needs_it() {
+        let read = |name: &str| -> serde_json::Map<String, serde_json::Value> {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/extension")
+                .join(name);
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        };
+        let mut chromium = read("manifest.json");
+        let mut firefox = read(FIREFOX_MANIFEST);
+        assert_eq!(
+            chromium["background"],
+            serde_json::json!({ "service_worker": "background.js", "type": "module" })
+        );
+        assert_eq!(
+            firefox["background"],
+            serde_json::json!({ "scripts": ["background.js"], "type": "module" })
+        );
+        assert!(firefox["browser_specific_settings"]["gecko"]["id"].is_string());
+        for key in ["key", "minimum_chrome_version"] {
+            assert!(chromium.remove(key).is_some(), "{key}");
+            assert!(!firefox.contains_key(key), "{key} is Chrome's only");
+        }
+        assert!(!chromium.contains_key("browser_specific_settings"));
+        firefox.remove("browser_specific_settings");
+        chromium.remove("background");
+        firefox.remove("background");
+        // Firefox has no favicon cache and no session address for the frame.
+        let permissions = chromium["permissions"].as_array_mut().unwrap();
+        permissions.retain(|p| p != "favicon");
+        for resource in chromium["web_accessible_resources"].as_array_mut().unwrap() {
+            assert_eq!(resource["use_dynamic_url"], true);
+            resource.as_object_mut().unwrap().remove("use_dynamic_url");
+        }
+        assert_eq!(chromium, firefox);
     }
 
     #[test]

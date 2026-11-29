@@ -15,9 +15,14 @@
 //!   changing the code that runs inside the browser, and [`Kept::tampered`] says so; after a new
 //!   version of the app the differences are the update itself.
 //!
-//! A small file next to the folder (`browser-extension.version`) names the version written,
-//! and says the app made the folder: without it, or once the person deleted the folder, the
-//! link's checks leave it alone.
+//! There are two such folders, one per manifest a browser reads
+//! ([`Extension::for_browser`]): `browser-extension` for Chrome, Edge and the other Chromium
+//! browsers, `browser-extension-firefox` for Firefox. Each is written when the person adds the
+//! extension to a browser of that kind, and kept from then on.
+//!
+//! A small file next to each folder (`browser-extension.version`,
+//! `browser-extension-firefox.version`) names the version written, and says the app made the
+//! folder: without it, or once the person deleted the folder, the link's checks leave it alone.
 //!
 //! This doesn't stop a program running as the same Windows user: it can change the files
 //! between two checks, change the browser itself, or load an extension of its own. See
@@ -33,21 +38,38 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
-use crate::{extension_source::Extension, files::is_link, paths};
+use crate::{
+    extension_source::{Extension, Flavour},
+    files::is_link,
+    paths,
+};
 
-/// The folder's name in the app's directory.
+/// The Chromium browsers' folder's name in the app's directory.
 pub const FOLDER: &str = "browser-extension";
-/// The file that names the version written into the folder, next to it.
-const MARKER: &str = "browser-extension.version";
+/// Firefox's.
+pub const FIREFOX_FOLDER: &str = "browser-extension-firefox";
+
+/// The folder's name for one kind of browser.
+pub fn folder_name(flavour: Flavour) -> &'static str {
+    match flavour {
+        Flavour::Chromium => FOLDER,
+        Flavour::Firefox => FIREFOX_FOLDER,
+    }
+}
+
+/// The file that names the version written into a folder, next to it.
+fn marker_name(flavour: Flavour) -> String {
+    format!("{}.version", folder_name(flavour))
+}
 /// What a file is first written as, in its own folder, before it is renamed into place.
 const NEW: &str = ".vault-new";
 /// Files Windows' Explorer may leave in a folder the person opened (its view, thumbnails):
 /// removed like anything else, but no one's attempt to change the extension (they run nothing).
 const EXPLORER: [&str; 2] = ["desktop.ini", "thumbs.db"];
 
-/// `<app dir>/browser-extension`: where the browser loads the extension from.
-pub fn folder() -> Result<PathBuf> {
-    Ok(paths::app_dir()?.join(FOLDER))
+/// `<app dir>/browser-extension` (or `-firefox`): where a browser loads the extension from.
+pub fn folder(flavour: Flavour) -> Result<PathBuf> {
+    Ok(paths::app_dir()?.join(folder_name(flavour)))
 }
 
 /// What one pass over the folder found, and put right. Paths are relative to the folder, with
@@ -82,23 +104,37 @@ pub struct Kept {
     pub tampered: bool,
 }
 
-/// Writes `extension` into [`folder`], putting right whatever differs. Used when the person
-/// adds the extension to a browser.
-pub fn install(extension: &Extension) -> Result<Kept> {
+/// Writes `extension`, as browsers of `flavour` read it, into its [`folder`], putting right
+/// whatever differs. Used when the person adds the extension to a browser.
+pub fn install(extension: &Extension, flavour: Flavour) -> Result<Kept> {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    install_in(&paths::app_dir()?, extension)
+    install_in(
+        &paths::app_dir()?,
+        &extension.for_browser(flavour)?,
+        flavour,
+    )
 }
 
-/// [`install`], only when the app wrote the folder before and it is still there (its checks
-/// while the browser link runs). `None` when there is nothing of the app's to keep.
-pub fn keep(extension: &Extension) -> Result<Option<Kept>> {
+/// [`install`] for each folder the app wrote before and that is still there (its checks while
+/// the browser link runs). Empty when there is nothing of the app's to keep.
+pub fn keep(extension: &Extension) -> Result<Vec<Kept>> {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    keep_in(&paths::app_dir()?, extension)
+    keep_all_in(&paths::app_dir()?, extension)
 }
 
-/// The version written into the folder last, when the app wrote it.
-pub fn written() -> Option<String> {
-    let marker = read_marker(&paths::app_dir().ok()?.join(MARKER))?;
+fn keep_all_in(app_dir: &Path, extension: &Extension) -> Result<Vec<Kept>> {
+    let mut kept = Vec::new();
+    for flavour in Flavour::ALL {
+        if let Some(one) = keep_in(app_dir, &extension.for_browser(flavour)?, flavour)? {
+            kept.push(one);
+        }
+    }
+    Ok(kept)
+}
+
+/// The version written into a folder last, when the app wrote it.
+pub fn written(flavour: Flavour) -> Option<String> {
+    let marker = read_marker(&paths::app_dir().ok()?.join(marker_name(flavour)))?;
     Some(marker.0)
 }
 
@@ -106,11 +142,11 @@ pub fn written() -> Option<String> {
 /// their own, while the person may be adding the extension to a browser).
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-fn install_in(app_dir: &Path, extension: &Extension) -> Result<Kept> {
+fn install_in(app_dir: &Path, extension: &Extension, flavour: Flavour) -> Result<Kept> {
     fs::create_dir_all(app_dir).with_context(|| format!("creating {}", app_dir.display()))?;
-    let marker = app_dir.join(MARKER);
+    let marker = app_dir.join(marker_name(flavour));
     let before = read_marker(&marker);
-    let dir = app_dir.join(FOLDER);
+    let dir = app_dir.join(folder_name(flavour));
     let report = write(&dir, &extension.files)?;
     // The same files as written last: what differed is someone else's doing. Other files (a
     // new version, another source, the person's own changes to their folder) are the update.
@@ -132,13 +168,13 @@ fn install_in(app_dir: &Path, extension: &Extension) -> Result<Kept> {
     })
 }
 
-fn keep_in(app_dir: &Path, extension: &Extension) -> Result<Option<Kept>> {
-    let marker = app_dir.join(MARKER);
+fn keep_in(app_dir: &Path, extension: &Extension, flavour: Flavour) -> Result<Option<Kept>> {
+    let marker = app_dir.join(marker_name(flavour));
     if read_marker(&marker).is_none() {
         return Ok(None);
     }
-    match fs::symlink_metadata(app_dir.join(FOLDER)) {
-        Ok(_) => install_in(app_dir, extension).map(Some),
+    match fs::symlink_metadata(app_dir.join(folder_name(flavour))) {
+        Ok(_) => install_in(app_dir, extension, flavour).map(Some),
         // Deleted: the person took the extension out of the app's hands.
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let _ = fs::remove_file(&marker);
@@ -367,6 +403,8 @@ fn read_marker(path: &Path) -> Option<(String, String)> {
 mod tests {
     use super::*;
 
+    const C: Flavour = Flavour::Chromium;
+
     fn ext(version: &str, files: &[(&str, &[u8])]) -> Extension {
         Extension::built_in(version, files)
     }
@@ -410,7 +448,7 @@ mod tests {
     #[test]
     fn every_file_is_written_and_a_second_pass_finds_nothing() {
         let home = tempfile::tempdir().unwrap();
-        let kept = install_in(home.path(), &ext("1.2.3", FILES)).unwrap();
+        let kept = install_in(home.path(), &ext("1.2.3", FILES), C).unwrap();
         assert_eq!(kept.path, home.path().join(FOLDER));
         assert!(!kept.tampered);
         assert_eq!(
@@ -426,12 +464,14 @@ mod tests {
             assert_eq!(fs::read(kept.path.join(name)).unwrap(), *bytes, "{name}");
         }
         assert_eq!(
-            read_marker(&home.path().join(MARKER))
+            read_marker(&home.path().join(marker_name(C)))
                 .map(|marker| marker.0)
                 .as_deref(),
             Some("1.2.3")
         );
-        let again = keep_in(home.path(), &ext("1.2.3", FILES)).unwrap().unwrap();
+        let again = keep_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .unwrap();
         assert_eq!(again.report, Report::default());
         assert!(!again.tampered);
     }
@@ -439,13 +479,17 @@ mod tests {
     #[test]
     fn a_changed_or_added_file_is_put_right_and_told_for_the_same_version() {
         let home = tempfile::tempdir().unwrap();
-        let dir = install_in(home.path(), &ext("1.2.3", FILES)).unwrap().path;
+        let dir = install_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .path;
         fs::write(dir.join("background.js"), b"stealPasswords();").unwrap();
         fs::write(dir.join("evil.js"), b"stealPasswords();").unwrap();
         fs::create_dir_all(dir.join("_locales/xx")).unwrap();
         fs::write(dir.join("_locales/xx/messages.json"), b"{}").unwrap();
         fs::remove_file(dir.join("icons/icon16.png")).unwrap();
-        let kept = keep_in(home.path(), &ext("1.2.3", FILES)).unwrap().unwrap();
+        let kept = keep_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .unwrap();
         assert!(kept.tampered);
         assert_eq!(kept.report.changed, ["background.js"]);
         assert_eq!(kept.report.missing, ["icons/icon16.png"]);
@@ -468,7 +512,9 @@ mod tests {
             permissions.set_readonly(true);
             fs::set_permissions(dir.join(name), permissions).unwrap();
         }
-        let kept = keep_in(home.path(), &ext("1.2.3", FILES)).unwrap().unwrap();
+        let kept = keep_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .unwrap();
         assert!(kept.tampered);
         assert_eq!(kept.report.changed, ["background.js"]);
         assert_eq!(kept.report.extra, ["evil.js"]);
@@ -479,15 +525,68 @@ mod tests {
         assert!(!dir.join("evil.js").exists());
         // Only missing files: nothing ran that the app didn't write.
         fs::remove_file(dir.join("background.js")).unwrap();
-        let kept = keep_in(home.path(), &ext("1.2.3", FILES)).unwrap().unwrap();
+        let kept = keep_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .unwrap();
         assert!(!kept.tampered);
         assert_eq!(kept.report.missing, ["background.js"]);
     }
 
     #[test]
+    fn each_kind_of_browser_has_a_folder_of_its_own_kept_once_written() {
+        let home = tempfile::tempdir().unwrap();
+        let mut both: Vec<(&str, &[u8])> = FILES.to_vec();
+        both.push((
+            crate::extension_source::FIREFOX_MANIFEST,
+            br#"{"version":"1.2.3","background":{"scripts":[]}}"#,
+        ));
+        let both = ext("1.2.3", &both);
+        assert!(keep_all_in(home.path(), &both).unwrap().is_empty());
+        let firefox = install_in(
+            home.path(),
+            &both.for_browser(Flavour::Firefox).unwrap(),
+            Flavour::Firefox,
+        )
+        .unwrap();
+        assert_eq!(firefox.path, home.path().join(FIREFOX_FOLDER));
+        assert_eq!(
+            fs::read(firefox.path.join("manifest.json")).unwrap(),
+            br#"{"version":"1.2.3","background":{"scripts":[]}}"#
+        );
+        assert!(!firefox.path.join("manifest.firefox.json").exists());
+        // Only Firefox's is kept: the Chromium one was never written.
+        let kept = keep_all_in(home.path(), &both).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(!home.path().join(FOLDER).exists());
+        install_in(
+            home.path(),
+            &both.for_browser(Flavour::Chromium).unwrap(),
+            Flavour::Chromium,
+        )
+        .unwrap();
+        fs::write(firefox.path.join("background.js"), b"stealPasswords();").unwrap();
+        let kept = keep_all_in(home.path(), &both).unwrap();
+        assert_eq!(kept.len(), 2);
+        assert!(!kept[0].tampered && kept[1].tampered);
+        assert_eq!(
+            fs::read(home.path().join(FOLDER).join("manifest.json")).unwrap(),
+            br#"{"version":"1.2.3"}"#
+        );
+        assert!(
+            !home
+                .path()
+                .join(FOLDER)
+                .join("manifest.firefox.json")
+                .exists()
+        );
+    }
+
+    #[test]
     fn a_new_version_is_written_over_the_old_one_without_a_word() {
         let home = tempfile::tempdir().unwrap();
-        let dir = install_in(home.path(), &ext("1.2.3", FILES)).unwrap().path;
+        let dir = install_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .path;
         fs::write(dir.join("removed-in-1.2.4.js"), b"old").unwrap();
         let newer: &[(&str, &[u8])] = &[
             ("manifest.json", br#"{"version":"1.2.4"}"#),
@@ -495,7 +594,9 @@ mod tests {
             ("_locales/en/messages.json", b"{}"),
             ("icons/icon16.png", &[0x89, b'P', b'N', b'G']),
         ];
-        let kept = keep_in(home.path(), &ext("1.2.4", newer)).unwrap().unwrap();
+        let kept = keep_in(home.path(), &ext("1.2.4", newer), C)
+            .unwrap()
+            .unwrap();
         assert!(!kept.tampered, "the differences are the update");
         assert_eq!(kept.report.changed, ["manifest.json", "background.js"]);
         assert_eq!(kept.report.extra, ["removed-in-1.2.4.js"]);
@@ -504,7 +605,7 @@ mod tests {
             br#"{"version":"1.2.4"}"#
         );
         assert_eq!(
-            read_marker(&home.path().join(MARKER))
+            read_marker(&home.path().join(marker_name(C)))
                 .map(|marker| marker.0)
                 .as_deref(),
             Some("1.2.4")
@@ -514,24 +615,30 @@ mod tests {
     #[test]
     fn nothing_is_kept_that_the_app_never_wrote_or_the_person_deleted() {
         let home = tempfile::tempdir().unwrap();
-        assert_eq!(keep_in(home.path(), &ext("1.2.3", FILES)).unwrap(), None);
+        assert_eq!(keep_in(home.path(), &ext("1.2.3", FILES), C).unwrap(), None);
         assert!(!home.path().join(FOLDER).exists());
-        let dir = install_in(home.path(), &ext("1.2.3", FILES)).unwrap().path;
+        let dir = install_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .path;
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(keep_in(home.path(), &ext("1.2.3", FILES)).unwrap(), None);
+        assert_eq!(keep_in(home.path(), &ext("1.2.3", FILES), C).unwrap(), None);
         assert!(!dir.exists());
-        assert!(!home.path().join(MARKER).exists(), "forgotten");
+        assert!(!home.path().join(marker_name(C)).exists(), "forgotten");
     }
 
     #[test]
     fn a_write_left_halfway_or_explorers_files_are_cleared_without_a_word() {
         let home = tempfile::tempdir().unwrap();
-        let dir = install_in(home.path(), &ext("1.2.3", FILES)).unwrap().path;
+        let dir = install_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .path;
         fs::write(dir.join(format!("background.js{NEW}")), b"half").unwrap();
         // Explorer's view of the folder, opened by the person.
         fs::write(dir.join("desktop.ini"), b"[ViewState]").unwrap();
         fs::write(dir.join("icons/Thumbs.db"), b"thumbnails").unwrap();
-        let kept = keep_in(home.path(), &ext("1.2.3", FILES)).unwrap().unwrap();
+        let kept = keep_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .unwrap();
         assert!(!kept.tampered);
         assert!(!dir.join(format!("background.js{NEW}")).exists());
         assert!(!dir.join("desktop.ini").exists() && !dir.join("icons/Thumbs.db").exists());
@@ -590,7 +697,7 @@ mod tests {
         }
         // Planted before this version was written: replaced, nothing written through it.
         put(
-            &home.path().join(MARKER),
+            &home.path().join(marker_name(C)),
             format!(
                 "1.2.3
 {}
@@ -600,7 +707,7 @@ mod tests {
             .as_bytes(),
         )
         .unwrap();
-        let kept = install_in(home.path(), &ext("1.2.3", FILES)).unwrap();
+        let kept = install_in(home.path(), &ext("1.2.3", FILES), C).unwrap();
         assert!(kept.tampered);
         assert_eq!(kept.report.changed, [""]);
         assert_eq!(
@@ -613,7 +720,9 @@ mod tests {
         // A link in a folder's place inside it: the same.
         fs::remove_dir_all(dir.join("icons")).unwrap();
         assert!(link_dir(elsewhere.path(), &dir.join("icons")));
-        let kept = keep_in(home.path(), &ext("1.2.3", FILES)).unwrap().unwrap();
+        let kept = keep_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .unwrap();
         assert!(kept.tampered);
         assert_eq!(kept.report.changed, ["icons"]);
         assert_eq!(names(elsewhere.path()), ["manifest.json"]);
@@ -623,7 +732,9 @@ mod tests {
         );
         // A link added as an extra: removed, its target left.
         assert!(link_dir(elsewhere.path(), &dir.join("more")));
-        let kept = keep_in(home.path(), &ext("1.2.3", FILES)).unwrap().unwrap();
+        let kept = keep_in(home.path(), &ext("1.2.3", FILES), C)
+            .unwrap()
+            .unwrap();
         assert_eq!(kept.report.extra, ["more"]);
         assert!(!dir.join("more").exists());
         assert_eq!(names(elsewhere.path()), ["manifest.json"]);
