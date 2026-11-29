@@ -103,6 +103,26 @@ pub const DESKTOP_EXE: &str = "vault-desktop.exe";
 /// The largest desktop program taken (it is a few tens of megabytes).
 pub const MAX_DESKTOP_BYTES: usize = 192 * 1024 * 1024;
 
+/// The file name of the Windows installer in release `version` (release.yml, job `windows`;
+/// `apps/desktop/installer/vault.iss`): what the update service of an installed copy runs.
+pub fn installer_name(version: &str) -> String {
+    format!("Vault-Setup-{version}.exe")
+}
+
+/// The file name of the portable copy's zip in release `version` (release.yml, job
+/// `windows`): `Vaultault-desktop.exe`, `Vaultault.exe`, `Vault\portable` and its
+/// `README.txt`. Downloaded by hand; a portable copy updates only its program
+/// ([`Verified::desktop_exe`]).
+pub fn portable_zip_name(version: &str) -> String {
+    format!("Vault-portable-{version}.zip")
+}
+
+/// The update service's program, inside the installer (`apps/updater`).
+pub const UPDATER_EXE: &str = "vault-updater.exe";
+
+/// The largest installer taken (the programs, compressed: a few tens of megabytes).
+pub const MAX_INSTALLER_BYTES: usize = 192 * 1024 * 1024;
+
 /// A release, as GitHub describes it: not taken for anything until [`Release::verify`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -542,6 +562,12 @@ impl Verified {
     /// itself with.
     pub fn desktop_exe(&self) -> Result<Package, ManifestError> {
         self.package(DESKTOP_EXE, MAX_DESKTOP_BYTES)
+    }
+
+    /// The Windows installer, as the manifest lists it: what the update service of an
+    /// installed copy downloads and runs (`apps/updater`).
+    pub fn installer(&self) -> Result<Package, ManifestError> {
+        self.package(&installer_name(self.version()), MAX_INSTALLER_BYTES)
     }
 }
 
@@ -1203,6 +1229,27 @@ mod tests {
         assert_eq!(
             swapped.desktop_exe(),
             Err(ManifestError::NotListed(DESKTOP_EXE.into()))
+        );
+    }
+
+    /// The installer is named after its release's version, and taken only as listed: the
+    /// installer of another version, even one the manifest lists, isn't this release's.
+    #[test]
+    fn the_installer_is_this_versions_and_listed() {
+        let key = TestKey::new();
+        let setup: &[u8] = b"MZ a test installer";
+        assert_eq!(installer_name("2.0.0"), "Vault-Setup-2.0.0.exe");
+        assert_eq!(portable_zip_name("2.0.0"), "Vault-portable-2.0.0.zip");
+        let release = verified("2.0.0", &[("Vault-Setup-2.0.0.exe", setup)], &key);
+        let package = release.installer().unwrap();
+        assert_eq!(package.name, "Vault-Setup-2.0.0.exe");
+        assert_eq!(package.size, setup.len() as u64);
+        assert_eq!(package.sha256, sha256(setup));
+
+        let older = verified("2.0.0", &[("Vault-Setup-1.9.0.exe", setup)], &key);
+        assert_eq!(
+            older.installer(),
+            Err(ManifestError::NoFile("Vault-Setup-2.0.0.exe".into()))
         );
     }
 
