@@ -11,14 +11,16 @@ use std::{cell::RefCell, ptr::null, time::Duration};
 use anyhow::{Result, anyhow, bail};
 use windows_sys::Win32::{
     Foundation::{
-        COLORREF, CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, LocalFree, RECT, WPARAM,
+        COLORREF, CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, LocalFree, POINT, RECT,
+        WPARAM,
     },
     Graphics::Gdi::{
-        BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DT_CALCRECT, DT_CENTER,
-        DT_EDITCONTROL, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteObject,
-        DrawTextW, Ellipse, EndPaint, FillRect, GetStockObject, HDC, HGDIOBJ, InvalidateRect,
-        LineTo, MoveToEx, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, SelectObject, SetBkMode, SetTextColor,
-        TRANSPARENT,
+        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+        CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL, DT_NOPREFIX, DT_SINGLELINE,
+        DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
+        GetStockObject, GetTextFaceW, HDC, HGDIOBJ, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH,
+        PAINTSTRUCT, PS_SOLID, RoundRect, SRCCOPY, ScreenToClient, SelectObject, SetBkMode,
+        SetTextColor, SetViewportOrgEx, TRANSPARENT,
     },
     Security::{
         Authorization::{
@@ -39,23 +41,26 @@ use windows_sys::Win32::{
     },
     UI::{
         HiDpi::GetDpiForSystem,
-        Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CAPITAL, VK_F8, VK_LWIN, VK_RWIN},
+        Input::KeyboardAndMouse::{
+            GetKeyState, SetFocus, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_END, VK_F8, VK_HOME,
+            VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN,
+        },
         WindowsAndMessaging::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-            DispatchMessageW, GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW,
-            MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
-            SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            DispatchMessageW, GetCaretBlinkTime, GetCursorPos, GetMessageW, GetSystemMetrics,
+            HTCLIENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, KillTimer, LoadCursorW, MSG, PostMessageW,
+            PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+            SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetCursor,
             SetForegroundWindow, SetTimer, TranslateMessage, WM_CHAR, WM_CLOSE, WM_DESTROY,
-            WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_PAINT, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW,
-            WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WM_TIMER,
+            WNDCLASSEXW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
         },
     },
 };
-use zeroize::Zeroizing;
 
 use super::{
-    Area, Layer, PromptWords, Prompted, Prompter, Step, TIME_LIMIT, Typing, desktop_name,
-    desktop_sddl, is_logon_sid, is_normal_desktop, layout, typed_line,
+    Area, Layer, Move, PromptWords, Prompted, Prompter, Step, TIME_LIMIT, TYPED_LINE, TextGrid,
+    Typing, desktop_name, desktop_sddl, field, is_logon_sid, is_normal_desktop, layout, wrapped,
 };
 
 const CLASS: &str = "VaultSecurePrompt";
@@ -63,6 +68,8 @@ const TIMER: usize = 1;
 /// How often the prompt checks that its desktop still has the screen.
 const WATCH: usize = 2;
 const WATCH_MILLIS: u32 = 250;
+/// The cursor's blink.
+const CARET: usize = 3;
 /// After the screen was taken from the prompt (Windows locked, Ctrl+Alt+Del): how often the
 /// way back is looked at, and how many times in a row switching back may fail before the
 /// prompt's desktop is let go.
@@ -111,6 +118,11 @@ struct Prompt {
     away: bool,
     /// Where the eye was last drawn, for clicks.
     eye: Area,
+    /// Where the field and its text were last drawn, for clicks.
+    frame: Area,
+    grid: TextGrid,
+    /// The cursor drawn in this half of its blink.
+    caret_on: bool,
 }
 
 thread_local! {
@@ -468,6 +480,9 @@ pub(super) fn prompt(
             watched: switch.then_some(own),
             away: false,
             eye: Area::default(),
+            frame: Area::default(),
+            grid: TextGrid::default(),
+            caret_on: true,
         });
     });
     let shown = show_window(limit, keys);
@@ -527,6 +542,7 @@ fn show_window(limit: Duration, keys: Option<Keys>) -> Result<()> {
         if PROMPT.with(|p| p.borrow().as_ref().is_some_and(|p| p.watched.is_some())) {
             SetTimer(window, WATCH, WATCH_MILLIS, None);
         }
+        SetTimer(window, CARET, blink_millis(), None);
         if let Some(keys) = keys {
             for (message, wparam) in keys {
                 PostMessageW(window, message, wparam, 0);
@@ -551,6 +567,7 @@ fn end(window: HWND, typed: bool) {
     unsafe {
         KillTimer(window, TIMER);
         KillTimer(window, WATCH);
+        KillTimer(window, CARET);
         DestroyWindow(window);
     }
 }
@@ -558,6 +575,85 @@ fn end(window: HWND, typed: bool) {
 fn redraw(window: HWND) {
     // SAFETY: the window is this thread's own.
     unsafe { InvalidateRect(window, null(), 1) };
+}
+
+/// The field alone drawn again (the cursor's blink).
+fn redraw_field(window: HWND) {
+    let frame = PROMPT.with(|p| p.borrow().as_ref().map(|p| p.frame));
+    let Some(frame) = frame else {
+        return;
+    };
+    let rect = RECT {
+        left: frame.left,
+        top: frame.top,
+        right: frame.right,
+        bottom: frame.bottom,
+    };
+    // SAFETY: the window is this thread's own; the rectangle is alive for the call.
+    unsafe { InvalidateRect(window, &raw const rect, 0) };
+}
+
+/// How long the cursor shows and hides (Windows' setting; 530 ms when it says none).
+fn blink_millis() -> u32 {
+    // SAFETY: a plain read of a setting.
+    let millis = unsafe { GetCaretBlinkTime() };
+    if millis == 0 || millis == u32::MAX {
+        530
+    } else {
+        millis
+    }
+}
+
+/// Something typed or the cursor moved: the cursor shows at once and blinks from there.
+fn typed_now(window: HWND) {
+    PROMPT.with(|p| {
+        if let Some(prompt) = p.borrow_mut().as_mut() {
+            prompt.caret_on = true;
+        }
+    });
+    // SAFETY: the window is this thread's own; the same timer is started again.
+    unsafe { SetTimer(window, CARET, blink_millis(), None) };
+    redraw(window);
+}
+
+/// What a key does to the cursor: the arrows (with Ctrl a word at a time), Home, End and
+/// Delete.
+fn movement(key: usize) -> Option<Move> {
+    let key = u16::try_from(key).ok()?;
+    // SAFETY: a plain read of the keyboard's state.
+    let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL)) } < 0;
+    Some(match key {
+        VK_LEFT if ctrl => Move::WordLeft,
+        VK_RIGHT if ctrl => Move::WordRight,
+        VK_LEFT => Move::Left,
+        VK_RIGHT => Move::Right,
+        VK_HOME => Move::Home,
+        VK_END => Move::End,
+        VK_DELETE => Move::Delete,
+        _ => return None,
+    })
+}
+
+/// Where a point of the window is: on the eye, on the field, or elsewhere.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    Eye,
+    Field,
+    Elsewhere,
+}
+
+fn spot(x: i32, y: i32) -> Spot {
+    PROMPT.with(|p| {
+        p.borrow().as_ref().map_or(Spot::Elsewhere, |prompt| {
+            if prompt.eye.contains(x, y) {
+                Spot::Eye
+            } else if prompt.frame.contains(x, y) {
+                Spot::Field
+            } else {
+                Spot::Elsewhere
+            }
+        })
+    })
 }
 
 /// The main screen in the window's coordinates (the window starts at the virtual screen's
@@ -611,9 +707,21 @@ unsafe extern "system" fn procedure(
                 })
             });
             match step {
-                Step::Go => redraw(window),
+                Step::Go => typed_now(window),
                 Step::Done => end(window, true),
                 Step::Cancel => end(window, false),
+            }
+            0
+        }
+        // The arrows, Home, End and Delete move the cursor in what is typed.
+        WM_KEYDOWN if movement(wparam).is_some() => {
+            if let Some(key) = movement(wparam) {
+                PROMPT.with(|p| {
+                    if let Some(prompt) = p.borrow_mut().as_mut() {
+                        prompt.typing.moved(key);
+                    }
+                });
+                typed_now(window);
             }
             0
         }
@@ -638,9 +746,48 @@ unsafe extern "system" fn procedure(
             // The click's position: signed 16-bit halves of `lparam`.
             let x = i32::from((lparam & 0xFFFF) as u16 as i16);
             let y = i32::from(((lparam >> 16) & 0xFFFF) as u16 as i16);
-            let on_eye = PROMPT.with(|p| p.borrow().as_ref().is_some_and(|p| p.eye.contains(x, y)));
-            if on_eye {
-                toggle_eye(window);
+            match spot(x, y) {
+                Spot::Eye => toggle_eye(window),
+                // A click on the text puts the cursor in the gap nearest to it.
+                Spot::Field => {
+                    PROMPT.with(|p| {
+                        if let Some(prompt) = p.borrow_mut().as_mut() {
+                            let count = prompt.typing.buffer.char_count();
+                            let at = prompt.grid.place_at(x, y, count);
+                            prompt.typing.place(at);
+                        }
+                    });
+                    typed_now(window);
+                }
+                Spot::Elsewhere => {}
+            }
+            0
+        }
+        // A text cursor over the field, a hand over the eye.
+        WM_SETCURSOR if u32::try_from(lparam & 0xFFFF).is_ok_and(|hit| hit == HTCLIENT) => {
+            let mut point = POINT { x: 0, y: 0 };
+            // SAFETY: plain calls with a point alive for them, on this thread's own window.
+            unsafe {
+                GetCursorPos(&raw mut point);
+                ScreenToClient(window, &raw mut point);
+                let shape = match spot(point.x, point.y) {
+                    Spot::Eye => IDC_HAND,
+                    Spot::Field => IDC_IBEAM,
+                    Spot::Elsewhere => IDC_ARROW,
+                };
+                SetCursor(LoadCursorW(std::ptr::null_mut(), shape));
+            }
+            1
+        }
+        WM_TIMER if wparam == CARET => {
+            // SAFETY: a plain read of a setting.
+            if unsafe { GetCaretBlinkTime() } != u32::MAX {
+                PROMPT.with(|p| {
+                    if let Some(prompt) = p.borrow_mut().as_mut() {
+                        prompt.caret_on = !prompt.caret_on;
+                    }
+                });
+                redraw_field(window);
             }
             0
         }
@@ -681,8 +828,14 @@ const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
 const BACKGROUND: COLORREF = rgb(0x00, 0x00, 0x00);
 const INK: COLORREF = rgb(0xD9, 0xD9, 0xD9);
 const GRAPHITE: COLORREF = rgb(0x7C, 0x7C, 0x7C);
-/// The faint line under what is typed.
-const RULE: COLORREF = rgb(0x2E, 0x2E, 0x2E);
+/// The field's outline.
+const FRAME: COLORREF = rgb(0x44, 0x44, 0x44);
+
+/// Windows' own icon font, for the eye (smooth at any size), and its two glyphs: View and
+/// Hide. Where it is missing, the eye is drawn in lines.
+const ICONS: &str = "Segoe MDL2 Assets";
+const EYE_OPEN: u16 = 0xE890;
+const EYE_SHUT: u16 = 0xED1A;
 
 /// Every line in Consolas (one width for every character, so a shown l, I and 1 differ).
 const FACE: &str = "Consolas";
@@ -714,7 +867,12 @@ impl Painter {
 
     /// Runs `draw` with Consolas of `size` selected, then deletes the font.
     fn with_font<T>(&self, size: i32, draw: impl FnOnce() -> T) -> T {
-        let face = wide(FACE);
+        self.with_face(FACE, size, draw)
+    }
+
+    /// Runs `draw` with the font `face` of `size` selected (smoothed), then deletes it.
+    fn with_face<T>(&self, face: &str, size: i32, draw: impl FnOnce() -> T) -> T {
+        let face = wide(face);
         // SAFETY: a font made, selected into this paint's DC, selected out and deleted.
         unsafe {
             let font = CreateFontW(
@@ -729,7 +887,8 @@ impl Painter {
                 0,
                 0,
                 0,
-                0,
+                // ANTIALIASED_QUALITY: smooth edges, without ClearType's coloured fringes.
+                4,
                 0,
                 face.as_ptr(),
             );
@@ -807,27 +966,85 @@ impl Painter {
         self.text(&mut units, area, size, color, lines);
     }
 
-    /// A one-pixel line across `area`'s middle, `width` long, centred.
-    fn rule(&self, area: Area, width: i32) {
-        let middle = (area.left + area.right) / 2;
-        let y = (area.top + area.bottom) / 2;
+    /// The width of one character cell of what is typed (Consolas: every character the same).
+    fn cell(&self) -> i32 {
+        let mut zero = [u16::from(b'0')];
+        self.measure(&mut zero, TYPED, Lines::One, 0).0.max(1)
+    }
+
+    /// The field's outline: a box with round corners.
+    fn frame(&self, area: Area) {
+        let round = self.px(12);
+        // SAFETY: GDI objects made, selected into this paint's DC, selected out and deleted.
+        unsafe {
+            let pen = CreatePen(PS_SOLID, self.px(1).max(1), FRAME);
+            let old_pen = SelectObject(self.dc, pen as HGDIOBJ);
+            let old_brush = SelectObject(self.dc, GetStockObject(NULL_BRUSH));
+            RoundRect(
+                self.dc,
+                area.left,
+                area.top,
+                area.right,
+                area.bottom,
+                round,
+                round,
+            );
+            SelectObject(self.dc, old_pen);
+            SelectObject(self.dc, old_brush);
+            DeleteObject(pen as HGDIOBJ);
+        }
+    }
+
+    /// The cursor: a thin upright bar from `top` to `bottom` at `x`.
+    fn caret(&self, x: i32, top: i32, bottom: i32) {
         // SAFETY: a brush made, used and deleted.
         unsafe {
-            let brush = CreateSolidBrush(RULE);
-            let line = RECT {
-                left: middle - width / 2,
-                top: y,
-                right: middle + width / 2,
-                bottom: y + self.px(1).max(1),
+            let brush = CreateSolidBrush(INK);
+            let bar = RECT {
+                left: x,
+                top,
+                right: x + self.px(2).max(1),
+                bottom,
             };
-            FillRect(self.dc, &raw const line, brush);
+            FillRect(self.dc, &raw const bar, brush);
             DeleteObject(brush as HGDIOBJ);
         }
     }
 
-    /// The eye in the middle of `area`, thin grey strokes: an almond and its pupil, crossed
-    /// out while what was typed shows (a click hides it again).
+    /// The eye in the middle of `area`: Windows' own View glyph, or Hide (crossed out) while
+    /// what was typed shows (a click hides it again); in lines where that font is missing.
     fn eye(&self, area: Area, crossed: bool) {
+        let drawn = self.with_face(ICONS, 18, || {
+            let mut name = [0u16; 32];
+            // SAFETY: the buffer is alive for the call and its length is given.
+            let got = unsafe { GetTextFaceW(self.dc, 32, name.as_mut_ptr()) };
+            let end = name.iter().position(|&u| u == 0).unwrap_or(name.len());
+            if got <= 0 || !String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case(ICONS) {
+                return false;
+            }
+            let mut glyph = [if crossed { EYE_SHUT } else { EYE_OPEN }];
+            let mut rect = RECT {
+                left: area.left,
+                top: area.top,
+                right: area.right,
+                bottom: area.bottom,
+            };
+            // SAFETY: the glyph and the rectangle are alive for the call.
+            unsafe {
+                SetTextColor(self.dc, GRAPHITE);
+                DrawTextW(
+                    self.dc,
+                    glyph.as_mut_ptr(),
+                    1,
+                    &raw mut rect,
+                    DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                );
+            }
+            true
+        });
+        if drawn {
+            return;
+        }
         let cx = (area.left + area.right) / 2;
         let cy = (area.top + area.bottom) / 2;
         let (w, h, r) = (self.px(10), self.px(6), self.px(3));
@@ -849,82 +1066,136 @@ impl Painter {
     }
 }
 
-/// Pure black, and in the middle of the main screen: the title, what this is, what is typed
-/// as dots (or the characters while the eye is open, wrapped onto more lines when longer
-/// than the wide typed line) with the eye right after it and a faint line under it, Caps
-/// Lock's line while it is on, and the keys. The eye's place is kept for clicks.
+/// Pure black, and in the middle of the main screen: the title, what this is, the field with
+/// what is typed as dots (or the characters while the eye is open), one to a cell, wrapped
+/// onto more lines when longer than a line, the cursor where the next character goes and the
+/// eye at the field's right end, Caps Lock's line while it is on, and the keys. The field's,
+/// the text's and the eye's places are kept for clicks. Drawn off screen first and copied in
+/// one go, so the cursor's blink doesn't flicker.
 fn paint(window: HWND) {
-    let (words, count, shown) = PROMPT.with(|p| {
+    let (words, count, cursor, shown, caret_on) = PROMPT.with(|p| {
         p.borrow()
             .as_ref()
             .map(|prompt| {
                 (
                     prompt.words.clone(),
                     prompt.typing.buffer.char_count(),
+                    prompt.typing.cursor,
                     prompt.shown,
+                    prompt.caret_on,
                 )
             })
             .unwrap_or_default()
     });
     let (area, scale) = screen();
-    // SAFETY: painting this thread's window between BeginPaint and EndPaint.
+    // SAFETY: painting this thread's window between BeginPaint and EndPaint, through a
+    // memory DC and bitmap made here and deleted before the end.
     unsafe {
         let mut paint: PAINTSTRUCT = std::mem::zeroed();
-        let dc = BeginPaint(window, &raw mut paint);
+        let target = BeginPaint(window, &raw mut paint);
+        let dirty = paint.rcPaint;
+        let (width, height) = (
+            (dirty.right - dirty.left).max(1),
+            (dirty.bottom - dirty.top).max(1),
+        );
+        let dc = CreateCompatibleDC(target);
+        let bitmap = CreateCompatibleBitmap(target, width, height);
+        let old_bitmap = SelectObject(dc, bitmap as HGDIOBJ);
+        SetViewportOrgEx(dc, -dirty.left, -dirty.top, std::ptr::null_mut());
         let background = CreateSolidBrush(BACKGROUND);
-        FillRect(dc, &raw const paint.rcPaint, background);
+        FillRect(dc, &raw const dirty, background);
         DeleteObject(background as HGDIOBJ);
         SetBkMode(dc, TRANSPARENT as i32);
         let painter = Painter { dc, scale };
-        // What is typed: the characters (from the buffer straight into a wiped copy sized
-        // exactly) or one dot each, and how many lines it takes on the wide line.
-        let mut typed = Zeroizing::new(Vec::new());
-        if shown && count > 0 {
-            PROMPT.with(|p| {
-                let prompt = p.borrow();
-                let text = prompt
-                    .as_ref()
-                    .map_or("", |prompt| prompt.typing.buffer.as_str());
-                typed.reserve_exact(text.encode_utf16().count());
-                typed.extend(text.encode_utf16());
-            });
-        } else {
-            // Every character gets its dot, wrapping like the characters would (four lines hold
-            // about 400; the buffer takes 1024 bytes).
-            typed.extend(std::iter::repeat_n(0x25CF_u16, count.min(400)));
-        }
-        let wide = layout(area, scale, 1).typed;
-        let (one_line, _) = painter.measure(&mut typed, TYPED, Lines::One, 0);
-        let (text_room, _) = typed_line(wide, one_line, scale);
-        let (lines, width) = if one_line > text_room.right - text_room.left {
-            let room = text_room.right - text_room.left;
-            let (_, tall) = painter.measure(&mut typed, TYPED, Lines::Wrapped, room);
-            let line = painter.px(32);
-            ((tall + line - 1) / line, room)
-        } else {
-            (1, one_line)
-        };
-        let places = layout(area, scale, lines);
+
+        let cell = painter.cell();
+        let line = painter.px(TYPED_LINE);
+        let one = field(layout(area, scale, 1).typed, scale);
+        let per_line = usize::try_from((one.text.right - one.text.left) / cell)
+            .unwrap_or(1)
+            .max(1);
+        let wrap = wrapped(count, cursor, per_line);
+        let places = layout(area, scale, i32::try_from(wrap.shown).unwrap_or(1));
+        let field = field(places.typed, scale);
         painter.words(&words.title, places.title, TITLE, INK, Lines::Wrapped);
         painter.words(&words.lead, places.lead, LEAD, GRAPHITE, Lines::Wrapped);
-        let (text, eye) = typed_line(places.typed, width, scale);
-        let wrapped = if lines > 1 {
-            Lines::Wrapped
-        } else {
-            Lines::One
+        painter.frame(field.frame);
+
+        // What is typed on the lines shown: each character (from the buffer, one at a time
+        // into a wiped pair of units) or a dot, centred in its cell.
+        let from = wrap.first * per_line;
+        let to = ((wrap.first + wrap.shown) * per_line).min(count);
+        let cell_at = |k: usize| {
+            let row = i32::try_from(k / per_line).unwrap_or(0);
+            let column = i32::try_from(k % per_line).unwrap_or(0);
+            RECT {
+                left: field.text.left + column * cell,
+                top: field.text.top + row * line,
+                right: field.text.left + (column + 1) * cell,
+                bottom: field.text.top + (row + 1) * line,
+            }
         };
-        painter.text(&mut typed, text, TYPED, INK, wrapped);
-        painter.eye(eye, shown);
-        painter.rule(places.rule, (width + painter.px(40)).max(painter.px(320)));
+        let flags = DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+        painter.with_font(TYPED, || {
+            SetTextColor(dc, INK);
+            if shown {
+                PROMPT.with(|p| {
+                    let prompt = p.borrow();
+                    let text = prompt.as_ref().map_or("", |p| p.typing.buffer.as_str());
+                    for (k, c) in text.chars().skip(from).take(to - from).enumerate() {
+                        let mut units = [0u16; 2];
+                        let length = c.encode_utf16(&mut units).len();
+                        let mut rect = cell_at(k);
+                        DrawTextW(
+                            dc,
+                            units.as_mut_ptr(),
+                            i32::try_from(length).unwrap_or(1),
+                            &raw mut rect,
+                            flags,
+                        );
+                        zeroize::Zeroize::zeroize(&mut units);
+                    }
+                });
+            } else {
+                for k in 0..to - from {
+                    let mut dot = [0x25CF_u16];
+                    let mut rect = cell_at(k);
+                    DrawTextW(dc, dot.as_mut_ptr(), 1, &raw mut rect, flags);
+                }
+            }
+        });
+        if caret_on {
+            let row = i32::try_from(wrap.cursor_line - wrap.first).unwrap_or(0);
+            let column = i32::try_from(wrap.cursor_column).unwrap_or(0);
+            let x = field.text.left + column * cell;
+            let top = field.text.top + row * line + painter.px(4);
+            painter.caret(x, top, top + line - painter.px(8));
+        }
+        painter.eye(field.eye, shown);
         PROMPT.with(|p| {
             if let Some(prompt) = p.borrow_mut().as_mut() {
-                prompt.eye = eye;
+                prompt.eye = field.eye;
+                prompt.frame = field.frame;
+                prompt.grid = TextGrid {
+                    text: field.text,
+                    cell,
+                    line,
+                    per_line,
+                    first: wrap.first,
+                };
             }
         });
         if GetKeyState(i32::from(VK_CAPITAL)) & 1 != 0 {
             painter.words(&words.caps, places.caps, SMALL, GRAPHITE, Lines::One);
         }
         painter.words(&words.keys, places.keys, SMALL, GRAPHITE, Lines::Wrapped);
+
+        BitBlt(
+            target, dirty.left, dirty.top, width, height, dc, dirty.left, dirty.top, SRCCOPY,
+        );
+        SelectObject(dc, old_bitmap);
+        DeleteObject(bitmap as HGDIOBJ);
+        DeleteDC(dc);
         EndPaint(window, &raw const paint);
     }
 }

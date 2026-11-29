@@ -190,19 +190,21 @@ impl Area {
 
 /// Where each part of the prompt goes: centred lines in the middle of the main screen
 /// (`screen`, in the window's coordinates), at `scale` (DPI, 96 = 100%): the title and what
-/// this is in a column, what is typed (no box: the characters and a faint line under them)
-/// across a much wider line, `typed_lines` tall (a long password shown wraps instead of
-/// being cut), Caps Lock's line while it is on, and the keys.
+/// this is in a column, the field what is typed goes in (a box as wide as the column,
+/// `typed_lines` tall: a long password wraps instead of being cut), Caps Lock's line while it
+/// is on, and the keys.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Layout {
     pub title: Area,
     pub lead: Area,
+    /// The field's box.
     pub typed: Area,
-    /// The faint line under what is typed.
-    pub rule: Area,
     pub caps: Area,
     pub keys: Area,
 }
+
+/// One line of what is typed, in pixels at 100%.
+pub(crate) const TYPED_LINE: i32 = 30;
 
 /// The most lines a shown password takes.
 pub(crate) const MAX_TYPED_LINES: i32 = 4;
@@ -212,7 +214,6 @@ pub(crate) fn layout(screen: Area, scale: i32, typed_lines: i32) -> Layout {
     let width = screen.right - screen.left;
     let height = screen.bottom - screen.top;
     let column = px(560).min(width - px(32));
-    let wide = px(1200).min(width - px(64)).max(column);
     let lines = typed_lines.clamp(1, MAX_TYPED_LINES);
     let mut y = screen.top + height / 2 - px(150) - px(16) * (lines - 1);
     let mut row = |across: i32, tall: i32| {
@@ -226,40 +227,122 @@ pub(crate) fn layout(screen: Area, scale: i32, typed_lines: i32) -> Layout {
         y += tall;
         area
     };
+    let title = row(column, px(44));
+    let lead = row(column, px(84));
+    let typed = row(column, px(20) + px(TYPED_LINE) * lines);
+    // The space under the field.
+    row(column, px(14));
+    let caps = row(column, px(28));
+    let keys = row(column, px(52));
     Layout {
-        title: row(column, px(44)),
-        lead: row(column, px(84)),
-        typed: row(wide, px(32) * lines),
-        rule: row(wide, px(14)),
-        caps: row(column, px(28)),
-        keys: row(column, px(52)),
+        title,
+        lead,
+        typed,
+        caps,
+        keys,
     }
 }
 
-/// The typed block: the dots (or the characters), `text_width` wide on one line, and the eye
-/// right after them, the two centred together in `row`. Text wider than the row takes all of
-/// it but the eye's room (it wraps there). Answers where the text goes and the eye's
-/// clickable square, in the block's middle.
-pub(crate) fn typed_line(row: Area, text_width: i32, scale: i32) -> (Area, Area) {
+/// The field's parts: its box, the text inside it from its left, and the eye at its right
+/// end inside it (its clickable square).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Field {
+    pub frame: Area,
+    pub text: Area,
+    pub eye: Area,
+}
+
+/// The field in `frame` (the layout's `typed`), at `scale`.
+pub(crate) fn field(frame: Area, scale: i32) -> Field {
     let px = |n: i32| n * scale / 96;
-    let eye = px(28);
-    let gap = if text_width > 0 { px(12) } else { 0 };
-    let room = row.right - row.left - gap - eye;
-    let text_width = text_width.min(room);
-    let left = row.left + (room - text_width) / 2;
-    let text = Area {
-        left,
-        right: left + text_width,
-        ..row
-    };
-    let middle = (row.top + row.bottom) / 2;
+    let side = px(40);
+    let middle = (frame.top + frame.bottom) / 2;
     let eye = Area {
-        left: text.right + gap,
-        right: text.right + gap + eye,
-        top: middle - px(16),
-        bottom: middle + px(16),
+        left: frame.right - px(6) - side,
+        right: frame.right - px(6),
+        top: middle - side / 2,
+        bottom: middle + side / 2,
     };
-    (text, eye)
+    let text = Area {
+        left: frame.left + px(16),
+        right: eye.left - px(8),
+        top: frame.top + px(10),
+        bottom: frame.bottom - px(10),
+    };
+    Field { frame, text, eye }
+}
+
+/// What is typed on the field's lines, `per_line` characters to a line (one cell each: the
+/// font is monospaced): how many lines it takes, the first one shown (the lines shown are at
+/// most [`MAX_TYPED_LINES`], the cursor's always among them), and the cursor's line and
+/// column. A cursor at the end of a full line stays at that line's end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Wrapped {
+    pub lines: usize,
+    pub first: usize,
+    pub shown: usize,
+    pub cursor_line: usize,
+    pub cursor_column: usize,
+}
+
+pub(crate) fn wrapped(count: usize, cursor: usize, per_line: usize) -> Wrapped {
+    let per_line = per_line.max(1);
+    let cursor = cursor.min(count);
+    let lines = count.div_ceil(per_line).max(1);
+    let (cursor_line, cursor_column) =
+        if cursor > 0 && cursor == count && cursor.is_multiple_of(per_line) {
+            (cursor / per_line - 1, per_line)
+        } else {
+            (cursor / per_line, cursor % per_line)
+        };
+    let most = usize::try_from(MAX_TYPED_LINES).unwrap_or(4);
+    let shown = lines.min(most);
+    let first = cursor_line.saturating_sub(most - 1).min(lines - shown);
+    Wrapped {
+        lines,
+        first,
+        shown,
+        cursor_line,
+        cursor_column,
+    }
+}
+
+/// Where the typed text sits, for a click: its area, a character cell's width, a line's
+/// height, how many characters a line holds and the first line shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TextGrid {
+    pub text: Area,
+    pub cell: i32,
+    pub line: i32,
+    pub per_line: usize,
+    pub first: usize,
+}
+
+impl TextGrid {
+    /// The place in what is typed (a character index, the cursor going before it) a click
+    /// at `x`, `y` means: the nearest gap between two cells, on the line clicked.
+    pub fn place_at(&self, x: i32, y: i32, count: usize) -> usize {
+        let cell = self.cell.max(1);
+        let row = usize::try_from((y - self.text.top).max(0) / self.line.max(1)).unwrap_or(0);
+        let column = usize::try_from(((x - self.text.left).max(0) + cell / 2) / cell)
+            .unwrap_or(0)
+            .min(self.per_line);
+        ((self.first + row) * self.per_line + column).min(count)
+    }
+}
+
+/// A key that moves the cursor in what is typed, or deletes the character after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Move {
+    Left,
+    Right,
+    /// Ctrl+Left: to the start of the word before.
+    WordLeft,
+    /// Ctrl+Right: past the word after.
+    WordRight,
+    Home,
+    End,
+    Delete,
 }
 
 /// What one key does to the typing.
@@ -276,6 +359,8 @@ struct Typing {
     buffer: SecretBuffer,
     /// The first half of a character outside the Basic Multilingual Plane.
     high: Option<u16>,
+    /// Where the next character goes: before character `cursor` (the end at first).
+    cursor: usize,
 }
 
 impl Typing {
@@ -285,7 +370,10 @@ impl Typing {
             0x1B => return Step::Cancel,
             0x08 => {
                 self.high = None;
-                self.buffer.backspace();
+                if self.cursor > 0 {
+                    self.cursor -= 1;
+                    self.buffer.remove(self.cursor, 1);
+                }
                 return Step::Go;
             }
             _ => {}
@@ -306,10 +394,59 @@ impl Typing {
         if let Some(c) = c.filter(|c| SecretBuffer::takes(*c)) {
             let mut bytes = [0u8; 4];
             let text = c.encode_utf8(&mut bytes);
-            self.buffer.push_str(text);
+            self.cursor = self.cursor.min(self.buffer.char_count());
+            self.cursor += self.buffer.insert_str(self.cursor, text);
             zeroize::Zeroize::zeroize(&mut bytes);
         }
         Step::Go
+    }
+
+    /// The cursor moved (or the character after it deleted) by `key`.
+    fn moved(&mut self, key: Move) {
+        let count = self.buffer.char_count();
+        let at = self.cursor.min(count);
+        let space = |i: usize| {
+            self.buffer
+                .as_str()
+                .chars()
+                .nth(i)
+                .is_some_and(char::is_whitespace)
+        };
+        self.cursor = match key {
+            Move::Left => at.saturating_sub(1),
+            Move::Right => (at + 1).min(count),
+            Move::Home => 0,
+            Move::End => count,
+            Move::WordLeft => {
+                let mut i = at;
+                while i > 0 && space(i - 1) {
+                    i -= 1;
+                }
+                while i > 0 && !space(i - 1) {
+                    i -= 1;
+                }
+                i
+            }
+            Move::WordRight => {
+                let mut i = at;
+                while i < count && !space(i) {
+                    i += 1;
+                }
+                while i < count && space(i) {
+                    i += 1;
+                }
+                i
+            }
+            Move::Delete => {
+                self.buffer.remove(at, 1);
+                at
+            }
+        };
+    }
+
+    /// The cursor put before character `index` (a click).
+    fn place(&mut self, index: usize) {
+        self.cursor = index.min(self.buffer.char_count());
     }
 }
 
@@ -457,10 +594,8 @@ mod tests {
     }
 
     /// The prompt's lines on screens big and small, at 100% and 200%, with a shown password
-    /// on one line or wrapped onto several: inside the screen, none over another; the typed
-    /// line wider than the words above it; the eye right after what is typed, the two
-    /// centred together, alone in the middle before anything is typed, inside the line
-    /// whatever the length.
+    /// on one line or wrapped onto several: inside the screen, none over another; the field
+    /// as wide as the words above it, its text from its left and the eye at its right end.
     #[test]
     fn the_prompt_lays_out_on_any_screen() {
         for (width, height, scale) in [
@@ -481,7 +616,6 @@ mod tests {
                     places.title,
                     places.lead,
                     places.typed,
-                    places.rule,
                     places.caps,
                     places.keys,
                 ];
@@ -498,18 +632,16 @@ mod tests {
                     places.typed.right - places.typed.left >= places.lead.right - places.lead.left
                 );
             }
-            let row = layout(screen, scale, 1).typed;
-            let middle = (row.left + row.right) / 2;
-            let (text, eye) = typed_line(row, 200, scale);
-            assert!(eye.left > text.right && eye.right <= row.right);
-            assert!(((text.left + eye.right) / 2 - middle).abs() <= 1);
-            assert!(!text.overlaps(&eye));
-            let (_, eye) = typed_line(row, 0, scale);
-            assert!(((eye.left + eye.right) / 2 - middle).abs() <= 1);
-            let (text, eye) = typed_line(row, 100_000, scale);
-            assert!(eye.right <= row.right && text.left >= row.left && text.right < eye.left);
+            // The field: its text from its left, the eye at its right end inside the box,
+            // the two apart.
+            let frame = layout(screen, scale, 1).typed;
+            let parts = field(frame, scale);
+            assert_eq!(parts.frame, frame);
+            assert!(parts.text.left > frame.left && parts.text.right < parts.eye.left);
+            assert!(parts.eye.right < frame.right && parts.eye.right > frame.right - scale / 2);
+            assert!(parts.eye.top >= frame.top && parts.eye.bottom <= frame.bottom);
         }
-        // The typed line is far wider than the words: 1200 px at 100% on a wide screen.
+        // The field is as wide as the words above it: 560 px at 100% on a wide screen.
         let wide = layout(
             Area {
                 left: 0,
@@ -520,6 +652,93 @@ mod tests {
             96,
             1,
         );
-        assert_eq!(wide.typed.right - wide.typed.left, 1200);
+        assert_eq!(wide.typed.right - wide.typed.left, 560);
+    }
+
+    /// Long text wraps onto the field's lines; at most four show, the cursor's among them.
+    #[test]
+    fn the_typed_lines_follow_the_cursor() {
+        let one = wrapped(0, 0, 10);
+        assert_eq!((one.lines, one.first, one.shown), (1, 0, 1));
+        assert_eq!((one.cursor_line, one.cursor_column), (0, 0));
+        // A full line with the cursor at its end stays one line.
+        let full = wrapped(10, 10, 10);
+        assert_eq!(
+            (full.lines, full.cursor_line, full.cursor_column),
+            (1, 0, 10)
+        );
+        let next = wrapped(11, 11, 10);
+        assert_eq!(
+            (next.lines, next.cursor_line, next.cursor_column),
+            (2, 1, 1)
+        );
+        // Seven lines: the last four show while the cursor is at the end, the first four
+        // once it is at the start.
+        let end = wrapped(65, 65, 10);
+        assert_eq!((end.lines, end.shown, end.first), (7, 4, 3));
+        let start = wrapped(65, 0, 10);
+        assert_eq!((start.shown, start.first), (4, 0));
+        let middle = wrapped(65, 42, 10);
+        assert!(middle.first <= 4 && middle.first + 4 > middle.cursor_line);
+    }
+
+    /// A click puts the cursor in the nearest gap of the line clicked.
+    #[test]
+    fn a_click_places_the_cursor() {
+        let grid = TextGrid {
+            text: Area {
+                left: 100,
+                top: 50,
+                right: 300,
+                bottom: 110,
+            },
+            cell: 10,
+            line: 30,
+            per_line: 20,
+            first: 0,
+        };
+        assert_eq!(grid.place_at(100, 60, 15), 0);
+        assert_eq!(grid.place_at(124, 60, 15), 2);
+        assert_eq!(grid.place_at(126, 60, 15), 3);
+        // Past the end of the text: its end.
+        assert_eq!(grid.place_at(290, 60, 15), 15);
+        // The second line.
+        assert_eq!(grid.place_at(130, 85, 40), 23);
+        let scrolled = TextGrid { first: 2, ..grid };
+        assert_eq!(scrolled.place_at(100, 55, 100), 40);
+    }
+
+    /// The cursor moves with the arrows, Home and End, a word at a time with Ctrl; typing
+    /// and Backspace work where it is; Delete takes the character after it.
+    #[test]
+    fn the_cursor_moves_and_typing_goes_where_it_is() {
+        let mut typing = Typing::default();
+        for unit in "two words".encode_utf16() {
+            typing.unit(unit);
+        }
+        assert_eq!(typing.cursor, 9);
+        typing.moved(Move::WordLeft);
+        assert_eq!(typing.cursor, 4);
+        typing.moved(Move::Left);
+        typing.unit(u16::from(b'!'));
+        assert_eq!(typing.buffer.as_str(), "two! words");
+        typing.unit(0x08);
+        assert_eq!(typing.buffer.as_str(), "two words");
+        typing.moved(Move::Home);
+        typing.moved(Move::Delete);
+        assert_eq!(typing.buffer.as_str(), "wo words");
+        assert_eq!(typing.cursor, 0);
+        typing.moved(Move::WordRight);
+        assert_eq!(typing.cursor, 3);
+        typing.moved(Move::End);
+        typing.moved(Move::Right);
+        assert_eq!(typing.cursor, 8);
+        typing.moved(Move::Delete);
+        assert_eq!(typing.buffer.as_str(), "wo words");
+        typing.place(2);
+        typing.unit(u16::from(b'X'));
+        assert_eq!(typing.buffer.as_str(), "woX words");
+        typing.place(100);
+        assert_eq!(typing.cursor, 9);
     }
 }
