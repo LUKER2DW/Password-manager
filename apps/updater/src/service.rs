@@ -45,6 +45,9 @@ const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const TURN: Duration = Duration::from_secs(20);
 /// The installer's own log, in the download folder.
 const INSTALL_LOG: &str = "install.log";
+/// The app, in the folder the service is installed in, opened again after an install the
+/// person asked for.
+const APP_PROGRAM: &str = "vault-desktop.exe";
 
 define_windows_service!(ffi_service_main, service_main);
 
@@ -107,6 +110,11 @@ fn work(stop: &mpsc::Receiver<()>) {
         &releases::RELEASE_KEYS,
         env!("CARGO_PKG_VERSION"),
     );
+    // Started by the installer the person asked for: Vault opened again for them.
+    machine
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .reopen();
     // Installers an earlier version left (it was replaced by this one, or it failed).
     if let Ok(folder) = update_service::prepare_folder() {
         machine
@@ -252,6 +260,16 @@ impl Machine for System {
 
     fn choice(&mut self, value: &str) -> bool {
         update_service::read_choice(value)
+    }
+
+    fn mark_reopen(&mut self) {
+        let _ = update_service::mark_reopen();
+    }
+
+    fn reopen(&mut self) {
+        if update_service::take_reopen() {
+            let _ = update_service::open_for_console_user(&self.install_dir.join(APP_PROGRAM));
+        }
     }
 
     fn clean(&mut self, folder: &Path, keep: Option<&Path>) {

@@ -68,6 +68,9 @@ struct Fake {
     copies: bool,
     choices: HashMap<String, bool>,
     downloads: usize,
+    /// The note that Vault is to be opened again, and how often it was.
+    reopen_note: bool,
+    reopened: usize,
 }
 
 impl Fake {
@@ -84,6 +87,8 @@ impl Fake {
             copies: false,
             choices: HashMap::new(),
             downloads: 0,
+            reopen_note: false,
+            reopened: 0,
         }
     }
 }
@@ -143,6 +148,16 @@ impl Machine for Fake {
 
     fn choice(&mut self, value: &str) -> bool {
         self.choices.get(value).copied().unwrap_or(true)
+    }
+
+    fn mark_reopen(&mut self) {
+        self.reopen_note = true;
+    }
+
+    fn reopen(&mut self) {
+        if std::mem::take(&mut self.reopen_note) {
+            self.reopened += 1;
+        }
     }
 
     fn clean(&mut self, folder: &Path, keep: Option<&Path>) {
@@ -352,6 +367,14 @@ fn with_installing_by_itself_off_it_waits_for_install_now() {
     assert!(status.install_asked);
     s.engine.tick(FIRST_LOOK.as_secs() + 61);
     assert_eq!(s.fake().started.len(), 1);
+    // Asked by the person (Close and install): the note to open Vault again is left for the
+    // service that starts after the install.
+    assert!(s.fake().reopen_note);
+    // An installer that ended without installing: the version still here opens again now.
+    s.fake().installer_running = false;
+    s.engine.tick(FIRST_LOOK.as_secs() + 62);
+    assert_eq!(s.status().phase, Phase::Failed);
+    assert_eq!(s.fake().reopened, 1);
 }
 
 #[test]

@@ -64,6 +64,11 @@ pub trait Machine {
     fn choice(&mut self, value: &str) -> bool;
     /// Removes installers left in the folder (all but `keep`).
     fn clean(&mut self, folder: &Path, keep: Option<&Path>);
+    /// Leaves the note that Vault is to be opened again once the install is done (the person
+    /// closed it to take the update).
+    fn mark_reopen(&mut self);
+    /// Opens Vault again for the person, when the note was left (taken away either way).
+    fn reopen(&mut self);
 }
 
 /// Why a release isn't taken.
@@ -228,6 +233,8 @@ impl<M: Machine> Engine<M> {
             self.failed = self.ready.take().map(|ready| ready.version);
             self.set(|status| status.install_asked = false);
             self.fail(Failure::Installer);
+            // The person closed Vault for it: open the version still here again.
+            self.machine().reopen();
         }
         self.maybe_install();
     }
@@ -334,6 +341,11 @@ impl<M: Machine> Engine<M> {
             self.ready = None;
             let _ = std::fs::remove_file(&ready.path);
             return self.fail(Failure::Refused);
+        }
+        // Closed by the person to take it (Close and install): opened again afterwards, by the
+        // service the installer starts.
+        if asked {
+            self.machine().mark_reopen();
         }
         let started = self.machine().run_installer(&ready.path);
         drop(held);
