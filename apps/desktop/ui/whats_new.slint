@@ -37,11 +37,16 @@ export global WhatsNew {
     }
     out property <[DesktopNotes]> releases: [
         {
-            version: "0.5.1",
+            version: "0.6.0",
             summary: @tr("Vault comes as an installer and as a portable copy, and tells you what each new version brings."),
             points: "• " + @tr("The installer puts Vault in Program Files, where only an administrator can change it, and a small update service keeps it up to date for everyone on the computer. It installs a new version once Vault is closed, or when you choose Install now (Settings → About).")
                 + "\n• " + @tr("The portable copy keeps everything in its own folder, for a USB stick. It looks for new versions too, and one click puts the new one in place. Your Secret Key stays on each computer you use it on.")
-                + "\n• " + @tr("After each update, the bell in the title bar and a notification of Windows say what changed, and this card shows it."),
+                + "\n• " + @tr("After each update, the bell in the title bar and a notification of Windows say what changed, and this card shows it.")
+                + "\n• " + @tr("Password health redrawn: what to do first beside the score, a card for each problem and the logins in one table.")
+                + "\n• " + @tr("Authenticator: the seconds right by each code with its pie and a line that runs out, and codes dragged into your order, the same on the phone.")
+                + "\n• " + @tr("The browser extension asks for a card's security code before filling it, warns about a site whose certificate Windows doesn't trust, offers cards and addresses only where a page asks for them, and shows a code's time before you open it.")
+                + "\n• " + @tr("Filling while the vault is locked also works with Windows Hello's unlock, and one right answer in the browser lasts as long as in the app.")
+                + "\n• " + @tr("The vault command works on Windows and Linux, with a full-screen interface in the terminal, over SSH too."),
         },
         {
             version: "0.5.0",

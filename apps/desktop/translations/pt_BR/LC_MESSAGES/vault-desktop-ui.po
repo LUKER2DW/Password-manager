@@ -7728,3 +7728,23 @@ msgstr "Preenchido no celular depois que um login for salvo deste app lá: isso 
 msgctxt "EditorPage"
 msgid "Add an Android app"
 msgstr "Adicionar um app Android"
+
+msgctxt "WhatsNew"
+msgid "Password health redrawn: what to do first beside the score, a card for each problem and the logins in one table."
+msgstr "A saúde das senhas foi redesenhada: o que fazer primeiro ao lado da nota, um card para cada problema e os logins numa tabela só."
+
+msgctxt "WhatsNew"
+msgid "Authenticator: the seconds right by each code with its pie and a line that runs out, and codes dragged into your order, the same on the phone."
+msgstr "Autenticador: os segundos junto de cada código, com a pizza e uma linha que se esgota, e os códigos arrastados na ordem que você quiser, a mesma no celular."
+
+msgctxt "WhatsNew"
+msgid "The browser extension asks for a card's security code before filling it, warns about a site whose certificate Windows doesn't trust, offers cards and addresses only where a page asks for them, and shows a code's time before you open it."
+msgstr "A extensão do navegador pede o código de segurança do cartão antes de preenchê-lo, avisa sobre um site cujo certificado o Windows não confia, oferece cartões e endereços só onde a página pede e mostra o tempo de um código antes de você abri-lo."
+
+msgctxt "WhatsNew"
+msgid "Filling while the vault is locked also works with Windows Hello's unlock, and one right answer in the browser lasts as long as in the app."
+msgstr "Preencher com o cofre bloqueado também funciona com o desbloqueio do Windows Hello, e uma resposta certa no navegador vale pelo mesmo tempo que no app."
+
+msgctxt "WhatsNew"
+msgid "The vault command works on Windows and Linux, with a full-screen interface in the terminal, over SSH too."
+msgstr "O comando vault funciona no Windows e no Linux, com uma interface em tela cheia no terminal, por SSH também."
