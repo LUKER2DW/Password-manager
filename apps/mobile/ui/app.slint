@@ -2885,6 +2885,7 @@ export component PhoneWindow inherits Window {
     callback folder-delete();
     // About: the versions and what each brought (the newest first).
     property <[Release]> releases: [
+        { version: "0.5.0", notes: @tr("Cards show their number, CVV and PIN one at a time, each after your fingerprint, and “One right answer lasts” asks less often. One-time codes stay shown until you hide them, always with their seconds, and run on time. Vault opens .vault files from your file manager, makes RSA keys, keeps notes with authenticator codes and clears a copied secret even from the background.") },
         { version: "0.4.7", notes: @tr("Your vault's passkeys in the phone's browsers and apps (Android 14 and later: turn Vault on in the phone's settings, under passwords and accounts), a filter for every item with a passkey, and the protected export now keeps attached files and passkeys.") },
         { version: "0.4.6", notes: @tr("Nothing changes on the phone: this version makes the Windows apps harder to take over through a bug.") },
         { version: "0.4.5", notes: @tr("Updates hold up on a phone whose network stumbles: a request GitHub didn't get is made again after a moment, and a look on its own that failed is made again in a few minutes.") },

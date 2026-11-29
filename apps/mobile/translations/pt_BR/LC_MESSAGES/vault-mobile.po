@@ -5263,3 +5263,7 @@ msgstr "De quem é este código, onde é usado"
 msgctxt "PhoneWindow"
 msgid "Ed25519 is short, fast and taken by most servers. Choose ECDSA (P-256 or P-384) for a server that asks for it, and RSA 4096 for an older one: it takes a few seconds to make. Any key you already have can be imported or pasted."
 msgstr "Ed25519 é curta, rápida e aceita pela maioria dos servidores. Escolha ECDSA (P-256 ou P-384) para um servidor que a pede, e RSA 4096 para um mais antigo: leva alguns segundos para criar. Qualquer chave que você já tenha pode ser importada ou colada."
+
+msgctxt "PhoneWindow"
+msgid "Cards show their number, CVV and PIN one at a time, each after your fingerprint, and “One right answer lasts” asks less often. One-time codes stay shown until you hide them, always with their seconds, and run on time. Vault opens .vault files from your file manager, makes RSA keys, keeps notes with authenticator codes and clears a copied secret even from the background."
+msgstr "Os cartões mostram o número, o CVV e o PIN um de cada vez, cada um depois da sua digital, e “Uma resposta certa vale por” pergunta menos vezes. Os códigos de uso único ficam à mostra até você ocultá-los, sempre com os segundos, e chegam na hora. O Vault abre arquivos .vault pelo gerenciador de arquivos, cria chaves RSA, guarda notas nos códigos do autenticador e limpa um segredo copiado mesmo em segundo plano."
