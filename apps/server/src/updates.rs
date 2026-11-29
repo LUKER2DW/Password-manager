@@ -9,6 +9,13 @@
 //! package, and, before Android asks to install it, that it is this app, newer, signed with the
 //! same certificate. The log also says when a newer server is out.
 //!
+//! With `--self-update` (`VAULT_SERVER_SELF_UPDATE`) the server updates itself the same way:
+//! a newer release's server program for this platform, checked against the signed manifest
+//! (size and SHA-256) and asked for its version, takes the running one's place, and the server
+//! stops so that its service manager starts the new one (exit code 75; systemd's
+//! `Restart=always`, a Windows service's recovery). In a container nothing is swapped: the log
+//! says to pull the newer image.
+//!
 //! What it sends: one request for the release list every [`EVERY`], two small ones for the
 //! manifest and its signature, and one for a package when there is a new one; nothing about
 //! the vaults or the devices. Off unless the owner sets it.
@@ -16,6 +23,10 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -30,6 +41,13 @@ use crate::Store;
 
 /// How often the release list is asked for while serving.
 pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Set when a newer program was put in place while serving: the server stops, and exits with
+/// [`RESTART_CODE`] for its service manager to start the new one.
+pub static RESTART: AtomicBool = AtomicBool::new(false);
+
+/// The exit code that asks for a start again (EX_TEMPFAIL).
+pub const RESTART_CODE: i32 = 75;
 
 /// What one look at the releases found.
 #[derive(Debug)]
@@ -187,8 +205,9 @@ fn signed_manifest_with(
     Ok(signed)
 }
 
-/// Says in the log what [`look_once`] found, and whether a newer server is out.
-pub fn report(found: &Result<(Verified, Looked)>) {
+/// Says in the log what [`look_once`] found, and whether a newer server is out (left to
+/// [`install_newer`] when the server updates itself).
+pub fn report(found: &Result<(Verified, Looked)>, updates_itself: bool) {
     match found {
         Ok((release, looked)) => {
             match looked {
@@ -203,7 +222,7 @@ pub fn report(found: &Result<(Verified, Looked)>) {
                 ),
                 Looked::UpToDate(_) => {}
             }
-            if release.is_newer_than(env!("CARGO_PKG_VERSION")) {
+            if !updates_itself && release.is_newer_than(env!("CARGO_PKG_VERSION")) {
                 eprintln!(
                     "vault-server: version {} of the server is out ({}); this one is {}. With \
                      Docker: docker compose pull && docker compose up -d.",
@@ -217,18 +236,171 @@ pub fn report(found: &Result<(Verified, Looked)>) {
     }
 }
 
-/// While serving: a look a minute after the start, then every [`EVERY`].
-pub async fn follow(data: PathBuf, repository: String) {
+/// Says in the log what [`install_newer`] did.
+pub fn report_self(result: &Result<SelfUpdate>) {
+    match result {
+        Ok(SelfUpdate::NotNewer) => {}
+        Ok(SelfUpdate::InContainer(version)) => eprintln!(
+            "vault-server: version {version} of the server is out. In a container it comes with              its image: docker compose pull && docker compose up -d."
+        ),
+        Ok(SelfUpdate::NoProgram(version)) => eprintln!(
+            "vault-server: version {version} of the server is out, without a program for this              platform in its release: build it from the source."
+        ),
+        Ok(SelfUpdate::Installed(version)) => eprintln!(
+            "vault-server: version {version} of the server is in place of this one, checked              against the release's signed manifest; it runs from the next start."
+        ),
+        Err(err) => eprintln!("vault-server: updating the server failed: {err:#}"),
+    }
+}
+
+/// While serving: a look a minute after the start, then every [`EVERY`]. `apps`: the phone
+/// app handed on to the phones; `update_self`: this program (its path) updated, and the
+/// server told to stop once the newer one is in place.
+pub async fn follow(
+    data: PathBuf,
+    repository: String,
+    apps: bool,
+    update_self: Option<(PathBuf, Arc<tokio::sync::Notify>)>,
+) {
     tokio::time::sleep(Duration::from_secs(60)).await;
     loop {
         let (data, repository) = (data.clone(), repository.clone());
-        let found = tokio::task::spawn_blocking(move || look_once(&data, &repository)).await;
-        match found {
-            Ok(found) => report(&found),
+        let exe = update_self.as_ref().map(|(exe, _)| exe.clone());
+        let looked = tokio::task::spawn_blocking(move || {
+            let found = if apps {
+                look_once(&data, &repository)
+            } else {
+                latest(&repository).map(|release| (release, Looked::UpToDate(None)))
+            };
+            let updated = match (&found, &exe) {
+                (Ok((release, _)), Some(exe)) => Some(install_newer(release, exe)),
+                _ => None,
+            };
+            (found, updated)
+        })
+        .await;
+        match looked {
+            Ok((found, updated)) => {
+                report(&found, update_self.is_some());
+                if let Some(updated) = &updated {
+                    report_self(updated);
+                    if let (Ok(SelfUpdate::Installed(_)), Some((_, stop))) = (updated, &update_self)
+                    {
+                        RESTART.store(true, Ordering::SeqCst);
+                        stop.notify_one();
+                        return;
+                    }
+                }
+            }
             Err(err) => eprintln!("vault-server: looking for updates failed: {err}"),
         }
         tokio::time::sleep(EVERY).await;
     }
+}
+
+/// The largest server program taken from a release.
+const MAX_SERVER_BYTES: usize = 128 * 1024 * 1024;
+
+/// The server's own program in a release for the platform this one runs on (the names the
+/// release job gives them), or `None` where the release makes none.
+pub fn server_program_name() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("vault-server-linux-x64"),
+        ("linux", "aarch64") => Some("vault-server-linux-arm64"),
+        ("windows", "x86_64") => Some("vault-server-windows-x64.exe"),
+        _ => None,
+    }
+}
+
+/// In a container the program comes with its image: a newer image is pulled, never a file
+/// swapped inside it (it would be lost when the container is made again). The release's
+/// Dockerfile sets `VAULT_SERVER_IN_CONTAINER`.
+pub fn in_container() -> bool {
+    std::env::var_os("VAULT_SERVER_IN_CONTAINER").is_some() || Path::new("/.dockerenv").exists()
+}
+
+/// What updating the server itself did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SelfUpdate {
+    /// This server is the newest there is.
+    NotNewer,
+    /// A newer one is out, but this runs in a container: its image is pulled instead.
+    InContainer(String),
+    /// A newer one is out, without a program for this platform in its release.
+    NoProgram(String),
+    /// The newer program is in place of this one; it runs from the next start.
+    Installed(String),
+}
+
+/// `serve --self-update` and `vault-server update`: when `release` (checked against the
+/// release keys already) is newer than this server, its program for this platform is
+/// downloaded, checked against the signed manifest (size and SHA-256), asked for its version,
+/// and put in place of the running one at `exe` (the old one kept beside it as `….old…` until
+/// the next update). Blocks.
+pub fn install_newer(release: &Verified, exe: &Path) -> Result<SelfUpdate> {
+    let version = release.version().to_owned();
+    if !release.is_newer_than(env!("CARGO_PKG_VERSION")) {
+        return Ok(SelfUpdate::NotNewer);
+    }
+    if in_container() {
+        return Ok(SelfUpdate::InContainer(version));
+    }
+    let Some(name) = server_program_name() else {
+        return Ok(SelfUpdate::NoProgram(version));
+    };
+    let Ok(package) = release.package(name, MAX_SERVER_BYTES) else {
+        return Ok(SelfUpdate::NoProgram(version));
+    };
+    let bytes = fetch(&package.url, package.size, MAX_SERVER_BYTES)
+        .with_context(|| format!("downloading the server {version}"))?;
+    check_package(&bytes, package.size, &package.sha256)?;
+    swap_in(exe, &bytes, &version)?;
+    Ok(SelfUpdate::Installed(version))
+}
+
+/// `exe` with `tag` before its extension (`vault-server.new`, `vault-server.old.exe`): an
+/// `.exe` keeps its extension, so Windows still runs it.
+fn beside(exe: &Path, tag: &str) -> PathBuf {
+    let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
+    let name = match exe.extension() {
+        Some(extension) => format!("{stem}.{tag}.{}", extension.to_string_lossy()),
+        None => format!("{stem}.{tag}"),
+    };
+    exe.with_file_name(name)
+}
+
+/// Writes `program` beside `exe`, checks that it runs and says `version`, then swaps the two
+/// (a running program may be renamed on Linux and on Windows); puts the old one back when the
+/// swap fails half way.
+pub fn swap_in(exe: &Path, program: &[u8], version: &str) -> Result<()> {
+    let new = beside(exe, "new");
+    let old = beside(exe, "old");
+    std::fs::write(&new, program).with_context(|| format!("writing {}", new.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))
+            .context("making the new program runnable")?;
+    }
+    let said = std::process::Command::new(&new)
+        .arg("--version")
+        .output()
+        .context("running the new program")?;
+    let said = String::from_utf8_lossy(&said.stdout);
+    if !said.split_whitespace().any(|word| word == version) {
+        let _ = std::fs::remove_file(&new);
+        bail!(
+            "the new program says {:?}, not version {version}",
+            said.trim()
+        );
+    }
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(exe, &old).with_context(|| format!("moving {} aside", exe.display()))?;
+    if let Err(err) = std::fs::rename(&new, exe) {
+        let _ = std::fs::rename(&old, exe);
+        return Err(err).with_context(|| format!("putting the new program at {}", exe.display()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

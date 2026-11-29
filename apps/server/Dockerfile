@@ -16,7 +16,8 @@ FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57
 COPY --from=build /src/target/release/vault-server /usr/local/bin/vault-server
 # A named volume mounted here starts out owned by the non-root user.
 COPY --from=build --chown=65532:65532 /data-dir /data
-ENV VAULT_SERVER_DATA=/data \
+ENV VAULT_SERVER_IN_CONTAINER=1 \
+    VAULT_SERVER_DATA=/data \
     VAULT_SERVER_LISTEN=0.0.0.0:8750
 EXPOSE 8750
 VOLUME /data

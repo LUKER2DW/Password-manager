@@ -38,7 +38,25 @@ enum Command {
         /// Off when not given.
         #[arg(long, env = "VAULT_SERVER_APP_UPDATES", value_name = "OWNER/NAME")]
         app_updates: Option<String>,
+        /// Update this server by itself: every 6 hours a newer release's server program for
+        /// this platform is downloaded, checked against the release's signed manifest and put
+        /// in place of this one; then the server stops with exit code 75 so its service
+        /// manager starts the new one (systemd: Restart=always). The releases of
+        /// --app-updates' repository, else the project's. In a container it only says to
+        /// pull the newer image.
+        #[arg(long, env = "VAULT_SERVER_SELF_UPDATE")]
+        self_update: bool,
     },
+    /// Update this server's program now from the newest release (checked against its signed
+    /// manifest), when it is newer; the server running from it takes it at its next start.
+    Update {
+        /// The repository (owner/name).
+        #[arg(long, default_value = vault_sync_wire::releases::REPOSITORY)]
+        from: String,
+    },
+    /// What this server holds and how it is set up: its version, the data folder, the vaults
+    /// and devices, the phone app it hands on and its own HTTPS certificate's pin.
+    Status,
     /// Make a one-time invite for a device to join a vault. Without `--vault` it starts a new
     /// vault only (the first device of a vault); a device of a vault already here joins with
     /// `--vault <id>`, or better with an invite from a device already in (Add a device).
@@ -97,6 +115,7 @@ async fn main() -> Result<()> {
             tls,
             tls_names,
             app_updates,
+            self_update,
         } => {
             if !listen.ip().is_loopback() && !tls {
                 eprintln!(
@@ -108,8 +127,8 @@ async fn main() -> Result<()> {
                 .await
                 .with_context(|| format!("listening on {listen}"))?;
             eprintln!("vault-server: serving {} on {listen}", cli.data.display());
-            match app_updates.as_deref().map(str::trim) {
-                None | Some("" | "off") => {}
+            let apps = match app_updates.as_deref().map(str::trim) {
+                None | Some("" | "off") => None,
                 Some(repository) => {
                     if !vault_sync_wire::releases::is_repository(repository) {
                         anyhow::bail!(
@@ -121,15 +140,42 @@ async fn main() -> Result<()> {
                         "vault-server: following the releases of {repository} for the phone \
                          app's updates"
                     );
-                    tokio::spawn(vault_server::updates::follow(
-                        cli.data.clone(),
-                        repository.to_owned(),
-                    ));
+                    Some(repository.to_owned())
                 }
+            };
+            // Told when a newer program is in place: the server stops, then exits for its
+            // service manager to start the new one.
+            let restart = std::sync::Arc::new(tokio::sync::Notify::new());
+            let update_self = if self_update {
+                let exe = std::env::current_exe().context("finding this program")?;
+                eprintln!(
+                    "vault-server: updating itself from the releases, checked against their \
+                     signed manifest"
+                );
+                Some((exe, restart.clone()))
+            } else {
+                None
+            };
+            if apps.is_some() || update_self.is_some() {
+                let repository = apps
+                    .clone()
+                    .unwrap_or_else(|| vault_sync_wire::releases::REPOSITORY.to_owned());
+                tokio::spawn(vault_server::updates::follow(
+                    cli.data.clone(),
+                    repository,
+                    apps.is_some(),
+                    update_self,
+                ));
             }
-            let stop = stopped();
+            let stop = async move {
+                tokio::select! {
+                    () = stopped() => {}
+                    () = restart.notified() => {}
+                }
+            };
             if !tls {
-                return vault_server::serve(&cli.data, listener, stop).await;
+                vault_server::serve(&cli.data, listener, stop).await?;
+                return restart_if_updated();
             }
             let tls = Tls::load_or_make(&cli.data, &tls_names)?;
             eprintln!(
@@ -147,7 +193,56 @@ async fn main() -> Result<()> {
                 "vault-server: vault-server invite --address <one of the addresses> prints one \
                  link (address, pin and invite) and its QR code."
             );
-            vault_server::serve_tls(&cli.data, listener, std::sync::Arc::new(tls), stop).await
+            vault_server::serve_tls(&cli.data, listener, std::sync::Arc::new(tls), stop).await?;
+            restart_if_updated()
+        }
+        Command::Update { from } => {
+            let exe = std::env::current_exe().context("finding this program")?;
+            let result = tokio::task::spawn_blocking(move || {
+                let release = vault_server::updates::latest(&from)?;
+                vault_server::updates::install_newer(&release, &exe)
+            })
+            .await?;
+            if let Ok(vault_server::updates::SelfUpdate::NotNewer) = &result {
+                println!(
+                    "Up to date: this server is {}, the newest release.",
+                    env!("CARGO_PKG_VERSION")
+                );
+            }
+            vault_server::updates::report_self(&result);
+            if let Ok(vault_server::updates::SelfUpdate::Installed(_)) = &result {
+                println!(
+                    "Restart the server to run it (systemctl restart vault-server, or the \
+                     service's restart)."
+                );
+            }
+            result.map(|_| ())
+        }
+        Command::Status => {
+            let store = Store::open(&cli.data)?;
+            println!("vault-server {}", env!("CARGO_PKG_VERSION"));
+            println!("data folder: {}", cli.data.display());
+            let vaults = store.vaults()?;
+            let mut devices = 0;
+            for vault in &vaults {
+                devices += store.devices(vault)?.len();
+            }
+            println!("vaults: {}, devices: {devices}", vaults.len());
+            match store.app_release()? {
+                Some(app) => println!("phone app handed on: {} ({} bytes)", app.version, app.size),
+                None => println!("phone app handed on: none"),
+            }
+            match vault_server::link_address(&cli.data, "https://x", true) {
+                Ok(link) if link.contains("#pin=") => println!(
+                    "own HTTPS certificate, pin: {}",
+                    link.split("#pin=").nth(1).unwrap_or_default()
+                ),
+                _ => println!("own HTTPS certificate: none (serve --tls makes one)"),
+            }
+            if vault_server::updates::in_container() {
+                println!("running in a container: updates come with its image");
+            }
+            Ok(())
         }
         Command::Invite {
             hours,
@@ -259,7 +354,7 @@ async fn main() -> Result<()> {
                     here.as_deref().unwrap_or("none")
                 );
             }
-            vault_server::updates::report(&found);
+            vault_server::updates::report(&found, false);
             found.map(|_| ())
         }
         Command::Remove { vault, device } => {
@@ -272,6 +367,16 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// After serving: when a newer program was put in place, exits with the code that asks the
+/// service manager to start it.
+fn restart_if_updated() -> Result<()> {
+    if vault_server::updates::RESTART.load(std::sync::atomic::Ordering::SeqCst) {
+        eprintln!("vault-server: stopping so that the new version starts");
+        std::process::exit(vault_server::updates::RESTART_CODE);
+    }
+    Ok(())
 }
 
 /// Ctrl+C, or (on Unix) the SIGTERM a container or service manager sends: requests under way

@@ -10,7 +10,8 @@ ARG TARGETARCH
 COPY --chmod=0755 vault-server-${TARGETARCH} /usr/local/bin/vault-server
 # A named volume mounted here starts out owned by the non-root user.
 COPY --chown=65532:65532 data /data
-ENV VAULT_SERVER_DATA=/data \
+ENV VAULT_SERVER_IN_CONTAINER=1 \
+    VAULT_SERVER_DATA=/data \
     VAULT_SERVER_LISTEN=0.0.0.0:8750
 EXPOSE 8750
 VOLUME /data
