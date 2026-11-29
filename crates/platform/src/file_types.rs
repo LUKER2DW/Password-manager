@@ -72,6 +72,18 @@ pub fn entries(exe: &Path, type_name: &str) -> Vec<Entry> {
     ]
 }
 
+/// Whether `.vault` files open in `exe` for this user (the file type's command names it):
+/// a portable copy's Settings show it, since it registers only when asked.
+pub fn registered_to(exe: &Path) -> bool {
+    imp::registered_to(r"Software\Classes", exe)
+}
+
+/// Undoes [`register_vault_files`] for `exe`, only while the file type still names `exe` (an
+/// installed copy's entry is left alone). Answers whether anything was removed.
+pub fn unregister_vault_files(exe: &Path) -> Result<bool> {
+    imp::unregister(r"Software\Classes", exe)
+}
+
 /// Makes `.vault` files show the app's icon and open in `exe`, for this user. `type_name` is
 /// what Explorer calls the files ("Password vault", in the app's language). Answers whether
 /// anything changed; Explorer is then told to redraw its icons.
@@ -92,6 +104,46 @@ mod imp {
     pub(super) use crate::registry::{read_text as read, write_text as write};
 
     use super::{PROG_ID, VAULT_EXTENSION, entries};
+
+    /// The command `.vault` files open with, as [`entries`] writes it for `exe`.
+    fn command_of(exe: &Path) -> String {
+        format!("\"{}\" \"%1\"", exe.display())
+    }
+
+    pub(super) fn registered_to(base: &str, exe: &Path) -> bool {
+        let key = format!(r"{base}\{PROG_ID}\shell\open\command");
+        read(HKEY_CURRENT_USER, &key, None)
+            .is_some_and(|command| command.eq_ignore_ascii_case(&command_of(exe)))
+    }
+
+    pub(super) fn unregister(base: &str, exe: &Path) -> Result<bool> {
+        if !registered_to(base, exe) {
+            return Ok(false);
+        }
+        crate::registry::delete_tree(&format!(r"{base}\{PROG_ID}"));
+        let extension = format!(r"{base}\.{VAULT_EXTENSION}");
+        crate::registry::delete_value(&format!(r"{extension}\OpenWithProgids"), PROG_ID)?;
+        if read(HKEY_CURRENT_USER, &extension, None).as_deref() == Some(PROG_ID) {
+            crate::registry::delete_value(&extension, "")?;
+        }
+        if let Some(name) = exe.file_name() {
+            crate::registry::delete_tree(&format!(
+                r"{base}\Applications\{}",
+                name.to_string_lossy()
+            ));
+        }
+        // SAFETY: SHCNE_ASSOCCHANGED takes no items; both pointers may be null.
+        #[allow(unsafe_code)]
+        unsafe {
+            SHChangeNotify(
+                SHCNE_ASSOCCHANGED as i32,
+                SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
+        Ok(true)
+    }
 
     /// Writes the entries under `base` (in `HKEY_CURRENT_USER`) that aren't right yet. With
     /// `live`, the extension's current program is read as Windows sees it (the user's and the
@@ -147,6 +199,14 @@ mod imp {
         _type_name: &str,
         _live: bool,
     ) -> Result<bool> {
+        Ok(false)
+    }
+
+    pub(super) fn registered_to(_base: &str, _exe: &Path) -> bool {
+        false
+    }
+
+    pub(super) fn unregister(_base: &str, _exe: &Path) -> Result<bool> {
         Ok(false)
     }
 }
@@ -227,7 +287,12 @@ mod tests {
                 !imp::register(&base, exe, "Password vault", false)?,
                 "nothing to change the second time"
             );
+            assert!(imp::registered_to(&base, exe));
             let moved = Path::new(r"D:\Vault\vault-desktop.exe");
+            assert!(!imp::registered_to(&base, moved));
+            // Another copy's entry isn't removed by this one (a portable copy turning it off).
+            assert!(!imp::unregister(&base, moved)?);
+            assert!(imp::registered_to(&base, exe));
             assert!(imp::register(&base, moved, "Password vault", false)?);
             assert_eq!(
                 imp::read(
@@ -237,6 +302,13 @@ mod tests {
                 )
                 .as_deref(),
                 Some(r#""D:\Vault\vault-desktop.exe",0"#)
+            );
+            // Turned off by the copy it names: gone, the extension's default with it.
+            assert!(imp::unregister(&base, moved)?);
+            assert!(!imp::registered_to(&base, moved));
+            assert_eq!(
+                imp::read(HKEY_CURRENT_USER, &format!(r"{base}\.vault"), None),
+                None
             );
             Ok(())
         })();

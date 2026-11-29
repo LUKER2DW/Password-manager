@@ -103,6 +103,33 @@ pub(crate) fn write_text(key: &str, name: Option<&str>, data: &str) -> Result<()
     Ok(())
 }
 
+/// Writes a number value (`REG_DWORD`) under `HKEY_LOCAL_MACHINE`, making the key when it is
+/// missing: only SYSTEM and administrators may (the update service's machine-wide choices,
+/// `update_service.rs`).
+pub(crate) fn write_machine_number(key: &str, name: &str, data: u32) -> Result<()> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_DWORD};
+    let key = wide(key);
+    let name = wide(name);
+    let bytes = data.to_le_bytes();
+    // SAFETY: `key` and `name` are NUL-terminated UTF-16 buffers and `bytes` four bytes, all
+    // alive for the call, which creates the key when it is missing.
+    #[allow(unsafe_code)]
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            REG_DWORD,
+            bytes.as_ptr().cast(),
+            4,
+        )
+    };
+    if status != 0 {
+        bail!("writing to the registry failed (Windows error {status})");
+    }
+    Ok(())
+}
+
 /// Removes a value of this user's. A value (or key) that isn't there is already removed.
 pub(crate) fn delete_value(key: &str, name: &str) -> Result<()> {
     let key = wide(key);
@@ -116,13 +143,13 @@ pub(crate) fn delete_value(key: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Removes a key of this user's with everything under it (tests clean their throwaway keys).
-#[cfg(test)]
+/// Removes a key of this user's with everything under it (the file type of a portable copy
+/// turned off; tests clean their throwaway keys).
 pub(crate) fn delete_tree(key: &str) {
     use windows_sys::Win32::System::Registry::RegDeleteTreeW;
     let key = wide(key);
-    // SAFETY: `key` is a NUL-terminated UTF-16 buffer that outlives the call; the tests only
-    // remove the throwaway keys they made.
+    // SAFETY: `key` is a NUL-terminated UTF-16 buffer that outlives the call; callers only
+    // remove keys of the app's own (or the tests' throwaway ones).
     #[allow(unsafe_code)]
     unsafe {
         RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr());

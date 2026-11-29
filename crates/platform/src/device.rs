@@ -34,6 +34,16 @@ pub struct DeviceState {
     /// icon's name and two colour numbers.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     seen_icons: BTreeMap<String, String>,
+    /// The version of the desktop app that last started here (`x.y.z`): a start on a newer one
+    /// tells what's new (the title bar's alerts, Windows' notification).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_app_version: Option<String>,
+    /// The version whose "what's new" waits to be read here, and the version it came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    whats_new: Option<(String, String)>,
+    /// The one-time notices already shown here (`portable`, `loose`: how this copy runs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notices_shown: Vec<String>,
 }
 
 /// One right answer to the item lock is good for one use only (`item_lock_open_for`): the
@@ -467,6 +477,42 @@ pub enum VersionStatus {
 }
 
 impl DeviceState {
+    /// Records that version `running` of the desktop app started here. When it is newer than
+    /// the one that started last, its "what's new" waits to be read ([`DeviceState::whats_new`])
+    /// and the version it came from is answered; the first start here tells nothing (there is
+    /// nothing new to someone who never ran an older one), and neither does an older version
+    /// started again. Save afterwards.
+    pub fn note_app_version(&mut self, running: &str) -> Option<String> {
+        let before = self.last_app_version.replace(running.to_owned());
+        let from = before.filter(|before| vault_sync_wire::is_newer(running, before))?;
+        self.whats_new = Some((running.to_owned(), from.clone()));
+        Some(from)
+    }
+
+    /// The version whose "what's new" waits to be read, and the one it came from.
+    pub fn whats_new(&self) -> Option<(&str, &str)> {
+        self.whats_new
+            .as_ref()
+            .map(|(to, from)| (to.as_str(), from.as_str()))
+    }
+
+    /// "What's new" was read (or marked as read). Save afterwards.
+    pub fn whats_new_read(&mut self) {
+        self.whats_new = None;
+    }
+
+    /// Whether the one-time notice `which` was shown here already.
+    pub fn notice_shown(&self, which: &str) -> bool {
+        self.notices_shown.iter().any(|shown| shown == which)
+    }
+
+    /// Notes the one-time notice `which` as shown. Save afterwards.
+    pub fn mark_notice_shown(&mut self, which: &str) {
+        if !self.notice_shown(which) {
+            self.notices_shown.push(which.to_owned());
+        }
+    }
+
     /// Notes that version `running` of the apps (`x.y.z`, the program's own) opened vault
     /// `vault_id`, and says whether a newer one did before. The version kept only ever goes
     /// up: an older one leaves it as it is, and one that isn't `x.y.z` is not kept.
@@ -1097,6 +1143,34 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_newer_version_tells_whats_new_once_and_the_first_start_nothing() {
+        let mut state = DeviceState::default();
+        assert_eq!(state.note_app_version("0.5.0"), None);
+        assert_eq!(state.whats_new(), None);
+        assert_eq!(state.note_app_version("0.5.0"), None);
+        assert_eq!(state.note_app_version("0.5.1").as_deref(), Some("0.5.0"));
+        assert_eq!(state.whats_new(), Some(("0.5.1", "0.5.0")));
+        // Started again on the same version: still waiting to be read, nothing new.
+        assert_eq!(state.note_app_version("0.5.1"), None);
+        assert_eq!(state.whats_new(), Some(("0.5.1", "0.5.0")));
+        state.whats_new_read();
+        assert_eq!(state.whats_new(), None);
+        // An older copy started: nothing to tell; the newer one again later tells again.
+        assert_eq!(state.note_app_version("0.4.7"), None);
+        assert_eq!(state.note_app_version("0.5.1").as_deref(), Some("0.4.7"));
+        // Survives a save.
+        let json = serde_json::to_string(&state).unwrap();
+        let back: DeviceState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.whats_new(), Some(("0.5.1", "0.4.7")));
+        assert!(!back.notice_shown("portable"));
+        let mut marked = back;
+        marked.mark_notice_shown("portable");
+        marked.mark_notice_shown("portable");
+        assert!(marked.notice_shown("portable"));
+        assert_eq!(marked.notices_shown.len(), 1);
+    }
+
     use super::*;
 
     #[test]

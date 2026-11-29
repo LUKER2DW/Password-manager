@@ -22,6 +22,7 @@ pub mod file_types;
 pub mod files;
 pub mod hardware_key;
 pub mod hotkeys;
+pub mod install_mode;
 pub mod keyfile;
 pub mod kit_pdf;
 pub mod leak_check;
@@ -50,6 +51,7 @@ pub mod ssh_keys;
 pub mod sync;
 #[cfg(windows)]
 pub mod tpm;
+pub mod update_service;
 pub mod updates;
 pub mod website_icons;
 pub mod wiping_alloc;

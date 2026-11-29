@@ -69,16 +69,17 @@ pub const BROWSER_KEYS: [(&str, HostManifest); 3] = [
     ),
 ];
 
-/// Where the host's manifest for Chrome and Edge is written (`<app dir>/browser/<name>.json`).
+/// Where the host's manifest for Chrome and Edge is written (`<app dir>/browser/<name>.json`;
+/// in a portable copy, in this computer's folder: it names the program's path here).
 pub fn manifest_path() -> Result<PathBuf> {
-    Ok(crate::paths::app_dir()?
+    Ok(crate::install_mode::this_pc_dir()?
         .join("browser")
         .join(format!("{HOST_NAME}.json")))
 }
 
 /// Where the host's manifest for Firefox is written (`<app dir>/browser/<name>.firefox.json`).
 pub fn firefox_manifest_path() -> Result<PathBuf> {
-    Ok(crate::paths::app_dir()?
+    Ok(crate::install_mode::this_pc_dir()?
         .join("browser")
         .join(format!("{HOST_NAME}.firefox.json")))
 }
@@ -201,6 +202,15 @@ impl Server {
     pub fn bind_any(name: &str) -> Result<Self> {
         Ok(Self {
             inner: imp::Server::bind(name, None)?,
+        })
+    }
+
+    /// Creates a pipe with the access list `sddl` (an SDDL string) instead of the signed-in
+    /// user's alone, that any program it lets in may call: the update service's
+    /// (`update_service.rs`), made by SYSTEM for interactive users.
+    pub fn bind_with_access(name: &str, sddl: &str) -> Result<Self> {
+        Ok(Self {
+            inner: imp::Server::bind_sddl(name, sddl, None)?,
         })
     }
 
@@ -497,7 +507,19 @@ mod imp {
     impl Server {
         pub(super) fn bind(name: &str, allowed_client: Option<&Path>) -> Result<Self> {
             // Full access for the signed-in user, nobody else (not even read).
-            let sddl = wide(&format!("D:P(A;;GA;;;{})", user_sid()?));
+            Self::bind_sddl(
+                name,
+                &format!("D:P(A;;GA;;;{})", user_sid()?),
+                allowed_client,
+            )
+        }
+
+        pub(super) fn bind_sddl(
+            name: &str,
+            sddl: &str,
+            allowed_client: Option<&Path>,
+        ) -> Result<Self> {
+            let sddl = wide(sddl);
             let mut descriptor: *mut core::ffi::c_void = std::ptr::null_mut();
             // SAFETY: `sddl` is a NUL-terminated UTF-16 buffer; `descriptor` receives a
             // LocalAlloc block freed below; the size output is optional.
@@ -741,6 +763,14 @@ mod imp {
     impl Server {
         pub(super) fn bind(_name: &str, _allowed_client: Option<&Path>) -> Result<Self> {
             bail!("the browser extension link is available on Windows only for now")
+        }
+
+        pub(super) fn bind_sddl(
+            _name: &str,
+            _sddl: &str,
+            _allowed_client: Option<&Path>,
+        ) -> Result<Self> {
+            bail!("named pipes are Windows' only")
         }
 
         pub(super) fn serve_one(

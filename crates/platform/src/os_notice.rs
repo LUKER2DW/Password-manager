@@ -10,7 +10,15 @@ use raw_window_handle::RawWindowHandle;
 /// took it. The icon it needs beside the clock goes away again after a moment.
 pub fn show(handle: RawWindowHandle, title: &str, text: &str) -> bool {
     match handle {
-        RawWindowHandle::Win32(win32) => imp::show(win32.hwnd.get(), title, text),
+        RawWindowHandle::Win32(win32) => imp::show(win32.hwnd.get(), title, text, true),
+        _ => false,
+    }
+}
+
+/// [`show`], as news rather than a warning (the app updated: what's new).
+pub fn show_news(handle: RawWindowHandle, title: &str, text: &str) -> bool {
+    match handle {
+        RawWindowHandle::Win32(win32) => imp::show(win32.hwnd.get(), title, text, false),
         _ => false,
     }
 }
@@ -30,10 +38,10 @@ mod imp {
 
     use windows_sys::Win32::UI::{
         Shell::{
-            NIF_ICON, NIF_INFO, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
-            Shell_NotifyIconW,
+            NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+            NOTIFYICONDATAW, Shell_NotifyIconW,
         },
-        WindowsAndMessaging::{IDI_WARNING, LoadIconW},
+        WindowsAndMessaging::{IDI_INFORMATION, IDI_WARNING, LoadIconW},
     };
 
     use super::wide;
@@ -43,11 +51,16 @@ mod imp {
     /// How long the icon stays beside the clock (Windows keeps the notification itself).
     const SHOWN_FOR: Duration = Duration::from_secs(12);
 
-    pub(super) fn show(hwnd: isize, title: &str, text: &str) -> bool {
+    pub(super) fn show(hwnd: isize, title: &str, text: &str, warning: bool) -> bool {
+        let stock = if warning {
+            IDI_WARNING
+        } else {
+            IDI_INFORMATION
+        };
         // SAFETY: a stock icon of the system's, loaded by its id; null on failure, which
         // Shell_NotifyIconW accepts.
         #[allow(unsafe_code)]
-        let icon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_WARNING) };
+        let icon = unsafe { LoadIconW(std::ptr::null_mut(), stock) };
         // SAFETY: NOTIFYICONDATAW is plain data; all zeros is a valid empty value.
         #[allow(unsafe_code)]
         let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
@@ -59,7 +72,7 @@ mod imp {
         data.szTip = wide(title);
         data.szInfoTitle = wide(title);
         data.szInfo = wide(text);
-        data.dwInfoFlags = NIIF_WARNING;
+        data.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO };
         // SAFETY: `data` is a filled NOTIFYICONDATAW with its size set, alive for the call.
         #[allow(unsafe_code)]
         let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0;
@@ -87,7 +100,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     /// Only Windows for now.
-    pub(super) fn show(_hwnd: isize, _title: &str, _text: &str) -> bool {
+    pub(super) fn show(_hwnd: isize, _title: &str, _text: &str, _warning: bool) -> bool {
         false
     }
 }

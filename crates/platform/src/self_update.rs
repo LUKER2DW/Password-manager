@@ -145,6 +145,18 @@ fn create(temp: &Path, exe: &Path) -> Result<File, UpdateError> {
         })
 }
 
+/// Downloads `package` into `file` (at `temp`) and checks it, read back from disk: the update
+/// service's installer is downloaded the same way (`apps/updater`). Blocks for as long as the
+/// download takes.
+pub fn download_checked(
+    package: &Package,
+    file: File,
+    temp: &Path,
+    progress: &mut dyn FnMut(Step),
+) -> Result<(), UpdateError> {
+    download(package, file, temp, progress)
+}
+
 /// Downloads `package` into `file` (at `temp`) and checks it.
 fn download(
     package: &Package,
@@ -220,7 +232,13 @@ pub fn write_checked(
 
 /// Whether the file at `path` is `package`: its size and SHA-256.
 pub fn check_file(path: &Path, package: &Package) -> Result<(), UpdateError> {
-    let mut file = File::open(path).map_err(|err| UpdateError::Install(err.to_string()))?;
+    let file = File::open(path).map_err(|err| UpdateError::Install(err.to_string()))?;
+    check_reader(file, package)
+}
+
+/// Whether what `file` reads (from where it stands to its end) is `package`: its size and
+/// SHA-256. The update service checks its installer through the handle it then runs it under.
+pub fn check_reader(mut file: impl Read, package: &Package) -> Result<(), UpdateError> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; CHUNK];
     let mut size: u64 = 0;

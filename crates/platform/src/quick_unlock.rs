@@ -84,8 +84,10 @@ pub fn system_verifier() -> Option<std::sync::Arc<dyn DeviceVerifier>> {
     }
 }
 
+/// Windows Hello's keys are this computer's: a portable copy keeps their files apart for each
+/// computer (`install_mode::this_pc_dir`).
 fn blob_path(vault_id: &str) -> Result<PathBuf> {
-    Ok(paths::app_dir()?.join(format!("quick-unlock-{vault_id}.bin")))
+    Ok(crate::install_mode::this_pc_dir()?.join(format!("quick-unlock-{vault_id}.bin")))
 }
 
 fn last_password_path(vault_id: &str) -> Result<PathBuf> {
@@ -131,7 +133,7 @@ pub fn item_lock_key_id(vault_id: &str) -> String {
 }
 
 fn item_lock_path(vault_id: &str) -> Result<PathBuf> {
-    Ok(paths::app_dir()?.join(format!("item-lock-{vault_id}.bin")))
+    Ok(crate::install_mode::this_pc_dir()?.join(format!("item-lock-{vault_id}.bin")))
 }
 
 /// Whether the device's user verification can open this vault's item lock here.

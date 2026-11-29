@@ -40,6 +40,15 @@ pub fn latest() -> Result<Verified, String> {
 
 /// `release` with its manifest and signature downloaded and checked.
 fn checked(release: Release) -> Result<Verified, String> {
+    let (manifest, signature) = manifest_files(&release)?;
+    release
+        .verify(&manifest, &signature, &releases::RELEASE_KEYS)
+        .map_err(|err| err.to_string())
+}
+
+/// The manifest of `release` and its signature, downloaded (each at most its size limit) but
+/// not checked: the update service checks them itself ([`Release::verify`]).
+pub fn manifest_files(release: &Release) -> Result<(Vec<u8>, Vec<u8>), String> {
     let (manifest, signature) = release.manifest_assets().map_err(|err| err.to_string())?;
     let manifest = fetch(&manifest.url, manifest.size, releases::MAX_MANIFEST_BYTES)?;
     let signature = fetch(
@@ -47,13 +56,12 @@ fn checked(release: Release) -> Result<Verified, String> {
         signature.size,
         releases::MAX_SIGNATURE_BYTES,
     )?;
-    release
-        .verify(&manifest, &signature, &releases::RELEASE_KEYS)
-        .map_err(|err| err.to_string())
+    Ok((manifest, signature))
 }
 
-/// GitHub's answer for the newest release, not checked yet.
-fn latest_unchecked() -> Result<Release, String> {
+/// GitHub's answer for the newest release, not checked yet: nothing is taken from it before
+/// [`Release::verify`].
+pub fn latest_unchecked() -> Result<Release, String> {
     // GitHub's API answers directly: no redirect is followed.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
