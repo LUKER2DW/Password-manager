@@ -4,6 +4,34 @@ What each release brought, newest first. A version's section is the text of its 
 release (`.github/workflows/release.yml`), so write it for the people who install it. Alpha:
 never use the apps with real passwords yet.
 
+## [Unreleased]
+
+### Added
+- **`vault unlock` on Windows too:** on a computer without the desktop app (or with it
+  closed), `vault unlock` keeps the vault open for your next commands, through a pipe only
+  you and the same `vault.exe` can use; it locks after the idle minutes, with `vault lock`,
+  and when Windows locks or the computer sleeps. The open desktop app still answers first.
+- **Changes without the master password while unlocked:** `vault add`, `vault edit` and
+  `vault rm` go through the agent of `vault unlock` (Windows and Linux); `vault unlock
+  --read-only` keeps the old behaviour. Keys, the kit, recovery and deleting for good still ask
+  for the master password.
+- **`vault run` hides your secrets in the program's output:** each one it injected shows as
+  `<concealed by vault>` in what the program prints (`--no-masking` for the raw output).
+- **Shell completions:** `vault completions bash|zsh|fish|powershell` (docs/CLI.md says where
+  to put them).
+- **Custom fields from the command line:** `vault edit` adds, changes, renames, hides, shows and
+  removes an item's extra fields (`--field`, `--hidden-field`, `--rename-field`,
+  `--hide-field`, `--unhide-field`, `--remove-field`); a hidden value is typed, never written
+  on the command line.
+
+### Changed
+- **`vault rm` moves the item to the trash,** as the apps do (they restore it for 30 days);
+  `vault rm --permanently` deletes it for good, from every device, and always asks for the
+  master password.
+- **`--totp VALUE` is refused:** a one-time code's secret written on the command line stays in
+  the shell's history. Use `--totp -` (a hidden prompt, or standard input with
+  `--password-stdin`); `vault edit --totp ""` still removes a code.
+
 ## [0.6.0] - 2026-11-29
 
 Vaults are saved in format v13 (the order of the Authenticator's codes, kept in the vault so

@@ -184,8 +184,8 @@ The command opens the same vault with the same checks as the apps (failed-try wa
 keyfile, item lock), and keeps what it needs in memory only (docs/CLI.md).
 
 - **Secrets never come as arguments** (shell history, the process list, `/proc/<pid>/cmdline`):
-  hidden prompts, or standard input with `--password-stdin`. A TOTP secret written after
-  `--totp` still works for older scripts, with a loud warning.
+  hidden prompts, or standard input with `--password-stdin`. A TOTP secret or a hidden field's
+  value written as an argument is refused.
 - **No keyring (a Linux server over SSH).** The Secret Key is typed at each unlock, or kept only
   when the person asks (`vault remember --sealed-file`) in a file sealed under a passphrase of
   its own (the sealed export's Argon2id and XChaCha20-Poly1305, the one-factor floor, not the
@@ -193,18 +193,37 @@ keyfile, item lock), and keeps what it needs in memory only (docs/CLI.md).
   password; one who also reads what is typed there (A7) gets both, as on any device.
 - **Files are the user's alone** on Linux (mask 077: 0600 files, 0700 folders), and the process
   turns off core dumps and ptrace by other programs of the user (`PR_SET_DUMPABLE`).
-- **The session (`vault unlock`, Linux).** A detached agent of the user's keeps the vault open,
-  its key sealed under a random secret held only in its memory (handed over a pipe, never a
-  file, an environment variable or an argument). It answers on a socket in
+- **The session (`vault unlock`).** A detached agent of the user's keeps the vault open, its
+  key sealed under a random secret held only in its memory (handed over a pipe, never a file,
+  an environment variable or an argument). On Linux it answers on a socket in
   `$XDG_RUNTIME_DIR/vault` (0600 in a 0700 folder), only to processes of the same user
-  (`SO_PEERCRED`), reads only (changes still ask for the master password), and ends after the
-  idle minutes (10 by default), on `vault lock`, or when the master password changed.
-  **Accepted:** while it runs, any program running as that user can read every secret through
-  it (A8 for that time), as it could with Bitwarden's session variable or `gpg-agent`; another
-  user (root aside, A9) can't. Root can read its memory, as every process's.
-- **Windows** has no agent: the open desktop app answers the command (`vault read`, `run`,
-  `inject`, `clip`), each use approved in its window, over a pipe of the user's that refuses
-  remote clients; the command talks only to `vault-desktop.exe`.
+  (`SO_PEERCRED`), its process not dumpable. On Windows it answers on a named pipe whose access
+  list lets in the signed-in user alone, remote clients refused, the name taken by the agent
+  first (a program squatting it makes `vault unlock` fail, and the command asks only a pipe
+  served by its own `vault.exe`); it answers only that same `vault.exe` (the client's process
+  checked by path), its process is closed to other programs of the user (memory, threads,
+  handles) and the vault key stays encrypted between uses (the key shield); it ends when
+  Windows locks, another user takes the console, the user signs out or the computer sleeps.
+  On both it answers reads and `add`, `edit` and `rm` (to the trash, restorable for 30 days),
+  unless started with `--read-only`; keys, the master password, recovery, the kit, the
+  keyfile, imports, sync and deleting for good always ask for the master password. It ends
+  after the idle minutes (10 by default), on `vault lock` and `vault forget`, when the master
+  password changed, and when the vault file turns out older than one the device has seen; a
+  change is written only over the file it was made on. **Accepted:** while it runs, any
+  program running as that user can read every secret through it and change or trash items
+  (A8 for that time; `--read-only` takes the changes away, the trash and the item history keep
+  what was there), as it could with Bitwarden's session variable or `gpg-agent`; on Windows such
+  a program must go through `vault.exe` itself, which it can run. Another user (root or an
+  administrator aside, A9) can't. Root and administrators can read its memory, as every
+  process's.
+- **Windows, with the desktop app:** while the app runs with "The vault command" on, it answers
+  references first (`vault read`, `run`, `inject`, `clip`), each use approved in its window, over
+  a pipe of the user's that refuses remote clients; the command talks only to
+  `vault-desktop.exe` there.
+- **`vault run` masks** each secret it injected (4 bytes or more) in the program's output, so a
+  build log or a terminal recording doesn't keep it. Exact bytes only: an encoded copy (base64,
+  URL-escaped) isn't recognised, and the program itself still has the secrets (`--no-masking`
+  turns the masking off).
 - **The full-screen interface** draws on the terminal's alternate screen and wipes it on quit,
   lock and crash, so nothing stays in the scrollback; it locks after the idle minutes and
   clears what it copied. A terminal that logs its output (a recorded session, `script`, tmux's

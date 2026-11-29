@@ -1534,7 +1534,7 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   never offered before, another account's save binds nothing, the account's save binds it to
   that signer and keeps the website, another signer gets nothing).
 
-### M12 — The `vault` command, complete 🚧 (`apps/cli`, [docs/CLI.md](CLI.md))
+### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 
 The command reviewed against other managers' (1Password's `op`, Bitwarden's `bw`,
 `keepassxc-cli`, `pass`/`gopass`), made to run on Linux servers over SSH, and given a full-screen
@@ -1554,12 +1554,12 @@ interface.
   once.
 - ✅ C4. `--json` on `list`, `show`, `totp`, `info`, `status` (secrets only with `--reveal`);
   `--quiet`; `--local`; exit codes 0–5 (not found 3, refused 4, locked 5).
-- ✅ C5. No secret as an argument: no password flags; `--totp VALUE` warns loudly (`--totp -`
-  asks at a hidden prompt).
+- ✅ C5. No secret as an argument: no password flags; `--totp VALUE` refused (exit code 2):
+  `--totp -` asks at a hidden prompt or reads stdin, `edit --totp ""` removes a code.
 - ✅ C6. Sessions on Linux: `vault unlock` starts a detached agent holding the vault key sealed
   in memory (handed over a pipe), on a 0600 socket in `$XDG_RUNTIME_DIR/vault`, same-uid peers
   only (`SO_PEERCRED`), reads only, idle timeout (10 min by default), `vault lock`, `vault
-  status`; THREAT_MODEL.md §2.4. On Windows the open desktop app is the session.
+  status`; THREAT_MODEL.md §2.4. On Windows the open desktop app answers first (C9).
 - ✅ C7. The full-screen interface (`vault`, `vault ui`; ratatui + crossterm): unlock (asks for
   the Secret Key, the sealed file's passphrase or a second recovery part only when needed),
   list with live search and categories (favorites, kinds, folders), the item with masked
@@ -1568,12 +1568,23 @@ interface.
   and crash, NO_COLOR, two panes or one by width; logic and screen snapshots tested.
 - ✅ C8. CI builds and tests the command on Linux (with a keyring of the job's own); releases
   carry `vault-cli-linux-x64` and `vault-cli-linux-arm64`, listed in the signed manifest.
-- ⬜ C9. A Windows agent for machines without the desktop app (a named pipe of the user's,
-  as the app's), and the agent's answers to writes.
-- ⬜ C10. `vault run` masking the secrets in the program's output; shell completions; `vault
-  edit` for custom fields.
-- ⬜ C11. `tests/cli.rs` run on Linux too (written for Windows: its credential-store and path
-  expectations need a look).
+- ✅ C9. The agent on Windows: a named pipe of the signed-in user's alone (explicit access
+  list, remote clients refused, the name taken first), answering only the same `vault.exe`
+  (its process checked) and asked only where that program serves; its process closed to other
+  programs of the user, the key shield, idle timeout, ended when Windows locks, another user
+  takes the console, the user signs out or the computer sleeps. The desktop app still answers
+  references first. On both systems the agent answers `add`, `edit` and `rm` (to the trash),
+  unless `vault unlock --read-only`; `passwd`, `renew-key`, `recover`, `kit`, `part-picture`,
+  `keyfile`, `remember`, `import`, `sync` and `rm --permanently` still ask for the master
+  password. `vault rm` moves to the trash; `--permanently` deletes for good.
+- ✅ C10. `vault run` masks each injected secret (4 bytes or more) in the program's stdout and
+  stderr as `<concealed by vault>` (aho-corasick, a secret split across reads still found,
+  output that can't start a secret never held back; `--no-masking`; Ctrl+C left to the
+  program); `vault completions <bash|zsh|fish|powershell>` (clap_complete); `vault edit
+  --field / --hidden-field / --rename-field / --hide-field / --unhide-field / --remove-field`
+  (and `--field`, `--hidden-field` on `add`), a hidden value only typed or read from stdin.
+- ✅ C11. `tests/cli.rs` runs on Linux too (CI's `linux-cli` job), with the tests' own
+  credential folder.
 
 ## Engineering practices
 

@@ -25,10 +25,11 @@ What follows from it:
 - **References** — `vault://<item>/<field>` names one secret, the way `op://` does: in `vault
   read`, in the environment and `.env` files for `vault run`, in `{{ … }}` templates for `vault
   inject`. The item is its title (exactly, case aside) or the first characters of its id.
-- **No session key in the environment.** On Windows the open desktop app is the session (each
-  use approved there, as 1Password's desktop integration does). On Linux `vault unlock` starts a
-  small agent of the user's, the way `gpg-agent` and `ssh-agent` work, reachable through a
-  socket only that user can open (§4).
+- **No session key in the environment.** `vault unlock` starts a small agent of the user's,
+  the way `gpg-agent` and `ssh-agent` work, reachable through a socket (Linux) or a pipe
+  (Windows) only that user can open (§4). On Windows the open desktop app answers first when it
+  runs (each use approved there, as 1Password's desktop integration does).
+- **Masked output** for `vault run`, as `op run` does (§3).
 - **JSON** on every listing and on `show`, with secrets only when asked (`--reveal`).
 - **A full-screen interface** instead of a line-by-line shell: it works over SSH and keeps
   nothing in the terminal's scrollback (§5).
@@ -48,16 +49,18 @@ What follows from it:
 | `vault read vault://<item>/<field> [-n]` | One value alone on standard output (for `$(…)`); `<item>/<field>` works too |
 | `vault clip <item> [field]` | Copy a field (the password unless named), cleared after this device's seconds (20 unless changed in the apps) |
 | `vault totp <item> [--copy] [--json]` | The current one-time code and its seconds left |
-| `vault add <title> …` / `vault edit <item> …` / `vault rm <item>` | Change the vault (always with the master password) |
+| `vault add <title> …` / `vault edit <item> …` | Add or change an item, custom fields included (§3.1); through the agent when one is unlocked |
+| `vault rm <item> [--yes] [--permanently]` | To the trash (the apps restore it for 30 days); `--permanently` deletes it for good, always with the master password |
 | `vault generate …` | A password or passphrase, no vault needed |
-| `vault run [--env NAME=vault://…] [--env-file FILE] -- program args…` | Start a program with secrets in its environment (§3) |
+| `vault run [--env NAME=vault://…] [--env-file FILE] [--no-masking] -- program args…` | Start a program with secrets in its environment, masked in its output (§3) |
 | `vault inject [--in FILE] [--out FILE]` | Fill a template's `{{ vault://<item>/<field> }}` (§3) |
 | `vault git-credential get` | Git's credential helper (the desktop app answers) |
-| `vault unlock [--timeout MINUTES]` / `vault lock` / `vault status [--json]` | The session (§4) |
+| `vault unlock [--timeout MINUTES] [--read-only]` / `vault lock` / `vault status [--json]` | The session (§4.4) |
 | `vault remember [--sealed-file]` / `vault forget` | Keep or remove the Secret Key on this device (§4.3) |
 | `vault passwd`, `renew-key`, `recover`, `kit`, `part-picture`, `keyfile` | The master password, the vault key, recovery and the kit |
 | `vault import <file>` | Bring in another manager's or a browser's export |
 | `vault sync …` | Sync through a folder, WebDAV or your own server |
+| `vault completions <bash\|zsh\|fish\|powershell>` | The shell's completion script (§8.1) |
 
 Global options: `--vault PATH` (or `VAULT_FILE`), `--vault-keyfile PATH` (or `VAULT_KEYFILE`),
 `--password-stdin` (every prompt reads one line of standard input: for scripts and tests),
@@ -94,11 +97,38 @@ vault inject --in app.toml.tpl --out app.toml     # written 0600 on Linux
 - Each reference is asked once however often it appears, and a command opens the vault at most
   once.
 - Where the values come from, in this order: `--local` or `--password-stdin` open the vault
-  here; else the agent when one holds this vault open (Linux); else the desktop app on Windows
-  (each use approved in its window, which names the program and what it asks for); else the
-  vault is opened here with the master password.
-- The program's own output isn't masked (1Password does that): a program that prints its
-  secrets prints them.
+  here; else the desktop app on Windows while it answers (each use approved in its window,
+  which names the program and what it asks for); else the agent when one holds this vault
+  open; else the vault is opened here with the master password.
+- **The program's output is masked:** each secret `vault run` gave it shows as `<concealed by
+  vault>` in what it writes to standard output and standard error, as it arrives (a secret
+  split across two writes is still found; output that can't be the start of a secret is
+  passed on at once). Values under 4 characters aren't masked (`vault run` names their
+  variables on standard error), and only the exact value is: a copy the program encodes
+  (base64, URL-escaped) shows. The program writes to a pipe rather than the terminal, so some
+  programs drop colours or progress bars: `--no-masking` hands it the terminal and its output
+  as it is. Ctrl+C goes to the program; `vault run` stays until it ends and returns its exit
+  code.
+
+### 3.1 Custom fields
+
+```sh
+vault edit Server --field Region=eu-west          # added, or a plain field changed
+vault edit Server --hidden-field "Root token"     # typed at a hidden prompt
+vault edit Server --rename-field Region=Zone --hide-field Zone
+vault edit Server --unhide-field "Root token" --remove-field Zone
+vault add "API" --kind note --hidden-field Token  # add takes --field and --hidden-field
+vault read "vault://Server/Root token"
+```
+
+- Names match case aside, as references do. A hidden field's value is never an argument: it
+  is typed at a hidden prompt, or read from standard input with `--password-stdin` (one line
+  each, in the order given, after the one-time code's secret and the password); `--field` on a
+  hidden field is refused.
+- The names a reference keeps for the item itself (`password`, `username`, `user`, `totp`,
+  `code`, `otp`, `url`, `website`, `notes`) can't be given to a new or renamed field, and one
+  call changes a field once. Changes apply as removed, renamed, set, then hidden or shown; any
+  that can't (a field that isn't there, a name taken) leaves the item as it was.
 
 ## 4. Unlocking
 
@@ -111,12 +141,13 @@ master password every time, unless a session answers instead.
 
 - **The Secret Key** is kept by the credential store under a key in the TPM where there is one
   (CRYPTO.md §2.2.1), as the desktop app keeps it.
-- **The session is the desktop app.** With the app unlocked and Settings → Security → "The
+- **The desktop app answers first.** With the app unlocked and Settings → Security → "The
   vault command" on, `vault read`, `run`, `inject` and `clip` ask it over its pipe (this user's
   only, local only), and the app asks the person (its window names the program and the
-  secrets). Nothing is kept by the command. `vault unlock` says so; there is no agent on
-  Windows.
-- Without the app, each command asks for the master password.
+  secrets). Nothing is kept by the command.
+- **Without the app** (a server, a computer where it isn't installed, or closed), `vault
+  unlock` starts the agent (§4.4) on a named pipe of this user's; else each command asks for
+  the master password.
 
 ### 4.2 Linux (and other Unix systems)
 
@@ -144,7 +175,7 @@ for that passphrase (Enter alone to type the Secret Key instead). A thief of the
 needs the passphrase **and** the master password; the file only spares typing 26 characters
 from the kit. `vault forget` deletes it (overwritten first) together with the keyring's copy.
 
-### 4.4 Sessions: `vault unlock` (Linux)
+### 4.4 Sessions: `vault unlock`
 
 ```sh
 vault unlock              # the master password once; 10 minutes without a command locks it
@@ -159,22 +190,37 @@ that keeps it open in memory:
 - The vault key is sealed under a fresh random secret (the quick unlock's construction,
   `Vault::seal_for_device`) and both are handed to the agent through a pipe. Nothing is written
   to disk or put in the environment or on a command line.
-- The agent listens on `$XDG_RUNTIME_DIR/vault/agent-<vault id>.sock` (0600 in a 0700 folder on
-  the per-user tmpfs) and answers only processes of the same user, checked with the kernel's
-  `SO_PEERCRED`. Without `XDG_RUNTIME_DIR` there is no agent (never a shared `/tmp`).
-- It answers reads only: the list, an item, the values of references, and the item lock's
-  check. Adding, editing, deleting and everything about keys still open the vault with the
-  master password.
+- **Linux:** the agent listens on `$XDG_RUNTIME_DIR/vault/agent-<vault id>.sock` (0600 in a
+  0700 folder on the per-user tmpfs) and answers only processes of the same user, checked with
+  the kernel's `SO_PEERCRED`. Without `XDG_RUNTIME_DIR` there is no agent (never a shared
+  `/tmp`). Its process is hardened like the command (no core dump, not dumpable).
+- **Windows:** it listens on the named pipe `\\.\pipe\vault-cli-agent-<user SID>-<vault id>`,
+  whose access list lets in the signed-in user alone; remote clients are refused, and the agent
+  takes the name first (if a program holds it, `vault unlock` fails rather than share it). It
+  answers only the same `vault.exe` as its own, checked by the calling process's path, and the
+  command asks only a pipe that program serves. Other programs of the user can't read its
+  memory or steer its threads, the vault key stays encrypted between uses, and it ends when
+  Windows locks, another user takes the console, the user signs out or the computer sleeps, as
+  the desktop app locks.
+- It answers reads (the list, an item, the values of references, the item lock's check) and
+  changes: `vault add`, `vault edit` (custom fields too) and `vault rm` to the trash, each
+  asking the item lock where the item has one. `vault unlock --read-only` makes it answer reads
+  only. Always with the master password, never through the agent: `passwd`, `renew-key`,
+  `recover`, `kit`, `part-picture`, `keyfile`, `remember`, `import`, `sync` and `rm
+  --permanently`.
 - It locks after the idle minutes (`--timeout`, 1 to 480, default 10), on `vault lock` or
-  `vault forget`, when the vault file goes away, and when the vault no longer opens with the
-  sealed key (the master password changed). It reads the file again when it changes (a sync).
-- Its process is detached from the terminal (closing the SSH connection doesn't end it) and
-  hardened like the command (no core dump, not dumpable).
+  `vault forget`, when the vault file goes away, when the vault no longer opens with the
+  sealed key (the master password changed), and when the file turns out older than one this
+  device has seen. It reads the file again when it changes (a sync), and writes a change only
+  over the file it made it on.
+- Its process is detached from the terminal (closing the SSH connection or the terminal window
+  doesn't end it).
 
-What it doesn't stop: any program running as the same user can ask the agent for any secret
-while it is unlocked, as it could read a session key from Bitwarden's environment variable or
-ask `gpg-agent`. Keep the timeout short on shared or exposed machines, and `vault lock` when
-done (THREAT_MODEL.md §2.4).
+What it doesn't stop: any program running as the same user can ask the agent for any secret,
+and change or trash items, while it is unlocked (on Windows by running `vault.exe` itself), as
+it could read a session key from Bitwarden's environment variable or ask `gpg-agent`. Keep the
+timeout short on shared or exposed machines, use `--read-only` where nothing should change,
+and `vault lock` when done (THREAT_MODEL.md §2.4).
 
 ## 5. The full-screen interface
 
@@ -224,10 +270,9 @@ seconds draining, the generator, the password health summary, sync now, lock.
 ## 7. Security notes
 
 - **Secrets never come as arguments.** Passwords, the Secret Key, recovery parts, the item
-  lock, WebDAV passwords and new TOTP secrets are typed at hidden prompts (`--totp -`), or read
-  from standard input with `--password-stdin`. The one argument that could carry a secret, a
-  TOTP secret written after `--totp`, still works for older scripts but prints a loud warning.
-  Invites (`--invite`, `--join`) are one-time and expire within the hour; they never open the
+  lock, WebDAV passwords, TOTP secrets (`--totp -`) and hidden fields' values
+  (`--hidden-field`) are typed at hidden prompts, or read from standard input with
+  `--password-stdin`. A TOTP secret written after `--totp` is refused (exit code 2). Invites (`--invite`, `--join`) are one-time and expire within the hour; they never open the
   vault.
 - **Output.** Secrets reach standard output only when asked: `read`, `generate`, `totp`,
   `show --reveal`, `--json --reveal`. Errors and notes never hold one.
@@ -248,3 +293,16 @@ seconds draining, the generator, the password health summary, sync now, lock.
   release (listed in its signed `manifest.json`), make it executable and put it on `PATH`; or
   build it: `cargo install --path apps/cli`. It needs glibc 2.35 or newer (Ubuntu 22.04, Debian
   12).
+
+### 8.1 Shell completions
+
+`vault completions <shell>` prints the script; put it where the shell reads completions:
+
+| Shell | Where |
+|---|---|
+| bash | `vault completions bash > ~/.local/share/bash-completion/completions/vault` |
+| zsh | `vault completions zsh > ~/.zfunc/_vault`, with `fpath+=~/.zfunc; autoload -U compinit; compinit` in `~/.zshrc` |
+| fish | `vault completions fish > ~/.config/fish/completions/vault.fish` |
+| PowerShell | `vault completions powershell \| Out-String \| Invoke-Expression` in `$PROFILE` |
+
+They complete commands and options, not item titles (that would need the vault open).
