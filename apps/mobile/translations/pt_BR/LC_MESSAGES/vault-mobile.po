@@ -5323,3 +5323,7 @@ msgstr "Um app foi vinculado a um login do site dele"
 msgctxt "Messages"
 msgid "That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."
 msgstr "Isso não é o nome de pacote de um app Android. Digite como a página do app na loja mostra depois de id=, por exemplo com.example.app."
+
+msgctxt "PhoneWindow"
+msgid "Logins appear in the keyboard's bar, an app a site lists can use that site's login and be linked to it, and a site's two-step code is offered in its field. Password health redrawn with a card for each problem and each login's problems in their colours. Codes show a line that runs out, act when the finger lets go and keep the order you give them on every device. Folders always within reach, and the vault's filters with their whole names."
+msgstr "Os logins aparecem na barra do teclado, um app que um site lista pode usar o login desse site e ser vinculado a ele, e o código de duas etapas de um site é oferecido no campo dele. A saúde das senhas foi redesenhada, com um card para cada problema e os problemas de cada login nas suas cores. Os códigos mostram uma linha que se esgota, agem quando o dedo solta e mantêm a ordem que você der em todos os aparelhos. As pastas sempre à mão, e os filtros do cofre com os nomes inteiros."
