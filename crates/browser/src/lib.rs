@@ -16,6 +16,7 @@
 //! - [`service`]: how the app answers them from an unlocked vault.
 //! - [`locked`]: how it answers while the vault is locked (Windows Hello only).
 //! - [`host`]: the relay the native host runs.
+//! - [`window`]: the extension's window opens only for the person verified there.
 
 pub mod host;
 pub mod kit;
@@ -27,3 +28,4 @@ pub mod protocol;
 pub mod resources;
 pub mod rules;
 pub mod service;
+pub mod window;

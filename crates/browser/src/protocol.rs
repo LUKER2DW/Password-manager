@@ -4,7 +4,9 @@
 //! exactly one [`Response`].
 //!
 //! A sealed request (`pairing.rs`) holds `{"version":"0.4.8","request":{…}}`: the request,
-//! and the version of the extension that sends it (its `manifest.json`'s). The app answers
+//! and the version of the extension that sends it (its `manifest.json`'s). The extension's own
+//! window adds `"window":"<token>"`, the token the app handed it once the person was verified
+//! there ([`window_of`], `crate::window`). The app answers
 //! only an extension of [`MIN_EXTENSION_VERSION`] or later ([`asked`]); an older one hears
 //! `outdated_extension` ([`outdated`]) and nothing else, so an old copy with a known fault put
 //! back in the extension's place gets nothing from the vault.
@@ -50,10 +52,22 @@ pub fn asked(text: &[u8]) -> Result<&[u8], ErrorCode> {
     if !version.is_some_and(accepted_version) {
         return Err(ErrorCode::OutdatedExtension);
     }
+    let window = usize::from(fields.contains_key("window"));
     match (fields.get("request"), fields.len()) {
-        (Some(request), 2) => Ok(request.get().as_bytes()),
+        (Some(request), n) if n == 2 + window => Ok(request.get().as_bytes()),
         _ => Err(ErrorCode::BadRequest),
     }
+}
+
+/// The window's token in the text of a sealed request (`"window"`, [`crate::window`]), when
+/// there is one and it is a string.
+pub fn window_of(text: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Window {
+        #[serde(default)]
+        window: Option<String>,
+    }
+    serde_json::from_slice::<Window>(text).ok()?.window
 }
 
 /// The answer to an extension below [`MIN_EXTENSION_VERSION`]: the oldest version the app
@@ -350,6 +364,19 @@ pub enum Request {
         #[serde(default)]
         hello: bool,
     },
+    /// Opens the extension's window for the person ([`crate::window`]): with Windows Hello
+    /// (`hello`, the system's own prompt) or the item lock's PIN or password typed there
+    /// (`check`). Answered with the window's token ([`Response::WindowOpened`]), or, with
+    /// nothing given or nothing that verifies, what can ([`Response::Verify`]).
+    OpenWindow {
+        #[serde(default)]
+        check: Option<Secret>,
+        #[serde(default)]
+        hello: bool,
+    },
+    /// The extension's window that holds the token named with this request closed: with one
+    /// use, the token ends now.
+    CloseWindow {},
     /// Changes the person's rule for the site of the page at `url` (the extension's window, for
     /// the site in front): answered by the app itself, with the rule as it is now
     /// ([`crate::rules`]). Kept on this device.
@@ -588,6 +615,22 @@ pub enum Response {
     Assertion(Box<Assertion>),
     /// A passkey made and kept ([`Request::PasskeyCreate`]).
     Attestation(Box<Attestation>),
+    /// The extension's window is open for the person ([`Request::OpenWindow`]): its token, to
+    /// name in each of its requests, and how long it stays good after the last one when the
+    /// window closes (0: it ends with the window).
+    WindowOpened {
+        window: String,
+        keep_seconds: u32,
+    },
+    /// What verifies the person to open the extension's window: Windows Hello (`hello`), or
+    /// the item lock's PIN or password typed there (`check` is `pin` or `password`; `app`: only
+    /// Windows Hello can, in the browser).
+    Verify {
+        check: Check,
+        hello: bool,
+    },
+    /// The window's token ended ([`Request::CloseWindow`]).
+    WindowClosed {},
     /// The app is asking the person whether to connect this extension. `key` is the shared
     /// key (hex), useless until the person allows it in the app; `code` is shown by both.
     Pairing {
@@ -787,7 +830,9 @@ impl std::fmt::Debug for Revealed {
 }
 
 /// A one-time code on its way to the extension's window: the code, the length of its period
-/// and the seconds it stays valid (0 for a counter-based code). Wiped from memory when dropped.
+/// and the seconds it stays valid (0 for a counter-based code), and the codes of the periods
+/// after it, up to [`SHOWN_CODES_FOR`] seconds ahead, so the window keeps the code shown as it
+/// changes without asking again (never the setup key). Wiped from memory when dropped.
 #[derive(Serialize, Zeroize, ZeroizeOnDrop)]
 pub struct ShownCode {
     pub code: String,
@@ -795,7 +840,13 @@ pub struct ShownCode {
     pub period: u64,
     #[zeroize(skip)]
     pub left: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next: Vec<String>,
 }
+
+/// How far ahead the codes handed to the extension's window reach, in seconds: a code shown
+/// there stays shown (as it changes) for this long at most, then the window asks again.
+pub const SHOWN_CODES_FOR: u64 = 5 * 60;
 
 impl std::fmt::Debug for ShownCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -886,6 +937,9 @@ pub enum ErrorCode {
     /// The extension is older than [`MIN_EXTENSION_VERSION`] (or names no version): nothing
     /// it asks is answered, and connecting it is refused.
     OutdatedExtension,
+    /// The extension's window asked without a good token ([`crate::window`]): the person is to
+    /// be verified there first ([`Request::OpenWindow`]).
+    Unverified,
 }
 
 #[cfg(test)]
@@ -952,11 +1006,26 @@ mod tests {
             asked(br#"{"version":0.5,"request":{}}"#),
             Err(ErrorCode::OutdatedExtension)
         );
+        // The window's token beside it.
+        let with_window = format!(
+            r#"{{"version":"{MIN_EXTENSION_VERSION}","window":"{}","request":{}}}"#,
+            "ab".repeat(16),
+            std::str::from_utf8(request).unwrap()
+        );
+        assert_eq!(asked(with_window.as_bytes()), Ok(&request[..]));
+        assert_eq!(
+            window_of(with_window.as_bytes()).as_deref(),
+            Some("ab".repeat(16).as_str())
+        );
+        assert_eq!(window_of(wrapped(MIN_EXTENSION_VERSION).as_bytes()), None);
+        assert_eq!(window_of(br#"{"window":7}"#), None);
         // Anything else around the request, or none, is not understood.
         let current = MIN_EXTENSION_VERSION;
         for bad in [
             format!(r#"{{"version":"{current}"}}"#),
             format!(r#"{{"version":"{current}","request":{{}},"more":1}}"#),
+            format!(r#"{{"version":"{current}","request":{{}},"window":"x","more":1}}"#),
+            format!(r#"{{"version":"{current}","window":"x"}}"#),
             "not json".to_owned(),
             "[]".to_owned(),
         ] {

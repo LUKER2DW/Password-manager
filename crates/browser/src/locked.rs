@@ -354,6 +354,10 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
         | Request::Weigh { .. }
         | Request::Icons { .. }
         | Request::PasswordRules { .. } => finish(error(ErrorCode::Locked), None, None),
+        // The extension's window is opened by the app itself (`crate::window`), never here.
+        Request::OpenWindow { .. } | Request::CloseWindow {} => {
+            finish(error(ErrorCode::BadRequest), None, None)
+        }
     }
 }
 

@@ -167,7 +167,8 @@ pub fn wants_hello(message: &[u8]) -> bool {
             | Request::CardFill { hello: true, .. }
             | Request::IdentityFill { hello: true, .. }
             | Request::PasskeyGet { hello: true, .. }
-            | Request::PasskeyCreate { hello: true, .. })
+            | Request::PasskeyCreate { hello: true, .. }
+            | Request::OpenWindow { hello: true, .. })
     )
 }
 
@@ -472,6 +473,47 @@ fn verify_for(
     open_gate(vault, gate, check, hello)?;
     gate.close(vault);
     Ok(true)
+}
+
+/// Verifies the person to open the extension's window ([`crate::window`]): Windows Hello when
+/// it answered for this request (`hello`), else the item lock's PIN or password typed there
+/// (`check`), tried on the item lock's count of wrong answers, the lock opened and closed again
+/// at once. `Ok(())` when verified. Otherwise what can verify ([`Response::Verify`]: nothing
+/// was given, or Hello didn't answer), a wrong answer (`wrong_check`, the tries left), the
+/// vault locked out, or nothing that can verify in the browser at all (`unsupported`).
+pub fn verify_window(
+    vault: &mut Vault,
+    gate: &mut dyn Gate,
+    check: Option<Secret>,
+    hello: bool,
+) -> Result<(), Response> {
+    let kind = gate.check(vault);
+    if hello && gate.open_hello(vault) {
+        gate.close(vault);
+        return Ok(());
+    }
+    let can_hello = gate.hello(vault);
+    if kind == Check::App && !can_hello {
+        return Err(error(ErrorCode::Unsupported));
+    }
+    let Some(secret) = check.filter(|_| kind != Check::App) else {
+        return Err(Response::Verify {
+            check: kind,
+            hello: can_hello,
+        });
+    };
+    match gate.open(vault, secret.as_str()) {
+        Opened::Yes => {
+            gate.close(vault);
+            Ok(())
+        }
+        Opened::No { left } => Err(Response::Error {
+            code: ErrorCode::WrongCheck,
+            check: Some(kind),
+            left: Some(left),
+        }),
+        Opened::LockedOut => Err(error(ErrorCode::Locked)),
+    }
 }
 
 /// Reads login `id` with its secrets, opening the item lock for this one read when it is
@@ -1201,6 +1243,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                         code: code.to_string(),
                         period: totp.period(),
                         left,
+                        next: codes_after(&totp, left),
                     })
                     .into()
                 }
@@ -1452,6 +1495,26 @@ const MAX_LISTED: usize = 64;
 const MAX_CHALLENGE: usize = 1024;
 
 /// Bytes from base64url, with or without padding.
+/// The codes of the periods after the current one (which has `left` seconds to go), as far as
+/// [`crate::protocol::SHOWN_CODES_FOR`] reaches. None for a counter-based code: it stays until
+/// the next is asked for.
+fn codes_after(totp: &Totp, left: u64) -> Vec<String> {
+    if totp.is_counter_based() || totp.period() == 0 {
+        return Vec::new();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let period = totp.period();
+    let mut next = Vec::new();
+    let mut at = now + left;
+    while at < now + crate::protocol::SHOWN_CODES_FOR {
+        next.push(totp.code_at(at).to_string());
+        at += period;
+    }
+    next
+}
+
 fn unbase64(text: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).ok()
 }
@@ -1761,6 +1824,77 @@ mod tests {
     }
 
     #[test]
+    fn the_window_opens_for_hello_or_the_item_locks_answer_only() {
+        let (mut vault, _, _) = vault();
+        let to_json = |result: Result<(), Response>| -> Value {
+            match result {
+                Ok(()) => json!("open"),
+                Err(response) => serde_json::to_value(response).unwrap(),
+            }
+        };
+        // Nothing given: what can verify.
+        let mut gate = TestGate::new(Check::Pin);
+        gate.hello = true;
+        assert_eq!(
+            to_json(verify_window(&mut vault, &mut gate, None, false)),
+            json!({"type": "verify", "check": "pin", "hello": true})
+        );
+        // Windows Hello answered: open, and the item lock closed again at once.
+        assert_eq!(
+            to_json(verify_window(&mut vault, &mut gate, None, true)),
+            json!("open")
+        );
+        assert!(!gate.open && gate.closed == 1);
+        // Hello asked but not there: the PIN is still the way.
+        let mut gate = TestGate::new(Check::Pin);
+        assert_eq!(
+            to_json(verify_window(&mut vault, &mut gate, None, true)),
+            json!({"type": "verify", "check": "pin", "hello": false})
+        );
+        let pin = |text: &str| Some(serde_json::from_value::<Secret>(json!(text)).unwrap());
+        let wrong = to_json(verify_window(&mut vault, &mut gate, pin("0000"), false));
+        assert_eq!(wrong["code"], "wrong_check");
+        assert_eq!(wrong["left"], 2);
+        assert_eq!(
+            to_json(verify_window(&mut vault, &mut gate, pin("4821"), false)),
+            json!("open")
+        );
+        assert!(!gate.open, "closed again");
+        // Out of tries: the vault locks.
+        let mut gate = TestGate::new(Check::Password);
+        for _ in 0..2 {
+            verify_window(&mut vault, &mut gate, pin("nope"), false).unwrap_err();
+        }
+        assert_eq!(
+            to_json(verify_window(&mut vault, &mut gate, pin("nope"), false))["code"],
+            "locked"
+        );
+        // The master password is typed in the app only: never taken here.
+        let mut gate = TestGate::new(Check::App);
+        assert_eq!(
+            to_json(verify_window(&mut vault, &mut gate, pin("4821"), false))["code"],
+            "unsupported"
+        );
+        assert_eq!(gate.tries, 0);
+        gate.hello = true;
+        assert_eq!(
+            to_json(verify_window(&mut vault, &mut gate, pin("4821"), false)),
+            json!({"type": "verify", "check": "app", "hello": true})
+        );
+        // Asked of the service, the window's requests are the app's to answer.
+        let mut gate = TestGate::new(Check::Pin);
+        for request in [
+            json!({"type": "open_window", "hello": true}),
+            json!({"type": "close_window"}),
+        ] {
+            let (reply, _) = ask_with(Some(&mut vault), &mut gate, request);
+            assert_eq!(reply["code"], "bad_request");
+        }
+        assert!(wants_hello(br#"{"type":"open_window","hello":true}"#));
+        assert!(!wants_hello(br#"{"type":"open_window"}"#));
+    }
+
+    #[test]
     fn what_is_kept_out_of_the_browser_never_reaches_it() {
         let (mut vault, github, _) = vault();
         let gh = ItemId::from_hex(&github).unwrap();
@@ -1916,6 +2050,30 @@ mod tests {
         let left = shown["left"].as_u64().unwrap();
         assert!((1..=30).contains(&left), "{left}");
         assert_eq!(filled, None, "a code is not a password handed out");
+        // The codes of the next five minutes come with it, so the window follows the clock
+        // without asking again; the setup key never does.
+        let next = shown["next"].as_array().unwrap();
+        assert!((9..=10).contains(&next.len()), "{}", next.len());
+        assert!(next.iter().all(|c| c.as_str().unwrap().len() == 6));
+        assert!(!shown.to_string().contains("JBSWY3DPEHPK3PXP"));
+        let totp = Totp::parse(&mail.totp).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        if (now + left) / 30 == (now + 1 + left) / 30 {
+            assert_eq!(next[0], totp.code_at(now + left).as_str());
+        }
+        // A counter-based code stays as it is: nothing ahead.
+        let mut counter = ItemData::login("Bank", "me", "bank-secret", "https://bank.example");
+        counter.totp = "otpauth://hotp/Bank:me?secret=JBSWY3DPEHPK3PXP&counter=3".into();
+        let counter = vault.add_item(&counter).unwrap().to_hex();
+        let (shown, _) = ask(
+            Some(&mut vault),
+            json!({"type": "reveal", "id": counter, "what": "code"}),
+        );
+        assert_eq!(shown["left"], 0, "{shown}");
+        assert!(shown.get("next").is_none());
         // A login without a code looks like none at all.
         let (none, _) = ask(
             Some(&mut vault),
