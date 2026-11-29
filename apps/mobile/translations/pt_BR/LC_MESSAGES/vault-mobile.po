@@ -5271,3 +5271,7 @@ msgstr "Os cartões mostram o número, o CVV e o PIN um de cada vez, cada um dep
 msgctxt "HealthRing"
 msgid "of 100"
 msgstr "de 100"
+
+msgctxt "Messages"
+msgid "The update service didn't take the update ({}). Vault stays open: try again, or download the installer from the release page."
+msgstr "O serviço de atualização não aceitou a atualização ({}). O Vault continua aberto: tente de novo, ou baixe o instalador na página da versão."
