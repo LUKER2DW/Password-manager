@@ -159,9 +159,22 @@ impl Browser {
         self.open(self.passwords_page())
     }
 
-    /// Starts the browser on its extensions page ([`Browser::extensions_page`]).
+    /// Whether another program may start the browser on its extensions page. Chromium's
+    /// browsers refuse their own pages (`chrome://…`) from the command line and open an empty
+    /// window instead; Firefox opens about:debugging.
+    pub fn opens_extensions_page(self) -> bool {
+        self.is_firefox()
+    }
+
+    /// Starts the browser for its extensions page: on the page itself where it allows that
+    /// ([`Browser::opens_extensions_page`]), else on a new tab of its open window (`about:blank`,
+    /// which every browser takes), where the person pastes the page's address.
     pub fn open_extensions_page(self) -> anyhow::Result<()> {
-        self.open(self.extensions_page())
+        if self.opens_extensions_page() {
+            self.open(self.extensions_page())
+        } else {
+            self.open("about:blank")
+        }
     }
 
     /// Starts the browser's own program with one of its pages (one of the fixed ones above,
