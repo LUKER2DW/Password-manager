@@ -1593,6 +1593,8 @@ pub struct ItemSummary {
     /// How many earlier versions it keeps (0 while the item is locked).
     #[zeroize(skip)]
     pub versions: usize,
+    /// The packages of the Android apps among its addresses (`crate::app_address`).
+    pub apps: Vec<String>,
 }
 
 impl ItemSummary {
@@ -1661,6 +1663,7 @@ impl ItemSummary {
             template: data.template,
             no_browser: data.no_browser,
             versions: data.versions.len(),
+            apps: crate::app_address::packages(&data.urls),
         }
     }
 }

@@ -31,6 +31,7 @@ mod padding;
 mod random;
 mod vault;
 
+pub mod app_address;
 pub mod attempts;
 pub mod drop_box;
 pub mod generator;

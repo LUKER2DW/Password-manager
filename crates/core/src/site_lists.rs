@@ -41,9 +41,13 @@ fn list(offer: Offer) -> &'static HashMap<&'static str, &'static str> {
 }
 
 /// The host of a website as saved (`https://www.example.com:8443/path` gives
-/// `www.example.com`), in lowercase; `None` when there is none.
+/// `www.example.com`), in lowercase; `None` when there is none, an app's address among them
+/// (`androidapp://…@com.example.app` is no site).
 pub fn host_of(url: &str) -> Option<String> {
     let url = url.trim();
+    if crate::app_address::is_app(url) {
+        return None;
+    }
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority
@@ -154,5 +158,10 @@ mod tests {
         assert!(!without_https("http://127.0.0.1/admin"));
         assert!(!without_https("http://[::1]:8080/"));
         assert!(!without_https("example.com"));
+        // An app's address is no website: no host, no advice.
+        let app = format!("androidapp://{}@com.example.app", "AB".repeat(32));
+        assert_eq!(host_of(&app), None);
+        assert_eq!(host_of("androidapp://com.example.app"), None);
+        assert!(!without_https(&app));
     }
 }
