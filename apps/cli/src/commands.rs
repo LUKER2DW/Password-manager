@@ -341,6 +341,8 @@ pub fn list(ctx: &Context, prompter: &mut Prompter, search: Option<&str>) -> Res
         return Ok(());
     }
     for r in &rows {
+        // codeql[rust/cleartext-logging] The command's purpose: `vault list` shows each item's
+        // title, username and website to the person who asked; no password or code is printed.
         println!(
             "{}  {}{:<28}  {:<28}  {}",
             &r.id[..8],
@@ -441,6 +443,8 @@ pub fn show(
             "notes": masked(item.notes.as_str()),
         }))?;
     } else {
+        // codeql[rust/cleartext-logging] The command's purpose: `vault show` shows the item's
+        // title to the person who asked; secrets only with --reveal.
         println!("{}{}", item.title, if item.favorite { "  ★" } else { "" });
         println!("  id:        {}", item.id);
         println!("  kind:      {}", item.kind);
