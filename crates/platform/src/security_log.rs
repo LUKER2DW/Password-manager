@@ -89,6 +89,9 @@ pub mod kind {
     /// A wrong answer to the item lock (detail: where, see [`super::item_lock`]; "locked"
     /// when it was the last one and the vault locked).
     pub const ITEM_LOCK_FAILED: u16 = 21;
+    /// An app was linked to a site's login on the phone, after the person said yes (site: the
+    /// app's package; title: the site).
+    pub const APP_LINKED: u16 = 22;
 }
 
 /// How the item lock was answered or tried (an entry's detail).

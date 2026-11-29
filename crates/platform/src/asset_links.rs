@@ -7,6 +7,10 @@
 //! cookie, nothing of the vault, nothing of the app but the address it named. No redirect is
 //! followed (a file served from somewhere else isn't the site's word), the answer must be
 //! JSON, and it is read up to [`LIMIT`] bytes within [`TIMEOUT`].
+//!
+//! A site's file may `include` another one (Digital Asset Links' statement lists). The phone
+//! follows such an include one level only, through [`fetch_include`], under the same rules: an
+//! HTTPS address on a plain host name, no redirect, JSON, [`LIMIT`] and [`TIMEOUT`].
 
 use std::time::Duration;
 
@@ -49,6 +53,35 @@ pub fn fetch(host: &str) -> Result<Vec<u8>, FetchError> {
         &agent(true),
         &format!("https://{host}/.well-known/assetlinks.json"),
     )
+}
+
+/// The file an `include` statement names (`https://<host>/<path>`), as bytes. Blocks: call
+/// it off the UI thread.
+pub fn fetch_include(address: &str) -> Result<Vec<u8>, FetchError> {
+    let address = checked_include(address).ok_or(FetchError::NotAHost)?;
+    get(&agent(true), &address)
+}
+
+/// The longest include address taken.
+const MAX_ADDRESS: usize = 2048;
+
+/// `address` when it is `https://` (lower case), a plain host name ([`checked_host`]: no port,
+/// user or IP address) and a path of plain characters: no query, fragment, backslash, space or
+/// anything else that could make it another address.
+fn checked_include(address: &str) -> Option<String> {
+    let rest = address.trim().strip_prefix("https://")?;
+    if address.len() > MAX_ADDRESS {
+        return None;
+    }
+    let (host, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, "/"),
+    };
+    let host = checked_host(host)?;
+    let plain = path
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_' | b'~' | b'%'));
+    (plain && !path.contains("//")).then(|| format!("https://{host}{path}"))
 }
 
 /// `host` when it is a plain DNS name with a dot (letters, digits, `-`, `.`), lower case: no
@@ -167,6 +200,41 @@ mod tests {
             assert_eq!(checked_host(bad), None, "{bad}");
         }
         assert_eq!(fetch("10.0.0.1"), Err(FetchError::NotAHost));
+    }
+
+    #[test]
+    fn only_plain_https_addresses_are_included() {
+        assert_eq!(
+            checked_include("https://Example.com/.well-known/assetlinks.json").as_deref(),
+            Some("https://example.com/.well-known/assetlinks.json")
+        );
+        assert_eq!(
+            checked_include("https://example.com").as_deref(),
+            Some("https://example.com/")
+        );
+        for bad in [
+            "http://example.com/assetlinks.json",
+            "HTTPS://example.com/x.json",
+            "https://example.com:8443/x.json",
+            "https://user@example.com/x.json",
+            "https://10.0.0.1/x.json",
+            "https://localhost/x.json",
+            "https://example.com/x.json?y=1",
+            "https://example.com/x.json#y",
+            "https://example.com\\@evil.example/x.json",
+            "https://example.com//evil.example/x.json",
+            "https://example.com/a b.json",
+            "file:///etc/passwd",
+            "",
+        ] {
+            assert_eq!(checked_include(bad), None, "{bad}");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(MAX_ADDRESS));
+        assert_eq!(checked_include(&long), None);
+        assert_eq!(
+            fetch_include("http://example.com/x.json"),
+            Err(FetchError::NotAHost)
+        );
     }
 
     #[test]
