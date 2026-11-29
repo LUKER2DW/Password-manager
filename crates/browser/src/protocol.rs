@@ -113,6 +113,10 @@ pub enum Request {
         /// Hello): the system's own prompt appears, nothing is typed in the browser.
         #[serde(default)]
         hello: bool,
+        /// The person was told that Windows doesn't trust the site's certificate and fills
+        /// anyway ([`ErrorCode::UntrustedCertificate`]).
+        #[serde(default)]
+        anyway: bool,
     },
     /// The current one-time code of login `id`, to type into the page at `url`. Refused
     /// unless the login is saved for that page's origin, as for [`Request::Fill`].
@@ -342,6 +346,13 @@ pub enum Request {
     /// The details of card `id`, to type into the payment fields of the page at `url` (and of
     /// the frames in it the extension may fill: [`crate::rules::card_frame_allowed`]). A card
     /// behind the item lock, or every card when every use asks, is opened first, as for a fill.
+    ///
+    /// The card's security code is never filled from the vault: the person types it in the
+    /// extension's window (`security_code`), as a browser's own card filling asks for it. When
+    /// the card has one saved, nothing of the card is answered without it
+    /// ([`ErrorCode::SecurityCodeNeeded`]) or with another one
+    /// ([`ErrorCode::WrongSecurityCode`]): typing it confirms the card. The answer carries the
+    /// typed code.
     CardFill {
         url: String,
         id: String,
@@ -349,6 +360,12 @@ pub enum Request {
         check: Option<Secret>,
         #[serde(default)]
         hello: bool,
+        #[serde(default)]
+        security_code: Option<Secret>,
+        /// The person was told that Windows doesn't trust the site's certificate and fills
+        /// anyway ([`ErrorCode::UntrustedCertificate`]).
+        #[serde(default)]
+        anyway: bool,
     },
     /// The vault's identities (F7), offered for the address fields of the page at `url`: whose
     /// and a line that tells them apart (an email, a phone, a city), never a document number.
@@ -519,6 +536,10 @@ pub enum Response {
         /// Left out otherwise; older extensions ignore it.
         #[serde(skip_serializing_if = "Option::is_none")]
         lookalike: Option<Lookalike>,
+        /// Windows doesn't trust the site's certificate (the app looked: [`crate::service::
+        /// Gate::untrusted`]): the extension warns, and fills only once the person says so.
+        #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+        untrusted_certificate: bool,
     },
     Fill(Credentials),
     Code(OneTimeCode),
@@ -801,6 +822,11 @@ pub struct VaultEntry {
     pub locked: bool,
     pub has_password: bool,
     pub has_code: bool,
+    /// The one-time code's period in seconds, so the extension can show the time a code has
+    /// left before it is shown (the time is the same for everyone: nothing secret): `0` for a
+    /// counter-based code, absent when unknown (no code, or a locked item's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code_period: Option<u64>,
     /// Starred in the app (its Favorites).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
@@ -947,6 +973,14 @@ pub enum ErrorCode {
     /// The extension's window asked without a good token ([`crate::window`]): the person is to
     /// be verified there first ([`Request::OpenWindow`]).
     Unverified,
+    /// The security code typed to fill a card is not the one saved with it.
+    WrongSecurityCode,
+    /// A card with a saved security code is filled only once the person typed it in the
+    /// extension's window ([`Request::CardFill`]'s `security_code`).
+    SecurityCodeNeeded,
+    /// Windows doesn't trust the page's certificate (self-signed, expired, another name): a
+    /// login or a card is filled only once the person says so (`anyway`).
+    UntrustedCertificate,
 }
 
 #[cfg(test)]

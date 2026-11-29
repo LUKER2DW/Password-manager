@@ -132,6 +132,11 @@ pub fn answer_locked_save(
 pub trait LockedGate {
     /// The password of login `id`, when Windows Hello was verified for this request.
     fn password(&mut self, id: &str) -> Option<Zeroizing<String>>;
+    /// Whether Windows refused the certificate of `origin` when the app looked (as
+    /// [`crate::service::Gate::untrusted`]).
+    fn untrusted(&self, _origin: &str) -> bool {
+        false
+    }
 }
 
 fn error(code: ErrorCode) -> Response {
@@ -211,6 +216,7 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
             };
             finish(
                 Response::Logins {
+                    untrusted_certificate: gate.untrusted(origin.as_str()),
                     origin: origin.as_str().to_owned(),
                     check: Check::App,
                     hello: true,
@@ -222,11 +228,20 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
                 None,
             )
         }
-        Request::Fill { url, id, hello, .. } => {
+        Request::Fill {
+            url,
+            id,
+            hello,
+            anyway,
+            ..
+        } => {
             let origin = match page_origin(&url) {
                 Ok(origin) => origin,
                 Err(response) => return finish(response, None, None),
             };
+            if !anyway && gate.untrusted(origin.as_str()) {
+                return finish(error(ErrorCode::UntrustedCertificate), None, None);
+            }
             // Another site's login looks exactly like no login, and Hello is never asked for it.
             let Some(login) = find(&id).filter(|login| item_matches(&login.urls, &origin)) else {
                 return finish(error(ErrorCode::NoMatch), None, None);
@@ -255,6 +270,7 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
                     locked: true,
                     has_password: login.fillable,
                     has_code: false,
+                    code_period: None,
                     favorite: false,
                 })
                 .collect();

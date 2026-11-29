@@ -136,6 +136,12 @@ pub trait Gate {
     fn whole_vault(&self) -> bool {
         false
     }
+    /// Whether Windows refused the certificate of `origin` when the app looked
+    /// (`vault_platform::site_check`): logins and cards are filled there only once the person
+    /// says so (`anyway`). By default nothing is known.
+    fn untrusted(&self, _origin: &str) -> bool {
+        false
+    }
     /// Holds a generated password until the person uses it or it is replaced; returns its id.
     fn remember(&mut self, password: Zeroizing<String>, site: String) -> String;
     /// The generated password `id`, taken out of what is held.
@@ -780,6 +786,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                 None
             };
             Response::Logins {
+                untrusted_certificate: gate.untrusted(origin.as_str()),
                 origin: origin.as_str().to_owned(),
                 check: gate.check(vault),
                 hello: gate.hello(vault),
@@ -817,10 +824,17 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         }
         (
             Request::Fill {
-                id, check, hello, ..
+                id,
+                check,
+                hello,
+                anyway,
+                ..
             },
             Some(origin),
         ) => {
+            if !anyway && gate.untrusted(origin.as_str()) {
+                return error(ErrorCode::UntrustedCertificate).into();
+            }
             // The same answer for "no such login" and "saved for another site": the caller
             // learns nothing about logins of other origins, and can't try PINs on them.
             match read_login(vault, gate, &id, check, hello, |item| {
@@ -1119,10 +1133,18 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         }
         (
             Request::CardFill {
-                id, check, hello, ..
+                id,
+                check,
+                hello,
+                security_code: typed,
+                anyway,
+                ..
             },
             Some(origin),
         ) => {
+            if !anyway && gate.untrusted(origin.as_str()) {
+                return error(ErrorCode::UntrustedCertificate).into();
+            }
             let read = with_item(
                 vault,
                 gate,
@@ -1141,6 +1163,26 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                         return error(ErrorCode::NoMatch).into();
                     }
                     let (month, year) = card::parse_expiry(&details.expiry).unwrap_or((0, 0));
+                    // Never the saved security code: the one the person typed, which must be
+                    // the saved one when one is saved (nothing of the card without it).
+                    let security_code = match typed.as_ref().map(|t| t.as_str().trim()) {
+                        None | Some("") if !details.security_code.trim().is_empty() => {
+                            return error(ErrorCode::SecurityCodeNeeded).into();
+                        }
+                        None | Some("") => String::new(),
+                        Some(typed) => {
+                            let saved = details.security_code.trim();
+                            let same = Sha256::digest(typed.as_bytes())
+                                == Sha256::digest(saved.as_bytes());
+                            if !saved.is_empty() && !same {
+                                return error(ErrorCode::WrongSecurityCode).into();
+                            }
+                            if typed.len() > 8 || !typed.chars().all(|c| c.is_ascii_digit()) {
+                                return error(ErrorCode::BadRequest).into();
+                            }
+                            typed.to_owned()
+                        }
+                    };
                     Outcome {
                         filled: Some(item.title.clone()),
                         ..Response::CardFill(Box::new(CardFill {
@@ -1149,7 +1191,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                             number: details.number.clone(),
                             month,
                             year,
-                            security_code: details.security_code.clone(),
+                            security_code,
                             brand: card::detect_brand(&details.number).name().to_owned(),
                         }))
                         .into()
@@ -1186,6 +1228,16 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                         has_password: sealed
                             .map_or(!item.password.is_empty(), |sealed| sealed.has_password),
                         has_code: sealed.map_or(!item.totp.is_empty(), |sealed| sealed.has_totp),
+                        code_period: (sealed.is_none() && !item.totp.is_empty())
+                            .then(|| Totp::parse(&item.totp).ok())
+                            .flatten()
+                            .map(|totp| {
+                                if totp.is_counter_based() {
+                                    0
+                                } else {
+                                    totp.period()
+                                }
+                            }),
                         favorite: item.favorite,
                     }
                 })
@@ -3454,7 +3506,7 @@ mod tests {
         let (filled, title) = ask_with(
             Some(&mut vault),
             &mut gate,
-            json!({"type": "card_fill", "url": url, "id": open}),
+            json!({"type": "card_fill", "url": url, "id": open, "security_code": "123"}),
         );
         assert_eq!(filled["type"], "card_fill", "{filled}");
         assert_eq!(filled["origin"], "https://shop.example");
@@ -3463,8 +3515,23 @@ mod tests {
             (filled["month"].as_u64(), filled["year"].as_u64()),
             (Some(3), Some(2031))
         );
+        // Typed in the extension's window: the saved one confirms the card and is filled.
         assert_eq!(filled["security_code"], "123");
         assert_eq!(title.as_deref(), Some("Everyday card"));
+        // Without it, nothing of the card.
+        let (needed, _) = ask_with(
+            Some(&mut vault),
+            &mut gate,
+            json!({"type": "card_fill", "url": url, "id": open}),
+        );
+        assert_eq!(needed["code"], "security_code_needed", "{needed}");
+        assert!(needed.get("number").is_none());
+        let (wrong, _) = ask_with(
+            Some(&mut vault),
+            &mut gate,
+            json!({"type": "card_fill", "url": url, "id": open, "security_code": "124"}),
+        );
+        assert_eq!(wrong["code"], "wrong_security_code", "{wrong}");
 
         // Behind the item lock: the PIN first, for that one request.
         let (refused, _) = ask_with(
@@ -3476,7 +3543,7 @@ mod tests {
         let (opened, _) = ask_with(
             Some(&mut vault),
             &mut gate,
-            json!({"type": "card_fill", "url": url, "id": locked, "check": "4821"}),
+            json!({"type": "card_fill", "url": url, "id": locked, "check": "4821", "security_code": "999"}),
         );
         assert_eq!(opened["number"], "5555555555554444");
         assert!(!gate.open, "closed again");
