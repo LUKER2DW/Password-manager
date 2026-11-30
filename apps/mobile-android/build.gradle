@@ -4,7 +4,7 @@
 // AndroidX Credentials (the passkey provider) and AndroidX Autofill (suggestions in the
 // keyboard's bar).
 plugins {
-    id 'com.android.application' version '9.5.2'
+    id 'com.android.application' version '9.5.3'
 }
 
 // The version comes from Cargo.toml, so the app, the update check and the APK agree. The code
