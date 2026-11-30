@@ -1,6 +1,6 @@
-# Vault File Format — v13
+# Vault File Format — v14
 
-> Status: **draft v13**, not stable. v0–v12 files are still read and upgraded to v13 on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
+> Status: **draft v14**, not stable. v0–v13 files are still read and upgraded to v14 on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
 > Structures are serialized with [postcard](https://postcard.jamesmunns.com/wire-format) 1.x
 > (stable wire format). Integers in the file envelope are little-endian.
 
@@ -182,7 +182,7 @@ the item count, sizes and ids. Item records are also the unit of sync (SYNC.md �
 
 ```rust
 struct ItemData {
-    kind: ItemKind,          // Login, Card, SecureNote, Passkey, SshKey (v9), Identity (v11)
+    kind: ItemKind,          // Login, Card, SecureNote, Passkey, SshKey (v9), Identity (v11), BankAccount (v14)
     title: String,
     username: String,
     password: String,
@@ -278,7 +278,7 @@ A v0 file has no `folders` in the body and its items end after `updated_at`; a v
 items after `password_changed_at`; a v3 file's folders end after `color`; v3 and v4 items end
 after `icon_url`. When an older file is opened, every item is decrypted with its old layout and
 re-encrypted with the current layout in memory (same ids and revisions, new item keys); the next
-save writes a v13 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
+save writes a v14 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
 A v0–v6 body has no `sync`; it is read as never synced (no writer, no tombstones, revisions
 at 0). The item layout is unchanged in v7. A v0–v7 header ends after `slots` (no `parts`); the
 body and items are unchanged in v8. Such a vault keeps its Recovery Key until a new emergency
@@ -294,7 +294,18 @@ tombstones end after `deleted_at`, and v4–v10 folders after `icon_url` (every 
 them). A v2–v11 body's `settings` end after `history_limit` (no icon: the vault shows its
 initial); the items and everything else are unchanged in v12, so v11 items are read as they
 are. A v2–v12 body's `settings` end after `icon_background` (no order of the codes: they are
-listed by title); nothing else changes in v13.
+listed by title); nothing else changes in v13. v14 changes no layout: it adds a kind of item
+(`BankAccount`, postcard variant 6, after the others), which an app that only knows v13 could
+not read. So a v13 file is read as it is, and the first save writes v14; from then on apps of
+0.6.0 or older refuse the file as one from the future, and their devices stop syncing that
+vault until they update (SYNC.md: a copy they cannot open is never merged).
+
+**Bank accounts (v14).** A `BankAccount` item keeps its details as custom fields with fixed
+names (`vault_core::bank`), as identities do: the holder in `username`, then the bank's name,
+IBAN, BIC / SWIFT, account number, branch (a Brazilian account's agência), account type,
+routing number and Pix key. The IBAN and the account number are `sensitive`, so the item lock
+covers them; the extension and Android's autofill fill them only after the person is verified
+(THREAT_MODEL.md, "Sensitive fills").
 
 **Order of the codes (v13).** `code_order` lists the items whose one-time codes the person put
 in an order (held and dragged, on any device); codes not in it follow, by title. An id of an item

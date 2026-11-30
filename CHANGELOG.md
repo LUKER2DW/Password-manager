@@ -8,9 +8,17 @@ never use the apps with real passwords yet.
 
 ## [0.6.1] - 2026-11-30
 
-The browser extension must be 0.6.0 or newer (the app hands it 0.6.1). Vaults stay in format v13.
+The browser extension must be 0.6.0 or newer (the app hands it 0.6.1). This version saves
+vaults in format v14 (bank accounts): devices still on 0.6.0 or older stop syncing that vault
+until they update.
 
 ### Added
+- **Bank accounts:** a new kind of item on the desktop and the phone, with the account's
+  holder, bank, IBAN, BIC / SWIFT, account number, branch (agência), type, routing number and
+  Pix key. The IBAN and the account number stay hidden until you show them, and the item lock
+  covers them. They have their own list (Bank accounts in the sidebar, the bank button on the
+  phone), and the JSON export, the protected export and KeePass files bring them back whole
+  (CSV and CXF keep their details as fields).
 - **`vault unlock` on Windows too:** on a computer without the desktop app (or with it
   closed), `vault unlock` keeps the vault open for your next commands, through a pipe only
   you and the same `vault.exe` can use; it locks after the idle minutes, with `vault lock`,

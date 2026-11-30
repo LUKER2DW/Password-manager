@@ -1603,6 +1603,13 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
 - ✅ U88. The Tailscale container of `compose.tailscale.yaml` hardened (read-only, no
   capabilities, no new privileges, memory and process limits); Dependabot follows the compose
   files' images (`docker-compose`).
+- ✅ U89. Bank accounts, an item kind of their own (format v14, `vault_core::bank`): holder,
+  bank, IBAN and account number (hidden), BIC / SWIFT, branch, type, routing number, Pix key;
+  the IBAN's MOD 97 check and the BIC's shape. Editors, item pages and lists on the desktop
+  (Bank accounts in the sidebar) and the phone (the bank filter); the JSON and protected
+  exports and KDBX read them back as bank accounts, CSV and CXF as fields. CPF and CNPJ check
+  digits, and the shapes of an RG, a CNH and a passport number, for the fills that follow
+  (`vault_core::identity`). Fixture `vault-v14.bin`; v13's upgraded on save (tests).
 
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 
