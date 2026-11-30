@@ -1290,16 +1290,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                 Err(response) => return response.into(),
             };
             match Totp::parse(&item.totp) {
-                Ok(totp) => {
-                    let (code, left) = totp.now();
-                    Response::CodeShown(ShownCode {
-                        code: code.to_string(),
-                        period: totp.period(),
-                        left,
-                        next: codes_after(&totp, left),
-                    })
-                    .into()
-                }
+                Ok(totp) => Response::CodeShown(shown_code(&totp, unix_millis())).into(),
                 Err(_) => error(ErrorCode::NoMatch).into(),
             }
         }
@@ -1548,24 +1539,47 @@ const MAX_LISTED: usize = 64;
 const MAX_CHALLENGE: usize = 1024;
 
 /// Bytes from base64url, with or without padding.
-/// The codes of the periods after the current one (which has `left` seconds to go), as far as
-/// [`crate::protocol::SHOWN_CODES_FOR`] reaches. None for a counter-based code: it stays until
-/// the next is asked for.
-fn codes_after(totp: &Totp, left: u64) -> Vec<String> {
-    if totp.is_counter_based() || totp.period() == 0 {
-        return Vec::new();
-    }
-    let now = std::time::SystemTime::now()
+/// The clock, in milliseconds since the Unix epoch.
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// The code shown in the extension's window at `now_ms`, all read from that one moment: the
+/// current code, the whole seconds it has left (as the app shows them), when it ends to the
+/// millisecond (`ends`: the window times it on the same clock, so neither rounding nor the
+/// answer's way there makes it late), and the codes of the periods after it as far as
+/// [`crate::protocol::SHOWN_CODES_FOR`] reaches. A counter-based code has none of the times:
+/// it stays until the next is asked for.
+fn shown_code(totp: &Totp, now_ms: u64) -> ShownCode {
     let period = totp.period();
+    if totp.is_counter_based() || period == 0 {
+        let (code, left) = totp.now();
+        return ShownCode {
+            code: code.to_string(),
+            period,
+            left,
+            ends: None,
+            next: Vec::new(),
+        };
+    }
+    let now = now_ms / 1000;
+    let step = now / period;
+    let ends = (step + 1) * period;
     let mut next = Vec::new();
-    let mut at = now + left;
+    let mut at = ends;
     while at < now + crate::protocol::SHOWN_CODES_FOR {
         next.push(totp.code_at(at).to_string());
         at += period;
     }
-    next
+    ShownCode {
+        code: totp.code_at(now).to_string(),
+        period,
+        left: ends - now,
+        ends: Some(ends * 1000),
+        next,
+    }
 }
 
 fn unbase64(text: &str) -> Option<Vec<u8>> {
@@ -2084,6 +2098,43 @@ mod tests {
     }
 
     #[test]
+    fn a_shown_codes_times_come_from_one_moment_of_the_clock() {
+        // 30 s and 60 s periods, at a step's first millisecond, in its middle and at its last.
+        for (link, period) in [
+            ("otpauth://totp/Mail:me?secret=JBSWY3DPEHPK3PXP", 30u64),
+            (
+                "otpauth://totp/Mail:me?secret=JBSWY3DPEHPK3PXP&period=60",
+                60,
+            ),
+        ] {
+            let totp = Totp::parse(link).unwrap();
+            assert_eq!(totp.period(), period);
+            let start = 1_800_000_000 / period * period;
+            for now_ms in [
+                start * 1000,
+                start * 1000 + 999,
+                (start + period / 2) * 1000 + 400,
+                (start + period) * 1000 - 1,
+            ] {
+                let shown = shown_code(&totp, now_ms);
+                let now = now_ms / 1000;
+                assert_eq!(shown.period, period);
+                assert_eq!(shown.code, totp.code_at(now).as_str(), "{now_ms}");
+                // The step's end, to the millisecond: `floor(unix / period) + 1` periods.
+                assert_eq!(shown.ends, Some((start + period) * 1000), "{now_ms}");
+                // Whole seconds as the app shows them.
+                assert_eq!(shown.left, start + period - now, "{now_ms}");
+                // Each next code is the following step's, from the same moment.
+                assert_eq!(shown.next[0], totp.code_at(start + period).as_str());
+                assert_eq!(shown.next[1], totp.code_at(start + 2 * period).as_str());
+                let ahead =
+                    (now + crate::protocol::SHOWN_CODES_FOR - (start + period)).div_ceil(period);
+                assert_eq!(shown.next.len() as u64, ahead, "{now_ms}");
+            }
+        }
+    }
+
+    #[test]
     fn a_one_time_code_is_shown_with_the_time_it_has_left() {
         let (mut vault, github, _) = vault();
         let mut mail = ItemData::login("Mail", "me", "mail-secret", "https://mail.example");
@@ -2127,6 +2178,10 @@ mod tests {
         );
         assert_eq!(shown["left"], 0, "{shown}");
         assert!(shown.get("next").is_none());
+        assert!(
+            shown.get("ends").is_none(),
+            "no clock for a counter-based code"
+        );
         // A login without a code looks like none at all.
         let (none, _) = ask(
             Some(&mut vault),

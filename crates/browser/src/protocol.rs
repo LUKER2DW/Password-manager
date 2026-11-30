@@ -878,6 +878,13 @@ pub struct ShownCode {
     pub period: u64,
     #[zeroize(skip)]
     pub left: u64,
+    /// When the code ends, in milliseconds since the Unix epoch on the app's clock (the
+    /// computer's, which the browser shares): the window times the code from this, `left`
+    /// being whole seconds counted from when the app answered. None for a counter-based code.
+    /// Older apps leave it out.
+    #[zeroize(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next: Vec<String>,
 }
