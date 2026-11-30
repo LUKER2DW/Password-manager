@@ -407,6 +407,10 @@ pub enum ItemKind {
     /// A person's details: name, address, phone, email, documents (format v11; see
     /// `crate::identity`).
     Identity,
+    /// A bank account: IBAN, BIC, account number, branch, Pix key (format v14; see
+    /// `crate::bank`). Kinds are only ever added at the end: a kind's place is its number in
+    /// the file.
+    BankAccount,
 }
 
 /// A file kept with an item (format v9): a scan, a document, a key file. It is encrypted with

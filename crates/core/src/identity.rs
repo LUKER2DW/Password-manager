@@ -188,6 +188,81 @@ pub fn summary(item: &ItemData) -> String {
         .join(", ")
 }
 
+/// Whether `cpf` is a CPF: eleven digits (dots and a dash allowed) whose last two check the
+/// others, and not all the same digit.
+pub fn cpf_valid(cpf: &str) -> bool {
+    let Some(digits) = number_digits(cpf, 11) else {
+        return false;
+    };
+    !digits.iter().all(|&d| d == digits[0])
+        && check_digit(&digits[..9], &[10, 9, 8, 7, 6, 5, 4, 3, 2]) == digits[9]
+        && check_digit(&digits[..10], &[11, 10, 9, 8, 7, 6, 5, 4, 3, 2]) == digits[10]
+}
+
+/// Whether `cnpj` is a CNPJ: fourteen digits (dots, a slash and a dash allowed) whose last two
+/// check the others.
+pub fn cnpj_valid(cnpj: &str) -> bool {
+    let Some(digits) = number_digits(cnpj, 14) else {
+        return false;
+    };
+    !digits.iter().all(|&d| d == digits[0])
+        && check_digit(&digits[..12], &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) == digits[12]
+        && check_digit(&digits[..13], &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) == digits[13]
+}
+
+/// Whether `cnh` reads as a CNH (a Brazilian driving licence): eleven digits, not all the
+/// same. Its check digits are not asked for (their rule has had variants).
+pub fn cnh_plausible(cnh: &str) -> bool {
+    number_digits(cnh, 11).is_some_and(|digits| !digits.iter().all(|&d| d == digits[0]))
+}
+
+/// Whether `rg` reads as an RG: 5 to 14 digits (dots, dashes and spaces allowed), the last of
+/// them maybe an X. States number them differently, so nothing more is checked.
+pub fn rg_plausible(rg: &str) -> bool {
+    let compact: Vec<char> = rg
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '.' | '-' | ' ' | '/'))
+        .collect();
+    let Some((last, first)) = compact.split_last() else {
+        return false;
+    };
+    (5..=14).contains(&compact.len())
+        && first.iter().all(char::is_ascii_digit)
+        && (last.is_ascii_digit() || last.eq_ignore_ascii_case(&'x'))
+}
+
+/// Whether `number` reads as a passport number: 5 to 12 letters and digits (spaces allowed),
+/// at least one of them a digit.
+pub fn passport_plausible(number: &str) -> bool {
+    let compact: Vec<char> = number.chars().filter(|c| *c != ' ').collect();
+    (5..=12).contains(&compact.len())
+        && compact.iter().all(char::is_ascii_alphanumeric)
+        && compact.iter().any(char::is_ascii_digit)
+}
+
+/// The `len` digits of a number written with dots, dashes, slashes and spaces only.
+fn number_digits(text: &str, len: usize) -> Option<Vec<u32>> {
+    let text = text.trim();
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '/' | ' '))
+    {
+        return None;
+    }
+    let digits: Vec<u32> = text.chars().filter_map(|c| c.to_digit(10)).collect();
+    (digits.len() == len).then_some(digits)
+}
+
+/// The modulo-11 check digit of `digits` under `weights` (CPF and CNPJ).
+fn check_digit(digits: &[u32], weights: &[u32]) -> u32 {
+    let sum: u32 = digits.iter().zip(weights).map(|(d, w)| d * w).sum();
+    match sum % 11 {
+        0 | 1 => 0,
+        rest => 11 - rest,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +295,24 @@ mod tests {
         set(&mut item, COUNTRY, "Nowhere");
         assert_eq!(summary(&item), "Testville, Nowhere");
         assert!(!format!("{item:?}").contains("X1234567"));
+    }
+
+    #[test]
+    fn documents_are_checked() {
+        // Test numbers, made to pass the checks (no one's).
+        assert!(cpf_valid("529.982.247-25") && cpf_valid("52998224725"));
+        assert!(!cpf_valid("529.982.247-26"), "a wrong check digit");
+        assert!(!cpf_valid("111.111.111-11"), "the same digit");
+        assert!(!cpf_valid("5299822472"), "ten digits");
+        assert!(!cpf_valid("529.982.247-2x"));
+        assert!(cnpj_valid("11.222.333/0001-81") && cnpj_valid("11222333000181"));
+        assert!(!cnpj_valid("11.222.333/0001-82"));
+        assert!(!cnpj_valid("52998224725"), "a CPF is not a CNPJ");
+        assert!(cnh_plausible("0123 4567 890") && !cnh_plausible("1111111111"));
+        assert!(!cnh_plausible("00000000000"));
+        assert!(rg_plausible("12.345.678-9") && rg_plausible("12.345.678-X"));
+        assert!(!rg_plausible("1234") && !rg_plausible("12A45678"));
+        assert!(passport_plausible("X1234567") && passport_plausible("FA 123456"));
+        assert!(!passport_plausible("ABCDEFG") && !passport_plausible("X12"));
     }
 }

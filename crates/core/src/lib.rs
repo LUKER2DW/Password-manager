@@ -33,6 +33,7 @@ mod vault;
 
 pub mod app_address;
 pub mod attempts;
+pub mod bank;
 pub mod drop_box;
 pub mod generator;
 pub mod hardware_key;

@@ -359,6 +359,35 @@ fn the_fixture_merges_with_a_copy_from_its_other_device() {
     assert_eq!(seen.revision(&DeviceId::from_bytes(PHONE)), Some(2));
 }
 
+#[test]
+fn the_v13_fixture_is_upgraded_on_save() {
+    let bytes = std::fs::read(fixture_dir().join("vault-v13.bin")).unwrap();
+    let (secret_key, _) = credentials();
+    let unlock = || Unlock::Password {
+        password: PASSWORD,
+        secret_key: &secret_key,
+    };
+    let mut vault = Vault::open(&bytes, unlock()).unwrap();
+    let saved = vault.to_bytes().unwrap();
+    assert_eq!(&saved[8..10], &14u16.to_le_bytes());
+    let mut reopened = Vault::open(&saved, unlock()).unwrap();
+    assert_eq!(reopened.settings().name, VAULT_NAME);
+    assert_eq!(order_titles(&reopened), CODE_ORDER);
+    assert!(reopened.unlock_secrets(GUARD_PIN).unwrap());
+    let (folder, one_browser) = folders(&reopened);
+    assert_eq!(
+        read(&reopened),
+        expected_items(Some(folder), Some(one_browser))
+    );
+    // A bank account (format v14's kind) is kept from here on.
+    let account = reopened.add_item(&vault_core::bank::new("Added")).unwrap();
+    let again = Vault::open(&reopened.to_bytes().unwrap(), unlock()).unwrap();
+    assert_eq!(
+        again.get_item(&account).unwrap().kind,
+        ItemKind::BankAccount
+    );
+}
+
 /// Regenerates the fixture. Run only when intentionally creating a new format version:
 /// `cargo test -p vault-core --test format_v13 -- --ignored`
 #[test]

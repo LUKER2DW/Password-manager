@@ -34,8 +34,10 @@ pub(crate) const MAGIC: &[u8; 8] = b"PMVAULT\0";
 /// tombstones that name the versions they delete;
 /// v12 = the vault's icon and its two colours in the vault settings;
 /// v13 = the order of the Authenticator's codes in the vault settings, so it follows the vault
-/// to every device.
-pub(crate) const FORMAT_VERSION: u16 = 13;
+/// to every device;
+/// v14 = bank accounts, an item kind of their own (`ItemKind::BankAccount`, after the others:
+/// the layout is v13's, but an older app could not read such an item).
+pub(crate) const FORMAT_VERSION: u16 = 14;
 /// Last version whose header has Argon2id parameters only.
 const LAST_ARGON2_ONLY_VERSION: u16 = 5;
 /// Last version whose header has no recovery parts.
