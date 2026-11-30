@@ -316,7 +316,8 @@ function identityIcon() {
 // ---- the vault's identities, under an address field ----
 
 async function showIdentities() {
-  const listed = await say({ kind: "frame-identities" });
+  const personal = mode === "documents" || mode === "bank";
+  const listed = await say(personal ? {kind: "frame-personal-list", offer, group: mode} : { kind: "frame-identities" });
   const items = listed?.items ?? [];
   if (!items.length) return say({ kind: "frame-dismiss", which });
   if (around && around[0] !== listed.origin) return say({ kind: "frame-dismiss", which });
@@ -335,14 +336,14 @@ async function showIdentities() {
     name.textContent = entry.name || entry.title || t("identityRow");
     const sub = document.createElement("span");
     sub.className = "secret";
-    sub.textContent = entry.summary || entry.title;
+    sub.textContent = personal ? t(mode === "documents" ? "fillDocuments" : "fillBank") + " · " + t("personal_" + listed.field) : entry.summary || entry.title;
     lines.append(name, sub);
     row.append(identityIcon(), lines);
     if (entry.locked) row.append(lockIcon(asks));
     row.addEventListener("click", async (event) => {
       if (!genuine(event)) return;
       for (const other of rows) other.disabled = true;
-      await say({ kind: "frame-identity", id: entry.id });
+      await say(personal ? {kind: "frame-personal-fill", offer, group: mode, id: entry.id} : { kind: "frame-identity", id: entry.id });
     });
     return row;
   });
@@ -611,6 +612,8 @@ const views = new Map([
   ["warn", showWarning],
   ["cards", showCards],
   ["identities", showIdentities],
+  ["documents", showIdentities],
+  ["bank", showIdentities],
 ]);
 // Outside the page's own document nothing is shown and nothing is asked.
 // codeql[js/unvalidated-dynamic-method-call] Only the five cards above; else the logins.

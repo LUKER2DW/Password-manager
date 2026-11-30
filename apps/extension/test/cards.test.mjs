@@ -279,3 +279,55 @@ test("address fields are told apart from the name, email and phone of every sign
   assert.equal(isAddressField(field({ autocomplete: "name" })), false);
   assert.equal(isAddressField(field({}, "username")), false);
 });
+
+test("personal fills require one exact field, its original document and a fresh choice", async () => {
+  await import("../personal.js");
+  const [field, ambiguous, wrongMark, hidden, bank] = page([
+    {name: "cpf"}, {name: "cpf", id: "cnpj"}, {name: "rg", attributes: {autocomplete: "cc-number"}},
+    {name: "passport", shown: false}, {name: "chave-pix"},
+  ]);
+  const origin = window.origin;
+  window.top = window;
+  globalThis.location = window.location;
+  globalThis.HTMLInputElement = Field;
+  globalThis.VaultFields = {destinationOf: (form) => form?.action || ""};
+  for (const el of document.querySelectorAll("input")) {
+    el.isConnected = true;
+    el.checkVisibility = () => el.shown;
+  }
+  assert.equal(VaultPersonal.classify(bank), "pix");
+  assert.equal(VaultPersonal.classify(ambiguous), undefined);
+  assert.equal(VaultPersonal.classify(wrongMark), undefined);
+  assert.equal(VaultPersonal.remember(hidden), undefined);
+  field.labels = [{textContent: "CPF ou CNPJ"}];
+  assert.equal(VaultPersonal.classify(field), undefined);
+  field.labels = [];
+  field.form = {action: "https://other.example/"};
+  assert.equal(VaultPersonal.remember(field), undefined);
+  field.form.action = origin;
+  const first = VaultPersonal.remember(field);
+  field.value = "already typed";
+  assert.equal(VaultPersonal.fill(origin, first.token, first.field, "test"), false);
+  assert.equal(field.value, "already typed");
+  field.value = "";
+  const second = VaultPersonal.remember(field);
+  field.name = "cnh";
+  assert.equal(VaultPersonal.fill(origin, second.token, second.field, "test"), false);
+  field.name = "cpf";
+  const third = VaultPersonal.remember(field);
+  assert.equal(VaultPersonal.fill(origin, third.token, third.field, "test"), true);
+  assert.equal(field.value, "test");
+  assert.equal(VaultPersonal.fill(origin, third.token, third.field, "test"), false);
+});
+
+test("a Brazilian address uses its street number, complement, neighbourhood and mobile", () => {
+  const [number, complement, neighbourhood, mobile] = page([
+    {name: "address-number", type: "number"}, {attributes: {autocomplete: "address-line2"}},
+    {attributes: {autocomplete: "address-level3"}}, {attributes: {autocomplete: "mobile tel"}, type: "tel"},
+  ]);
+  window.top = window;
+  assert.equal(fillAddress(window.origin, {
+    street_number: "12", complement: "Unit 3", neighbourhood: "Test district", phone: "123", mobile: "456",
+  }), "filled");
+  assert.deepEqual([number.value, complement.value, neighbourhood.value, mobile.value], ["12", "Unit 3", "Test district", "456"]);
+});

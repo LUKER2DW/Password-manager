@@ -221,17 +221,18 @@
     const fresh = isNewPasswordField(field, all);
     // A one-time code field (the second step of a sign-in) gets the logins that have a code.
     const code = !fresh && isCodeField(field);
-    const signIn = !fresh && !code && isSignInField(field, all);
+    const personal = !fresh && !code && globalThis.VaultPersonal?.remember(field);
+    const signIn = !personal && !fresh && !code && isSignInField(field, all);
     // The page waits for a field's suggestions: a sign-in field, or one marked for passkeys,
     // lists the site's passkeys too. The worker is told the request again (it may have been
     // stopped since the page asked).
     const waiting = !fresh && !code ? globalThis.VaultPasskeys?.waiting() : undefined;
     const passkey = waiting && (signIn || isPasskeyField(field)) ? waiting : undefined;
     // A payment field gets the vault's cards (F5).
-    const card = !fresh && !code && !signIn && !passkey && isCardField(field);
+    const card = !personal && !fresh && !code && !signIn && !passkey && isCardField(field);
     // An address field gets the vault's identities.
     const address = !fresh && !code && !signIn && !passkey && !card && isAddressField(field);
-    if (!fresh && !code && !signIn && !passkey && !card && !address) return;
+    if (!fresh && !code && !signIn && !passkey && !card && !address && !personal) return;
     const id = newId();
     const answer = await say({
       kind: "field-focused",
@@ -240,6 +241,7 @@
       offer: id,
       rules: fresh ? fieldRules(field) : undefined,
       passkey,
+      personal,
       card,
       address,
     });
@@ -247,8 +249,8 @@
     if (answer.show === "lookalike") return showLookalike(field);
     close("logins");
     anchor = field;
-    setOffer({ id, field, form: field.form, action: destinationOf(field.form) });
-    frames.logins = makeFrame(fresh ? "new" : code ? "code" : card ? "cards" : address ? "identities" : "logins", id);
+    setOffer({ id, field, personal, form: field.form, action: destinationOf(field.form) });
+    frames.logins = makeFrame(fresh ? "new" : code ? "code" : personal ? personal.group : card ? "cards" : address ? "identities" : "logins", id);
     show(frames.logins);
     place();
   }

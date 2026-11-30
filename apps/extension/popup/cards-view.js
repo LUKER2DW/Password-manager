@@ -31,7 +31,14 @@ export async function showCardsHere(back) {
   const box = $("site-cards");
   if (!box || !here.site || !here.tab?.url) return;
   box.hidden = true;
-  const [payment, address] = await Promise.all([cardFrames(here.tab.id), pageAsksAddress(here.tab.id)]);
+  const tab = here.tab;
+  const [payment, address, probe] = await Promise.all([
+    cardFrames(tab.id), pageAsksAddress(tab.id),
+    chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => globalThis.VaultPersonal?.page() || []}).catch(() => []),
+  ]);
+  const personal = probe[0]?.result || [];
+  if (here.tab?.id !== tab.id || here.tab?.url !== tab.url) return;
+  const personalRows = await rowsForPersonalFields(tab, personal, back);
   const none = { type: "none", items: [] };
   const [listed, people] = await Promise.all([
     payment.length > 0 ? ask({ type: "cards", url: here.tab.url }) : none,
@@ -39,9 +46,10 @@ export async function showCardsHere(back) {
   ]);
   const items = listed?.type === "cards" && Array.isArray(listed.items) ? listed.items : [];
   const identities = people?.type === "identities" && Array.isArray(people.items) ? people.items : [];
-  box.hidden = items.length === 0 && identities.length === 0;
+  if (here.tab?.id !== tab.id || here.tab?.url !== tab.url) return;
+  box.hidden = items.length === 0 && identities.length === 0 && personalRows.length === 0;
   if (box.hidden) return;
-  $("site-cards-title").textContent = t(items.length && identities.length ? "cardsAndAddressesTitle" : items.length ? "cardsTitle" : "identitiesTitle");
+  $("site-cards-title").textContent = t(personalRows.length ? "personalInfo" : items.length && identities.length ? "cardsAndAddressesTitle" : items.length ? "cardsTitle" : "identitiesTitle");
   const who = identities.map((entry) => {
     const shown = { ...entry, title: entry.name || entry.title, username: entry.summary, site: "" };
     // A person's details: a person's picture, not a letter.
@@ -66,7 +74,43 @@ export async function showCardsHere(back) {
       onPick: () => fillTheCard(shown, listed, back),
     });
   });
-  $("site-cards-list").replaceChildren(...rows, ...who);
+  $("site-cards-list").replaceChildren(...rows, ...who, ...personalRows);
+}
+
+/** Every field of a group uses the same list of titles. Fetch it once for this page. */
+async function rowsForPersonalFields(tab, choices, back) {
+  const groups = new Map(choices.map((choice) => [choice.group, choice.field]));
+  const listings = new Map(await Promise.all(Array.from(groups, async ([group, field]) => {
+    const listed = await ask({ type: "personal_items", url: tab.url, field });
+    return [group, listed];
+  })));
+  return choices.flatMap((choice) => {
+    const listed = listings.get(choice.group);
+    if (listed?.type !== "identities") return [];
+    const action = t(choice.group === "documents" ? "fillDocuments" : "fillBank");
+    const detail = action + " · " + t("personal_" + choice.field);
+    return listed.items.map((entry) => loginRow(entry, listed, {
+      detail,
+      site: "",
+      onPick: () => fillPersonal(tab, choice, entry, listed, action, back),
+    }));
+  });
+}
+
+/** The token identifies the actual control seen before verification, even after navigation. */
+async function fillPersonal(tab, choice, entry, listed, action, back) {
+  const request = { type: "personal_fill", url: tab.url, id: entry.id, field: choice.field };
+  const reply = await guarded(entry, listed, request, action, back);
+  if (!reply) return;
+  if (reply.type !== "personal_fill") return explainRefusal(reply, listed);
+  if (reply.origin !== originOf(tab.url)) return outcome("pageChanged");
+  const [ran] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: (...args) => globalThis.VaultPersonal?.fill(...args),
+    args: [reply.origin, choice.token, choice.field, reply.value],
+  }).catch(() => []);
+  if (ran?.result) return window.close();
+  outcome("pageChanged");
 }
 
 const SVG = "http://www.w3.org/2000/svg";

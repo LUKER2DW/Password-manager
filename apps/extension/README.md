@@ -449,3 +449,18 @@ What differs in Firefox:
 
 Plain JavaScript on purpose: no build step and no packages, so what is reviewed in this folder
 is exactly what the browser runs.
+
+### Document and bank fields
+
+Choose **Fill with documents** or **Fill with bank account** under a recognised empty field
+or beside that field in the extension window. The app verifies with Windows Hello or the
+item lock's PIN or password, subject to **One right answer lasts**. Each choice fills one
+field. The new sealed requests are `personal_items` for a list of titles and `personal_fill`
+for the selected field's value. Their addition leaves the minimum extension version at
+0.6.0. Older extensions continue to use `identity_fill` for addresses.
+A Pix field uses the account's first Pix key. No banking passwords are offered.
+
+To check with a synthetic vault, open the test site's HTTPS `documents.html` and
+`payments.html`. Choose a document or account, cancel verification, then repeat and
+confirm. Check that only the chosen control changes and that an existing value stays there.
+On `identity.html`, check the separate house number, complement, neighbourhood and mobile.

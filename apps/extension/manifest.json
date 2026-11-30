@@ -74,6 +74,7 @@
       "js": [
         "agent.js",
         "fields.js",
+        "personal.js",
         "content.js"
       ],
       "run_at": "document_idle",

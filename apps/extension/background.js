@@ -577,6 +577,10 @@ async function handle(message, sender) {
         if (ruled.noCard || (ruled.neverFill && !message.fresh)) {
           return { show: lookalikeOf(await loginsFor(tab)) ? "lookalike" : false };
         }
+        if (message.personal) {
+          const list = await ask({ type: "personal_items", url: tab.url, field: message.personal.field });
+          return { show: list.type === "identities" && list.items.length > 0 };
+        }
         if (message.address) {
           // An address field: the vault's identities, when it has any.
           const identities = await identitiesFor(tab);
@@ -694,6 +698,31 @@ async function handle(message, sender) {
           locked,
         })),
       };
+    }
+    case "frame-personal-list":
+    case "frame-personal-fill": {
+      const [probe] = await chrome.scripting.executeScript({target: {tabId: tab.id, frameIds: [0]},
+        func: (id) => globalThis.VaultOffer?.id === id ? globalThis.VaultOffer.personal : null,
+        args: [message.offer]});
+      const chosen = probe?.result;
+      if (!chosen || chosen.group !== message.group) return { items: [] };
+      const listed = await ask({type: "personal_items", url: tab.url, field: chosen.field});
+      if (listed.type !== "identities") return { items: [] };
+      if (message.kind === "frame-personal-list") return { ...listed, field: chosen.field };
+      const entry = listed.items.find((e) => e.id === message.id);
+      if (!entry) return;
+      const reply = await ask({type: "personal_fill", url: tab.url, field: chosen.field,
+        id: entry.id, hello: Boolean(entry.locked && listed.hello)});
+      if (reply.type === "personal_fill" && reply.origin === originOf(tab.url)) {
+        await chrome.scripting.executeScript({target: {tabId: tab.id, frameIds: [0]},
+          func: (id, origin, token, field, value) => globalThis.VaultOffer?.id === id &&
+            globalThis.VaultPersonal?.fill(origin, token, field, value),
+          args: [message.offer, reply.origin, chosen.token, chosen.field, reply.value]});
+      } else if (reply.code === "item_locked") {
+        await continueInPopup();
+      }
+      tell(tab.id, { kind: "close", which: "logins" });
+      return;
     }
     case "frame-identities": {
       // Whose and a line to tell them apart: never a document number.

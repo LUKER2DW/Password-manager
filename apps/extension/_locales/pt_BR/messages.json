@@ -1120,5 +1120,83 @@
   },
   "verifySetupTextPin": {
     "message": "O Vault não mostra nada nesta janela até poder confirmar que é você. Defina um PIN no app: Configurações → Trava de itens."
+  },
+  "fillDocuments": {
+    "message": "Preencher com documentos"
+  },
+  "fillBank": {
+    "message": "Preencher com conta bancária"
+  },
+  "personalInfo": {
+    "message": "Dados pessoais"
+  },
+  "personal_cpf": {
+    "message": "CPF"
+  },
+  "personal_cnpj": {
+    "message": "CNPJ"
+  },
+  "personal_rg": {
+    "message": "RG"
+  },
+  "personal_rg_issuer": {
+    "message": "Órgão emissor"
+  },
+  "personal_rg_state": {
+    "message": "UF de emissão"
+  },
+  "personal_licence": {
+    "message": "CNH"
+  },
+  "personal_licence_category": {
+    "message": "Categoria da CNH"
+  },
+  "personal_licence_expiry": {
+    "message": "Validade da CNH"
+  },
+  "personal_passport": {
+    "message": "Passaporte"
+  },
+  "personal_passport_expiry": {
+    "message": "Validade do passaporte"
+  },
+  "personal_iban": {
+    "message": "IBAN"
+  },
+  "personal_bic": {
+    "message": "BIC / SWIFT"
+  },
+  "personal_bank_name": {
+    "message": "Nome do banco"
+  },
+  "personal_bank_code": {
+    "message": "Código do banco"
+  },
+  "personal_branch": {
+    "message": "Agência"
+  },
+  "personal_account": {
+    "message": "Número da conta"
+  },
+  "personal_account_type": {
+    "message": "Tipo de conta"
+  },
+  "personal_holder": {
+    "message": "Titular da conta"
+  },
+  "personal_holder_cpf": {
+    "message": "CPF do titular"
+  },
+  "personal_holder_cnpj": {
+    "message": "CNPJ do titular"
+  },
+  "personal_routing": {
+    "message": "Número de roteamento"
+  },
+  "personal_sort_code": {
+    "message": "Sort code"
+  },
+  "personal_pix": {
+    "message": "Chave Pix"
   }
 }

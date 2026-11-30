@@ -34,6 +34,7 @@ export function cardFieldsHere() {
       .join(" ")
       .toLowerCase();
   const kindOf = (el) => {
+    if (globalThis.VaultPersonal?.classify(el)) return undefined;
     const auto = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
     const marked = auto.find((part) => part.startsWith("cc-"));
     if (marked) {
@@ -100,6 +101,7 @@ export function fillCard(origins, card) {
   // The same reading of a field as cardFieldsHere (which can't be shared: each function stands
   // alone where it runs).
   const kindOf = (el) => {
+    if (globalThis.VaultPersonal?.classify(el)) return undefined;
     const auto = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
     const marked = auto.find((part) => part.startsWith("cc-"));
     if (marked) {

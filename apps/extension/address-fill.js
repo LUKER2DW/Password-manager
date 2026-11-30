@@ -14,7 +14,7 @@
  */
 export function addressFieldsHere() {
   const ADDRESS = /street-address|address-line|address-level|postal-code|country/;
-  const NAMED = /address|street|addr|endere[cç]o|logradouro|city|cidade|zip|postal|postcode|cep|province|bairro/;
+  const NAMED = /address|street|addr|house.?number|bairro|mobile|complement|endere[cç]o|logradouro|city|cidade|zip|postal|postcode|\bcep\b|province/;
   let count = 0;
   for (const el of document.querySelectorAll("input, select, textarea")) {
     if (el.disabled || el.readOnly) continue;
@@ -70,11 +70,12 @@ export function fillAddress(expectedOrigin, who) {
     "given-name": given,
     "family-name": family,
     email: who.email,
-    tel: who.phone,
+    tel: who.phone || who.mobile,
+    "address-level3": who.neighbourhood,
     organization: who.company,
     "street-address": who.address,
     "address-line1": lines[0],
-    "address-line2": lines.slice(1).join(", "),
+    "address-line2": who.complement || lines.slice(1).join(", "),
     "address-level2": who.city,
     "address-level1": who.region,
     "postal-code": who.postal_code,
@@ -86,9 +87,13 @@ export function fillAddress(expectedOrigin, who) {
     [/last.?name|family.?name|surname|lname/, family],
     [/full.?name|^name$|your.?name/, who.name],
     [/e-?mail/, who.email],
-    [/phone|tel\b|mobile/, who.phone],
+    [/mobile|celular/, who.mobile || who.phone],
+    [/phone|tel\b/, who.phone || who.mobile],
+    [/house.?num|street.?num|address.?num|numero.?resid/, who.street_number],
+    [/complement|apartment|suite/, who.complement || lines.slice(1).join(", ")],
+    [/neighbou?rhood|bairro/, who.neighbourhood],
     [/company|organi[sz]ation/, who.company],
-    [/address.?(line)?.?2|addr2|apartment|suite/, lines.slice(1).join(", ")],
+    [/address.?(line)?.?2|addr2/, who.complement || lines.slice(1).join(", ")],
     [/address|street|addr1|endere[cç]o|logradouro/, lines[0]],
     [/city|town|cidade|locality/, who.city],
     [/state|region|province|estado|county/, who.region],
@@ -100,9 +105,10 @@ export function fillAddress(expectedOrigin, who) {
     // A field marked for something else (a password, a card, a one-time code) is not ours.
     if (auto.some((part) => /password|cc-|one-time-code|webauthn|username/.test(part))) return undefined;
     const token = auto.find((part) => Object.hasOwn(MARKS, part));
+    if (token === "tel" && (auto.includes("mobile") || /mobile|celular/.test(words(el)))) return who.mobile || who.phone;
     if (token) return MARKS[token];
     const text = words(el);
-    if (/pass|card|cvc|cvv|otp|code|search|coupon|promo/.test(text)) return undefined;
+    if (/pass|card|cvc|cvv|otp|search|coupon|promo/.test(text)) return undefined;
     for (const [pattern, value] of NAMED) if (pattern.test(text)) return value;
     return undefined;
   };
@@ -140,9 +146,10 @@ export function fillAddress(expectedOrigin, who) {
   for (const el of document.querySelectorAll("input, select")) {
     if (!usable(el)) continue;
     const type = (el.type || "").toLowerCase();
-    if (el.tagName === "INPUT" && !["text", "email", "tel", ""].includes(type)) continue;
+    if (el.tagName === "INPUT" && !["text", "email", "tel", "number", ""].includes(type)) continue;
     // Something already typed stays.
-    if (el.tagName === "INPUT" && el.value) continue;
+    if (el.value) continue;
+    if (globalThis.VaultPersonal?.classify(el)) continue;
     const value = valueFor(el);
     if (!value) continue;
     if (insecure(el.form)) return "insecure_form";

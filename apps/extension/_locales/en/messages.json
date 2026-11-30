@@ -1120,5 +1120,83 @@
   },
   "verifySetupTextPin": {
     "message": "Vault shows nothing in this window until it can confirm it's you. Set a PIN in the app: Settings → Item lock."
+  },
+  "fillDocuments": {
+    "message": "Fill with documents"
+  },
+  "fillBank": {
+    "message": "Fill with bank account"
+  },
+  "personalInfo": {
+    "message": "Personal information"
+  },
+  "personal_cpf": {
+    "message": "CPF"
+  },
+  "personal_cnpj": {
+    "message": "CNPJ"
+  },
+  "personal_rg": {
+    "message": "Identity card number"
+  },
+  "personal_rg_issuer": {
+    "message": "Issuing authority"
+  },
+  "personal_rg_state": {
+    "message": "Issuing state"
+  },
+  "personal_licence": {
+    "message": "Driving licence"
+  },
+  "personal_licence_category": {
+    "message": "Licence category"
+  },
+  "personal_licence_expiry": {
+    "message": "Licence expiry"
+  },
+  "personal_passport": {
+    "message": "Passport number"
+  },
+  "personal_passport_expiry": {
+    "message": "Passport expiry"
+  },
+  "personal_iban": {
+    "message": "IBAN"
+  },
+  "personal_bic": {
+    "message": "BIC / SWIFT"
+  },
+  "personal_bank_name": {
+    "message": "Bank name"
+  },
+  "personal_bank_code": {
+    "message": "Bank code"
+  },
+  "personal_branch": {
+    "message": "Branch"
+  },
+  "personal_account": {
+    "message": "Account number"
+  },
+  "personal_account_type": {
+    "message": "Account type"
+  },
+  "personal_holder": {
+    "message": "Account holder"
+  },
+  "personal_holder_cpf": {
+    "message": "Holder’s CPF"
+  },
+  "personal_holder_cnpj": {
+    "message": "Holder’s CNPJ"
+  },
+  "personal_routing": {
+    "message": "Routing number"
+  },
+  "personal_sort_code": {
+    "message": "Sort code"
+  },
+  "personal_pix": {
+    "message": "Pix key"
   }
 }

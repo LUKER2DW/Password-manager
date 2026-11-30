@@ -175,6 +175,39 @@ test("a login picked in the card is filled into the card's own field and form on
   assert.equal(scripted.at(-1).args[3], "");
 });
 
+test("personal fill binds the confirmed field and forwards one value only to the top document", async () => {
+  const t = tab();
+  const scripts = [];
+  const original = chrome.scripting.executeScript;
+  const chosen = { group: "documents", field: "passport", token: "target-1" };
+  chrome.scripting.executeScript = async (details) => {
+    scripts.push(details);
+    return [{ result: details.args.length === 1 ? chosen : true }];
+  };
+  try {
+    answers = {
+      personal_items: {type: "identities", origin: ORIGIN, hello: true, items: [{id: "item-1", title: "Test ID", locked: true}]},
+      personal_fill: {type: "personal_fill", origin: ORIGIN, value: "T1234567"},
+    };
+    const choice = {kind: "frame-personal-fill", group: "documents", offer: "offer-1", id: "item-1"};
+    asked.length = 0;
+    await t.page(choice);
+    assert.equal(asked.length, 0);
+    await t.frame({...choice, group: "bank"});
+    assert.equal(asked.length, 0);
+    await t.frame(choice);
+    assert.deepEqual(asked.at(-1), {type: "personal_fill", url: ORIGIN + "/sign-in", field: "passport", id: "item-1", hello: true});
+    assert.deepEqual(scripts.at(-1).target, {tabId: t.id, frameIds: [0]});
+    assert.deepEqual(scripts.at(-1).args, ["offer-1", ORIGIN, "target-1", "passport", "T1234567"]);
+    answers.personal_fill = {type: "error", code: "item_locked"};
+    scripts.length = 0;
+    await t.frame(choice);
+    assert.equal(scripts.length, 1, "the field was inspected but received no value");
+  } finally {
+    chrome.scripting.executeScript = original;
+  }
+});
+
 test("a code for a site whose certificate Windows refused waits for the extension's window", async () => {
   answers = {
     logins: { ...LOGINS, items: [{ ...LOGINS.items[0], has_code: true }] },
