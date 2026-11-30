@@ -49,6 +49,8 @@ never use the apps with real passwords yet.
   second instead of up to a second after it.
 - **A double click on the extension's eye** no longer shows a code that keeps coming back
   after it is hidden.
+- **One-time codes follow the certificate check:** on a site whose certificate Windows doesn't
+  trust, the extension fills a code only after "Fill anyway", as it does a password or card.
 
 ## [0.6.0] - 2026-11-29
 

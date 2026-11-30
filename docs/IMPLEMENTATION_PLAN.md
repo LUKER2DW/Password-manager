@@ -1556,6 +1556,11 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   password or code was on its way showed it twice, and the first one's clock kept writing the
   code back after the eye hid it (and a password's timer took the eye from the second); the
   eye now ignores clicks while it asks, and what was shown goes before it shows again.
+- ✅ U79. A one-time code follows U61's certificate check: on a site whose certificate Windows
+  refused, the `code` request is answered `untrusted_certificate` until the person chooses
+  "Fill anyway" in the extension's window (`anyway`, the same choice the password's fill
+  uses); the inline frame sends the person to that window. Tests in `service.rs` and
+  `background.test.mjs`.
 
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 

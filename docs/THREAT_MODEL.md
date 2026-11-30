@@ -387,6 +387,12 @@ On top of that:
   written to the security log. Residual risk: what is open is open; a program reading the
   app's memory during that one use reads that secret, and the item lock with the master
   password as its check is a rule of the app, not encryption.
+- A site whose certificate Windows refuses (self-signed, expired, another name; the app looks
+  once per site and run, `vault_platform::site_check`, on by default): the extension warns,
+  and the app gives no password, card or one-time code for that page until the person says
+  "Fill anyway" in the extension's own window (for that window only). The code is held back
+  too: a page in the middle relays a code as it is typed, so it is worth as much as the
+  password while it lasts.
 - The browser extension stores no secrets; it asks the native app for each credential. The
   app decides whether the page's origin is the login's, and announces every fill. Logins are
   picked in the extension's own window or in a small frame under a sign-in field.
