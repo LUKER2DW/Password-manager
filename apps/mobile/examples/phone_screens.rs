@@ -801,7 +801,37 @@ fn main() {
         "settings-security-synced",
         "Security for a vault that syncs: removing this phone's copy after 10 failed tries",
     );
+    app.set_can_remove_after(false);
+    // A full page of the log (ten lines, two lines of detail each) and the pages under it.
+    let full: Vec<_> = (0..10)
+        .map(|i| {
+            if i % 3 == 0 {
+                line(16, "2026-11-27 21:14", "github.com", "GitHub", "login")
+            } else {
+                line(1, "2026-11-27 08:03", "", "", "device")
+            }
+        })
+        .collect();
+    app.set_security_log(slint::ModelRc::new(slint::VecModel::from(full)));
+    app.set_security_log_pages(3);
+    app.set_security_log_page(1);
     tall(&mut camera, 1.0);
+    camera.shot_scrolled(
+        "settings-security-log-pages",
+        "A full page of the security log, scrolled to its end: ‹ Newer, the page, Older ›",
+    );
+    // Back to the top, with the three lines the other shots show.
+    for _ in 0..14 {
+        camera.drag(140.0, 700.0);
+    }
+    app.set_security_log(slint::ModelRc::new(slint::VecModel::from(vec![
+        line(16, "2026-11-27 21:14", "github.com", "GitHub", "login"),
+        line(2, "2026-11-27 21:12", "", "", "password"),
+        line(1, "2026-11-27 08:03", "", "", "device"),
+    ])));
+    app.set_security_log_pages(2);
+    app.set_security_log_page(0);
+    app.set_can_remove_after(true);
     app.invoke_ask(21);
     camera.shot(
         "settings-remove-after",
