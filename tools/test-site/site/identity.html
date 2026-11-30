@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Identity and address · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Identity and address</h1>
+<p class="lead">A person's details with the standard <code>autocomplete</code> names, and the
+Brazilian documents a site asks for. The answer shows what was sent; nothing is kept.</p>
+
+<form class="card" method="post" action="/identity">
+<h2>The person</h2>
+<label>Full name
+<input name="name" autocomplete="name">
+</label>
+<div class="row">
+<label>First name
+<input name="given-name" autocomplete="given-name">
+</label>
+<label>Last name
+<input name="family-name" autocomplete="family-name">
+</label>
+</div>
+<label>Birth date
+<input type="date" name="bday" autocomplete="bday">
+</label>
+<div class="row">
+<label>Email
+<input type="email" name="email" autocomplete="email">
+</label>
+<label>Mobile
+<input type="tel" name="tel" autocomplete="tel">
+</label>
+</div>
+
+<h2>Documents</h2>
+<div class="row">
+<label>CPF
+<input name="cpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14">
+</label>
+<label>RG
+<input name="rg" placeholder="MG-00.000.000">
+</label>
+</div>
+<div class="row">
+<label>RG issued by
+<input name="rg-issuer" placeholder="SSP">
+</label>
+<label>Driving licence (CNH)
+<input name="cnh" inputmode="numeric">
+</label>
+</div>
+<label>Passport
+<input name="passport">
+</label>
+
+<h2>Address</h2>
+<div class="row">
+<label>CEP
+<input name="postal-code" autocomplete="postal-code" inputmode="numeric" placeholder="00000-000" maxlength="9">
+</label>
+<label>Number
+<input name="address-number" placeholder="1000">
+</label>
+</div>
+<label>Street
+<input name="address-line1" autocomplete="address-line1">
+</label>
+<label>Complement
+<input name="address-line2" autocomplete="address-line2">
+</label>
+<label>Neighbourhood
+<input name="neighbourhood" autocomplete="address-level3">
+</label>
+<div class="row">
+<label>City
+<input name="city" autocomplete="address-level2">
+</label>
+<label>State
+<select name="state" autocomplete="address-level1">
+<option value="">—</option>
+<option>AC</option><option>AL</option><option>AP</option><option>AM</option><option>BA</option>
+<option>CE</option><option>DF</option><option>ES</option><option>GO</option><option>MA</option>
+<option>MT</option><option>MS</option><option>MG</option><option>PA</option><option>PB</option>
+<option>PR</option><option>PE</option><option>PI</option><option>RJ</option><option>RN</option>
+<option>RS</option><option>RO</option><option>RR</option><option>SC</option><option>SP</option>
+<option>SE</option><option>TO</option>
+</select>
+</label>
+</div>
+<label>Country
+<select name="country" autocomplete="country">
+<option value="">—</option>
+<option value="BR">Brazil</option>
+<option value="PT">Portugal</option>
+<option value="US">United States</option>
+</select>
+</label>
+
+<h2>Work</h2>
+<div class="row">
+<label>Company
+<input name="organization" autocomplete="organization">
+</label>
+<label>Job title
+<input name="organization-title" autocomplete="organization-title">
+</label>
+</div>
+<button>Send</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

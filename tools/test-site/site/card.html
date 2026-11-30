@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payment card · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Checkout</h1>
+<p class="lead">Test cards only (4111 1111 1111 1111, 5555 5555 5555 4444…). Nothing is charged;
+the answer shows what was sent, the number and the security code masked.</p>
+
+<form class="card" method="post" action="/card">
+<h2>Card, expiry in one field</h2>
+<label>Name on the card
+<input name="cc-name" autocomplete="cc-name">
+</label>
+<label>Card number
+<input name="cc-number" autocomplete="cc-number" inputmode="numeric" maxlength="23" placeholder="0000 0000 0000 0000">
+</label>
+<div class="row">
+<label>Expiry
+<input name="cc-exp" autocomplete="cc-exp" placeholder="MM/YY" maxlength="7">
+</label>
+<label>Security code
+<input name="cc-csc" autocomplete="cc-csc" inputmode="numeric" maxlength="4">
+</label>
+</div>
+<button>Pay R$ 1,00</button>
+</form>
+
+<form class="card" method="post" action="/card">
+<h2>Card, expiry split, billing address</h2>
+<div class="row">
+<label>First name on the card
+<input name="cc-given-name" autocomplete="cc-given-name">
+</label>
+<label>Last name on the card
+<input name="cc-family-name" autocomplete="cc-family-name">
+</label>
+</div>
+<label>Card number
+<input name="cardnumber" autocomplete="cc-number" inputmode="numeric">
+</label>
+<div class="row">
+<label>Month
+<select name="cc-exp-month" autocomplete="cc-exp-month">
+<option value="">MM</option>
+<option>01</option><option>02</option><option>03</option><option>04</option><option>05</option><option>06</option>
+<option>07</option><option>08</option><option>09</option><option>10</option><option>11</option><option>12</option>
+</select>
+</label>
+<label>Year
+<select name="cc-exp-year" autocomplete="cc-exp-year">
+<option value="">YYYY</option>
+<option>2025</option><option>2026</option><option>2027</option><option>2028</option><option>2029</option>
+<option>2030</option><option>2031</option><option>2032</option><option>2033</option>
+</select>
+</label>
+<label>CVV
+<input name="cvv" autocomplete="cc-csc" inputmode="numeric" maxlength="4">
+</label>
+</div>
+<label>Billing CEP
+<input name="billing-postal-code" autocomplete="billing postal-code" inputmode="numeric">
+</label>
+<label>Billing street
+<input name="billing-address" autocomplete="billing address-line1">
+</label>
+<div class="row">
+<label>City
+<input name="billing-city" autocomplete="billing address-level2">
+</label>
+<label>State
+<input name="billing-state" autocomplete="billing address-level1">
+</label>
+</div>
+<button>Pay R$ 1,00</button>
+</form>
+
+<form class="card" method="post" action="/card">
+<h2>No hints</h2>
+<p class="note">Fields named like a payment form but without <code>autocomplete</code>.</p>
+<label>Card holder
+<input name="holder">
+</label>
+<label>Number
+<input name="number">
+</label>
+<div class="row">
+<label>Valid thru
+<input name="valid">
+</label>
+<label>CVC
+<input name="cvc">
+</label>
+</div>
+<button>Pay</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

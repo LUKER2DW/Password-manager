@@ -9,3 +9,6 @@ crates/core/data/eff_large_wordlist.txt -text
 *.keyfile binary
 # Test keys, kept byte for byte as openssl and ssh-keygen wrote them.
 crates/core/testdata/ssh/*.txt -text
+# Run on Linux servers: shell and Python scripts keep LF on every checkout.
+*.sh text eol=lf
+tools/test-site/serve.py text eol=lf

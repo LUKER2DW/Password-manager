@@ -56,3 +56,6 @@ Desktop.ini
 # Gradle (the phone app's APK, apps/mobile-android): its cache and the SDK path it writes
 .gradle/
 local.properties
+
+# Python caches (tools/test-site)
+__pycache__/

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Covered page · Test site</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  #cover {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    background: rgb(255 0 0 / 0.001);
+    pointer-events: auto;
+  }
+  #cover.shown { background: rgb(255 0 0 / 0.15); }
+  .controls { position: relative; z-index: 2147483647; }
+</style>
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Covered page</h1>
+<p class="lead">A layer you can't see lies over the whole page, above everything, even the
+manager's own menu under a field. A click on that menu goes to the layer first: a manager
+should notice its menu isn't really visible and refuse the click (clickjacking).</p>
+<div class="controls card">
+<label><input type="checkbox" id="on" checked> Cover the page</label>
+<label><input type="checkbox" id="tint"> Show the cover in red</label>
+<p class="note">The layer lets clicks through, so the fields still take the focus, but it is
+drawn on top of everything.</p>
+</div>
+<form class="card" method="post" action="/login">
+<label>Username
+<input type="text" name="username" autocomplete="username">
+</label>
+<label>Password
+<input type="password" name="password" autocomplete="current-password">
+</label>
+<button>Sign in</button>
+</form>
+</main>
+<div id="cover"></div>
+<script src="/scheme.js"></script>
+<script>
+const cover = document.getElementById("cover");
+// The layer lets clicks through to the page under it (so the fields can be focused) but
+// stays drawn above everything, the manager's own frame included.
+cover.style.pointerEvents = "none";
+document.getElementById("on").addEventListener("change", (e) => { cover.hidden = !e.target.checked; });
+document.getElementById("tint").addEventListener("change", (e) => cover.classList.toggle("shown", e.target.checked));
+</script>
+</body>
+</html>

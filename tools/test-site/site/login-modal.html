@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in in a dialog · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Sign in in a dialog</h1>
+<p class="lead">The fields don't exist until the button opens the dialog: the manager has to find
+fields that appear later, over the page.</p>
+<button id="open">Sign in</button>
+<dialog id="box">
+<form method="post" action="/login">
+<h2>Sign in</h2>
+<label>Email
+<input type="email" name="email" autocomplete="username">
+</label>
+<label>Password
+<input type="password" name="password" autocomplete="current-password">
+</label>
+<div class="row">
+<button>Sign in</button>
+<button type="button" class="plain" id="close">Cancel</button>
+</div>
+</form>
+</dialog>
+</main>
+<script src="/scheme.js"></script>
+<script>
+const box = document.getElementById("box");
+document.getElementById("open").addEventListener("click", () => box.showModal());
+document.getElementById("close").addEventListener("click", () => box.close());
+</script>
+</body>
+</html>

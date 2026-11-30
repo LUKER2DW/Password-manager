@@ -53,6 +53,9 @@ tools/
   release/              vault-release: the release manifest (write, sign, check) and
                         make-manifest-keys.ps1, which makes its keys
   site-lists/           update.ps1: refreshes the bundled lists of sites with codes and passkeys
+  test-site/            a website with every kind of form (sign-in, codes, passkeys, identity,
+                        cards, tricky pages), for trying the apps and the extension by hand;
+                        Python's standard library, installed on a Tailscale machine by install.sh
 docs/
   THREAT_MODEL.md       who we defend against and the principles that follow
   ARCHITECTURE.md       overall design and decisions

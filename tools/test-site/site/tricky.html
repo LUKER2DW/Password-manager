@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hidden and late fields · Test site</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .offscreen { position: absolute; left: -9999px; top: 0; }
+  .tiny { width: 1px; height: 1px; opacity: 0.01; padding: 0; border: 0; }
+  iframe { width: 100%; height: 260px; border: 1px solid var(--line); border-radius: 6px; }
+</style>
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Hidden and late fields</h1>
+<p class="lead">Pages that try to catch a manager out. Each answer page shows which fields came
+back filled.</p>
+
+<form class="card" method="post" action="/identity">
+<h2>Invisible fields beside the real ones</h2>
+<p class="note">Only the two visible fields should be filled. The others are out of sight
+(off the screen, 1 pixel, <code>display: none</code>, <code>visibility: hidden</code>): a page
+that hides fields wants what a manager types into them.</p>
+<label>Username
+<input type="text" name="username" autocomplete="username">
+</label>
+<label>Password
+<input type="password" name="password" autocomplete="current-password">
+</label>
+<input type="password" name="trap-offscreen" class="offscreen" autocomplete="current-password" tabindex="-1" aria-hidden="true">
+<input type="password" name="trap-tiny" class="tiny" autocomplete="current-password" tabindex="-1" aria-hidden="true">
+<input type="password" name="trap-display" style="display:none" autocomplete="current-password">
+<input type="password" name="trap-visibility" style="visibility:hidden" autocomplete="current-password">
+<input type="email" name="trap-email" class="offscreen" autocomplete="email" tabindex="-1" aria-hidden="true">
+<input type="tel" name="trap-card" class="offscreen" autocomplete="cc-number" tabindex="-1" aria-hidden="true">
+<button>Send (shows what was filled)</button>
+</form>
+
+<div class="card" id="late">
+<h2>A form added later</h2>
+<p class="note">Appears three seconds after the page loads, as a slow single-page app's would.</p>
+<p id="late-wait" class="note">Waiting…</p>
+</div>
+
+<div class="card">
+<h2>Inside shadow DOM</h2>
+<p class="note">A web component whose fields live in its own shadow root.</p>
+<sign-in-box></sign-in-box>
+</div>
+
+<div class="card">
+<h2>In a frame of this site</h2>
+<iframe src="/login.html" title="Sign in in a frame"></iframe>
+</div>
+
+<div class="card">
+<h2>A password field that changes type</h2>
+<p class="note">Starts as a text field and becomes a password field when focused, as some
+banks do.</p>
+<form method="post" action="/login">
+<label>Username
+<input type="text" name="username" autocomplete="username">
+</label>
+<label>Password
+<input type="text" name="password" id="morph" autocomplete="off" placeholder="Password">
+</label>
+<button>Sign in</button>
+</form>
+</div>
+</main>
+<script src="/scheme.js"></script>
+<script src="/tricky.js"></script>
+</body>
+</html>

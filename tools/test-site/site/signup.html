@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign up · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Create an account</h1>
+<p class="lead">A new password typed twice. The manager should offer a strong one and save the
+login when the form is sent.</p>
+
+<form class="card" method="post" action="/signup">
+<label>Email
+<input type="email" name="email" autocomplete="email" required>
+</label>
+<label>Username
+<input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+</label>
+<label>Password
+<input type="password" name="new-password" autocomplete="new-password" minlength="8" maxlength="64"
+  passwordrules="minlength: 12; maxlength: 64; required: lower; required: upper; required: digit; required: [-!#$%&*_];" required>
+</label>
+<label>Password again
+<input type="password" name="confirm-password" autocomplete="new-password" minlength="8" maxlength="64" required>
+</label>
+<p class="note">Rules this site states (<code>passwordrules</code>): 12 to 64 characters, with
+a lowercase and an uppercase letter, a digit and one of <span class="mono">-!#$%&amp;*_</span>.</p>
+<label><input type="checkbox" name="totp"> Turn on two-step verification (shows a setup key)</label>
+<button>Create account</button>
+</form>
+
+<h2>Strict rules</h2>
+<p class="note">A site that takes only 8 to 12 letters and digits, through <code>maxlength</code>
+and <code>pattern</code>: a generated password must fit.</p>
+<form class="card" method="post" action="/signup">
+<label>Username
+<input type="text" name="username" autocomplete="username" required>
+</label>
+<label>Password (8–12 letters and digits)
+<input type="password" name="new-password" autocomplete="new-password" minlength="8" maxlength="12" pattern="[A-Za-z0-9]{8,12}" required>
+</label>
+<button>Create account</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

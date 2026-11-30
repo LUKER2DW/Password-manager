@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card frame · Test site</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  body { background: transparent; }
+  .wrap { padding: 4px 10px; }
+  label { margin: 6px 0; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap"></div>
+<script>
+// The frame a payment company would serve: one field (?field=number|exp|csc) or all three.
+const fields = {
+  number: ["Card number", "cc-number", "numeric", 23],
+  exp: ["Expiry (MM/YY)", "cc-exp", "text", 7],
+  csc: ["Security code", "cc-csc", "numeric", 4],
+};
+const only = new URLSearchParams(location.search).get("field");
+const wrap = document.getElementById("wrap");
+for (const [key, [text, token, mode, max]] of Object.entries(fields)) {
+  if (only && only !== key) continue;
+  const label = document.createElement("label");
+  label.textContent = text;
+  const input = document.createElement("input");
+  input.name = key;
+  input.autocomplete = token;
+  input.inputMode = mode;
+  input.maxLength = max;
+  label.append(input);
+  wrap.append(label);
+}
+addEventListener("message", (e) => {
+  if (e.source !== parent || !e.data || e.data.kind !== "collect") return;
+  for (const input of wrap.querySelectorAll("input")) {
+    parent.postMessage({ kind: "filled", field: input.name, length: input.value.length }, e.origin);
+  }
+});
+</script>
+</body>
+</html>

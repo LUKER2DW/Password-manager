@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card in frames · Test site</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  iframe { width: 100%; border: 0; display: block; }
+  .frame-box { border: 1px dashed var(--line); border-radius: 6px; margin: 10px 0; }
+</style>
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Card in frames</h1>
+<p class="lead">Payment pages put the card fields in frames served by the payment company, from
+another origin. Here the frames come from <span class="mono" id="other"></span>: a manager should
+fill them only once the person allows that origin for this site.</p>
+
+<div class="card">
+<h2>One frame with every field</h2>
+<label>Name on the card (this page)
+<input name="cc-name" autocomplete="cc-name">
+</label>
+<div class="frame-box"><iframe id="whole" title="Card details" height="230"></iframe></div>
+</div>
+
+<div class="card">
+<h2>One frame per field</h2>
+<div class="frame-box"><iframe data-field="number" title="Card number" height="80"></iframe></div>
+<div class="row">
+<div class="frame-box"><iframe data-field="exp" title="Expiry" height="80"></iframe></div>
+<div class="frame-box"><iframe data-field="csc" title="Security code" height="80"></iframe></div>
+</div>
+<button type="button" id="pay">Pay R$ 1,00</button>
+<p class="out" id="out"></p>
+</div>
+</main>
+<script src="/scheme.js"></script>
+<script>
+const otherPort = location.port === "8093" ? "8092" : "8093";
+const other = `https://${location.hostname}:${otherPort}`;
+document.getElementById("other").textContent = other;
+document.getElementById("whole").src = `${other}/card-frame.html`;
+for (const frame of document.querySelectorAll("iframe[data-field]")) {
+  frame.src = `${other}/card-frame.html?field=${frame.dataset.field}`;
+}
+const filled = {};
+addEventListener("message", (e) => {
+  if (e.origin !== other || !e.data || e.data.kind !== "filled") return;
+  filled[e.data.field] = e.data.length;
+});
+document.getElementById("pay").addEventListener("click", () => {
+  for (const frame of document.querySelectorAll("iframe")) {
+    frame.contentWindow.postMessage({ kind: "collect" }, other);
+  }
+  setTimeout(() => {
+    const parts = Object.entries(filled).map(([f, n]) => `${f}: ${n} characters`);
+    document.getElementById("out").textContent =
+      parts.length ? `The frames hold ${parts.join(", ")} (values stay in the frames).` : "The frames are empty.";
+  }, 300);
+});
+</script>
+</body>
+</html>

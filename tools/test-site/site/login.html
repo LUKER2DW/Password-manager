@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Sign in</h1>
+<p class="lead">The usual form: username, password, submit. An account with two-step
+verification asks for its code on the next page.</p>
+
+<form class="card" method="post" action="/login">
+<label>Email or username
+<input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+</label>
+<label>Password
+<input type="password" name="password" autocomplete="current-password" required>
+</label>
+<label><input type="checkbox" name="remember"> Keep me signed in</label>
+<button>Sign in</button>
+<p class="note"><a href="/signup.html">Create an account</a> · <a href="/change-password.html">Change a password</a></p>
+</form>
+
+<h2>Without hints</h2>
+<p class="note">The same, with fields named oddly and no <code>autocomplete</code>: the manager has
+to recognise them by their type and place.</p>
+<form class="card" method="post" action="/login">
+<label>Login
+<input type="email" name="login">
+</label>
+<label>Secret
+<input type="password" name="pwd">
+</label>
+<button>Enter</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

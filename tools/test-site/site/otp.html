@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One-time codes · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>One-time codes</h1>
+<p class="lead">The account <b>totp-demo</b> (password <span class="mono">test-password-2</span>)
+takes the codes of the setup key <span class="mono">JBSWY3DPEHPK3PXP</span>. Save that key in
+the login and its code goes into these fields.</p>
+<p class="note mono small">otpauth://totp/Test%20site:totp-demo?secret=JBSWY3DPEHPK3PXP&amp;issuer=Test%20site</p>
+
+<form class="card" method="post" action="/login">
+<h2>All on one page</h2>
+<label>Username
+<input type="text" name="username" autocomplete="username" value="totp-demo">
+</label>
+<label>Password
+<input type="password" name="password" autocomplete="current-password">
+</label>
+<label>One-time code
+<input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9 ]*" maxlength="8">
+</label>
+<button>Sign in</button>
+</form>
+
+<form class="card" method="post" action="/login" id="split">
+<h2>Six boxes</h2>
+<p class="note">One digit per box, as banks do; a script joins them.</p>
+<input type="hidden" name="username" value="totp-demo">
+<label>Password
+<input type="password" name="password" autocomplete="current-password">
+</label>
+<div class="boxes" aria-label="One-time code">
+<input inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 1">
+<input inputmode="numeric" maxlength="1" aria-label="Digit 2">
+<input inputmode="numeric" maxlength="1" aria-label="Digit 3">
+<input inputmode="numeric" maxlength="1" aria-label="Digit 4">
+<input inputmode="numeric" maxlength="1" aria-label="Digit 5">
+<input inputmode="numeric" maxlength="1" aria-label="Digit 6">
+</div>
+<input type="hidden" name="code">
+<button>Sign in</button>
+</form>
+
+<form class="card" method="post" action="/login">
+<h2>The code on its own page</h2>
+<p class="note">Username and password here; the next page asks for the code alone.</p>
+<label>Username
+<input type="text" name="username" autocomplete="username" value="totp-demo">
+</label>
+<label>Password
+<input type="password" name="password" autocomplete="current-password">
+</label>
+<button>Next</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+<script>
+const split = document.getElementById("split");
+const boxes = [...split.querySelectorAll(".boxes input")];
+boxes.forEach((box, i) => {
+  box.addEventListener("input", () => {
+    // A whole code pasted or filled into the first box spreads over the others.
+    const digits = box.value.replace(/\D/g, "");
+    if (digits.length > 1) {
+      digits.slice(0, 6).split("").forEach((d, j) => { if (boxes[i + j]) boxes[i + j].value = d; });
+      boxes[Math.min(i + digits.length, 5)].focus();
+      return;
+    }
+    box.value = digits;
+    if (digits && boxes[i + 1]) boxes[i + 1].focus();
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Backspace" && !box.value && boxes[i - 1]) boxes[i - 1].focus();
+  });
+});
+split.addEventListener("submit", () => {
+  split.elements.code.value = boxes.map((b) => b.value).join("");
+});
+</script>
+</body>
+</html>

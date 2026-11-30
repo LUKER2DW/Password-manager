@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passkeys · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Passkeys</h1>
+<p class="lead">Browsers allow passkeys only on HTTPS with a valid certificate: use the
+<b>:8092</b> address. The site checks the challenge and the origin, not the signature.</p>
+<p class="warn" id="insecure" hidden>This page isn't a secure context here: passkeys won't work.
+Open it on :8092.</p>
+
+<div class="card">
+<h2>Create a passkey</h2>
+<label>Username
+<input type="text" id="reg-user" autocomplete="username" autocapitalize="none" spellcheck="false">
+</label>
+<button type="button" id="register">Create a passkey</button>
+<p class="out" id="reg-out"></p>
+</div>
+
+<div class="card">
+<h2>Sign in with a passkey</h2>
+<button type="button" id="login">Sign in with a passkey</button>
+<p class="out" id="login-out"></p>
+</div>
+
+<div class="card">
+<h2>Passkey in the username field</h2>
+<p class="note">Click the field: the browser (or the manager) offers the passkeys saved for this
+site in its list, beside the passwords (<code>autocomplete="username webauthn"</code>).</p>
+<label>Username
+<input type="text" id="cond-user" autocomplete="username webauthn" autocapitalize="none" spellcheck="false">
+</label>
+<p class="out" id="cond-out"></p>
+</div>
+</main>
+<script src="/scheme.js"></script>
+<script src="/passkeys.js"></script>
+</body>
+</html>

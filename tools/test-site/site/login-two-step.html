@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in, two steps · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Sign in, step 1</h1>
+<p class="lead">The username alone; the password comes on the next page, as many big sites do.</p>
+<form class="card" method="post" action="/login/username">
+<label>Email or username
+<input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+</label>
+<button>Next</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

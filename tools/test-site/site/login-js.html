@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in without a form · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Sign in without a form</h1>
+<p class="lead">No <code>&lt;form&gt;</code>: the fields are loose in the page and a script sends
+them with <code>fetch()</code>. Nothing is submitted, so saving has to notice the click.</p>
+<div class="card">
+<label>Username
+<input type="text" id="user" autocomplete="username" autocapitalize="none" spellcheck="false">
+</label>
+<label>Password
+<input type="password" id="pass" autocomplete="current-password">
+</label>
+<button type="button" id="go">Sign in</button>
+<p class="out" id="out"></p>
+</div>
+</main>
+<script src="/scheme.js"></script>
+<script>
+document.getElementById("go").addEventListener("click", async () => {
+  const out = document.getElementById("out");
+  const answer = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: document.getElementById("user").value,
+      password: document.getElementById("pass").value,
+    }),
+  });
+  const result = await answer.json();
+  out.textContent = result.ok ? `Signed in as ${result.name}.` : "Wrong username or password.";
+  out.className = "out " + (result.ok ? "" : "warn");
+  if (result.ok) {
+    // As single-page apps do: the fields go away, the address changes.
+    history.pushState({}, "", "/login-js.html#signed-in");
+    document.getElementById("pass").value = "";
+  }
+});
+</script>
+</body>
+</html>
