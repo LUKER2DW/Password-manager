@@ -307,8 +307,8 @@ it starts, and the app (`controller/distribution.rs`) follows:
 | What changes Windows | as a loose copy: `.vault` files and the start at sign-in follow the program | off until turned on, then on that computer only; never takes over another copy's | `.vault` files follow the program at each start |
 | Told once | | what portable means, and its warning | that the installer or the portable zip would serve better |
 
-The installer puts the app, the `vault` command (optionally on PATH for every user) and the
-update service in `C:\Program Files\Vault`, where only an administrator can change them, with
+The installer puts the app, the `vault` command (if chosen, on by default; on PATH for every
+user if chosen too) and the update service in `C:\Program Files\Vault`, where only an administrator can change them, with
 a Start menu shortcut (and a desktop one if chosen), in English or Brazilian Portuguese. LZMA2
 in one solid block, only those three programs and the licence. Its uninstaller stops and
 removes the service, the shortcuts, the PATH entry and the HKLM keys, `%ProgramData%\Vault`

@@ -5,13 +5,16 @@
 ;
 ; It installs for the whole computer into C:\Program Files\Vault (administrators only can change
 ; it, so a program running as the user can't replace Vault), with:
-;   - vault-desktop.exe (the app, also the browser extension's native host), vault.exe (the
-;     `vault` command, optionally on PATH) and vault-updater.exe (the update service);
+;   - vault-desktop.exe (the app, also the browser extension's native host) and
+;     vault-updater.exe (the update service), always;
+;   - vault.exe (the `vault` command) if chosen (on by default), and on PATH if chosen too
+;     (off by default); a later install without them removes them;
 ;   - the update service VaultUpdater (LocalSystem, started at boot), which installs new
 ;     releases (docs/ARCHITECTURE.md, "Three ways to run it"; THREAT_MODEL.md §2.2);
 ;   - HKLM\Software\Vault\InstallDir (how the app knows it is installed) and the machine-wide
 ;     update choices under HKLM\Software\Vault\Updates (kept as they are on an upgrade);
 ;   - a Start menu shortcut, and a desktop one if chosen.
+; An upgrade keeps the earlier install's choices (the update service's runs silently).
 ; The uninstaller removes all of it, and for the user who uninstalls, what the app registered
 ; for them (start at sign-in, .vault files, the browser extension's host, SSH_AUTH_SOCK) when it
 ; names this installation. Each user's own files (%LOCALAPPDATA%\vault) and vaults are kept.
@@ -92,8 +95,12 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 [CustomMessages]
 en.DesktopShortcut=Create a desktop shortcut
 ptbr.DesktopShortcut=Criar um atalho na área de trabalho
-en.CliOnPath=Add the vault command to PATH (for every user)
-ptbr.CliOnPath=Adicionar o comando vault ao PATH (para todos os usuários)
+en.CliGroup=The vault command:
+ptbr.CliGroup=O comando vault:
+en.Cli=Install the vault command (vault.exe)
+ptbr.Cli=Instalar o comando vault (vault.exe)
+en.CliOnPath=Add it to PATH (for every user)
+ptbr.CliOnPath=Adicioná-lo ao PATH (para todos os usuários)
 en.ServiceName=Vault update service
 ptbr.ServiceName=Serviço de atualização do Vault
 en.ServiceText=Looks for new releases of Vault on GitHub and installs them, signed by the project's key.
@@ -105,11 +112,14 @@ ptbr.ServiceFailed=Não foi possível configurar o serviço de atualização (sc
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
-Name: "clipath"; Description: "{cm:CliOnPath}"; Flags: unchecked
+; The `vault` command (on by default: earlier versions always installed it), and PATH only
+; with it. Never rename these: an upgrade finds the earlier choices by their names.
+Name: "cli"; Description: "{cm:Cli}"; GroupDescription: "{cm:CliGroup}"
+Name: "cli\path"; Description: "{cm:CliOnPath}"; Flags: unchecked
 
 [Files]
 Source: "{#Bin}\vault-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\vault.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\vault.exe"; DestDir: "{app}"; Flags: ignoreversion; Tasks: cli
 Source: "{#Bin}\vault-updater.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
@@ -129,7 +139,11 @@ Root: HKLM; Subkey: "Software\Vault"; ValueType: string; ValueName: "InstallDir"
 Root: HKLM; Subkey: "Software\Vault\Updates"; ValueType: dword; ValueName: "CheckAutomatically"; ValueData: "1"; Flags: createvalueifdoesntexist
 Root: HKLM; Subkey: "Software\Vault\Updates"; ValueType: dword; ValueName: "InstallAutomatically"; ValueData: "1"; Flags: createvalueifdoesntexist
 ; The `vault` command on PATH, when chosen.
-Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: clipath; Check: NotOnPath(ExpandConstant('{app}'))
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: cli; Check: AddToPath
+
+[InstallDelete]
+; The `vault` command left out of this install: an earlier install's copy goes.
+Type: files; Name: "{app}\vault.exe"; Tasks: not cli
 
 [Run]
 Filename: "{app}\vault-desktop.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
@@ -143,6 +157,28 @@ const
   Directory = $10;
   ReparsePoint = $400;
 
+var
+  { Whether the install before this one (0.6.0) put the `vault` command on PATH, under the
+    task's former name `clipath`: read once at the start, before this install records its
+    own choices in the same place. }
+  PathBefore: Boolean;
+
+function InitializeSetup(): Boolean;
+var
+  Tasks: string;
+begin
+  PathBefore := RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{3194C592-B53E-4E41-A079-E020E2225604}_is1', 'Inno Setup: Selected Tasks', Tasks)
+    and (Pos(',clipath,', ',' + Lowercase(Tasks) + ',') > 0);
+  Result := True;
+end;
+
+{ The `vault` command on PATH: chosen now, or chosen under the former name before (an upgrade
+  that asks nothing keeps it). }
+function PathChosen(): Boolean;
+begin
+  Result := WizardIsTaskSelected('cli\path') or (WizardSilent() and WizardIsTaskSelected('cli') and PathBefore);
+end;
+
 { Whether `Dir` is not on the machine's PATH yet. }
 function NotOnPath(Dir: string): Boolean;
 var
@@ -152,6 +188,12 @@ begin
     Result := True
   else
     Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') = 0;
+end;
+
+{ Whether this install adds its folder to PATH: chosen, and not there yet. }
+function AddToPath(): Boolean;
+begin
+  Result := PathChosen() and NotOnPath(ExpandConstant('{app}'));
 end;
 
 { Runs a program of System32 and answers its exit code (-1 when it didn't start). }
@@ -197,14 +239,23 @@ end;
 { The last page says what the update service does. }
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if (CurPageID = wpSelectTasks) and PathBefore and WizardIsTaskSelected('cli') then
+    WizardSelectTasks('cli\path');
   if CurPageID = wpFinished then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + CustomMessage('UpdatesNote');
 end;
 
+procedure RemoveFromPath(); forward;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    { PATH left out of this install: an earlier install's entry goes. }
+    if not PathChosen() then
+      RemoveFromPath();
     SetUpService();
+  end;
 end;
 
 { Whether `Path` is a folder that is not a link (a junction or a symbolic link): the
