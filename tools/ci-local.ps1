@@ -116,7 +116,9 @@ try {
                 Remove-Item -Force $archive
                 throw "cargo-deny's download isn't the one pinned (SHA-256 $got)"
             }
-            tar -xzf $archive -C $dir --strip-components=1; Assert-Exit "tar"
+            # Windows' own tar: a GNU tar earlier on PATH (Git's) reads "C:" as a remote host.
+            & (Join-Path $env:SystemRoot "System32\tar.exe") -xzf $archive -C $dir --strip-components=1
+            Assert-Exit "tar"
             Remove-Item -Force $archive
         }
         & $exe --locked check advisories; Assert-Exit "cargo deny check advisories"

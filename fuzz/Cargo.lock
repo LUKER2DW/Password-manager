@@ -4242,6 +4242,7 @@ dependencies = [
  "notify",
  "png",
  "postcard",
+ "psl",
  "qrcode",
  "quick-xml",
  "raw-window-handle",
