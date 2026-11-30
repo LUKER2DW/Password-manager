@@ -37,6 +37,18 @@ never use the apps with real passwords yet.
   `--password-stdin`); `vault edit --totp ""` still removes a code.
 - **The installer no longer asks for a language:** it speaks Windows' own (Brazilian Portuguese
   or English); the app keeps its own language setting.
+- **The installer asks about the `vault` command:** whether to install it (on by default)
+  and whether to add it to PATH; installing again without them removes them, and an update
+  keeps your choices.
+- **Codes are moved by press and hold on the desktop:** hold a code's row for a moment and it
+  lifts; drag it up or down (the page scrolls at its edges) and let go. A click on the code
+  still copies it; Escape puts a held row back.
+- **The secure desktop shows what you type in the middle of its field,** growing to both
+  sides, each wrapped line centred.
+
+### Fixed
+- **The desktop's security log turns its pages:** ten lines a page, as on the phone, so
+  ‹ › show once it holds more than ten (they needed 26 before).
 
 ### Fixed
 - **The browser extension honours "One right answer lasts":** with a minute or five chosen in

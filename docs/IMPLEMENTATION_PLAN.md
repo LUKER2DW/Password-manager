@@ -1561,6 +1561,22 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   "Fill anyway" in the extension's window (`anyway`, the same choice the password's fill
   uses); the inline frame sends the person to that window. Tests in `service.rs` and
   `background.test.mjs`.
+- ✅ U80. The secure desktop's typed password in the middle of the field: what is typed grows
+  to both sides from the centre, a full line spans the field and the last of several lines is
+  centred under it; the cursor, a click that places it (its line's start left of the text,
+  its end right of it, the end below the last line) and the eye keep working (`TextGrid`).
+- ✅ U81. Codes on the desktop are moved by press and hold, as on the phone: still for 350 ms
+  (6 px of play) the row lifts with a shadow, follows the pointer, the others slide to make
+  room, letting go drops it there, Escape puts it back; near the list's top or bottom edge
+  (40 px) the page scrolls by itself. A click on the code still copies it; Copy, the eye and
+  the title's words are buttons of their own. No moving while searching.
+- ✅ U82. The installer asks whether to install the `vault` command (on by default) and
+  whether to put it on PATH (only with it, off by default); an install without them removes
+  an earlier one's, an upgrade keeps the earlier choices (0.6.0's PATH choice taken from its
+  former task name), and the uninstaller removes only what is there.
+- ✅ U83. The desktop's security log shows ten lines a page, as the phone does, so its ‹ Page
+  n of m › shows once the log holds more than ten; a line written while Settings shows it
+  joins it on the page being read.
 
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 
