@@ -97,6 +97,29 @@ jobs:
       - name: Tests
         run: cargo test -p vault-core -p vault-sync-wire --locked
 
+  fuzz-targets:
+    name: Fuzz targets compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+      # fuzz/ is outside the workspace, so nothing else here builds it: an API change in the
+      # crates broke two targets unseen until the nightly fuzz run. Checked on every push
+      # (stable, no sanitizer), the daily run only fuzzes.
+      - name: Check
+        run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
+      - name: Format
+        run: rustfmt --edition 2024 --check fuzz/fuzz_targets/*.rs
+
   linux-cli:
     name: The vault command on Linux
     runs-on: ubuntu-latest

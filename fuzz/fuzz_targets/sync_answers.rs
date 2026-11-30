@@ -32,10 +32,21 @@ fuzz_target!(|data: &[u8]| {
             if let Some(release) = Release::parse(rest) {
                 assert!(wire::parse_version(&release.version).is_some());
                 assert!(release.page.starts_with("https://github.com/"));
-                let _ = release.phone_package();
-                let _ = release.extension_package();
-                let _ = release.is_newer_than("0.4.7");
+                let _ = release.manifest_assets();
+                let _ = release.asset("vault.apk");
+                // What the fuzzer makes is never signed by a release key: refused, never taken.
+                let (manifest, signature) = rest.split_at(rest.len() / 2);
+                assert!(
+                    release
+                        .verify(manifest, signature, &wire::releases::RELEASE_KEYS)
+                        .is_err()
+                );
             }
+            let (manifest, signature) = rest.split_at(rest.len() / 2);
+            assert!(
+                wire::releases::verify_manifest(manifest, signature, &wire::releases::RELEASE_KEYS)
+                    .is_err()
+            );
         }
         2 => {
             if let Ok(listed) = vault_platform::sync::webdav::parse_listing(rest) {

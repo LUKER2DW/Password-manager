@@ -24,11 +24,16 @@ fuzz_target!(|data: &[u8]| {
                     let _ = serde_json::from_slice::<Request>(&opened.body);
                 }
             }
-            Envelope::Signed { counter, body, mac } => {
-                let _ = key.verify(counter, body.as_bytes(), &mac);
-                let _ = serde_json::from_str::<Request>(&body);
+            Envelope::PairCommit { commit } => {
+                if let Some(offer) = vault_browser::pairing::Offer::new(&commit) {
+                    let _ = offer.finish(&commit);
+                }
             }
-            _ => {}
+            // An older extension's signed request is only recognised and refused.
+            Envelope::Status
+            | Envelope::PairKey { .. }
+            | Envelope::Outdated
+            | Envelope::Invalid => {}
         },
         1 => {
             let _ = serde_json::from_slice::<Request>(rest);
