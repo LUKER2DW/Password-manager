@@ -7488,7 +7488,7 @@ impl Controller {
         state.icon_images.clear();
     }
 
-    /// Fetches icons for saved sites that don't have one yet, one site at a time.
+    /// Fetches icons for saved sites that don't have one yet, a few sites at a time.
     fn start_icon_fetch(&self) {
         let (hosts, runner) = {
             let state = self.state.borrow();
@@ -7554,14 +7554,17 @@ impl Controller {
             }
             Runner::Thread => {
                 std::thread::spawn(move || {
-                    for (key, source) in hosts {
-                        let icon = source.fetch();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
-                                controller.icon_fetched(key, icon);
-                            }
-                        });
-                    }
+                    favicon::fetch_many(
+                        hosts,
+                        || true,
+                        |key, icon| {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
+                                    controller.icon_fetched(key, icon);
+                                }
+                            });
+                        },
+                    );
                     let _ = slint::invoke_from_event_loop(|| {
                         if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
                             controller.icons_done();
@@ -7576,8 +7579,7 @@ impl Controller {
         if self.state.borrow().session.is_none() {
             return; // locked meanwhile: drop the result
         }
-        let found = icon.shows();
-        self.state.borrow_mut().icons.insert(key, icon);
+        let found = self.state.borrow_mut().icons.insert(key, icon);
         if found {
             self.refresh_list();
             if let Some((_, item)) = self.selected_item() {

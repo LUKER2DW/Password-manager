@@ -164,8 +164,7 @@ impl Controller {
         if self.state.borrow().session.is_none() {
             return; // locked meanwhile
         }
-        let found = icon.shows();
-        self.state.borrow_mut().icons.insert(key.clone(), icon);
+        let found = self.state.borrow_mut().icons.insert(key.clone(), icon);
         if found {
             self.save_icon_cache();
             self.refresh_list();
