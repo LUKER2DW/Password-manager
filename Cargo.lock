@@ -8324,6 +8324,7 @@ dependencies = [
  "notify",
  "png",
  "postcard",
+ "psl",
  "qrcode",
  "quick-xml 0.42.0",
  "raw-window-handle",
