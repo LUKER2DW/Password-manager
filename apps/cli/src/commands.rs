@@ -464,6 +464,8 @@ pub fn add(ctx: &Context, prompter: &mut Prompter, new: NewItem) -> Result<()> {
     };
     say!(ctx, "Added {} ({})", title, &id[..8]);
     if let Some(length) = generated {
+        // codeql[rust/cleartext-logging] Only the generated password's length and the item's
+        // short id are said, never the password itself.
         say!(
             ctx,
             "A {length}-character password was generated; use `vault show {} --copy` to use it.",
@@ -529,6 +531,8 @@ pub fn show(
             println!("  folder:    {folder}");
         }
         if !item.username.is_empty() {
+            // codeql[rust/cleartext-logging] The command's purpose: `vault show` gives the
+            // person who asked the item's username, which is not a secret.
             println!("  username:  {}", item.username);
         }
         if !item.password.as_str().is_empty() {

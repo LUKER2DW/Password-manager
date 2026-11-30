@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlparse
 
 COMMENT = re.compile(r"^\s*(?://|#|/\*|\*|--)\s*codeql\[([^\]]+)\]\s*[:\-–—]?\s*(.*)$")
 MIN_REASON_WORDS = 3
+PLAIN_COMMENT = re.compile(r"^\s*(?://|#|\*)")
 TEST_CFG = re.compile(r"^#\[cfg\((?:all\()?test\b")
 TOP_MODULE = re.compile(r"^(?:pub(?:\([\w:]+\))? )?mod \w+ \{\s*$")
 
@@ -95,6 +96,10 @@ def comment_above(lines: list[str], line: int) -> re.Match | None:
         found = COMMENT.match(text)
         if found:
             return found
+        # A review comment may run over several lines: its later lines are plain comments.
+        if PLAIN_COMMENT.match(text):
+            index -= 1
+            continue
         if not text.rstrip().endswith(("(", "[", ",")):
             return None
         index -= 1
