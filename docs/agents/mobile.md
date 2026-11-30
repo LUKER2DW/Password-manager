@@ -1,0 +1,50 @@
+# `apps/mobile` (vault-mobile) and `apps/mobile-android`
+
+<!-- Moved verbatim from AGENTS.md (2026-11-30). AGENTS.md links here; keep this file current. -->
+
+
+The phone app (Android first), see [docs/MOBILE.md](../../docs/MOBILE.md). `ui/app.slint` is the
+phone's layout and imports the desktop's `theme.slint`, `widgets.slint` and `icons.slint`
+(one design for both; `Theme.touch` sizes it for fingers). `src/controller.rs` wires it to the
+vault with the same rules as the desktop (secure fields, item lock, `changed_outside`-style
+save check, clipboard cleared). `src/tests.rs` runs it headless;
+`examples/phone_screens.rs` renders every screen to PNG. A change to a shared widget must
+look right in both apps' screenshots. The controller's submodules are `attempts.rs` (failed
+unlocks, the wait, removing the copy after 10 when chosen), `passwords.rs` (a new master
+password's review, the export's floor), `syncing.rs` (sync on
+the phone, updates from the server), `settings.rs` (vaults on the phone, fingerprint unlock,
+import, "Check this password"), `filling.rs` (autofill from the open vault),
+`attachments.rs` (files and SSH keys), `preview.rs` (previews of attached pictures, text and
+PDFs), `icons.rs` (website icons and the preset `glyph:` icons), `each_use.rs` (every use of a
+secret asks the phone's check first: a fingerprint, a face or the screen lock, else the item
+lock's PIN; an SSH private key asks every time), `sections.rs` (the item page's details,
+an identity's and an SSH key's sections, the setup key and its live code, the CEP look-up, a
+code linked to a login), `extra_fields.rs` (the editor's extra fields: added, renamed,
+hidden, removed; a hidden one typed in the secure field), `folders.rs`, `health.rs`
+(password health), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
+for other apps from the open vault), `security.rs` (the security log on the phone). `prefs.rs` is the
+phone's own settings file, `bio.rs` a vault's fingerprint unlock file, `autofill.rs` which
+logins belong to the app or site asking (and the drop box for logins saved while locked,
+the one-time code offered to a code's field), `asset_links.rs` whether a site lists an app for
+its sign-ins (Digital Asset Links, kept a day or an hour),
+`passkeys.rs` which passkeys answer a browser's page or an app through Android's Credential
+Manager and what they answer, and
+`system.rs` the `System` trait: what only Android does, implemented by the Android crate. The controller reaches the system only through
+`src/platform.rs` (the platform crate, or `src/platform/web.rs` in a browser), so the same
+code also runs as the web preview in `apps/mobile-web` (build: `apps/mobile-web/build.ps1`).
+
+`apps/mobile-android` is the APK: `src/lib.rs` starts Slint's Android backend with the same
+screens, `src/shell.rs` talks to the activity over JNI, `src/system.rs` is the `System` the
+controller asks, `src/autofill.rs` answers autofill and `src/passkeys.rs` the passkey
+provider. The Java side is in
+`java/org/passwordvault/phone/`: `VaultActivity` (Android's `NativeActivity` plus the file
+picker, "save as", Back, screenshots, updates), `Biometrics` (the Keystore key behind the
+fingerprint), `VaultAutofillService`, `AutofillActivity`, `Autofill`, `Fields` and `Place`
+(autofill, and who would receive a login), `VaultCredentialService`, `PasskeyActivity` and
+`Passkeys` (passkeys through the Credential Manager, Android 14+), `PdfPreview` and `Wipe`
+(previews of attached PDFs), `Updates` and `InstallReceiver` (updates), `Shield` (what every
+window of the app gets: other apps' overlays hidden, accessibility tools only). `res/` holds
+the launcher icon and the words and layouts of autofill and the passkey provider. Build:
+`apps/mobile-android/build.ps1` (docs/MOBILE.md §7.2), which runs `check-library.ps1` (the
+native library loads on Android 12, the oldest it installs on) and `check-manifest.ps1` (the
+built APK's manifest keeps its protections and opens nothing else); the release runs both.
