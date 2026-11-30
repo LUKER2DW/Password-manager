@@ -5363,3 +5363,7 @@ msgstr "Manter separados"
 msgctxt "PhoneWindow"
 msgid "The app's package name, as its page in the store shows it after id=. Nothing fills in that app yet: the first time you sign in there, save the login when Android asks. Android then shows the app's signature, and from then on this login fills in that app only."
 msgstr "O nome de pacote do app, como a página dele na loja mostra depois de id=. Nada é preenchido nesse app ainda: na primeira vez que você entrar nele, salve o login quando o Android perguntar. O Android então mostra a assinatura do app, e a partir daí este login é preenchido só nesse app."
+
+msgctxt "PhoneWindow"
+msgid "Nothing changes on the phone itself: this version fixes the browser extension, the computer's app and the sync server your phone syncs through."
+msgstr "Nada muda no próprio celular: esta versão corrige a extensão do navegador, o app do computador e o servidor de sincronização pelo qual o seu celular sincroniza."
