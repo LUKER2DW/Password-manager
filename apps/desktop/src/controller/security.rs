@@ -9,10 +9,11 @@ use vault_core::Vault;
 use vault_platform::security_log::{Event, Line, SecurityLog, gave, kind};
 
 use super::{Controller, view};
-use crate::ui::SecurityLine;
+use crate::ui::{Panel, SecurityLine};
 
-/// Lines on one page of the log.
-const PAGE: usize = 25;
+/// Lines on one page of the log: ten, as on the phone, so its ‹ › show once the log holds
+/// a little more than a screen.
+const PAGE: usize = 10;
 
 fn log_of(vault_id: &str) -> Option<SecurityLog> {
     SecurityLog::for_vault(vault_id).ok()
@@ -135,10 +136,14 @@ impl Controller {
         open.or_else(|| self.locked_vault_id())
     }
 
-    /// Adds `event` to this vault's log.
+    /// Adds `event` to this vault's log, and to the log on screen while Settings shows it
+    /// (on the same page, its lines moved one along).
     pub(super) fn log_event(&self, event: Event) {
         if let Some(id) = self.log_vault_id() {
             note(&id, &event);
+        }
+        if self.app().get_panel() == Panel::Settings && self.state.try_borrow_mut().is_ok() {
+            self.show_security_log();
         }
     }
 

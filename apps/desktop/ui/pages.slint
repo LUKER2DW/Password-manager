@@ -6165,13 +6165,60 @@ export component AuthenticatorPage inherits Rectangle {
     // A code held and dragged from place `from` to place `to` (only with no search: the
     // order is the whole list's).
     callback move-code(int, int);
-    // The code being dragged and where it would go (-1: none).
+    // Press and hold a row (a moment, the pointer still) and it lifts: it follows the pointer
+    // up and down, the others slide to make room, and letting go drops it there. A plain
+    // click on the code still copies it. Escape puts it back.
     property <int> drag-from: -1;
-    property <int> drag-to: -1;
+    property <length> drag-dy;
+    // Where the held row would go.
+    property <int> drag-to: root.drag-from < 0 ? -1
+        : max(0, min(root.rows.length - 1, root.drag-from + round(root.drag-dy / root.row-pitch)));
+    // The pointer's height in the page's visible part while a row is held: near its top or
+    // bottom edge the page scrolls by itself.
+    property <length> drag-pointer;
+    property <length> edge: 40px;
+    property <int> scroll-way: root.drag-from < 0 ? 0
+        : root.drag-pointer < root.edge ? -1
+        : root.drag-pointer > page.visible-height - root.edge ? 1 : 0;
     // One row and the space under it.
     property <length> row-pitch: 72px + 14px;
+    property <bool> can-move: root.search-text == "" && root.rows.length > 1;
 
-    ScrollView {
+    function drop-held(keep: bool) {
+        let from = root.drag-from;
+        let to = root.drag-to;
+        root.drag-from = -1;
+        root.drag-dy = 0px;
+        if (keep && from >= 0 && to >= 0 && to != from) {
+            root.move-code(from, to);
+        }
+    }
+
+    // A step of the page each tick while the held row's pointer is near an edge; the row keeps
+    // under the pointer.
+    Timer {
+        interval: 30ms;
+        running: root.scroll-way != 0;
+        triggered => {
+            let before = page.viewport-y;
+            page.viewport-y = max(min(0px, page.visible-height - page.viewport-height),
+                min(0px, page.viewport-y - root.scroll-way * 12px));
+            root.drag-dy += before - page.viewport-y;
+        }
+    }
+
+    // Escape while a row is held puts it back.
+    escape := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape && root.drag-from >= 0) {
+                root.drop-held(false);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    page := ScrollView {
         // No sideways scrolling: the page is as wide as the window, and what it holds wraps.
         content-width: self.visible-width;
         VerticalLayout {
@@ -6265,144 +6312,185 @@ export component AuthenticatorPage inherits Rectangle {
             if root.total > 0 && root.rows.length == 0: Prose {
                 text: @tr("Nothing matches “{}”.", root.search-text);
             }
-            for row[index] in root.rows: Rectangle {
+            for row[index] in root.rows: slot := Rectangle {
                 height: 72px;
-                border-radius: Theme.radius;
-                background: Theme.panel;
-                border-width: root.drag-to == index && root.drag-from != index ? 1px : 0px;
-                border-color: Theme.accent-stroke;
-                opacity: root.drag-from == index ? 0.55 : 1;
-                clip: true;
-                // Held and dragged up or down (anywhere on the row but its buttons): the code
-                // moves there when let go.
+                // The held row draws over the others.
+                z: root.drag-from == index ? 1 : 0;
+                // Where the row sits while another is held: it makes room for that one, which
+                // follows the pointer.
+                property <length> shift: root.drag-from < 0 ? 0px
+                    : index == root.drag-from ? root.drag-dy
+                    : root.drag-from < index && index <= root.drag-to ? -root.row-pitch
+                    : root.drag-to <= index && index < root.drag-from ? root.row-pitch
+                    : 0px;
+                // Under the row's buttons: a click on the code copies it; held still for a
+                // moment anywhere but on a button or the title, the row lifts.
                 mover := TouchArea {
-                    enabled: root.search-text == "" && root.rows.length > 1;
+                    property <bool> held;
+                    property <bool> on-code: !row.locked && self.mouse-x >= code-text.x
+                        && self.mouse-x < code-text.x + code-text.width;
                     mouse-cursor: root.drag-from == index ? MouseCursor.grabbing
-                        : self.has-hover && self.enabled ? MouseCursor.grab : MouseCursor.default;
-                    moved => {
-                        if self.pressed && (root.drag-from == index
-                            || abs(self.mouse-y - self.pressed-y) > 6px) {
-                            root.drag-from = index;
-                            root.drag-to = max(0, min(root.rows.length - 1,
-                                index + round((self.mouse-y - self.pressed-y) / root.row-pitch)));
-                        }
-                    }
+                        : self.on-code ? MouseCursor.pointer : MouseCursor.default;
                     pointer-event(event) => {
-                        if event.kind == PointerEventKind.up && root.drag-from == index {
-                            if root.drag-to >= 0 && root.drag-to != index {
-                                root.move-code(index, root.drag-to);
-                            }
-                            root.drag-from = -1;
-                            root.drag-to = -1;
-                        }
-                    }
-                }
-                // The time left as a line along the row's bottom, shorter each second (as in
-                // the browser extension).
-                if !row.locked: Rectangle {
-                    x: 0;
-                    y: parent.height - 2px;
-                    height: 2px;
-                    width: parent.width * max(0, min(1, row.left / max(1, row.period)));
-                    background: row.left <= 5 ? Theme.seal : row.left * 2 > row.period ? Theme.good : Theme.marker;
-                    animate width { duration: 1s; }
-                }
-                // The grip: says the row can be dragged, shown while the pointer is over it.
-                if mover.enabled && (mover.has-hover || root.drag-from == index): Path {
-                    x: 3px;
-                    y: (parent.height - 14px) / 2;
-                    width: 6px;
-                    height: 14px;
-                    viewbox-width: 6;
-                    viewbox-height: 14;
-                    fill: Theme.faint;
-                    commands: "M1 1 a1 1 0 1 0 0.01 0 M5 1 a1 1 0 1 0 0.01 0 M1 7 a1 1 0 1 0 0.01 0 M5 7 a1 1 0 1 0 0.01 0 M1 13 a1 1 0 1 0 0.01 0 M5 13 a1 1 0 1 0 0.01 0";
-                }
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 10px;
-                    spacing: 14px;
-                    VerticalLayout {
-                        alignment: center;
-                        ItemIcon {
-                            icon: row.icon;
-                            has-icon: row.has-icon;
-                            initial: row.initial;
-                            tint: row.tint;
-                            kind: row.kind;
-                            glyph: row.glyph;
-                            glyph-color: row.glyph-color;
-                            glyph-bg: row.glyph-bg;
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 3px;
-                        horizontal-stretch: 1;
-                        title-text := Text {
-                            text: row.title;
-                            font-size: Theme.body;
-                            font-weight: 600;
-                            color: title-touch.has-hover ? Theme.accent-stroke : Theme.ink;
-                            overflow: elide;
-                            title-touch := TouchArea {
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => { root.open-item(index); }
+                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            self.held = false;
+                            if (root.can-move && root.drag-from < 0) {
+                                hold.running = true;
+                                hold.restart();
                             }
                         }
-                        Text {
-                            text: row.subtitle;
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            overflow: elide;
+                        if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                            hold.running = false;
+                            if (root.drag-from == index) {
+                                root.drop-held(event.kind == PointerEventKind.up);
+                            }
                         }
                     }
-                    if row.locked: VerticalLayout {
-                        alignment: center;
-                        FieldIcon { name: "lock"; size: 18px; }
-                    }
-                    Text {
-                        text: row.locked || !row.shown ? "••• •••" : row.code;
-                        accessible-label: @tr("One-time code: shown on screen, not read aloud");
-                        font-family: Theme.mono-font;
-                        font-size: Theme.title;
-                        color: row.locked ? Theme.faint : !row.shown ? Theme.graphite : row.left <= 5 ? Theme.seal : Theme.ink;
-                        vertical-alignment: center;
-                        // A click on the code copies it, as Copy does.
-                        if !row.locked: TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.copy-code(index); }
+                    moved => {
+                        if (root.drag-from == index) {
+                            root.drag-dy = self.mouse-y - self.pressed-y;
+                            root.drag-pointer = slot.y + page.viewport-y + self.mouse-y;
+                        } else if (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                            hold.running = false;
                         }
                     }
-                    // The time left right by the code, then its pie, as on the phone.
-                    if !row.locked: HorizontalLayout {
-                        spacing: 6px;
-                        Text {
-                            width: 30px;
-                            text: @tr("{} s", row.left);
-                            font-size: Theme.small;
-                            color: row.left <= 5 ? Theme.seal : Theme.graphite;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
+                    clicked => {
+                        if (!self.held && !row.locked && self.pressed-x >= code-text.x
+                            && self.pressed-x < code-text.x + code-text.width) {
+                            root.copy-code(index);
+                        }
+                    }
+                }
+                hold := Timer {
+                    interval: 350ms;
+                    running: false;
+                    triggered => {
+                        self.running = false;
+                        if (mover.pressed && root.drag-from < 0 && root.can-move) {
+                            mover.held = true;
+                            root.drag-dy = 0px;
+                            root.drag-pointer = slot.y + page.viewport-y + mover.mouse-y;
+                            root.drag-from = index;
+                            escape.focus();
+                        }
+                    }
+                }
+                card := Rectangle {
+                    y: slot.shift;
+                    width: parent.width;
+                    height: parent.height;
+                    border-radius: Theme.radius;
+                    background: Theme.panel;
+                    clip: true;
+                    drop-shadow-blur: root.drag-from == index ? 18px : 0px;
+                    drop-shadow-offset-y: root.drag-from == index ? 6px : 0px;
+                    drop-shadow-color: #00000066;
+                    animate y { duration: root.drag-from == index ? 0ms : 160ms; easing: ease-out; }
+                    // The time left as a line along the row's bottom, shorter each second (as in
+                    // the browser extension).
+                    if !row.locked: Rectangle {
+                        x: 0;
+                        y: parent.height - 2px;
+                        height: 2px;
+                        width: parent.width * max(0, min(1, row.left / max(1, row.period)));
+                        background: row.left <= 5 ? Theme.seal : row.left * 2 > row.period ? Theme.good : Theme.marker;
+                        animate width { duration: 1s; }
+                    }
+                    // The grip: says the row can be dragged, shown while the pointer is over it.
+                    if root.can-move && (mover.has-hover || root.drag-from == index): Path {
+                        x: 3px;
+                        y: (parent.height - 14px) / 2;
+                        width: 6px;
+                        height: 14px;
+                        viewbox-width: 6;
+                        viewbox-height: 14;
+                        fill: Theme.faint;
+                        commands: "M1 1 a1 1 0 1 0 0.01 0 M5 1 a1 1 0 1 0 0.01 0 M1 7 a1 1 0 1 0 0.01 0 M5 7 a1 1 0 1 0 0.01 0 M1 13 a1 1 0 1 0 0.01 0 M5 13 a1 1 0 1 0 0.01 0";
+                    }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            alignment: center;
+                            ItemIcon {
+                                icon: row.icon;
+                                has-icon: row.has-icon;
+                                initial: row.initial;
+                                tint: row.tint;
+                                kind: row.kind;
+                                glyph: row.glyph;
+                                glyph-color: row.glyph-color;
+                                glyph-bg: row.glyph-bg;
+                            }
                         }
                         VerticalLayout {
                             alignment: center;
-                            Countdown { size: 22px; left: row.left; period: row.period; }
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            title-text := Text {
+                                text: row.title;
+                                font-size: Theme.body;
+                                font-weight: 600;
+                                color: title-touch.has-hover ? Theme.accent-stroke : Theme.ink;
+                                overflow: elide;
+                                // Only on the title's words: the rest of the row lifts it.
+                                title-touch := TouchArea {
+                                    x: 0;
+                                    width: min(parent.width, title-text.preferred-width);
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.open-item(index); }
+                                }
+                            }
+                            Text {
+                                text: row.subtitle;
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                overflow: elide;
+                            }
                         }
-                    }
-                    if !row.locked: VerticalLayout {
-                        alignment: center;
-                        EyeButton {
-                            open: row.shown;
-                            clicked => { root.toggle-shown(index); }
+                        if row.locked: VerticalLayout {
+                            alignment: center;
+                            FieldIcon { name: "lock"; size: 18px; }
                         }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        QuietButton {
-                            text: @tr("Copy");
-                            enabled: !row.locked;
-                            clicked => { root.copy-code(index); }
+                        code-text := Text {
+                            text: row.locked || !row.shown ? "••• •••" : row.code;
+                            accessible-label: @tr("One-time code: shown on screen, not read aloud");
+                            font-family: Theme.mono-font;
+                            font-size: Theme.title;
+                            color: row.locked ? Theme.faint : !row.shown ? Theme.graphite : row.left <= 5 ? Theme.seal : Theme.ink;
+                            vertical-alignment: center;
+                        }
+                        // The time left right by the code, then its pie, as on the phone.
+                        if !row.locked: HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                width: 30px;
+                                text: @tr("{} s", row.left);
+                                font-size: Theme.small;
+                                color: row.left <= 5 ? Theme.seal : Theme.graphite;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Countdown { size: 22px; left: row.left; period: row.period; }
+                            }
+                        }
+                        if !row.locked: VerticalLayout {
+                            alignment: center;
+                            EyeButton {
+                                open: row.shown;
+                                clicked => { root.toggle-shown(index); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            QuietButton {
+                                text: @tr("Copy");
+                                enabled: !row.locked;
+                                clicked => { root.copy-code(index); }
+                            }
                         }
                     }
                 }

@@ -930,6 +930,26 @@ fn main() {
         "settings-full",
         "Settings → Security, whole: unlock protection level, Apply asks first",
     );
+    // A full page of the log (ten lines a page), the pages under it.
+    let full: Vec<_> = (0..10)
+        .map(|i| match i % 3 {
+            0 => line(3, "2026-11-27 21:14", "github.com", "GitHub", "login"),
+            1 => line(1, "2026-11-27 08:03", "", "", "device"),
+            _ => line(6, "2026-11-26 19:40", "", "", "vaultx"),
+        })
+        .collect();
+    app.set_security_log(slint::ModelRc::from(std::rc::Rc::new(
+        slint::VecModel::from(full),
+    )));
+    app.set_security_log_page(1);
+    app.set_security_log_pages(3);
+    camera
+        .window
+        .set_size(PhysicalSize::new(normal.width, normal.height * 4 + 200));
+    camera.shot(
+        "settings-security-log",
+        "Settings → Security: a full page of the security log, ten lines, then ‹ Page 2 of 3 ›",
+    );
     // The SSH agent on, Windows' own agent holding the usual pipe: the line to copy.
     camera
         .window
@@ -1401,6 +1421,69 @@ fn main() {
     camera.window.set_size(normal);
     app.invoke_open_authenticator();
     camera.shot("authenticator", "Authenticator: every one-time code, live");
+    {
+        // A row pressed and held, then moved down: it lifts and the others make room. Four
+        // codes for this shot (the demo vault has one), its own list put back after.
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let first = app.get_auth_rows().row_data(0).unwrap();
+        let rows: Vec<_> = [
+            ("GitHub", "octocat", 'G'),
+            ("Proton", "me@example.com", 'P'),
+            ("Bank", "Online banking", 'B'),
+            ("Cloud", "admin", 'C'),
+        ]
+        .into_iter()
+        .map(|(title, subtitle, initial)| vault_desktop::ui::AuthRow {
+            title: title.into(),
+            subtitle: subtitle.into(),
+            initial: initial.to_string().into(),
+            ..first.clone()
+        })
+        .collect();
+        // The page's once-a-second refresh would put the vault's own list back: it stops
+        // by itself once the page is left, and the page is shown again without it.
+        app.set_panel(vault_desktop::ui::Panel::Settings);
+        advance(1100);
+        app.set_panel(vault_desktop::ui::Panel::Authenticator);
+        app.set_auth_rows(slint::ModelRc::from(std::rc::Rc::new(
+            slint::VecModel::from(rows),
+        )));
+        advance(100);
+        let window = app.window();
+        let at = |y: f32| slint::LogicalPosition::new(560.0, y);
+        window.dispatch_event(WindowEvent::PointerMoved {
+            position: at(372.0),
+        });
+        window.dispatch_event(WindowEvent::PointerPressed {
+            position: at(372.0),
+            button: PointerEventButton::Left,
+        });
+        advance(400);
+        for step in 1..=10 {
+            window.dispatch_event(WindowEvent::PointerMoved {
+                position: at(372.0 + 11.0 * step as f32),
+            });
+            advance(20);
+        }
+        advance(200);
+        camera.shot(
+            "authenticator-held",
+            "Authenticator: a code held for a moment lifts, follows the pointer, the others make room",
+        );
+        // Escape puts it back: the demo's order stays.
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        window.dispatch_event(WindowEvent::KeyReleased {
+            text: slint::platform::Key::Escape.into(),
+        });
+        window.dispatch_event(WindowEvent::PointerReleased {
+            position: at(482.0),
+            button: PointerEventButton::Left,
+        });
+        advance(300);
+        app.invoke_open_authenticator();
+    }
     app.invoke_new_item();
     camera.shot(
         "authenticator-add",

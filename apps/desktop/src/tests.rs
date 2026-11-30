@@ -2075,7 +2075,12 @@ fn whole_app_flow_headless() {
 
     // ---- the security log: what was done here, newest first, no secret in it ----
     app.invoke_open_settings();
-    let log: Vec<crate::ui::SecurityLine> = app.get_security_log().iter().collect();
+    // Every page of it, ten lines each.
+    let mut log: Vec<crate::ui::SecurityLine> = Vec::new();
+    for _ in 0..app.get_security_log_pages() {
+        log.extend(app.get_security_log().iter());
+        app.invoke_security_log_turn(1);
+    }
     let kinds: Vec<i32> = log.iter().map(|line| line.kind).collect();
     assert_eq!(
         kinds[..2],
@@ -3560,6 +3565,76 @@ fn an_export_says_first_what_it_leaves_out_and_what_anyone_could_read() {
     assert!(app.get_export_asking());
     app.invoke_lock();
     assert!(!app.get_export_asking());
+}
+
+/// The security log shows ten lines a page with ‹ › past ten; a line written while Settings
+/// shows the second page joins it there, the page kept and the lines moved one along.
+#[test]
+fn the_security_log_turns_its_pages_ten_lines_each() {
+    use vault_platform::security_log::{Event, SecurityLog, kind};
+
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let key = SecretKey::generate().unwrap();
+    let path = dir.path().join("log.vault");
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let _cleanup = ForgetOnDrop(vault.id_hex());
+    secret_store::store(&vault.id_hex(), &key).unwrap();
+    let app = AppWindow::new().unwrap();
+    apply_sketches(&app);
+    let _controller = Controller::install(&app, path.clone(), Runner::Inline, None).unwrap();
+    crate::i18n::apply("en");
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(
+        app.get_screen(),
+        Screen::Vault,
+        "{}",
+        app.get_error_detail()
+    );
+
+    // The unlock, then eleven lines after it: twelve, two pages, newest first.
+    let log = SecurityLog::for_vault(&vault.id_hex()).unwrap();
+    for at in 1..=11 {
+        log.record(&Event::new(kind::EXPORTED, at).detail("json"))
+            .unwrap();
+    }
+    app.invoke_open_settings();
+    assert_eq!(app.get_security_log_pages(), 2);
+    assert_eq!(app.get_security_log_page(), 0);
+    assert_eq!(app.get_security_log().row_count(), 10);
+    assert_eq!(app.get_security_log().row_data(0).unwrap().kind, 6);
+    app.invoke_security_log_turn(1);
+    assert_eq!(app.get_security_log_page(), 1);
+    assert_eq!(app.get_security_log().row_count(), 2);
+    assert_eq!(
+        app.get_security_log().row_data(1).unwrap().kind,
+        1,
+        "the unlock, oldest"
+    );
+    app.invoke_security_log_turn(1);
+    assert_eq!(app.get_security_log_page(), 1, "no page past the last");
+
+    // The master password changed while page 2 shows: thirteen lines, still page 2, now
+    // three lines on it (one moved there from page 1).
+    type_into(&app, 5, PASSWORD);
+    type_into(&app, 6, NEW_PASSWORD);
+    type_into(&app, 7, NEW_PASSWORD);
+    app.invoke_change_password();
+    assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+    assert_eq!(app.get_security_log_pages(), 2);
+    assert_eq!(app.get_security_log_page(), 1);
+    assert_eq!(app.get_security_log().row_count(), 3);
+    app.invoke_security_log_turn(-1);
+    assert_eq!(app.get_security_log_page(), 0);
+    let first = app.get_security_log().row_data(0).unwrap();
+    assert_eq!(first.kind, i32::from(kind::PASSWORD_CHANGED));
+    // Opening Settings again starts at the newest page.
+    app.invoke_security_log_turn(1);
+    app.invoke_open_settings();
+    assert_eq!(app.get_security_log_page(), 0);
 }
 
 #[test]
