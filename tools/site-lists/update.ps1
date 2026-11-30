@@ -63,3 +63,56 @@ foreach ($domain in $sites.Keys) {
     }
 }
 Write-List 'sites-passkeys.txt' $passkeys
+
+# Brazil's banks: every participant of the STR with a COMPE code, from the Banco Central do
+# Brasil's open data (code, ISPB, names), so a bank account is named and drawn from its code
+# (crates/core/data/banks-br.txt, read by crates/core/src/bank.rs). Each line: the code, a tab,
+# the name, a tab, the bank's colour (#RRGGBB, for its monogram) and a tab and its website's
+# domain (for its icon, fetched only while Website icons is on): both from the short list
+# below for the banks most people have, empty for the others.
+$known = @{
+    '001' = @('Banco do Brasil', '#0038A8', 'bb.com.br')
+    '033' = @('Santander', '#EC0000', 'santander.com.br')
+    '041' = @('Banrisul', '#004B8D', 'banrisul.com.br')
+    '070' = @('BRB', '#0069B4', 'brb.com.br')
+    '077' = @('Banco Inter', '#FF7A00', 'inter.co')
+    '104' = @('Caixa', '#005CA9', 'caixa.gov.br')
+    '208' = @('BTG Pactual', '#051A3B', 'btgpactual.com')
+    '212' = @('Banco Original', '#00A868', 'original.com.br')
+    '237' = @('Bradesco', '#CC092F', 'bradesco.com.br')
+    '260' = @('Nubank', '#820AD1', 'nubank.com.br')
+    '323' = @('Mercado Pago', '#00B1EA', 'mercadopago.com.br')
+    '336' = @('C6 Bank', '#242424', 'c6bank.com.br')
+    '341' = @('Itaú Unibanco', '#EC7000', 'itau.com.br')
+    '380' = @('PicPay', '#21C25E', 'picpay.com')
+    '422' = @('Safra', '#1A2A4D', 'safra.com.br')
+    '748' = @('Sicredi', '#3FA110', 'sicredi.com.br')
+    '756' = @('Sicoob', '#003641', 'sicoob.com.br')
+}
+$answer = Invoke-WebRequest -Uri 'https://www.bcb.gov.br/content/estabilidadefinanceira/str1/ParticipantesSTR.csv' -UseBasicParsing -Headers @{ 'User-Agent' = 'site-list-update' }
+$text = [System.Text.Encoding]::UTF8.GetString($answer.RawContentStream.ToArray()).TrimStart([char] 0xFEFF)
+$banks = @{}
+foreach ($row in ($text | ConvertFrom-Csv)) {
+    $code = ([string] $row.'Número_Código').Trim()
+    if ($code -notmatch '^\d{3}$') { continue }
+    $name = (([string] $row.'Nome_Extenso').Trim() -replace '[\t\r\n]', ' ')
+    if (-not $name) { continue }
+    $look = $known[$code]
+    if ($look) { $banks[$code] = "$($look[0])`t$($look[1])`t$($look[2])" }
+    else { $banks[$code] = "$name`t`t" }
+}
+if ($banks.Count -lt 100) { throw "the Banco Central's list looks wrong: $($banks.Count) banks" }
+# The list is the Banco Central's database, under the ODbL: it says so at its head.
+$taken = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+$notice = @(
+    '# Brazil''s banks by their COMPE code: an extract (code and name) of the Banco Central do'
+    '# Brasil''s "Lista de Participantes do STR",'
+    '# https://www.bcb.gov.br/content/estabilidadefinanceira/str1/ParticipantesSTR.csv,'
+    '# licensed under the Open Data Commons Open Database License (ODbL) 1.0,'
+    '# https://opendatacommons.org/licenses/odbl/1-0/. This file is itself under the ODbL.'
+    "# Made by tools/site-lists/update.ps1 on $taken; colours and domains added for a few banks."
+)
+$sorted = $banks.Keys | Sort-Object -Culture '' | ForEach-Object { "$_`t$($banks[$_])" }
+$path = Join-Path $data 'banks-br.txt'
+[System.IO.File]::WriteAllText($path, ((($notice + $sorted) -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+Write-Host "banks-br.txt: $($banks.Count) banks"
