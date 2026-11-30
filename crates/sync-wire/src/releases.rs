@@ -12,7 +12,7 @@
 //! every file of the release (its name, size and SHA-256), and `manifest.json.minisig` is its
 //! signature, in minisign's format, by one of [`RELEASE_KEYS`]. The release workflow signs it
 //! with the primary key, which only a run that publishes gets, after the maintainer's approval
-//! (the `android-release` environment); the backup key never leaves the maintainer's computer.
+//! (the `release` environment); the backup key never leaves the maintainer's computer.
 //! The signed (trusted) comment names the version, `vault-release v<version>`, and the
 //! manifest's version, that comment and the release's tag must all agree ([`Release::verify`]).
 //! A file is taken only as the manifest lists it ([`Verified::phone_package`],
@@ -29,15 +29,23 @@ use crate::{AppRelease, MAX_APP_BYTES, parse_version};
 pub const REPOSITORY: &str = "LUKER2DW/Password-manager";
 
 /// The public keys whose signature on a release manifest the apps take (minisign's form, the
-/// second line of its `.pub` file): the primary, which signs every release in the release
-/// workflow, and the backup, which stays on the maintainer's computer to replace the primary if
-/// it ever leaks. One valid signature by either is enough. A change of keys is a release of its
+/// second line of its `.pub` file): a primary, which signs releases in the release workflow,
+/// and a backup, which stays on the maintainer's computer to replace the primary if it ever
+/// leaks. One valid signature by any of them is enough. A change of keys is a release of its
 /// own, signed by a key the apps already take (docs/CODE_SIGNING.md); the test
 /// `the_trusted_keys_are_the_ones_pinned` names them by id, so none changes by accident.
-pub const RELEASE_KEYS: [&str; 2] = [
-    // Primary, key id E176CCB6F6ED2D5E.
+///
+/// 0.6.2 hands over to a new pair: it lists both pairs and is still signed by the first
+/// primary, so the apps that take it trust the new pair from then on; from 0.6.3 on the new
+/// primary signs, and the first pair leaves this list.
+pub const RELEASE_KEYS: [&str; 4] = [
+    // Primary (from 0.6.3 on), key id EB423350E50276A7.
+    "RWSndgLlUDNC6ypkHYrU6huKvBIjB1NkqPrNZAxeq8lqD5oFT7IiFAAl",
+    // Backup (from 0.6.3 on), key id 85CB38EE8FBA9218.
+    "RWQYkrqP7jjLhUn84WMsy9J3MR35vNcbUkWTCkss8Lx3G2fnMO9KOKet",
+    // First primary, which signs 0.6.2 and earlier, key id E176CCB6F6ED2D5E.
     "RWReLe32tsx24bYUvenBoZVNm003L9xbTNGaaXtyh5kDyZpELASGbiQ2",
-    // Backup, key id D1206EC499792B97.
+    // First backup, key id D1206EC499792B97.
     "RWSXK3mZxG4g0UHPMFIxmn8I8dgQY79re11UuU/brRlNNIkGS7O6GyNM",
 ];
 
@@ -1155,7 +1163,12 @@ mod tests {
     /// them): changing one fails here, so it can only be done on purpose, with this test.
     #[test]
     fn the_trusted_keys_are_the_ones_pinned() {
-        const PINNED: [&str; 2] = ["E176CCB6F6ED2D5E", "D1206EC499792B97"];
+        const PINNED: [&str; 4] = [
+            "EB423350E50276A7",
+            "85CB38EE8FBA9218",
+            "E176CCB6F6ED2D5E",
+            "D1206EC499792B97",
+        ];
         let ids: Vec<String> = RELEASE_KEYS
             .iter()
             .map(|key| {
@@ -1169,7 +1182,14 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, PINNED);
-        assert_ne!(RELEASE_KEYS[0], RELEASE_KEYS[1], "two keys, kept apart");
+        let mut distinct = ids.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(
+            distinct.len(),
+            RELEASE_KEYS.len(),
+            "every key a different one"
+        );
     }
 
     /// The desktop program is taken only as the signed manifest lists it: present in the
