@@ -30,7 +30,8 @@
 
 services:
   tailscale:
-    image: tailscale/tailscale:stable
+    # Pinned by digest (multi-arch index); Dependabot moves it.
+    image: tailscale/tailscale:stable@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
     hostname: vault
     restart: unless-stopped
     environment:
