@@ -54,7 +54,9 @@ pub fn explain(error: CoreError) -> anyhow::Error {
             exit::denied("wrong master password or Secret Key, or the vault file was modified")
         }
         CoreError::KeyChecksumMismatch => exit::denied("that key has a typo (checksum mismatch)"),
-        CoreError::InvalidKeyFormat => anyhow!("that does not look like a valid key"),
+        // A key typed wrong (the master password at the Secret Key's prompt, a part cut short)
+        // is a wrong key: refused, as docs/CLI.md §6 says, not a failure of the command.
+        CoreError::InvalidKeyFormat => exit::denied("that does not look like a valid key"),
         CoreError::KeyfileRequired => anyhow!(
             "this vault also needs its keyfile: pass --vault-keyfile <PATH> (or set VAULT_KEYFILE)"
         ),
@@ -540,6 +542,14 @@ pub fn read_vault_file(path: &Path) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_typed_wrong_is_refused() {
+        // The master password typed at the Secret Key's prompt: exit code 4, as a wrong key.
+        let typed = SecretKey::parse("e2e scripting master passphrase").unwrap_err();
+        assert_eq!(exit::code_of(&explain(typed)), 4);
+        assert_eq!(exit::code_of(&explain(CoreError::DecryptionFailed)), 4);
+    }
 
     #[test]
     fn times_read_as_the_apps_show_them() {
