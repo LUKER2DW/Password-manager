@@ -1604,12 +1604,19 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   capabilities, no new privileges, memory and process limits); Dependabot follows the compose
   files' images (`docker-compose`).
 - ✅ U89. Bank accounts, an item kind of their own (format v14, `vault_core::bank`): holder,
-  bank, IBAN and account number (hidden), BIC / SWIFT, branch, type, routing number, Pix key;
-  the IBAN's MOD 97 check and the BIC's shape. Editors, item pages and lists on the desktop
+  bank by COMPE code or BIC, IBAN, account number, branch, type, routing number, holder
+  document and multiple Pix keys. Transfer details are readable. The online and ATM passwords
+  stay hidden. Cards link to their accounts.
+  The editor checks the IBAN (MOD 97) and BIC format. Editors, item pages and lists on the desktop
   (Bank accounts in the sidebar) and the phone (the bank filter); the JSON and protected
   exports and KDBX read them back as bank accounts, CSV and CXF as fields. CPF and CNPJ check
   digits, and the shapes of an RG, a CNH and a passport number, for the fills that follow
   (`vault_core::identity`). Fixture `vault-v14.bin`; v13's upgraded on save (tests).
+
+- U90. Personal autofill in the extension and on Android. A document or bank selection
+  identifies one field. The desktop enforces verification before returning its value. The
+  phone confirms the recipient with the system prompt and rechecks the selected item.
+  Addresses include the house number, complement, neighbourhood and mobile number.
 
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 

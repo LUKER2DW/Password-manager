@@ -1193,6 +1193,19 @@ layers, the first that is there (`vault_platform::secure_desktop::ask_in_order`)
 > whatever the app decrypts. Complementary defenses outside the vault: passkeys or 2FA on important
 > accounts (so a stolen password is not enough) and general system hygiene.
 
+**Document and banking fields.** The extension offers these through its own window or its
+visibility-checked inline frame. A selection releases one validated value. The desktop checks
+the HTTPS origin, site rule, item kind, browser sharing policy and verification, including
+the configured lifetime of a successful check. The content script binds the selection to
+the original empty control, document, form and submission destinations. It checks these
+again before writing. A site can still read a value the person chooses to give it.
+
+On Android, the system confirmation names the recipient. The service accepts native hints
+for cards and addresses, and exact field names for documents and banking only in HTTPS web
+controls. The activity checks the signed caller, the selected control and its web origin
+again. Guarded items and items excluded from autofill are omitted. The app supplies neither
+a banking password nor a saved card security code.
+
 ## 4. Out of scope
 
 - OS compromise at administrator/kernel or firmware level (A9).

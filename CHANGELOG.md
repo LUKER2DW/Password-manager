@@ -14,11 +14,17 @@ until they update.
 
 ### Added
 - **Bank accounts:** a new kind of item on the desktop and the phone, with the account's
-  holder, bank, IBAN, BIC / SWIFT, account number, branch (agência), type, routing number and
-  Pix key. The IBAN and the account number stay hidden until you show them, and the item lock
-  covers them. They have their own list (Bank accounts in the sidebar, the bank button on the
+  holder, linked cards and separate passwords for online banking and the ATM. For Brazilian
+  accounts, the bank code identifies the institution. You can copy the branch, account number,
+  holder's CPF or CNPJ and each Pix key individually. International accounts support IBAN,
+  BIC / SWIFT and routing numbers. Accounts have their own list (Bank accounts in the sidebar, the bank button on the
   phone), and the JSON export, the protected export and KeePass files bring them back whole
   (CSV and CXF keep their details as fields).
+- The browser extension can fill document and bank fields after you select an item and
+  verify with Windows Hello or the item lock. Address fills also include the house number,
+  complement, neighbourhood and mobile number. On Android, an open vault can fill contact,
+  address and payment card fields, plus recognised document and bank fields in HTTPS web
+  views. Confirm with the phone before each fill. Enter the card security code yourself.
 - **`vault unlock` on Windows too:** on a computer without the desktop app (or with it
   closed), `vault unlock` keeps the vault open for your next commands, through a pipe only
   you and the same `vault.exe` can use; it locks after the idle minutes, with `vault lock`,

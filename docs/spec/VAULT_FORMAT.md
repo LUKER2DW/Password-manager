@@ -301,11 +301,13 @@ not read. So a v13 file is read as it is, and the first save writes v14; from th
 vault until they update (SYNC.md: a copy they cannot open is never merged).
 
 **Bank accounts (v14).** A `BankAccount` item keeps its details as custom fields with fixed
-names (`vault_core::bank`), as identities do: the holder in `username`, then the bank's name,
-IBAN, BIC / SWIFT, account number, branch (a Brazilian account's agência), account type,
-routing number and Pix key. The IBAN and the account number are `sensitive`, so the item lock
-covers them; the extension and Android's autofill fill them only after the person is verified
-(THREAT_MODEL.md, "Sensitive fills").
+names (`vault_core::bank`). The holder is in `username` and the online banking password
+is in the item's password. Brazilian accounts have `Account of` set to `BR` and can store a
+COMPE code, bank name, branch, account number, account type and the holder's CPF or CNPJ.
+Each Pix key has its own `Pix key` field. Their order is significant, with the primary key
+first. International accounts can store an IBAN, BIC and routing number. Transfer details
+are readable when the vault is open. The card and ATM password is a sensitive custom field.
+A linked card stores the account's item ID in its `Bank account` field.
 
 **Order of the codes (v13).** `code_order` lists the items whose one-time codes the person put
 in an order (held and dragged, on any device); codes not in it follow, by title. An id of an item

@@ -489,3 +489,15 @@ see its README). Settings → Appearance chooses "the phone's" (the phone's lang
 computer's, or the browser's in the web preview), English or Português, and the words change at
 once. The catalogue is checked by `cargo test -p vault-mobile i18n`: the template lists every
 text of the sources, and every text has a Portuguese one with the same placeholders.
+
+### Autofilling personal information
+
+With the vault open, focus an empty contact, address or card field in an app that supplies
+Android autofill hints. In an HTTPS web view, a recognised HTML field can also request an
+identity document or transfer detail. Choose the item and confirm the recipient on the
+system prompt. A selection fills one control. Guarded items are excluded. Card fills cover
+the holder, number and expiry. Type the security code yourself.
+
+For a device check, use the test site's `identity.html`, `card.html`, `documents.html`
+and `payments.html` over HTTPS. Check cancellation, a field with an existing value and
+a native text box named CPF with no hint. None should receive a document number.
