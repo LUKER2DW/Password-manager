@@ -18,6 +18,9 @@ layout.buildDirectory = file('../../target/gradle/vault-mobile-android')
 // The release key (make-release-key.ps1), which build.ps1 hands over through the environment
 // when it is there; without it, the Android debug key.
 def releaseStore = System.getenv('VAULT_SIGNING_STORE')
+// The release workflow builds the APK unsigned and signs it apart (sign-apk.ps1), with the
+// lineage of a rotated key, which Gradle's signing can't carry.
+def unsigned = System.getenv('VAULT_UNSIGNED') == '1'
 
 android {
     namespace 'org.passwordvault.phone'
@@ -67,7 +70,7 @@ android {
 
     buildTypes {
         release {
-            signingConfig releaseStore ? signingConfigs.vault : signingConfigs.trial
+            signingConfig unsigned ? null : (releaseStore ? signingConfigs.vault : signingConfigs.trial)
             minifyEnabled false
         }
     }

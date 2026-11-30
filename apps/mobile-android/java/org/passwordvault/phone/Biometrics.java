@@ -138,6 +138,10 @@ final class Biometrics {
                 | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
         builder.build().authenticate(new CancellationSignal(), main,
                 new BiometricPrompt.AuthenticationCallback() {
+                    // codeql[java/android/insecure-local-authentication] A presence check only:
+                    // it asks the person before a fill or a passkey from a vault already open
+                    // in this process, and unlocks nothing. Opening a vault goes through the
+                    // Keystore key with a CryptoObject (prompt, below).
                     @Override
                     public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
                         answer.done(new byte[0], null);

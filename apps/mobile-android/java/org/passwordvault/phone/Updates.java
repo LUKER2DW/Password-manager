@@ -17,14 +17,15 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.security.SecureRandom;
-import java.util.Arrays;
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Installing an update of the app. The app has checked that the file is the one its server
  * announced (size and SHA-256), which says nothing of who made it: here it has to be this app,
- * newer, and signed with the same certificate, before Android's installer gets it (Android
- * checks the signature again).
+ * newer, and signed with the same certificate, or with one the app's certificate signed over
+ * to (a rotation, SignerCheck), before Android's installer gets it (Android checks the
+ * signature again).
  *
  * The installer's answers come to {@link InstallReceiver}, which no other app can reach, through
  * the one PendingIntent the install session was committed with. Only the session started last,
@@ -115,18 +116,37 @@ final class Updates {
         } catch (PackageManager.NameNotFoundException e) {
             return NOT_THIS_APP;
         }
-        if (!sameSigners(here.signingInfo, update.signingInfo)) {
+        if (!takes(here.signingInfo, update.signingInfo)) {
             return OTHER_SIGNATURE;
         }
         return update.getLongVersionCode() > here.getLongVersionCode() ? null : NOT_NEWER;
     }
 
-    /** The very same certificates sign both (a change of certificate isn't taken from here). */
-    private static boolean sameSigners(SigningInfo one, SigningInfo other) {
-        Signature[] first = one == null ? null : one.getApkContentsSigners();
-        Signature[] second = other == null ? null : other.getApkContentsSigners();
-        return first != null && second != null && first.length > 0
-                && new HashSet<>(Arrays.asList(first)).equals(new HashSet<>(Arrays.asList(second)));
+    /**
+     * The update is signed by the app's own certificates, or by one the app's signed over to
+     * (SignerCheck): its proven signing history, which Android reads from the APK Signature
+     * Scheme v3 lineage and checks, holds the app's certificate.
+     */
+    private static boolean takes(SigningInfo here, SigningInfo update) {
+        if (here == null || update == null) {
+            return false;
+        }
+        List<byte[]> history = null;
+        if (!update.hasMultipleSigners() && update.hasPastSigningCertificates()) {
+            history = encoded(update.getSigningCertificateHistory());
+        }
+        return SignerCheck.takes(encoded(here.getApkContentsSigners()),
+                encoded(update.getApkContentsSigners()), history);
+    }
+
+    private static List<byte[]> encoded(Signature[] signatures) {
+        List<byte[]> list = new ArrayList<>();
+        if (signatures != null) {
+            for (Signature signature : signatures) {
+                list.add(signature.toByteArray());
+            }
+        }
+        return list;
     }
 
     private static synchronized void waitFor(int id, long number) {
