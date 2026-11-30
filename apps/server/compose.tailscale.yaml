@@ -11,6 +11,22 @@
 #        --address https://vault.<your-tailnet>.ts.net --no-pin
 #
 # A newer server: pull, then up -d again.
+#
+# Open to the whole internet instead (Tailscale Funnel, for devices that can't run Tailscale;
+# read docs/SERVER.md, "Running it publicly", first): allow Funnel for this machine in the
+# tailnet's policy (the "funnel" node attribute), then replace the "serve" config at the end of
+# this file with this one, which adds the AllowFunnel line, and run up -d again:
+#
+#   content: |
+#     {
+#       "TCP": { "443": { "HTTPS": true } },
+#       "Web": {
+#         "$${TS_CERT_DOMAIN}:443": {
+#           "Handlers": { "/": { "Proxy": "http://127.0.0.1:8750" } }
+#         }
+#       },
+#       "AllowFunnel": { "$${TS_CERT_DOMAIN}:443": true }
+#     }
 
 services:
   tailscale:
@@ -30,6 +46,16 @@ services:
     configs:
       - source: serve
         target: /config/serve.json
+    # In user space it needs no capability, and writes only its state (the volume) and /tmp
+    # (its control socket).
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 256m
+    pids_limit: 128
     logging:
       driver: local
       options:
@@ -50,6 +76,9 @@ services:
       - vault-data:/data
     environment:
       VAULT_SERVER_LISTEN: 127.0.0.1:8750
+      # Only Tailscale beside it reaches the port: each client is counted by the address
+      # Tailscale names (X-Forwarded-For), not as one.
+      VAULT_SERVER_PROXIED: "true"
       # Follow the project's releases for the phone app's updates (remove to stop it).
       VAULT_SERVER_APP_UPDATES: LUKER2DW/Password-manager
     read_only: true
