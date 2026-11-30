@@ -107,7 +107,7 @@ mod native {
             Some(image)
         }
 
-        /// Asks the sites that have no icon yet, one after the other, off the UI thread. Not
+        /// Asks the sites that have no icon yet, a few at a time, off the UI thread. Not
         /// while testing (`inline`): tests never go out to the network.
         pub(in crate::controller) fn fetch_icons(&self) {
             let sites: Vec<(String, IconSource)> = {
@@ -147,19 +147,22 @@ mod native {
             let pending = Arc::downgrade(&batch);
             self.icons.borrow_mut().fetching = Some(batch);
             std::thread::spawn(move || {
-                for (site, source) in sites {
-                    if pending.strong_count() == 0 {
-                        return;
-                    }
-                    let result = pending.clone();
-                    let icon = source.fetch();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if result.strong_count() != 0
-                            && let Some(c) = CURRENT.with(|current| current.borrow().upgrade())
-                        {
-                            c.icon_fetched(site, icon);
-                        }
-                    });
+                icons::fetch_many(
+                    sites,
+                    || pending.strong_count() != 0,
+                    |site, icon| {
+                        let result = pending.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if result.strong_count() != 0
+                                && let Some(c) = CURRENT.with(|current| current.borrow().upgrade())
+                            {
+                                c.icon_fetched(site, icon);
+                            }
+                        });
+                    },
+                );
+                if pending.strong_count() == 0 {
+                    return;
                 }
                 let _ = slint::invoke_from_event_loop(move || {
                     if pending.strong_count() != 0
@@ -176,12 +179,11 @@ mod native {
             if self.state.borrow().vault.is_none() {
                 return; // locked meanwhile
             }
-            let shows = icon.shows();
-            {
+            let shows = {
                 let mut icons = self.icons.borrow_mut();
                 icons.images.remove(&site);
-                icons.cache.insert(site, icon);
-            }
+                icons.cache.insert(site, icon)
+            };
             if shows {
                 self.refresh_list();
             }
