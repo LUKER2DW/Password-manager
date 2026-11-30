@@ -11,6 +11,7 @@ hashed (PBKDF2-SHA-256); nothing real belongs here. See README.md.
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import hmac
 import html
@@ -19,6 +20,7 @@ import os
 import secrets
 import ssl
 import struct
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -74,21 +76,40 @@ class Store:
 
     def __init__(self, path: Path):
         self.path = path
-        self.lock = threading.Lock()
+        # Every change and its save happen under this lock (requests run on their own threads).
+        self.lock = threading.RLock()
         self.accounts = {}
         if path.exists():
-            self.accounts = json.loads(path.read_text("utf-8"))
-        for name, password, totp in PRESET:
-            if name not in self.accounts:
-                self.set_password(name, password, save=False)
-                self.accounts[name]["totp"] = totp
-        self.save()
+            try:
+                self.accounts = json.loads(path.read_text("utf-8"))
+                if not isinstance(self.accounts, dict):
+                    raise ValueError("not an object")
+            except (ValueError, UnicodeDecodeError) as err:
+                # A broken file is kept aside, and the site starts with the ready-made accounts.
+                aside = path.with_name(f"{path.name}.broken-{int(time.time())}")
+                os.replace(path, aside)
+                print(f"accounts file unreadable ({err}); moved to {aside.name}", flush=True)
+                self.accounts = {}
+        with self.lock:
+            for name, password, totp in PRESET:
+                if name not in self.accounts:
+                    self.set_password(name, password, save=False)
+                    self.accounts[name]["totp"] = totp
+            self.save()
 
     def save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.accounts, indent=1), "utf-8")
-        os.replace(tmp, self.path)
+        with self.lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            text = json.dumps(self.accounts, indent=1)
+            handle, tmp = tempfile.mkstemp(prefix=".accounts-", dir=self.path.parent)
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as out:
+                    out.write(text)
+                os.replace(tmp, self.path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
+                raise
 
     @staticmethod
     def digest(password: str, salt: bytes) -> str:
@@ -102,24 +123,45 @@ class Store:
             raise ValueError(f"this test site holds at most {self.MAX_ACCOUNTS} accounts")
 
     def set_password(self, name: str, password: str, save=True):
-        self.room_for(name)
         salt = secrets.token_bytes(16)
-        account = self.accounts.setdefault(name, {"totp": "", "passkeys": {}})
-        account["salt"] = salt.hex()
-        account["hash"] = self.digest(password, salt)
-        if save:
+        digest = self.digest(password, salt)
+        with self.lock:
+            self.room_for(name)
+            account = self.accounts.setdefault(name, {"totp": "", "passkeys": {}})
+            account["salt"] = salt.hex()
+            account["hash"] = digest
+            if save:
+                self.save()
+
+    def add_passkey_account(self, name: str, user_id: str, credential_id: str):
+        """A new account that signs in with a passkey only; an existing name is refused, so
+        no one takes over a password account by adding a passkey to it."""
+        with self.lock:
+            if name in self.accounts:
+                raise ValueError(f"{name} already has an account")
+            self.room_for(name)
+            self.accounts[name] = {"totp": "", "salt": "", "hash": "", "user_id": user_id,
+                                   "passkeys": {credential_id: {"created": int(time.time())}}}
+            self.save()
+
+    def set_totp(self, name: str, secret: str):
+        with self.lock:
+            self.accounts[name]["totp"] = secret
             self.save()
 
     def check(self, name: str, password: str) -> bool:
-        account = self.accounts.get(name)
-        if not account:
-            return False
-        expected = account["hash"]
-        return hmac.compare_digest(self.digest(password, bytes.fromhex(account["salt"])), expected)
+        with self.lock:
+            account = self.accounts.get(name)
+            if not account or not account.get("hash"):
+                return False
+            salt, expected = account["salt"], account["hash"]
+        return hmac.compare_digest(self.digest(password, bytes.fromhex(salt)), expected)
 
 
 class Challenges:
-    """WebAuthn challenges, each good once for five minutes."""
+    """WebAuthn challenges, each good once for five minutes, at most MAX at a time."""
+
+    MAX = 1000
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -130,6 +172,8 @@ class Challenges:
         with self.lock:
             now = time.time()
             self.items = {k: v for k, v in self.items.items() if v[2] > now}
+            if len(self.items) >= self.MAX:
+                raise ValueError("too many sign-ins under way; try again in a few minutes")
             self.items[challenge] = (purpose, name, now + 300)
         return challenge
 
@@ -159,10 +203,14 @@ class Handler(BaseHTTPRequestHandler):
     challenges: Challenges
     aliases: list = []
     pending_codes: dict = {}
+    codes_lock = threading.Lock()
 
     def log_message(self, format, *args):
-        # The request line only; never bodies (they hold the test passwords).
-        print(f"{self.address_string()} {self.command} {self.path.split('?')[0]}", flush=True)
+        # The request line only; never bodies (they hold the test passwords). What a client
+        # sent is printed with its control characters escaped, so it can't write to a terminal.
+        line = f"{self.command} {self.path.split('?')[0]}"
+        line = "".join(ch if ch.isprintable() else f"\\x{ord(ch):02x}" for ch in line[:300])
+        print(f"{self.address_string()} {line}", flush=True)
 
     # ---- helpers ----
     def send(self, status, body: bytes, content_type="text/html; charset=utf-8", extra=None):
@@ -181,8 +229,15 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, value, status=HTTPStatus.OK):
         self.send(status, json.dumps(value).encode(), "application/json")
 
+    MAX_BODY = 1 << 20
+
     def form(self) -> dict:
-        length = min(int(self.headers.get("Content-Length") or 0), 1 << 20)
+        text = (self.headers.get("Content-Length") or "").strip()
+        if not text.isdigit():
+            raise ValueError("a request body needs its Content-Length")
+        length = int(text)
+        if length > self.MAX_BODY:
+            raise ValueError("the request body is larger than 1 MiB")
         raw = self.rfile.read(length).decode("utf-8", "replace")
         if self.headers.get("Content-Type", "").startswith("application/json"):
             return json.loads(raw or "{}")
@@ -262,8 +317,11 @@ class Handler(BaseHTTPRequestHandler):
         if secret:
             token = secrets.token_urlsafe(16)
             now = time.time()
-            Handler.pending_codes = {k: v for k, v in Handler.pending_codes.items() if v[1] > now}
-            Handler.pending_codes[token] = (name, now + 300)
+            with Handler.codes_lock:
+                Handler.pending_codes = {k: v for k, v in Handler.pending_codes.items() if v[1] > now}
+                if len(Handler.pending_codes) >= 1000:
+                    raise ValueError("too many sign-ins under way; try again in a few minutes")
+                Handler.pending_codes[token] = (name, now + 300)
             body = f"""<p>Password right. Now the one-time code for <b>{html.escape(name)}</b>.</p>
 <form method="post" action="/login/code" class="card">
 <input type="hidden" name="token" value="{token}">
@@ -283,7 +341,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(HTTPStatus.OK, page("Step 2: password", body))
 
     def login_code(self, f):
-        name, until = Handler.pending_codes.pop(f.get("token", ""), ("", 0))
+        with Handler.codes_lock:
+            name, until = Handler.pending_codes.pop(f.get("token", ""), ("", 0))
         if not name or until < time.time():
             self.send(HTTPStatus.UNAUTHORIZED, page("Expired", '<p><a href="/login.html">Sign in again</a></p>', "bad"))
             return
@@ -318,8 +377,7 @@ class Handler(BaseHTTPRequestHandler):
         extra = ""
         if f.get("totp") == "on":
             secret = base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
-            self.store.accounts[name]["totp"] = secret
-            self.store.save()
+            self.store.set_totp(name, secret)
             link = f"otpauth://totp/Test%20site:{urllib.parse.quote(name)}?secret={secret}&issuer=Test%20site"
             extra = f"""<p>Two-step verification is on. Add this setup key to your authenticator:</p>
 <p class="mono big">{secret}</p><p class="mono small">{html.escape(link)}</p>"""
@@ -365,17 +423,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("a username is needed")
         if len(name) > 128:
             raise ValueError("a username of 128 characters at most")
+        # A passkey makes a new account only: an existing one (with a password) is refused,
+        # so no one takes it over, and no account's credential ids are handed out.
+        if name in self.store.accounts:
+            raise ValueError(f"{name} already has an account; a passkey makes a new one")
         self.store.room_for(name)
-        account = self.store.accounts.setdefault(name, {"totp": "", "passkeys": {}, "salt": "", "hash": ""})
-        account.setdefault("passkeys", {})
-        user_id = account.setdefault("user_id", b64url(secrets.token_bytes(16)))
+        user_id = b64url(secrets.token_bytes(16))
         self.json({
-            "challenge": self.challenges.new("register", name),
+            "challenge": self.challenges.new("register", f"{user_id} {name}"),
             "rp": {"id": self.rp_id(), "name": "Test site"},
             "user": {"id": user_id, "name": name, "displayName": name},
             "pubKeyCredParams": [{"type": "public-key", "alg": -7}, {"type": "public-key", "alg": -257}],
             "authenticatorSelection": {"residentKey": "required", "userVerification": "preferred"},
-            "excludeCredentials": [{"type": "public-key", "id": cid} for cid in account["passkeys"]],
+            "excludeCredentials": [],
             "timeout": 120000,
         })
 
@@ -392,9 +452,11 @@ class Handler(BaseHTTPRequestHandler):
         taken = self.challenges.take(data.get("challenge", ""), "register")
         if not taken:
             raise ValueError("unknown or expired challenge")
-        name = taken[1]
-        self.store.accounts[name]["passkeys"][f["id"]] = {"created": int(time.time())}
-        self.store.save()
+        user_id, name = taken[1].split(" ", 1)
+        credential = str(f["id"])
+        if not credential or len(credential) > 1400:
+            raise ValueError("a credential id of 1400 characters at most")
+        self.store.add_passkey_account(name, user_id, credential)
         self.json({"ok": True, "name": name})
 
     def passkey_login_options(self, f):
@@ -405,12 +467,13 @@ class Handler(BaseHTTPRequestHandler):
         data = self.client_data(f, "webauthn.get")
         if not self.challenges.take(data.get("challenge", ""), "login"):
             raise ValueError("unknown or expired challenge")
-        for name, account in self.store.accounts.items():
-            if f["id"] in account.get("passkeys", {}):
-                # The signature isn't checked here (no P-256 in Python's standard library):
-                # this site tests what the browser and the extension do, not WebAuthn itself.
-                self.json({"ok": True, "name": name})
-                return
+        with self.store.lock:
+            owners = [n for n, a in self.store.accounts.items() if f["id"] in a.get("passkeys", {})]
+        if owners:
+            # The signature isn't checked here (no P-256 in Python's standard library): this
+            # site tests what the browser and the extension do, not WebAuthn itself.
+            self.json({"ok": True, "name": owners[0]})
+            return
         self.json({"ok": False, "error": "no account has this passkey"}, HTTPStatus.UNAUTHORIZED)
 
 

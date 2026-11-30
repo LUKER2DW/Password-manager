@@ -19,8 +19,9 @@ with a TLS handshake gets HTTPS; any other gets HTTP.
 
 Every account is a test account. Two are ready: `demo@example.com` / `test-password-1`, and
 `totp-demo` / `test-password-2` with the setup key `JBSWY3DPEHPK3PXP`. Passwords are kept
-hashed (PBKDF2-SHA-256) in a JSON file, at most 500 accounts; the server logs request lines
-only, never bodies, and holds at most 64 connections at once.
+hashed (PBKDF2-SHA-256) in a JSON file, at most 500 accounts; a passkey only makes a new
+account (it never joins one that exists). The server logs request lines only, never bodies,
+takes bodies of 1 MiB at most and holds at most 64 connections at once.
 
 ## On this computer
 
