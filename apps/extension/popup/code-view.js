@@ -1,5 +1,6 @@
 // A login's one-time code on screen, as its password is: dots and an eye. The eye asks the app
-// for the current code (the PIN, or Windows Hello where the app offers it, each time). The code
+// for the current code (the PIN, or Windows Hello where the app offers it, unless one right
+// answer still lasts: Settings → Item lock in the app decides, never this window). The code
 // then shows in two halves, with the seconds it has left written beside it and a thin bar under
 // it draining with its period, and stays shown as it changes (the app handed over the codes of
 // the next few minutes with it, never the key), until the person hides it: its eye, another
@@ -9,7 +10,7 @@
 
 import { ask } from "../app.js";
 import { spacedCode } from "./cells.js";
-import { codeTimeline } from "./countdown.js";
+import { codeTimeline, idleTime } from "./countdown.js";
 import { guarded } from "./guard.js";
 import { anyShown, hideSecrets, keepShown } from "./secrets.js";
 import { here, routes } from "./state.js";
@@ -68,17 +69,6 @@ function setClock(parts, seconds, fraction) {
     parts.bar.firstElementChild.style.transform = `scaleX(${fraction.toFixed(3)})`;
     parts.bar.classList.toggle("ending", seconds <= 5);
   }
-}
-
-/**
- * The time a code has left while it is still dots: the same for everyone (the clock and the
- * code's period, never its key), so it shows before the code does, as in the app.
- */
-export function idleTime(period, now) {
-  const span = Math.max(1, Number(period) || 30);
-  const into = (now / 1000) % span;
-  const seconds = Math.max(1, Math.ceil(span - into));
-  return { seconds, fraction: Math.min(1, (span - into) / span) };
 }
 
 /** The bar under a shown code that drains with its period. */
@@ -161,6 +151,8 @@ function watchLock() {
 }
 
 function show(parts, reply) {
+  // One shown at a time per eye: what showed before goes first (its clock stops writing).
+  hiders.get(parts.eye)?.();
   const line = codeTimeline(reply, Date.now());
   parts.digits.classList.add("shown");
   parts.clock.hidden = line.counter;
@@ -217,10 +209,20 @@ export function codeControl(entry, listing, { find, again, isHere, shown }) {
       setClock(now, time.seconds, time.fraction);
     }, 500);
   }
+  // A click while the code is on its way is ignored: two answers would show it twice, and
+  // the first one's clock would keep writing it after the eye hid the second.
+  let asking = false;
   parts.eye.onclick = async () => {
     const hide = hiders.get(parts.eye);
     if (hide) return hide();
-    const reply = await guarded(entry, listing, { type: "reveal", id: entry.id, what: "code" }, t("showButton"), again);
+    if (asking) return;
+    asking = true;
+    let reply;
+    try {
+      reply = await guarded(entry, listing, { type: "reveal", id: entry.id, what: "code" }, t("showButton"), again);
+    } finally {
+      asking = false;
+    }
     if (!reply || !isHere()) return;
     if (reply.type !== "code_shown" && (reply.code === "bad_request" || reply.type !== "error")) {
       // An app older than codes shown here doesn't understand the question; whatever else

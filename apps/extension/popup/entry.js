@@ -86,9 +86,19 @@ export function showEntry(entry, listing, back) {
   resetPassword();
   const show = $("show-password");
   eye(show, false);
+  // A click while the password is on its way is ignored (it would be shown twice, and the
+  // first one's timer would later take the second's away from the eye).
+  let asking = false;
   show.onclick = async () => {
     if (hidePassword) return hidePassword();
-    const reply = await guarded(entry, listing, { type: "reveal", id: entry.id }, t("showButton"), again);
+    if (asking) return;
+    asking = true;
+    let reply;
+    try {
+      reply = await guarded(entry, listing, { type: "reveal", id: entry.id }, t("showButton"), again);
+    } finally {
+      asking = false;
+    }
     if (!reply || !stillOn(entry)) return;
     if (reply.type !== "reveal") return explainRefusal(reply, listing);
     if ($("entry").hidden) again();
@@ -151,6 +161,7 @@ function resetPassword() {
  * under it counts down.
  */
 function showPassword(password) {
+  hidePassword?.();
   const value = $("value-password");
   drawColoured(value, password);
   value.classList.add("shown");
@@ -160,10 +171,11 @@ function showPassword(password) {
   tick();
   const timer = setInterval(tick, 1000);
   eye($("show-password"), true);
-  hidePassword = keepShown(() => {
+  const hide = keepShown(() => {
     clearInterval(timer);
     // The text goes from the page, not only from sight.
     resetPassword();
-    hidePassword = undefined;
+    if (hidePassword === hide) hidePassword = undefined;
   }, SHOW_FOR_MS);
+  hidePassword = hide;
 }

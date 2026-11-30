@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { listAsks, asksFor, refusal } from "../popup/asks.js";
 import { cellsOf, codeGroups, kindOf, spacedCode } from "../popup/cells.js";
-import { codeTimeline, secondsLeft, SHOW_FOR_MS } from "../popup/countdown.js";
+import { codeTimeline, idleTime, secondsLeft, SHOW_FOR_MS } from "../popup/countdown.js";
 import { canMake, generateRequest, keptOptions, separatorOf, startOptions } from "../popup/options.js";
 import { strengthOf } from "../popup/strength.js";
 import { throttleLatest } from "../popup/throttle.js";
@@ -186,6 +186,46 @@ test("a code stays shown as it changes, with its seconds, until the codes given 
   assert.equal(codeTimeline({}, 0).at(0).expired, true);
   assert.equal(secondsLeft(10_001, 0), 11);
   assert.equal(secondsLeft(0, 50), 0);
+});
+
+test("a shown code ends when the app's clock says, not when its answer arrived", () => {
+  for (const period of [30, 60]) {
+    const span = period * 1000;
+    const step = Math.floor(1_800_000_000_000 / span);
+    const ends = (step + 1) * span;
+    // The app answered 0.9 s into its second, with 12 whole seconds left (11.1 really); the
+    // answer took 300 ms to arrive.
+    const answeredAt = ends - 11_100;
+    const shownAt = answeredAt + 300;
+    const reply = { code: "111111", left: 12, ends, period, next: ["222222"] };
+    const line = codeTimeline(reply, shownAt);
+    assert.equal(line.until, ends + span);
+    // Its seconds are the ones the app shows at that moment, and the idle clock's.
+    for (const now of [shownAt, ends - 5_000, ends - 1, ends, ends + span / 2, ends + span - 1]) {
+      const at = line.at(now);
+      assert.equal(at.seconds, idleTime(period, now).seconds, `${period} s at ${now - ends}`);
+      assert.equal(at.code, now < ends ? "111111" : "222222");
+    }
+    assert.equal(line.at(ends - 1).seconds, 1);
+    assert.equal(line.at(ends).seconds, period);
+    assert.equal(line.at(ends + span).expired, true);
+    // Timed from `left` only (an app older than `ends`), the same answer would run late.
+    const old = codeTimeline({ ...reply, ends: undefined }, shownAt);
+    assert.equal(old.at(ends).code, "111111", "late by the rounding and the way here");
+    // An `ends` that doesn't fit the answer (more than a period off) is not trusted.
+    assert.equal(codeTimeline({ ...reply, ends: ends + 10 * span }, shownAt).until, shownAt + 12_000 + span);
+  }
+});
+
+test("the idle clock counts a code's period down to its time step", () => {
+  // 1 800 000 010.4 s: 10.4 s into a 30 s step, 10.4 s into a 60 s one.
+  const idle = idleTime(30, 1_800_000_010_400);
+  assert.equal(idle.seconds, 20);
+  assert.ok(Math.abs(idle.fraction - 19.6 / 30) < 1e-9, String(idle.fraction));
+  assert.equal(idleTime(60, 1_800_000_010_400).seconds, 50);
+  assert.equal(idleTime(30, 1_800_000_000_000).seconds, 30);
+  assert.equal(idleTime(30, 1_800_000_029_999).seconds, 1);
+  assert.equal(idleTime(0, 1_800_000_000_000).seconds, 30, "no period said: 30 s");
 });
 
 // ---- secrets as data ----

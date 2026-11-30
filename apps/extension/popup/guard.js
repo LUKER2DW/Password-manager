@@ -1,7 +1,9 @@
-// The item lock, as the browser meets it. A login the app marks `locked` is opened for one
-// request at a time: by Windows Hello (the system's own prompt) when the app offers it, else
-// by the item lock's PIN or password typed here. What is typed goes to the app with that one
-// request and is kept nowhere; the next request asks again.
+// The item lock, as the browser meets it. A login the app marks `locked` is opened by Windows
+// Hello (the system's own prompt) when the app offers it, else by the item lock's PIN or
+// password typed here. What is typed goes to the app with that one request and is kept
+// nowhere. How long a right answer lasts is the app's to decide (Settings → Item lock → One
+// right answer lasts): until then it answers without asking, and brings up no Hello prompt
+// even when this window's list of logins still marks the login locked.
 
 import { ask } from "../app.js";
 import { refusal } from "./asks.js";
