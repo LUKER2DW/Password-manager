@@ -223,6 +223,20 @@ Rules:
 - ✅ Website icons: the site's own port, SVG icons, web app manifests, links relative to the
   page; a site whose certificate isn't trusted (self-signed…) shows a globe with a warning
   mark instead of its own picture
+- ✅ Website icons found for far more sites (0.6.2; measured with the hand-run
+  `crates/platform/examples/icon_survey.rs` on 159 well-known sites): asked as a browser asks
+  (Chrome's User-Agent, `en-US`, `Sec-Fetch-*`; asked again plainly where that got an
+  answer without an icon, for the sites that refuse a browser's User-Agent without a browser's
+  handshake), redirects followed by the fetch itself (10,
+  `http://` upgraded, each address checked by `Reach`) with the site's cookies kept for that
+  one fetch in memory, a `<meta refresh>` followed once, a long page's head read instead of
+  the page dropped, gzip unpacked within the limits, the system's certificate check (Windows),
+  the `www.` twin and the registrable domain asked when the saved host gives nothing, ICO
+  files read entry by entry (a grey PNG inside), tall marks kept, dark or light see-through
+  marks put on a plate, four sites at a time, a site that couldn't be reached asked again
+  after a day; Simple Icons' brand marks (CC0, `crates/platform/data/brand-marks.txt`,
+  `tools/site-lists/brand-marks.ps1`) for 196 well-known sites that give none. 119 → 151 of
+  159 sites with their own icon, 3 more with their mark
 - ✅ The notification area menu is a window of the app's own (rounded, dark, minutes left);
   the .exe carries the app's icon (Explorer, taskbar, Windows Hello prompt)
 - ✅ Extension: the generator works with the vault locked; the card under a field is nearly

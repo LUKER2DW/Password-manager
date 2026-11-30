@@ -15,6 +15,13 @@ never use the apps with real passwords yet.
   docs/CODE_SIGNING.md lists the new keys and certificate.
 
 ### Changed
+- **Website icons for nearly every site:** the icon fetch now asks each site as a browser
+  does, follows its redirects and cookies for that one fetch, reads long pages, compressed and
+  unusual icon files, and tries the site's main domain; a well-known site that turns it away
+  shows its brand mark (Simple Icons, bundled, nothing fetched). Icons are still asked of each
+  site directly, never of an icon service; four sites are asked at a time, and dark icons get
+  a light tile so they show on the dark theme. Of 159 popular sites, the icons found went from
+  119 to 151, and 3 more show their bundled mark.
 - Releases need one approval instead of two: a single job signs the phone app and the release
   manifest, checks both the way the apps will, and publishes. The phone app is built unsigned
   and signed only there, and every build tries the signing with throwaway keys.

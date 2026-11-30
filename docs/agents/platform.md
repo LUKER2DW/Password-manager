@@ -34,7 +34,10 @@ built into the app (`extension_source.rs`), the
 emergency kit PDF
 (`kit_pdf.rs`, with a QR code for each key; a kit saved as a file is encrypted by the PDF's own
 AES-256 password protection, `kit_pdf/protect.rs`), a recovery part hidden in a picture (`part_picture.rs`), opt-in website icons
-fetched directly from each site with a sealed cache (`website_icons.rs`), the `.vault` file
+fetched directly from each site with a sealed cache (`website_icons.rs`: asked as a browser
+asks and again plainly, `website_icons/client.rs`; the page and manifest read in `page.rs`,
+pictures in `picture.rs`, Simple Icons' bundled marks for sites that give none in `marks.rs`
+and `data/brand-marks.txt`; measured by hand with `examples/icon_survey.rs`), the `.vault` file
 type for this user on Windows (icon, opens in the app; `file_types.rs`), starting at sign-in
 (`autostart.rs`, the user's `Run` key), one running copy of the desktop app
 (`single_instance.rs`, and `--lock` passed to it), shortcuts from any program (`hotkeys.rs`),

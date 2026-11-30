@@ -28,6 +28,7 @@ tools/
   release/              vault-release: the release manifest (write, sign, check) and
                         make-manifest-keys.ps1, which makes its keys
   site-lists/           update.ps1: refreshes the bundled lists of sites with codes and passkeys
+                        (and brand-marks.ps1, the website icons' fallback marks)
   test-site/            a website with every kind of form (sign-in, codes, passkeys, identity,
                         cards, tricky pages), for trying the apps and the extension by hand;
                         Python's standard library, HTTP and self-signed HTTPS on one port,

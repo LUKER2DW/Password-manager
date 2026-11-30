@@ -1,5 +1,7 @@
 # Bundled data
 
+The brand marks website icons fall back on are in `crates/platform/data` (its README).
+
 ## `sites-totp.txt` and `sites-passkeys.txt`
 
 The sites that offer two-step sign-in with one-time codes, and those that take passkeys, which

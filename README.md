@@ -148,9 +148,11 @@ sync server ([apps/server/LICENSE](apps/server/LICENSE)).
 
 Bundled third-party data: the [EFF large word list](crates/core/data/README.md)
 (CC BY 3.0 US, © Electronic Frontier Foundation); interface icons from
-[Lucide](https://lucide.dev) (ISC); import source icons from [Simple Icons](https://simpleicons.org)
-(CC0); the [JetBrains Mono](apps/desktop/ui/fonts/OFL.txt) font (SIL OFL 1.1). Brand names
-and logos belong to their owners and are used only to identify where an import comes from.
+[Lucide](https://lucide.dev) (ISC); import source icons and the website icons' fallback
+marks from [Simple Icons](https://simpleicons.org) (CC0); the
+[JetBrains Mono](apps/desktop/ui/fonts/OFL.txt) font (SIL OFL 1.1). Brand names and logos
+belong to their owners and are used only to identify where an import comes from or
+which site a saved login is for.
 
 ## Language
 
