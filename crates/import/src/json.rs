@@ -66,6 +66,17 @@ struct Item {
     /// This app's sealed exports: a passkey item, written as a login for other managers.
     #[serde(default)]
     passkey_item: bool,
+    /// This app's exports: a bank account, written as a note for other managers, its details
+    /// in its fields and its holder here (`{"holder": …}`).
+    #[serde(default)]
+    bank_account: Option<BankAccountBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BankAccountBlock {
+    #[serde(default)]
+    holder: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -206,6 +217,7 @@ pub(crate) fn import_json(bytes: &[u8]) -> Result<ImportReport, ImportError> {
             3 => ItemKind::Card,
             5 => ItemKind::SshKey,
             4 => ItemKind::Identity,
+            2 if source.bank_account.is_some() => ItemKind::BankAccount,
             2 => ItemKind::SecureNote,
             other => {
                 report.warnings.push(format!(
@@ -340,6 +352,14 @@ pub(crate) fn import_json(bytes: &[u8]) -> Result<ImportReport, ImportError> {
                 let (field, sensitive) = identity_field(&key);
                 push_field(&mut item, &field, Some(text), sensitive);
             }
+        }
+        if item.kind == ItemKind::BankAccount {
+            item.username = source
+                .bank_account
+                .as_ref()
+                .and_then(|block| block.holder.clone())
+                .unwrap_or_default();
+            vault_core::bank::tidy(&mut item);
         }
         if item.kind == ItemKind::Identity {
             if item.username.is_empty() {

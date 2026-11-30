@@ -46,6 +46,7 @@ pub(crate) fn kind_name(kind: ItemKind) -> Option<&'static str> {
         ItemKind::Passkey => Some("passkey"),
         ItemKind::SshKey => Some("ssh-key"),
         ItemKind::Identity => Some("identity"),
+        ItemKind::BankAccount => Some("bank-account"),
     }
 }
 
@@ -121,6 +122,7 @@ fn item_of(entry: &EntryRef<'_>) -> (ItemData, Vec<String>) {
             ItemKind::Passkey,
             ItemKind::SshKey,
             ItemKind::Identity,
+            ItemKind::BankAccount,
         ]
         .into_iter()
         .find(|kind| kind_name(*kind) == Some(name))

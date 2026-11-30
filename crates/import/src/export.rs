@@ -265,7 +265,7 @@ fn document(vault: &Vault, sealed: bool) -> Result<Zeroizing<String>, vault_core
             "folderId": item.folder.map(|f| f.to_hex()),
             "type": match item.kind {
                 ItemKind::Login | ItemKind::Passkey => 1,
-                ItemKind::SecureNote => 2,
+                ItemKind::SecureNote | ItemKind::BankAccount => 2,
                 ItemKind::Card => 3,
                 ItemKind::SshKey => 5,
                 ItemKind::Identity => 4,
@@ -293,6 +293,12 @@ fn document(vault: &Vault, sealed: bool) -> Result<Zeroizing<String>, vault_core
                 entry["login"] = login_block(item, &item.username, &item.password);
             }
             ItemKind::SecureNote => entry["secureNote"] = json!({ "type": 0 }),
+            // A note for other managers, its details in its fields; this app reads it back as
+            // a bank account by its own key.
+            ItemKind::BankAccount => {
+                entry["secureNote"] = json!({ "type": 0 });
+                entry["bankAccount"] = json!({ "holder": item.username });
+            }
             // Its details are fields; the code is its PIN (`json.rs` reads it back as one).
             ItemKind::Card => {
                 entry["card"] = json!({
@@ -594,7 +600,7 @@ pub fn export_report(
         let kind_changes = match item.kind {
             ItemKind::Passkey => !sealed && !cxf,
             ItemKind::Card | ItemKind::SshKey => csv,
-            ItemKind::Identity => csv || cxf,
+            ItemKind::Identity | ItemKind::BankAccount => csv || cxf,
             ItemKind::Login | ItemKind::SecureNote => false,
         };
         let out = &mut report.left_out;
@@ -1042,6 +1048,24 @@ mod tests {
         let mut history = ItemData::login("Test login", "me", "now", "https://login.example");
         history.notes = "first line\nsecond: line".into();
         vault.add_item(&history).unwrap();
+        let mut account = vault_core::bank::new("Test account");
+        account.username = "A Holder".into();
+        vault_core::bank::set(
+            &mut account,
+            vault_core::bank::IBAN,
+            "GB82 WEST 1234 5698 7654 32",
+        );
+        vault_core::bank::set(
+            &mut account,
+            vault_core::bank::PIX_KEY,
+            "holder@example.invalid",
+        );
+        account.custom_fields.push(CustomField {
+            name: "Manager".into(),
+            value: "Test Manager".into(),
+            sensitive: false,
+        });
+        vault.add_item(&account).unwrap();
 
         let json = export_json(&vault).unwrap();
         // No room to grow: nothing of it was left behind in a smaller buffer.
@@ -1063,6 +1087,7 @@ mod tests {
                 "Test server",
                 "Test note",
                 "Test login",
+                "Test account",
                 "Gmail",
             ] {
                 let back = report.items.iter().find(|i| i.title == title).unwrap();

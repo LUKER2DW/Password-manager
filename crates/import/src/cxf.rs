@@ -755,7 +755,8 @@ fn item_json(item: &ItemData, id: Value) -> Result<Value, vault_core::Error> {
         }
         // An identity's details are its fields, written as a note's are, and its name as the
         // user (CXF's own identity credentials aren't written yet: it comes back as a login).
-        ItemKind::SecureNote | ItemKind::Identity => {
+        // A bank account's too (CXF 1.0 has no credential for one).
+        ItemKind::SecureNote | ItemKind::Identity | ItemKind::BankAccount => {
             if !item.username.is_empty() || !item.password.is_empty() {
                 credentials.push(basic_auth(item));
             }
