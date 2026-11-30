@@ -1083,8 +1083,8 @@ impl Painter {
 }
 
 /// Pure black, and in the middle of the main screen: the title, what this is, the field with
-/// what is typed as dots (or the characters while the eye is open), one to a cell, wrapped
-/// onto more lines when longer than a line, the cursor where the next character goes and the
+/// what is typed as dots (or the characters while the eye is open), one to a cell, centred on
+/// the field and wrapped onto more lines when longer than a line (each centred), the cursor where the next character goes and the
 /// eye at the field's right end, Caps Lock's line while it is on, and the keys. The field's,
 /// the text's and the eye's places are kept for clicks. Drawn off screen first and copied in
 /// one go, so the cursor's blink doesn't flicker.
@@ -1137,18 +1137,25 @@ fn paint(window: HWND) {
         painter.words(&words.lead, places.lead, LEAD, GRAPHITE, Lines::Wrapped);
         painter.frame(field.frame);
 
+        // Where each line sits: centred on the field (a full line spans it).
+        let grid = TextGrid {
+            text: field.text,
+            cell,
+            line,
+            per_line,
+            first: wrap.first,
+        };
         // What is typed on the lines shown: each character (from the buffer, one at a time
         // into a wiped pair of units) or a dot, centred in its cell.
         let from = wrap.first * per_line;
         let to = ((wrap.first + wrap.shown) * per_line).min(count);
         let cell_at = |k: usize| {
-            let row = i32::try_from(k / per_line).unwrap_or(0);
-            let column = i32::try_from(k % per_line).unwrap_or(0);
+            let (left, top) = grid.cell_at(from + k, count);
             RECT {
-                left: field.text.left + column * cell,
-                top: field.text.top + row * line,
-                right: field.text.left + (column + 1) * cell,
-                bottom: field.text.top + (row + 1) * line,
+                left,
+                top,
+                right: left + cell,
+                bottom: top + line,
             }
         };
         let flags = DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
@@ -1183,7 +1190,7 @@ fn paint(window: HWND) {
         if caret_on {
             let row = i32::try_from(wrap.cursor_line - wrap.first).unwrap_or(0);
             let column = i32::try_from(wrap.cursor_column).unwrap_or(0);
-            let x = field.text.left + column * cell;
+            let x = grid.line_left(wrap.cursor_line, count) + column * cell;
             let top = field.text.top + row * line + painter.px(4);
             painter.caret(x, top, top + line - painter.px(8));
         }
@@ -1192,13 +1199,7 @@ fn paint(window: HWND) {
             if let Some(prompt) = p.borrow_mut().as_mut() {
                 prompt.eye = field.eye;
                 prompt.frame = field.frame;
-                prompt.grid = TextGrid {
-                    text: field.text,
-                    cell,
-                    line,
-                    per_line,
-                    first: wrap.first,
-                };
+                prompt.grid = grid;
             }
         });
         if GetKeyState(i32::from(VK_CAPITAL)) & 1 != 0 {

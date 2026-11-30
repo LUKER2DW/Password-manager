@@ -245,8 +245,10 @@ pub(crate) fn layout(screen: Area, scale: i32, typed_lines: i32) -> Layout {
     }
 }
 
-/// The field's parts: its room (the line along its bottom), the text on it from its left, and
-/// the eye at its right end (its clickable square).
+/// The field's parts: its room (the line along its bottom), the text on it (as far from the
+/// field's left as from its right, the eye's room kept on both sides, so what is typed sits in
+/// the middle of the field and of the screen), and the eye at its right end (its clickable
+/// square).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Field {
     pub frame: Area,
@@ -265,9 +267,10 @@ pub(crate) fn field(frame: Area, scale: i32) -> Field {
         top: middle - side / 2,
         bottom: middle + side / 2,
     };
+    let right = eye.left - px(8);
     let text = Area {
-        left: frame.left + px(16),
-        right: eye.left - px(8),
+        left: frame.left + (frame.right - right),
+        right,
         top: frame.top + px(10),
         bottom: frame.bottom - px(10),
     };
@@ -309,8 +312,9 @@ pub(crate) fn wrapped(count: usize, cursor: usize, per_line: usize) -> Wrapped {
     }
 }
 
-/// Where the typed text sits, for a click: its area, a character cell's width, a line's
-/// height, how many characters a line holds and the first line shown.
+/// Where the typed text sits, for the drawing and for a click: its area, a character cell's
+/// width, a line's height, how many characters a line holds and the first line shown. Each
+/// line is centred: a full one spans the field, a shorter one (the last) grows to both sides.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TextGrid {
     pub text: Area,
@@ -321,15 +325,53 @@ pub(crate) struct TextGrid {
 }
 
 impl TextGrid {
+    fn per_line(&self) -> usize {
+        self.per_line.max(1)
+    }
+
+    /// How many characters line `line` holds when `count` are typed.
+    fn line_length(&self, line: usize, count: usize) -> usize {
+        count
+            .saturating_sub(line * self.per_line())
+            .min(self.per_line())
+    }
+
+    /// The left edge of line `line`'s first cell when `count` characters are typed (an empty
+    /// line: its middle, where the cursor waits).
+    pub fn line_left(&self, line: usize, count: usize) -> i32 {
+        let cells = |n: usize| i32::try_from(n).unwrap_or(0) * self.cell;
+        let full = cells(self.per_line());
+        let start = self.text.left + (self.text.right - self.text.left - full) / 2;
+        start + (full - cells(self.line_length(line, count))) / 2
+    }
+
+    /// Character `index`'s cell (of `count` typed), in the window: its left and top.
+    pub fn cell_at(&self, index: usize, count: usize) -> (i32, i32) {
+        let line = index / self.per_line();
+        let column = i32::try_from(index % self.per_line()).unwrap_or(0);
+        let row = i32::try_from(line.saturating_sub(self.first)).unwrap_or(0);
+        (
+            self.line_left(line, count) + column * self.cell,
+            self.text.top + row * self.line,
+        )
+    }
+
     /// The place in what is typed (a character index, the cursor going before it) a click
-    /// at `x`, `y` means: the nearest gap between two cells, on the line clicked.
+    /// at `x`, `y` means: the nearest gap between two cells on the line clicked (its start
+    /// left of it, its end right of it); below the last line, the end.
     pub fn place_at(&self, x: i32, y: i32, count: usize) -> usize {
         let cell = self.cell.max(1);
         let row = usize::try_from((y - self.text.top).max(0) / self.line.max(1)).unwrap_or(0);
-        let column = usize::try_from(((x - self.text.left).max(0) + cell / 2) / cell)
+        let line = self.first + row;
+        let lines = count.div_ceil(self.per_line()).max(1);
+        if line >= lines {
+            return count;
+        }
+        let left = self.line_left(line, count);
+        let column = usize::try_from(((x - left).max(0) + cell / 2) / cell)
             .unwrap_or(0)
-            .min(self.per_line);
-        ((self.first + row) * self.per_line + column).min(count)
+            .min(self.line_length(line, count));
+        (line * self.per_line() + column).min(count)
     }
 }
 
@@ -597,7 +639,7 @@ mod tests {
 
     /// The prompt's lines on screens big and small, at 100% and 200%, with a shown password
     /// on one line or wrapped onto several: inside the screen, none over another; the field
-    /// as wide as the words above it, its text from its left and the eye at its right end.
+    /// as wide as the words above it, its text in its middle and the eye at its right end.
     #[test]
     fn the_prompt_lays_out_on_any_screen() {
         for (width, height, scale) in [
@@ -634,12 +676,17 @@ mod tests {
                     places.typed.right - places.typed.left >= places.lead.right - places.lead.left
                 );
             }
-            // The field: its text from its left, the eye at its right end inside the box,
-            // the two apart.
+            // The field: its text in its middle (as far from either side), the eye at its
+            // right end inside the box, the two apart.
             let frame = layout(screen, scale, 1).typed;
             let parts = field(frame, scale);
             assert_eq!(parts.frame, frame);
             assert!(parts.text.left > frame.left && parts.text.right < parts.eye.left);
+            assert_eq!(
+                parts.text.left - frame.left,
+                frame.right - parts.text.right,
+                "the text's room is centred on the field"
+            );
             assert!(parts.eye.right < frame.right && parts.eye.right > frame.right - scale / 2);
             assert!(parts.eye.top >= frame.top && parts.eye.bottom <= frame.bottom);
         }
@@ -684,7 +731,41 @@ mod tests {
         assert!(middle.first <= 4 && middle.first + 4 > middle.cursor_line);
     }
 
-    /// A click puts the cursor in the nearest gap of the line clicked.
+    /// What is typed sits in the middle of the field: a short text, a full line spanning
+    /// it, and the last of several lines centred under the full ones.
+    #[test]
+    fn the_typed_lines_are_centred() {
+        let grid = TextGrid {
+            text: Area {
+                left: 100,
+                top: 50,
+                right: 305,
+                bottom: 110,
+            },
+            cell: 10,
+            line: 30,
+            per_line: 20,
+            first: 0,
+        };
+        // Nothing typed: the cursor waits in the middle (20 cells of 10 px in 205 px, 2 px
+        // to spare on the left).
+        assert_eq!(grid.line_left(0, 0), 202);
+        // Four characters: 40 px in the middle, as far from either end.
+        assert_eq!(grid.line_left(0, 4), 182);
+        assert_eq!(grid.cell_at(3, 4), (212, 50));
+        // A full line spans the field.
+        assert_eq!(grid.line_left(0, 20), 102);
+        // 26 characters: a full line, then six centred under it.
+        assert_eq!(grid.line_left(0, 26), 102);
+        assert_eq!(grid.line_left(1, 26), 172);
+        assert_eq!(grid.cell_at(20, 26), (172, 80));
+        // Scrolled down by a line: the second line is drawn first.
+        let scrolled = TextGrid { first: 1, ..grid };
+        assert_eq!(scrolled.cell_at(20, 26), (172, 50));
+    }
+
+    /// A click puts the cursor in the nearest gap of the line clicked; left of a centred line
+    /// at its start, right of it at its end, below the last line at the end.
     #[test]
     fn a_click_places_the_cursor() {
         let grid = TextGrid {
@@ -699,13 +780,21 @@ mod tests {
             per_line: 20,
             first: 0,
         };
-        assert_eq!(grid.place_at(100, 60, 15), 0);
-        assert_eq!(grid.place_at(124, 60, 15), 2);
-        assert_eq!(grid.place_at(126, 60, 15), 3);
-        // Past the end of the text: its end.
+        // Fifteen characters on the first line: from 125 to 275.
+        assert_eq!(grid.place_at(125, 60, 15), 0);
+        assert_eq!(grid.place_at(149, 60, 15), 2);
+        assert_eq!(grid.place_at(151, 60, 15), 3);
+        // Left of the text: its start; right of it: its end.
+        assert_eq!(grid.place_at(101, 60, 15), 0);
         assert_eq!(grid.place_at(290, 60, 15), 15);
-        // The second line.
+        // Below the last line: the end.
+        assert_eq!(grid.place_at(130, 85, 15), 15);
+        // Forty characters: two full lines; the second line.
         assert_eq!(grid.place_at(130, 85, 40), 23);
+        // Thirty: the second line holds ten, from 150 to 250.
+        assert_eq!(grid.place_at(150, 85, 30), 20);
+        assert_eq!(grid.place_at(204, 85, 30), 25);
+        assert_eq!(grid.place_at(299, 85, 30), 30);
         let scrolled = TextGrid { first: 2, ..grid };
         assert_eq!(scrolled.place_at(100, 55, 100), 40);
     }
