@@ -765,6 +765,35 @@ fn main() {
         "With room: person and contact side by side, documents in two columns",
     );
     app.invoke_toggle_sidebar();
+
+    // A bank account: holder, IBAN and account number hidden, BIC, branch, Pix key.
+    app.invoke_select_category(11);
+    app.invoke_new_item();
+    app.set_ed_title("Main account".into());
+    app.set_ed_username("Alex Demo da Silva".into());
+    for (index, value) in [
+        (0, "Demo Bank"),
+        (2, "DEMOBRSP"),
+        (4, "0001"),
+        (5, "Checking"),
+        (6, "999"),
+        (7, "alex@example.com"),
+    ] {
+        app.invoke_field_edited(index, false, value.into());
+    }
+    for (index, value) in [(1, "BR18 0036 0305 0000 1000 9795 493C 1"), (3, "12345-6")] {
+        app.invoke_field_hidden_edit(index, false);
+        type_into(&app, 21, value);
+    }
+    camera.shot(
+        "editor-bank",
+        "A new bank account: holder and bank, IBAN and BIC, account, branch, Pix key",
+    );
+    app.invoke_save_item();
+    camera.shot(
+        "vault-bank",
+        "A bank account's page: its numbers hidden until shown",
+    );
     app.invoke_select_category(0);
 
     // An SSH key: where it connects, a new Ed25519 key, the private key behind its eye.

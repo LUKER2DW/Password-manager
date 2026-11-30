@@ -7776,3 +7776,71 @@ msgstr "O instalador pergunta se deve instalar o comando vault e colocá-lo no P
 msgctxt "WhatsNew"
 msgid "The sync server can sit behind Tailscale Funnel for devices without Tailscale, and holds up better behind a proxy."
 msgstr "O servidor de sincronização pode ficar atrás do Tailscale Funnel para aparelhos sem Tailscale, e aguenta melhor atrás de um proxy."
+
+msgctxt "DetailPage"
+msgid "Account holder"
+msgstr "Titular da conta"
+
+msgctxt "EditorPage"
+msgid "A CPF, an email, a phone or a random key"
+msgstr "Um CPF, um e-mail, um telefone ou uma chave aleatória"
+
+msgctxt "EditorPage"
+msgid "Account holder"
+msgstr "Titular da conta"
+
+msgctxt "EditorPage"
+msgid "Bank account"
+msgstr "Conta bancária"
+
+msgctxt "EditorPage"
+msgid "Checking, savings"
+msgstr "Corrente, poupança"
+
+msgctxt "EditorPage"
+msgid "Main account"
+msgstr "Conta principal"
+
+msgctxt "EditorPage"
+msgid "Test Bank"
+msgstr "Banco Teste"
+
+msgctxt "Messages"
+msgid "Account number"
+msgstr "Número da conta"
+
+msgctxt "Messages"
+msgid "Account type"
+msgstr "Tipo de conta"
+
+msgctxt "Messages"
+msgid "BIC / SWIFT"
+msgstr "BIC / SWIFT"
+
+msgctxt "Messages"
+msgid "Bank"
+msgstr "Banco"
+
+msgctxt "Messages"
+msgid "Bank account"
+msgstr "Conta bancária"
+
+msgctxt "Messages"
+msgid "Branch"
+msgstr "Agência"
+
+msgctxt "Messages"
+msgid "IBAN"
+msgstr "IBAN"
+
+msgctxt "Messages"
+msgid "Pix key"
+msgstr "Chave Pix"
+
+msgctxt "Messages"
+msgid "Routing number"
+msgstr "Código do banco"
+
+msgctxt "VaultIndex"
+msgid "Bank accounts"
+msgstr "Contas bancárias"

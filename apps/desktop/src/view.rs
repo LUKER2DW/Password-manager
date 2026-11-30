@@ -45,6 +45,7 @@ pub fn identity_section(place: usize) -> i32 {
 pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
     let is_card = item.kind == ItemKind::Card;
     let is_identity = item.kind == ItemKind::Identity;
+    let is_bank = item.kind == ItemKind::BankAccount;
     let is_ssh = item.kind == ItemKind::SshKey;
     let named = |field: &vault_core::CustomField, name: &str| {
         is_card && field.name.eq_ignore_ascii_case(name)
@@ -68,6 +69,11 @@ pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
                 .iter()
                 .position(|(name, _)| name.eq_ignore_ascii_case(&f.name))
                 .filter(|_| is_identity);
+            // A bank account's own detail: its place after the hundred an identity's take.
+            let bank_place = vault_core::bank::FIELDS
+                .iter()
+                .position(|(name, _)| name.eq_ignore_ascii_case(&f.name))
+                .filter(|_| is_bank);
             let section = place.map_or(0, identity_section);
             let heading = if section != 0 && section != last_section {
                 last_section = section;
@@ -87,7 +93,11 @@ pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
                 warning: false,
                 icon: if f.sensitive { "shield" } else { "tag" },
                 hideable: f.sensitive,
-                code: place.map_or(0, |p| i32::try_from(p + 1).unwrap_or(0)),
+                code: match (place, bank_place) {
+                    (Some(p), _) => i32::try_from(p + 1).unwrap_or(0),
+                    (None, Some(p)) => i32::try_from(p + 101).unwrap_or(0),
+                    (None, None) => 0,
+                },
                 heading,
                 note: String::new(),
             };
@@ -369,8 +379,10 @@ pub fn now_month_year() -> (u32, u32) {
 }
 
 /// Index tabs: 0 all, 1 favorites, 2 logins, 3 cards, 4 secure notes, 5 SSH keys, 6 passkeys,
-/// 7 identities, then the items not in use: 8 templates, 9 archived, 10 the trash.
-pub const CATEGORY_COUNT: usize = 11;
+/// 7 identities, then the items not in use: 8 templates, 9 archived, 10 the trash; and 11 bank
+/// accounts (added later, shown after the identities).
+pub const CATEGORY_COUNT: usize = 12;
+pub const CATEGORY_BANK: i32 = 11;
 pub const CATEGORY_IDENTITIES: i32 = 7;
 pub const CATEGORY_TEMPLATES: i32 = 8;
 pub const CATEGORY_ARCHIVE: i32 = 9;
@@ -384,6 +396,7 @@ pub fn kind_to_int(kind: ItemKind) -> i32 {
         ItemKind::Passkey => 3,
         ItemKind::SshKey => 4,
         ItemKind::Identity => 5,
+        ItemKind::BankAccount => 6,
     }
 }
 
@@ -412,6 +425,8 @@ pub const EDITOR_AUTHENTICATOR: i32 = 3;
 pub const EDITOR_SSH: i32 = 4;
 /// The editor's kind for an identity.
 pub const EDITOR_IDENTITY: i32 = 5;
+/// The editor's kind for a bank account.
+pub const EDITOR_BANK: i32 = 6;
 
 /// What the editor shows an item as: 0 login, 1 card, 2 secure note, or
 /// [`EDITOR_AUTHENTICATOR`] for a login with a one-time code secret and no password.
@@ -424,6 +439,7 @@ pub fn editor_kind(item: &vault_core::ItemData) -> i32 {
         ItemKind::SecureNote => 2,
         ItemKind::SshKey => EDITOR_SSH,
         ItemKind::Identity => EDITOR_IDENTITY,
+        ItemKind::BankAccount => EDITOR_BANK,
         _ => 0,
     }
 }
@@ -435,6 +451,7 @@ pub fn editor_kind_to_kind(value: i32) -> ItemKind {
         2 => ItemKind::SecureNote,
         EDITOR_SSH => ItemKind::SshKey,
         EDITOR_IDENTITY => ItemKind::Identity,
+        EDITOR_BANK => ItemKind::BankAccount,
         _ => ItemKind::Login,
     }
 }
@@ -530,6 +547,7 @@ pub fn new_item_kind(category: i32, authenticator: bool) -> i32 {
         4 => 2,
         5 => EDITOR_SSH,
         CATEGORY_IDENTITIES => EDITOR_IDENTITY,
+        CATEGORY_BANK => EDITOR_BANK,
         _ => 0,
     }
 }
@@ -545,6 +563,7 @@ pub fn in_category(summary: &ItemSummary, category: i32) -> bool {
     }
     match category {
         CATEGORY_IDENTITIES => summary.kind == ItemKind::Identity,
+        CATEGORY_BANK => summary.kind == ItemKind::BankAccount,
         1 => summary.favorite,
         2 => summary.kind == ItemKind::Login,
         3 => summary.kind == ItemKind::Card,
@@ -866,6 +885,7 @@ pub fn tint(kind: ItemKind, key: &str) -> (u8, u8, u8) {
         ItemKind::Passkey => (0x5C, 0x4B, 0x7A),
         ItemKind::SshKey => (0x3E, 0x4A, 0x5C),
         ItemKind::Identity => (0x7A, 0x5A, 0x3C),
+        ItemKind::BankAccount => (0x2E, 0x6B, 0x5E),
         ItemKind::Login => {
             // FNV-1a: tiny, stable across runs and platforms.
             let hash = key.to_lowercase().bytes().fold(0x811C_9DC5u32, |h, b| {
@@ -1226,7 +1246,7 @@ mod tests {
     fn categories_counts_and_order() {
         let all = summaries();
         let (visible, counts) = filter(&all, 0, None, "");
-        assert_eq!(counts, [4, 1, 2, 1, 1, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(counts, [4, 1, 2, 1, 1, 0, 1, 0, 0, 0, 0, 0]);
         let titles: Vec<&str> = visible.iter().map(|&i| all[i].title.as_str()).collect();
         assert_eq!(
             titles,

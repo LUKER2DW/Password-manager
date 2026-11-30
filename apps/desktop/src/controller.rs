@@ -689,7 +689,7 @@ struct State {
     hidden_active: Option<usize>,
     /// The edited item is an identity: `edit_fields` starts with its 35 own details
     /// (`editor::identity_layout`).
-    id_layout: bool,
+    id_layout: Option<ItemKind>,
     /// How a CEP is looked up (ViaCEP; a stand-in in tests).
     postal_lookup: editor::PostalLookup,
     /// The login an authenticator in the editor is linked to, and the logins its search
@@ -1007,7 +1007,7 @@ impl Controller {
                 recent_paths: Vec::new(),
                 edit_fields: Vec::new(),
                 hidden_active: None,
-                id_layout: false,
+                id_layout: None,
                 postal_lookup: vault_platform::postal_code::lookup,
                 link_to: None,
                 link_rows: Vec::new(),
@@ -4604,11 +4604,11 @@ impl Controller {
             .unwrap_or(-1);
         let app = self.app();
         // An identity's own details have their places; its other fields follow them.
-        let own = if self.state.borrow().id_layout {
-            vault_core::identity::FIELDS.len().min(rows.len())
-        } else {
-            0
-        };
+        let own = self
+            .state
+            .borrow()
+            .id_layout
+            .map_or(0, |kind| editor::own_count(kind).min(rows.len()));
         let mut rows = rows;
         let extra = rows.split_off(own);
         app.set_ed_id_fields(ModelRc::from(Rc::new(VecModel::from(rows))));
@@ -5473,6 +5473,8 @@ impl Controller {
             // A new identity starts with every detail it offers, empty.
             if new_kind == view::EDITOR_IDENTITY {
                 vault_core::identity::new("")
+            } else if new_kind == view::EDITOR_BANK {
+                vault_core::bank::new("")
             } else {
                 ItemData::new(vault_core::ItemKind::Login, "")
             }
@@ -5581,7 +5583,7 @@ impl Controller {
         // Extra fields; a card's own details and an SSH key's public half have their own boxes.
         let is_card = item.kind == ItemKind::Card;
         let is_ssh = item.kind == ItemKind::SshKey;
-        let is_identity = app.get_ed_kind() == view::EDITOR_IDENTITY;
+        let own_kind = editor::own_kind(app.get_ed_kind());
         let fields: Vec<CustomField> = item
             .custom_fields
             .iter()
@@ -5605,13 +5607,15 @@ impl Controller {
         );
         {
             let mut state = self.state.borrow_mut();
-            state.id_layout = is_identity;
-            state.edit_fields = if is_identity {
-                let mut shaped = item.clone();
-                shaped.custom_fields = fields;
-                editor::identity_layout(&shaped)
-            } else {
-                fields
+            state.id_layout = own_kind;
+            state.edit_fields = match own_kind {
+                Some(kind) => {
+                    let mut shaped = item.clone();
+                    shaped.kind = kind;
+                    shaped.custom_fields = fields;
+                    editor::own_layout(&shaped)
+                }
+                None => fields,
             };
         }
         let named = |name: &str| {
@@ -5680,7 +5684,7 @@ impl Controller {
         self.clear_secret(field::SETUP_KEY);
         self.link_clear();
         self.close_private_text();
-        self.state.borrow_mut().id_layout = false;
+        self.state.borrow_mut().id_layout = None;
         clear_editor_extras(&self.app());
         let app = self.app();
         app.set_editor_password_shown(SharedString::new());
@@ -5893,6 +5897,9 @@ impl Controller {
                 if app.get_ed_documents_br() { "BR" } else { "" },
             );
             vault_core::identity::tidy(&mut item);
+        }
+        if kind == ItemKind::BankAccount {
+            vault_core::bank::tidy(&mut item);
         }
         self.editor_files_into(&mut item);
         if kind == ItemKind::Login {

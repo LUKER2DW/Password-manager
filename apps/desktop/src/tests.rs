@@ -327,7 +327,7 @@ fn whole_app_flow_headless() {
     yes_if_asked(&app);
     assert_eq!(app.get_total_items(), 2);
     let counts: Vec<i32> = app.get_counts().iter().collect();
-    assert_eq!(counts, [2, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(counts, [2, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
 
     // ---- sync through a folder: another computer's copy is merged in ----
     let sync_dir = dir.path().join("sync folder");
@@ -818,6 +818,59 @@ fn whole_app_flow_headless() {
     app.invoke_select_category(10);
     let trashed = (0..app.get_items().row_count())
         .find(|&i| app.get_items().row_data(i).unwrap().title == "Me")
+        .unwrap();
+    app.invoke_select(i32::try_from(trashed).unwrap());
+    app.invoke_delete_for_good();
+    app.invoke_select_category(0);
+
+    // ---- a bank account: its own details, the IBAN typed as a secret ----
+    app.invoke_select_category(crate::view::CATEGORY_BANK);
+    app.invoke_new_item();
+    assert_eq!(app.get_ed_kind(), crate::view::EDITOR_BANK);
+    assert_eq!(
+        app.get_ed_id_fields().row_count(),
+        vault_core::bank::FIELDS.len()
+    );
+    app.set_ed_title("Main account".into());
+    app.set_ed_username("Test Holder".into());
+    app.invoke_field_edited(0, false, "Test Bank".into());
+    app.invoke_field_hidden_edit(1, false);
+    type_into(&app, 21, "DE89 3704 0044 0532 0130 00");
+    app.invoke_field_edited(7, false, "holder@example.invalid".into());
+    app.invoke_field_add();
+    let extra = i32::try_from(vault_core::bank::FIELDS.len()).unwrap();
+    app.invoke_field_edited(extra, true, "Manager".into());
+    app.invoke_field_edited(extra, false, "Test Manager".into());
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(app.get_detail_kind(), 6);
+    assert_eq!(app.get_detail_username(), "Test Holder");
+    let fields: Vec<_> = app.get_detail_fields().iter().collect();
+    let iban = fields.iter().find(|f| f.code == 102).expect("the IBAN");
+    assert!(
+        iban.sensitive && iban.value.is_empty(),
+        "hidden on the page"
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.code == 108 && f.value == "holder@example.invalid")
+    );
+    assert!(fields.iter().any(|f| f.code == 0 && f.label == "Manager"));
+    let listed = (0..app.get_items().row_count())
+        .filter_map(|i| app.get_items().row_data(i))
+        .filter(|row| row.title == "Main account")
+        .count();
+    assert_eq!(listed, 1, "in the bank accounts' list");
+    app.invoke_edit_item();
+    assert_eq!(app.get_ed_kind(), crate::view::EDITOR_BANK);
+    assert_eq!(app.get_ed_id_fields().row_data(1).unwrap().length, 27);
+    assert_eq!(app.get_ed_fields().row_count(), 1);
+    app.invoke_cancel_edit();
+    app.invoke_delete_item();
+    app.invoke_select_category(10);
+    let trashed = (0..app.get_items().row_count())
+        .find(|&i| app.get_items().row_data(i).unwrap().title == "Main account")
         .unwrap();
     app.invoke_select(i32::try_from(trashed).unwrap());
     app.invoke_delete_for_good();

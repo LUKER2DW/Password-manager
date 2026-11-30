@@ -69,6 +69,43 @@ pub(super) fn identity_layout(item: &ItemData) -> Vec<CustomField> {
     fields
 }
 
+/// The kind whose own details lead the editor's fields, for editor kind `editor_kind`: an
+/// identity's or a bank account's.
+pub(super) fn own_kind(editor_kind: i32) -> Option<ItemKind> {
+    match editor_kind {
+        view::EDITOR_IDENTITY => Some(ItemKind::Identity),
+        view::EDITOR_BANK => Some(ItemKind::BankAccount),
+        _ => None,
+    }
+}
+
+/// How many own details `kind` has at the head of the editor's fields.
+pub(super) fn own_count(kind: ItemKind) -> usize {
+    match kind {
+        ItemKind::Identity => identity::FIELDS.len(),
+        ItemKind::BankAccount => vault_core::bank::FIELDS.len(),
+        _ => 0,
+    }
+}
+
+/// Whether `name` is one of `kind`'s own details.
+fn is_own(kind: ItemKind, name: &str) -> bool {
+    match kind {
+        ItemKind::Identity => identity::is_reserved(name),
+        ItemKind::BankAccount => vault_core::bank::is_reserved(name),
+        _ => false,
+    }
+}
+
+/// The item's own details first, every one its kind offers in order, then its other fields.
+pub(super) fn own_layout(item: &ItemData) -> Vec<CustomField> {
+    match item.kind {
+        ItemKind::BankAccount => vault_core::bank::layout(item),
+        ItemKind::Identity => identity_layout(item),
+        _ => item.custom_fields.clone(),
+    }
+}
+
 /// The details of an SSH key's connection kept as named fields.
 pub(super) fn is_connection_field(name: &str) -> bool {
     name == ssh::HOST_FIELD || name == ssh::PORT_FIELD
@@ -220,27 +257,28 @@ impl Controller {
 
     // ---- an identity's own details --------------------------------------------------------
 
-    /// A new item turned into another kind: an identity gets its details (and loses those
-    /// left empty when it turns into something else).
+    /// A new item turned into another kind: an identity or a bank account gets its details
+    /// (and loses those left empty when it turns into something else).
     pub(super) fn editor_kind_changed(&self) {
-        let identity = self.app().get_ed_kind() == view::EDITOR_IDENTITY;
+        let wanted = own_kind(self.app().get_ed_kind());
         let laid_out = self.state.borrow().id_layout;
-        if identity == laid_out {
+        if wanted == laid_out {
             return;
         }
         self.end_hidden_edit();
         {
             let mut state = self.state.borrow_mut();
-            if identity {
-                let mut item = ItemData::new(ItemKind::Identity, "");
-                item.custom_fields = std::mem::take(&mut state.edit_fields);
-                state.edit_fields = identity_layout(&item);
-            } else {
+            if let Some(old) = laid_out {
                 state
                     .edit_fields
-                    .retain(|f| !identity::is_reserved(&f.name) || !f.value.is_empty());
+                    .retain(|f| !is_own(old, &f.name) || !f.value.is_empty());
             }
-            state.id_layout = identity;
+            if let Some(kind) = wanted {
+                let mut item = ItemData::new(kind, "");
+                item.custom_fields = std::mem::take(&mut state.edit_fields);
+                state.edit_fields = own_layout(&item);
+            }
+            state.id_layout = wanted;
         }
         self.show_edit_fields();
     }
@@ -273,7 +311,7 @@ impl Controller {
     pub(super) fn cep_found(&self, result: Result<Address, LookupError>) {
         let app = self.app();
         app.set_ed_cep_busy(false);
-        if !self.state.borrow().id_layout {
+        if self.state.borrow().id_layout != Some(ItemKind::Identity) {
             return; // the editor closed or turned into another kind meanwhile
         }
         let address = match result {

@@ -406,6 +406,26 @@ export global Messages {
         return @tr("other details");
     }
 
+    // A bank account's detail, by its place in vault_core::bank::FIELDS.
+    public pure function bank-label(i: int) -> string {
+        if (i == 0) { return @tr("Bank"); }
+        if (i == 1) { return @tr("IBAN"); }
+        if (i == 2) { return @tr("BIC / SWIFT"); }
+        if (i == 3) { return @tr("Account number"); }
+        if (i == 4) { return @tr("Branch"); }
+        if (i == 5) { return @tr("Account type"); }
+        if (i == 6) { return @tr("Routing number"); }
+        if (i == 7) { return @tr("Pix key"); }
+        return "";
+    }
+
+    // A detail an item's kind has a place for (view::FieldView's `code`): 1–100 an identity's,
+    // 101 on a bank account's.
+    public pure function field-label(code: int, br: bool) -> string {
+        if (code > 100) { return Messages.bank-label(code - 101); }
+        return Messages.identity-label(code - 1, br);
+    }
+
     // An identity's detail, by its place in vault_core::identity::FIELDS; Brazilian
     // documents (`br`) by their own names.
     public pure function identity-label(i: int, br: bool) -> string {
@@ -471,6 +491,7 @@ export global Messages {
         if (kind == 3) { return @tr("Passkey"); }
         if (kind == 4) { return @tr("SSH key"); }
         if (kind == 5) { return @tr("Identity"); }
+        if (kind == 6) { return @tr("Bank account"); }
         return @tr("Login");
     }
 
