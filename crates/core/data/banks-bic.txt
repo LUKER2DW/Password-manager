@@ -1,0 +1,15 @@
+ABNANL	ABN AMRO	#009286	abnamro.nl
+BARCGB	Barclays	#00AEEF	barclays.co.uk
+BBVAES	BBVA	#004481	bbva.es
+BNPAFR	BNP Paribas	#00915A	bnpparibas.com
+BOFAUS	Bank of America	#012169	bankofamerica.com
+CHASUS	Chase	#117ACA	chase.com
+CITIUS	Citibank	#003B70	citi.com
+COBADE	Commerzbank	#1A1A1A	commerzbank.de
+DEUTDE	Deutsche Bank	#0018A8	deutsche-bank.de
+HSBCGB	HSBC	#DB0011	hsbc.co.uk
+INGBNL	ING	#FF6200	ing.nl
+NWBKGB	NatWest	#42145F	natwest.com
+REVOLT	Revolut	#191C1F	revolut.com
+SOGEFR	Société Générale	#E9041E	societegenerale.com
+TRWIBE	Wise	#163300	wise.com

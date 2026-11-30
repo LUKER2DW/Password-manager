@@ -1564,6 +1564,9 @@ pub struct ItemSummary {
     pub card_brand: crate::card::Brand,
     /// Website chosen for the item's icon ("" = `url`).
     pub icon_url: String,
+    /// Bank accounts: their bank's key in the bundled lists (a Brazilian bank's code, else
+    /// the BIC's first six characters; `crate::bank::Bank::key`), for its monogram and icon.
+    pub bank: String,
     /// The item is marked to have its secrets guarded.
     #[zeroize(skip)]
     pub reprompt: bool,
@@ -1636,12 +1639,26 @@ impl ItemSummary {
                     crate::card::detect_brand(&number),
                 )
             }
+            // A bank account's line: its bank and numbers, kept in clear (`crate::bank`).
+            None if data.kind == ItemKind::BankAccount => (
+                !data.password.is_empty(),
+                !data.totp.trim().is_empty(),
+                crate::bank::summary(data),
+                crate::card::Brand::Unknown,
+            ),
             None => (
                 !data.password.is_empty(),
                 !data.totp.trim().is_empty(),
                 String::new(),
                 crate::card::Brand::Unknown,
             ),
+        };
+        let bank = if data.kind == ItemKind::BankAccount {
+            crate::bank::bank_of(data)
+                .map(|b| b.key)
+                .unwrap_or_default()
+        } else {
+            String::new()
         };
         Self {
             id,
@@ -1654,6 +1671,7 @@ impl ItemSummary {
             has_totp,
             card_hint,
             icon_url: data.icon_url.clone(),
+            bank,
             reprompt: data.reprompt,
             locked: data.is_locked(),
             has_password,

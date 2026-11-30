@@ -156,17 +156,26 @@ fn expected_items(folder: Option<FolderId>, one_browser: Option<FolderId>) -> Ve
     private.updated_at = 1_795_000_400;
     private.password_changed_at = 1_795_000_400;
 
-    // A bank account behind the item lock: its IBAN sealed with its secrets.
-    let mut account = vault_core::bank::new("Fixture Bank Account");
+    // A Brazilian bank account behind the item lock: its numbers in clear, its internet
+    // banking password and the holder's CPF sealed with its secrets; two Pix keys.
+    let mut account = vault_core::bank::new("Fixture Bank Account", true);
     account.username = "Test Holder ✓".into();
+    account.password = "Bank-P@ss-1".into();
+    account.password_changed_at = 1_795_000_450;
     for (name, value) in [
+        (vault_core::bank::BANK_CODE, "341"),
         (vault_core::bank::BANK_NAME, "Test Bank"),
-        (vault_core::bank::IBAN, "DE89 3704 0044 0532 0130 00"),
-        (vault_core::bank::BRANCH, "0001"),
-        (vault_core::bank::PIX_KEY, "holder@example.invalid"),
+        (vault_core::bank::BRANCH, "0001-9"),
+        (vault_core::bank::ACCOUNT_NUMBER, "12345-6"),
+        (vault_core::bank::ACCOUNT_TYPE, "Checking"),
+        (vault_core::bank::HOLDER_TAX_NUMBER, "529.982.247-25"),
     ] {
         vault_core::bank::set(&mut account, name, value);
     }
+    vault_core::bank::set_pix_keys(
+        &mut account,
+        &["holder@example.invalid".into(), "+55 11 90000-0000".into()],
+    );
     account.reprompt = true;
     account.created_at = 1_795_000_450;
     account.updated_at = 1_795_000_450;
@@ -298,8 +307,15 @@ fn reads_the_committed_v14_fixture() {
             .find(|i| i.title == "Fixture Bank Account")
             .unwrap();
         assert_eq!(account.kind, ItemKind::BankAccount);
-        assert!(account.is_locked(), "its IBAN waits for the PIN");
+        assert!(account.is_locked(), "its password waits for the PIN");
         assert_eq!(account.username, "Test Holder ✓");
+        assert!(account.password.is_empty());
+        assert_eq!(
+            vault_core::bank::get(account, vault_core::bank::ACCOUNT_NUMBER),
+            "12345-6",
+            "the numbers are in clear"
+        );
+        assert_eq!(vault_core::bank::pix_keys(account).len(), 2);
         assert!(
             login.versions.is_empty() && login.attachments.is_empty(),
             "the guarded version and file wait for the PIN"

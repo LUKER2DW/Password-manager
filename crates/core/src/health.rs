@@ -278,7 +278,8 @@ pub fn collect(vault: &Vault, now: i64, month_year: (u32, u32)) -> Result<AuditI
             advise(id, &item, &mut input.advice);
         }
         match item.kind {
-            ItemKind::Login if !item.password.is_empty() => {
+            // A bank account's internet banking password is weighed as a login's.
+            ItemKind::Login | ItemKind::BankAccount if !item.password.is_empty() => {
                 input.logins.push(AuditLogin {
                     id,
                     password: Zeroizing::new(item.password.clone()),

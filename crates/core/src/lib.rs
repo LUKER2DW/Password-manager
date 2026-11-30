@@ -43,6 +43,7 @@ pub mod kept_key;
 pub mod locked_fill;
 pub mod memory;
 pub mod passkey;
+pub mod personal_fill;
 pub mod sealed_export;
 pub mod site_lists;
 pub mod ssh;

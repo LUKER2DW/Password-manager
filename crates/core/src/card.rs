@@ -13,7 +13,8 @@ pub const SECURITY_CODE: &str = "Security code";
 pub const BRAND: &str = "Brand";
 
 /// Field names managed by the card editor (not shown among the item's other fields).
-pub const RESERVED: [&str; 4] = [NUMBER, EXPIRY, SECURITY_CODE, BRAND];
+/// The bank account a card is linked to is kept here too (`crate::bank::CARD_LINK`).
+pub const RESERVED: [&str; 5] = [NUMBER, EXPIRY, SECURITY_CODE, BRAND, crate::bank::CARD_LINK];
 
 /// Stored (by position) in the hints of a locked card: new networks go before `Unknown`'s
 /// place only with a format change, otherwise at the end.
@@ -316,8 +317,9 @@ impl CardDetails {
             (BRAND, brand, false),
         ];
         // Keep the fields that aren't card details, in their order; then the details.
+        // (The link to a bank account isn't a detail: it stays among the others.)
         item.custom_fields.retain(|f| {
-            !RESERVED
+            !RESERVED[..4]
                 .iter()
                 .any(|name| f.name.eq_ignore_ascii_case(name))
         });

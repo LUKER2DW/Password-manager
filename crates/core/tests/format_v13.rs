@@ -380,7 +380,9 @@ fn the_v13_fixture_is_upgraded_on_save() {
         expected_items(Some(folder), Some(one_browser))
     );
     // A bank account (format v14's kind) is kept from here on.
-    let account = reopened.add_item(&vault_core::bank::new("Added")).unwrap();
+    let account = reopened
+        .add_item(&vault_core::bank::new("Added", true))
+        .unwrap();
     let again = Vault::open(&reopened.to_bytes().unwrap(), unlock()).unwrap();
     assert_eq!(
         again.get_item(&account).unwrap().kind,
