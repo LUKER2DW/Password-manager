@@ -6,6 +6,10 @@ never use the apps with real passwords yet.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-30
+
+The browser extension must be 0.6.0 or newer (the app hands it 0.6.1). Vaults stay in format v13.
+
 ### Added
 - **`vault unlock` on Windows too:** on a computer without the desktop app (or with it
   closed), `vault unlock` keeps the vault open for your next commands, through a pipe only
@@ -53,7 +57,6 @@ never use the apps with real passwords yet.
 - **The desktop's security log turns its pages:** ten lines a page, as on the phone, so
   ‹ › show once it holds more than ten (they needed 26 before).
 
-### Fixed
 - **The sync server behind a proxy counts each client apart:** behind `tailscale serve`,
   Caddy or Docker, one stranger's failed tries could slow every device's enrollment, and slow
   requests could fill the connections of all. `vault-server serve --proxied` (on with
