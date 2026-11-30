@@ -1,6 +1,7 @@
 # Releases. Every push to main that changes an app builds all of them from that commit:
-#  - the phone app's APK, signed with the release key when the run publishes (else with a key
-#    made for that run, so the build is still tried end to end);
+#  - the phone app's APK, built unsigned and signed in every run with keys made for that run
+#    (one key, and a rotated key with its lineage), so signing is tried end to end; signed with
+#    the release key by "Sign and publish" when the run publishes;
 #  - the desktop app for Windows three ways: its installer Vault-Setup-<version>.exe (Inno
 #    Setup: the app, the `vault` command and the update service vault-updater.exe, for the
 #    whole computer), the portable zip Vault-portable-<version>.zip, and vault-desktop.exe on
@@ -9,31 +10,37 @@
 #  - the sync server for Linux (x64, arm64) and Windows;
 #  - the `vault` command for Linux (x64, arm64), beside the Windows one in the desktop's job;
 #  - the browser extension, as a zip to load unpacked.
-# Each run keeps them as artifacts, with a provenance attestation for every file. When the
-# version they carry has no release yet, the run publishes the GitHub release v<version>
-# (marked the latest; its notes are that version's section of CHANGELOG.md) and the server's
-# image, ghcr.io/<owner>/vault-server, for amd64 and arm64. The release holds manifest.json,
-# which lists every file's name, size and SHA-256, the commit and the APK's certificate, and
-# manifest.json.minisig, its signature with the manifest key (minisign's format,
-# tools/release): the apps take a release only with that signature, by one of the keys they
-# carry (vault_sync_wire::releases::RELEASE_KEYS). To release: bump the version in
-# apps/mobile/Cargo.toml, apps/mobile-android/Cargo.toml, apps/desktop/Cargo.toml,
-# apps/cli/Cargo.toml, apps/server/Cargo.toml, apps/updater/Cargo.toml and
-# apps/extension/manifest.json (the run refuses them unequal), add the phone's notes
-# (apps/mobile/ui/app.slint), the desktop's (apps/desktop/ui/whats_new.slint) and the
-# CHANGELOG.md section, push to main. The phones and the desktop app find it by themselves within the hour.
+# Each run keeps them as artifacts for a week. When the version they carry has no release yet,
+# the run signs and publishes the GitHub release v<version> (marked the latest; its notes are
+# that version's section of CHANGELOG.md), with a provenance attestation for every file, and
+# the server's image, ghcr.io/<owner>/vault-server, for amd64 and arm64. The release holds
+# manifest.json, which lists every file's name, size and SHA-256, the commit and the APK's
+# certificate, and manifest.json.minisig, its signature with the manifest key (minisign's
+# format, tools/release): the apps take a release only with that signature, by one of the keys
+# they carry (vault_sync_wire::releases::RELEASE_KEYS).
 #
-# The signing keys live only in the secrets of the `android-release` environment, which GitHub
-# hands to jobs running for main alone (the environment's branch policy), and only once the
-# maintainer approved that run (its required reviewer, admins included): a pull request, a run
-# from another branch, or a push alone never sees them. Only a run that publishes asks for them.
-#   ANDROID_SIGNING_STORE      the APK's key (release.p12: PKCS#12, alias "vault"), in base64
+# To release (AGENTS.md §4.3): bump the version in apps/mobile/Cargo.toml,
+# apps/mobile-android/Cargo.toml, apps/desktop/Cargo.toml, apps/cli/Cargo.toml,
+# apps/server/Cargo.toml, apps/updater/Cargo.toml and apps/extension/manifest.json (the run
+# refuses them unequal), add the phone's notes (apps/mobile/ui/app.slint), the desktop's
+# (apps/desktop/ui/whats_new.slint) and the CHANGELOG.md section, push to main and approve the
+# run's one "Sign and publish" job. The phones and the desktop app find it by themselves within
+# the hour. A release signed by a new key (the manifest's or the APK's) comes at least 7 days
+# after the release that taught the apps that key (docs/CODE_SIGNING.md, "Changing the keys");
+# the run warns when it is sooner.
+#
+# The signing keys live only in the secrets of the `release` environment, which GitHub hands to
+# jobs running for main alone (the environment's branch policy), and only once the maintainer
+# approved that job (its required reviewer, admins included): a pull request, a run from
+# another branch, or a push alone never sees them. One job asks for them, "Sign and publish",
+# only in a run that publishes, after everything else is built:
+#   ANDROID_SIGNING_STORE      the APK's key (PKCS#12, alias "vault"), in base64
 #   ANDROID_SIGNING_PASSWORD   its password
 #   RELEASE_MANIFEST_KEY       the manifest key (tools/release/make-manifest-keys.ps1), in base64
 #   RELEASE_MANIFEST_PASSWORD  its password
-# Two jobs get them, each after its own approval: the APK's job and the manifest's. The APK must
-# come out signed with the certificate named below, and the manifest with a key the apps carry,
-# or nothing is published: a key swapped in the secrets can't sign a release.
+# The APK must come out signed with RELEASE_CERTIFICATE (and the committed lineage, when there
+# is one), as a phone on the release before takes it, and the manifest with a key the apps
+# carry, or nothing is published: a key swapped in the secrets can't sign a release.
 # `gh attestation verify <file> --repo <repo>` says a file was built here, and from which commit.
 name: Release
 
@@ -66,12 +73,19 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Network hiccups while fetching crates are retried; a failing build or check never is.
+  CARGO_NET_RETRY: 10
   # As in apps/mobile-android/build.ps1. Skia comes built with this NDK's compiler, so the C++
   # library linked with it has to be at least as new (check-library.ps1 says so before signing).
   NDK_VERSION: 30.0.16248370
   BUILD_TOOLS: 36.0.0
-  # SHA-256 of the release certificate, as make-release-key.ps1 printed it (docs/MOBILE.md).
+  # SHA-256 of the certificate the APK is signed with (docs/CODE_SIGNING.md). With a rotated
+  # key it changes together with the committed lineage (tools/release/rotate-apk-key.ps1), in
+  # the release after the one that taught the phones to take it.
   RELEASE_CERTIFICATE: 5b8f1f7929a87c7bdd1a0b5b0e188fa16d0b06926f230f6ade0f85a5c9b1e971
+  # The proof that the APK's earlier key signed over to RELEASE_CERTIFICATE's; signing uses it
+  # when it is there (apps/mobile-android/sign-apk.ps1).
+  LINEAGE: apps/mobile-android/signing/lineage.bin
 
 jobs:
   version:
@@ -113,8 +127,22 @@ jobs:
           done
           tag="v$version"
           publish=false
-          if [ "$GITHUB_REF" = refs/heads/main ] && ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            publish=true
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            # Published only when GitHub says there is no such release; any other answer (the
+            # network, GitHub having trouble) is asked again, then fails the run rather than
+            # skipping the release without a word.
+            for attempt in 1 2 3; do
+              if answer=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1); then
+                break
+              elif printf '%s' "$answer" | grep -qi 'release not found'; then
+                publish=true
+                break
+              elif [ "$attempt" = 3 ]; then
+                echo "::error::GitHub didn't say whether $tag exists: $answer"
+                exit 1
+              fi
+              sleep 20
+            done
           fi
           {
             echo "version=$version"
@@ -128,9 +156,6 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # The signing key only for a run that publishes, which then waits for the maintainer's
-    # approval; any other run goes without the environment, its secrets and the wait.
-    environment: ${{ needs.version.outputs.publish == 'true' && 'android-release' || '' }}
     permissions:
       contents: read
     steps:
@@ -146,7 +171,11 @@ jobs:
         run: |
           sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null || true
-          "$sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-35" "build-tools;$BUILD_TOOLS" > /dev/null
+          for attempt in 1 2 3; do
+            "$sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-35" "build-tools;$BUILD_TOOLS" > /dev/null && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 30
+          done
 
       # The same steps as apps/mobile-android/build.ps1 -Release, with Linux's NDK tools.
       - name: Rust library
@@ -172,65 +201,64 @@ jobs:
           -Library target/android-libs/arm64-v8a/libvault_mobile_android.so
           -Ndk "$env:ANDROID_SDK_ROOT/ndk/$env:NDK_VERSION"
 
-      - name: APK, signed with the release key when publishing
+      # Unsigned: "Sign and publish" signs it with the release key (build.gradle, VAULT_UNSIGNED).
+      - name: APK (unsigned)
         env:
-          PUBLISH: ${{ needs.version.outputs.publish }}
-          SIGNING_STORE: ${{ secrets.ANDROID_SIGNING_STORE }}
-          VAULT_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          VAULT_UNSIGNED: "1"
         run: |
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
           export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME_17_X64}"
-          if [ "$PUBLISH" = true ]; then
-            if [ -z "$SIGNING_STORE" ] || [ -z "$VAULT_SIGNING_PASSWORD" ]; then
-              echo "::error::The android-release environment has no signing key"
-              exit 1
-            fi
-            export VAULT_SIGNING_STORE="$RUNNER_TEMP/release.p12"
-            trap 'rm -f "$VAULT_SIGNING_STORE"' EXIT
-            (umask 077 && printf '%s' "$SIGNING_STORE" | base64 -d > "$VAULT_SIGNING_STORE")
-          else
-            # build.gradle's trial signing, with a key made for this run alone.
-            unset VAULT_SIGNING_PASSWORD
-            mkdir -p "$HOME/.android"
-            "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -alias androiddebugkey -keypass android -keyalg RSA \
-              -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" > /dev/null
-          fi
-          cd apps/mobile-android
-          ./gradlew --no-daemon --quiet assembleRelease
+          (cd apps/mobile-android && ./gradlew --no-daemon --quiet assembleRelease)
+          mkdir apk
+          cp target/gradle/vault-mobile-android/outputs/apk/release/vault-mobile-android-release-unsigned.apk \
+            apk/vault-mobile-android-unsigned.apk
 
       # What Android reads of the APK, after Gradle merged in the libraries' manifests: the
       # app's protections there, its permissions those listed, and no part of it open to other
-      # apps but those meant to be.
+      # apps but those meant to be. Signing doesn't change it.
       - name: The manifest
         run: |
           export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME_17_X64}"
           pwsh apps/mobile-android/check-manifest.ps1 -Sdk "$ANDROID_SDK_ROOT" \
-            -Apk target/gradle/vault-mobile-android/outputs/apk/release/vault-mobile-android-release.apk
+            -Apk apk/vault-mobile-android-unsigned.apk
 
-      - name: Check the signature
-        if: needs.version.outputs.publish == 'true'
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
+      # The signing "Sign and publish" does, tried with keys made for this run alone, both ways
+      # (one key; a rotated key with its lineage), each checked as a release's is.
+      - name: Signing, tried
+        shell: pwsh
         run: |
-          apk=target/gradle/vault-mobile-android/outputs/apk/release/vault-mobile-android-release.apk
-          "$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/apksigner" verify --print-certs "$apk" \
-            > "$RUNNER_TEMP/signers.txt"
-          signers=$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/signers.txt")
-          signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/signers.txt")
-          if [ "$signers" != 1 ] || [ "$signer" != "$RELEASE_CERTIFICATE" ]; then
-            echo "::error::The APK is not signed with the release certificate alone"
-            exit 1
-          fi
-          mkdir out
-          # Named as the sync servers look for it (vault_sync_wire::releases).
-          cp "$apk" "out/vault-mobile-android-$VERSION.apk"
+          $env:JAVA_HOME = if ($env:JAVA_HOME_21_X64) { $env:JAVA_HOME_21_X64 } else { $env:JAVA_HOME_17_X64 }
+          $keytool = Join-Path $env:JAVA_HOME "bin/keytool"
+          $tools = "$env:ANDROID_SDK_ROOT/build-tools/$env:BUILD_TOOLS"
+          $dir = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "trial")).FullName
+          $env:VAULT_SIGNING_PASSWORD = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(18))
+          $digest = @{}
+          foreach ($name in "earlier", "later") {
+            $store = Join-Path $dir "$name.p12"
+            & $keytool -genkeypair -keystore $store -storetype PKCS12 -alias vault -keyalg RSA `
+              -keysize 2048 -validity 30 -dname "CN=Trial $name" `
+              -storepass:env VAULT_SIGNING_PASSWORD -keypass:env VAULT_SIGNING_PASSWORD | Out-Null
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            $line = & $keytool -list -v -keystore $store -storetype PKCS12 -storepass:env VAULT_SIGNING_PASSWORD |
+              Select-String "SHA256:" | Select-Object -First 1
+            $digest[$name] = (("$line" -replace '.*SHA256:\s*', '') -replace ':', '').Trim().ToLowerInvariant()
+          }
+          $lineage = Join-Path $dir "lineage.bin"
+          & "$tools/apksigner" rotate --out $lineage `
+            --old-signer --ks (Join-Path $dir "earlier.p12") --ks-pass env:VAULT_SIGNING_PASSWORD --set-rollback false `
+            --new-signer --ks (Join-Path $dir "later.p12") --ks-pass env:VAULT_SIGNING_PASSWORD
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $apk = "apk/vault-mobile-android-unsigned.apk"
+          apps/mobile-android/sign-apk.ps1 -Apk $apk -Out (Join-Path $dir "one-key.apk") -BuildTools $tools `
+            -Store (Join-Path $dir "earlier.p12") -Certificate $digest.earlier -Previous $digest.earlier
+          apps/mobile-android/sign-apk.ps1 -Apk $apk -Out (Join-Path $dir "rotated.apk") -BuildTools $tools `
+            -Store (Join-Path $dir "later.p12") -Certificate $digest.later -Previous $digest.earlier -Lineage $lineage
+          Remove-Item -Recurse -Force $dir
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.version.outputs.publish == 'true'
         with:
-          name: apk
-          path: out/
+          name: apk-unsigned
+          path: apk/
           retention-days: 7
           if-no-files-found: error
 
@@ -270,7 +298,7 @@ jobs:
           INNO_SHA256: 9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732
         run: |
           $setup = Join-Path $env:RUNNER_TEMP "innosetup.exe"
-          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $setup
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $setup -MaximumRetryCount 3 -RetryIntervalSec 15
           $got = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
           if ($got -ne $env:INNO_SHA256) {
             Write-Output "::error::Inno Setup's installer isn't the one pinned (SHA-256 $got)"
@@ -335,7 +363,7 @@ jobs:
           Copy-Item target/release/vault-server.exe out/vault-server-windows-x64.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows
+          name: release-windows
           path: out/
           retention-days: 7
           if-no-files-found: error
@@ -375,7 +403,7 @@ jobs:
           "out/vault-server-linux-$ARCH" --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-${{ matrix.arch }}
+          name: release-server-${{ matrix.arch }}
           path: out/
           retention-days: 7
           if-no-files-found: error
@@ -413,7 +441,7 @@ jobs:
           "out/vault-cli-linux-$ARCH" --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-linux-${{ matrix.arch }}
+          name: release-cli-linux-${{ matrix.arch }}
           path: out/
           retention-days: 7
           if-no-files-found: error
@@ -455,92 +483,25 @@ jobs:
           unzip -l "$GITHUB_WORKSPACE/out/vault-extension-firefox-$VERSION.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: extension
+          name: release-extension
           path: out/
           retention-days: 7
           if-no-files-found: error
 
-  # The release manifest, signed. Only a run that publishes has this job, and its secret, the
-  # manifest key, comes from the android-release environment (main only, after the
-  # maintainer's approval). The signing tool is built before the key is near, so no build
-  # script runs with it in reach; the signature is then checked the way the apps check it,
-  # with the keys they carry, and every file against the manifest.
-  manifest:
-    name: Release manifest (signed)
+  # Signing and publishing, in one job: the only one that gets the `release` environment's
+  # secrets, only in a run that publishes, after everything else is built, and only once the
+  # maintainer approved it (main only). The signing tool is built before any secret is read, so
+  # no build script runs with a key in reach. The APK is signed (apps/mobile-android/sign-apk.ps1)
+  # and must come out as a phone on the release before takes it; the manifest is written over
+  # every file, signed, and checked the way the apps check it, with the keys they carry, and
+  # every file against it. Only then are the files attested and the release published.
+  publish:
+    name: Sign and publish
     needs: [version, apk, windows, server, cli-linux, extension]
     if: needs.version.outputs.publish == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 30
-    environment: android-release
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Toolchain
-        run: rustup show active-toolchain
-      - name: The signing tool
-        run: cargo build --release --locked -p vault-release
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Manifest
-        shell: pwsh
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          $out = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "manifest")
-          $files = @(Get-ChildItem dist -File | ForEach-Object FullName)
-          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-          ./target/release/vault-release.exe manifest --version $env:VERSION --date $date `
-            --commit $env:GITHUB_SHA --certificate $env:RELEASE_CERTIFICATE `
-            --out (Join-Path $out "manifest.json") @files
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-Content (Join-Path $out "manifest.json")
-      - name: Signature
-        shell: pwsh
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-          MANIFEST_KEY: ${{ secrets.RELEASE_MANIFEST_KEY }}
-          VAULT_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_MANIFEST_PASSWORD }}
-        run: |
-          if (-not $env:MANIFEST_KEY -or -not $env:VAULT_RELEASE_KEY_PASSWORD) {
-            Write-Output "::error::The android-release environment has no manifest key"
-            exit 1
-          }
-          $key = Join-Path $env:RUNNER_TEMP "manifest.key"
-          try {
-            [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:MANIFEST_KEY.Trim()))
-            ./target/release/vault-release.exe sign --key $key `
-              --manifest (Join-Path $env:RUNNER_TEMP "manifest/manifest.json") --version $env:VERSION
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-          } finally {
-            Remove-Item -Force $key -ErrorAction SilentlyContinue
-          }
-      - name: Check the signature with the keys the apps carry
-        shell: pwsh
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          ./target/release/vault-release.exe verify `
-            --manifest (Join-Path $env:RUNNER_TEMP "manifest/manifest.json") --version $env:VERSION --files dist
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: manifest
-          path: ${{ runner.temp }}/manifest/
-          retention-days: 7
-          if-no-files-found: error
-
-  release:
-    name: Attest and publish
-    needs: [version, apk, windows, server, cli-linux, extension, manifest]
-    # Also when there is no manifest job (a run that doesn't publish); never after one failed.
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
+    environment: release
     permissions:
       # The release and its tag.
       contents: write
@@ -552,32 +513,183 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Toolchain
+        run: rustup show active-toolchain
+      - name: The signing tool
+        run: cargo build --release --locked -p vault-release
+      - name: Android build tools
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          for attempt in 1 2 3; do
+            "$sdkmanager" --install "build-tools;$BUILD_TOOLS" > /dev/null && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 30
+          done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: release-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-unsigned
+          path: apk
+
+      # The latest release: the certificate its manifest names (the one the phones have), the
+      # key that signed that manifest, and when it came out. None before the first release.
+      - name: The release before
+        id: before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! answer=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt 2>&1); then
+            if printf '%s' "$answer" | grep -qi 'release not found'; then
+              echo "No release before this one."
+              exit 0
+            fi
+            echo "::error::The release before can't be read: $answer"
+            exit 1
+          fi
+          tag=$(printf '%s' "$answer" | jq -r .tagName)
+          before="$RUNNER_TEMP/before"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$before" \
+            --pattern manifest.json --pattern manifest.json.minisig
+          certificate=$(jq -r .android_certificate_sha256 "$before/manifest.json")
+          if ! printf '%s' "$certificate" | grep -Eqx '[0-9a-f]{64}'; then
+            echo "::error::$tag's manifest names no certificate"
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "date=$(printf '%s' "$answer" | jq -r .publishedAt)"
+            echo "certificate=$certificate"
+            echo "signature=$before/manifest.json.minisig"
+          } >> "$GITHUB_OUTPUT"
+          echo "$tag: APK certificate $certificate"
+
+      - name: Sign the APK
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PREVIOUS: ${{ steps.before.outputs.certificate }}
+          SIGNING_STORE: ${{ secrets.ANDROID_SIGNING_STORE }}
+          VAULT_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          if (-not $env:SIGNING_STORE -or -not $env:VAULT_SIGNING_PASSWORD) {
+            Write-Output "::error::The release environment has no APK key"
+            exit 1
+          }
+          $env:JAVA_HOME = if ($env:JAVA_HOME_21_X64) { $env:JAVA_HOME_21_X64 } else { $env:JAVA_HOME_17_X64 }
+          $store = Join-Path $env:RUNNER_TEMP "release.p12"
+          try {
+            New-Item -ItemType File -Force $store | Out-Null
+            chmod 600 $store
+            [IO.File]::WriteAllBytes($store, [Convert]::FromBase64String($env:SIGNING_STORE.Trim()))
+            $sign = @{
+              Apk = "apk/vault-mobile-android-unsigned.apk"
+              # Named as the sync servers look for it (vault_sync_wire::releases).
+              Out = "dist/vault-mobile-android-$env:VERSION.apk"
+              Store = $store
+              Certificate = $env:RELEASE_CERTIFICATE
+              BuildTools = "$env:ANDROID_SDK_ROOT/build-tools/$env:BUILD_TOOLS"
+            }
+            if (Test-Path $env:LINEAGE) { $sign.Lineage = $env:LINEAGE }
+            if ($env:PREVIOUS) { $sign.Previous = $env:PREVIOUS }
+            apps/mobile-android/sign-apk.ps1 @sign
+          } finally {
+            Remove-Item -Force $store -ErrorAction SilentlyContinue
+          }
+
+      - name: The signed APK's manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME_17_X64}"
+          pwsh apps/mobile-android/check-manifest.ps1 -Sdk "$ANDROID_SDK_ROOT" \
+            -Apk "dist/vault-mobile-android-$VERSION.apk"
+
+      - name: Manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/manifest"
+          ./target/release/vault-release manifest --version "$VERSION" \
+            --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --commit "$GITHUB_SHA" \
+            --certificate "$RELEASE_CERTIFICATE" --out "$RUNNER_TEMP/manifest/manifest.json" dist/*
+          cat "$RUNNER_TEMP/manifest/manifest.json"
+
+      - name: Signature
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          MANIFEST_KEY: ${{ secrets.RELEASE_MANIFEST_KEY }}
+          VAULT_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_MANIFEST_PASSWORD }}
+        run: |
+          if [ -z "$MANIFEST_KEY" ] || [ -z "$VAULT_RELEASE_KEY_PASSWORD" ]; then
+            echo "::error::The release environment has no manifest key"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/manifest.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s' "$MANIFEST_KEY" | base64 -d > "$key")
+          ./target/release/vault-release sign --key "$key" \
+            --manifest "$RUNNER_TEMP/manifest/manifest.json" --version "$VERSION"
+
+      - name: Check the signature with the keys the apps carry
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ./target/release/vault-release verify \
+            --manifest "$RUNNER_TEMP/manifest/manifest.json" --version "$VERSION" --files dist
+          cp "$RUNNER_TEMP/manifest/manifest.json" "$RUNNER_TEMP/manifest/manifest.json.minisig" dist/
+
+      # A new key (the manifest's or the APK's) is taken only by apps that updated to the
+      # release before it, which carried it: that release has to have been out a week first
+      # (docs/CODE_SIGNING.md, "Changing the keys").
+      - name: A new key comes a week after the release that carried it
+        env:
+          BEFORE_TAG: ${{ steps.before.outputs.tag }}
+          BEFORE_DATE: ${{ steps.before.outputs.date }}
+          BEFORE_CERTIFICATE: ${{ steps.before.outputs.certificate }}
+          BEFORE_SIGNATURE: ${{ steps.before.outputs.signature }}
+        run: |
+          if [ -z "$BEFORE_TAG" ]; then exit 0; fi
+          # The signature's key id: 8 bytes after "ED", little-endian, as minisign prints it.
+          key_id() { sed -n 2p "$1" | base64 -d | dd bs=1 skip=2 count=8 2> /dev/null |
+            od -An -tx1 | tr -s ' \n' '\n' | grep . | tac | tr -d '\n' | tr a-f A-F; }
+          old_key=$(key_id "$BEFORE_SIGNATURE")
+          new_key=$(key_id dist/manifest.json.minisig)
+          changed=""
+          if [ "$old_key" != "$new_key" ]; then changed="the manifest key ($old_key -> $new_key)"; fi
+          if [ "$BEFORE_CERTIFICATE" != "$RELEASE_CERTIFICATE" ]; then
+            changed="${changed:+$changed and }the APK certificate"
+          fi
+          if [ -z "$changed" ]; then
+            echo "Same keys as $BEFORE_TAG."
+            exit 0
+          fi
+          age=$(( ($(date -u +%s) - $(date -u -d "$BEFORE_DATE" +%s)) / 86400 ))
+          if [ "$age" -lt 7 ]; then
+            echo "::warning::This release changes $changed only $age days after $BEFORE_TAG: apps that missed $BEFORE_TAG can't take it (docs/CODE_SIGNING.md)"
+          else
+            echo "This release changes $changed, $age days after $BEFORE_TAG."
+          fi
+
       - name: Files
         run: ls -l dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vault-${{ needs.version.outputs.version }}
-          path: dist/
-          retention-days: 30
-          if-no-files-found: error
 
       - name: Release
-        if: needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          for file in manifest.json manifest.json.minisig; do
+          for file in manifest.json manifest.json.minisig "vault-mobile-android-$VERSION.apk"; do
             if [ ! -s "dist/$file" ]; then
-              echo "::error::No signed manifest ($file): nothing is published"
+              echo "::error::No $file: nothing is published"
               exit 1
             fi
           done
@@ -618,7 +730,7 @@ jobs:
 
   image:
     name: Server image (ghcr.io)
-    needs: [version, server, release]
+    needs: [version, server, publish]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -633,7 +745,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: server-*
+          pattern: release-server-*
           path: context
           merge-multiple: true
       - name: Context and tags

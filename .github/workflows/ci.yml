@@ -1,12 +1,29 @@
-# The checks AGENTS.md asks for before every commit, on every push and pull request.
+# The checks AGENTS.md asks for before every commit, on every push and pull request but those
+# that change documentation alone; tools/ci-local.ps1 runs the same checks before a push.
 # Actions are pinned to a full commit (the tag in the comment), so a moved tag changes nothing;
-# Dependabot keeps them current. Every job reads the repository only.
+# Dependabot keeps them current. Every job reads the repository only. The Rust caches are
+# written by runs on main alone (a pull request reads main's): the repository's 10 GB of
+# caches would otherwise fill with a copy per pull request and push main's out.
 name: CI
 
+# Documentation alone runs nothing; vendor/ (a README there is compiled into a crate) and the
+# workflows always do.
 on:
   push:
     branches: [main]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "vendor/**"
+      - ".github/**"
   pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "vendor/**"
+      - ".github/**"
   workflow_dispatch:
 
 permissions: {}
@@ -18,6 +35,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Network hiccups while fetching crates are retried; a failing build or test never is.
+  CARGO_NET_RETRY: 10
 
 jobs:
   windows:
@@ -34,15 +53,19 @@ jobs:
       - name: Toolchain
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
-      # Also part of the run above; again here so the log shows what was found where
-      # (apps/desktop/tests/memory.rs: the app's memory read after it locks).
-      - name: Secrets after a lock (memory test)
+      # The memory test (apps/desktop/tests/memory.rs: the app's memory read after it locks) is
+      # part of the run above; when something failed, it runs again with its log shown, which
+      # says what was found where.
+      - name: Secrets after a lock (memory test), shown
+        if: failure()
         run: cargo test -p vault-desktop --test memory --locked -- --nocapture
 
   web:
@@ -58,6 +81,8 @@ jobs:
       - name: Toolchain
         run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: cargo clippy -p vault-mobile-web --target wasm32-unknown-unknown --locked -- -D warnings
 
@@ -71,14 +96,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The extension has no packages and no build step: Node's own test runner only.
+      # The extension has no packages and no build step: Node's own test runner only, over
+      # every *.test.mjs file (a new one can't be left out).
       - name: Tests
-        run: >-
-          node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs
-          apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs
-          apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs
-          apps/extension/test/popup.test.mjs
-          apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs
+        run: node --test apps/extension/test/*.test.mjs
+
+  android:
+    name: Phone app's resources and Java
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      BUILD_TOOLS: 36.0.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Android platform and build tools
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          for attempt in 1 2 3; do
+            "$sdkmanager" --install "platforms;android-35" "build-tools;$BUILD_TOOLS" > /dev/null && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 30
+          done
+      # What Gradle compiles of the phone app besides the Rust library (release.yml builds the
+      # whole APK): res/ (an apostrophe left unescaped in strings.xml once broke a release) and
+      # java/.
+      - name: Resources and Java
+        env:
+          VAULT_UNSIGNED: "1"
+        run: |
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME_17_X64}"
+          cd apps/mobile-android
+          ./gradlew --no-daemon --quiet mergeReleaseResources compileReleaseJavaWithJavac
+      # The Java side's logic, tested on a plain JDK (apps/mobile-android/test/: each
+      # <Name>Test.java with java/…/<Name>.java).
+      - name: Java tests
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME_17_X64}"
+          out="$RUNNER_TEMP/java-tests"
+          for test in apps/mobile-android/test/*Test.java; do
+            name=$(basename "$test" Test.java)
+            "$JAVA_HOME/bin/javac" -d "$out" "apps/mobile-android/java/org/passwordvault/phone/$name.java" "$test"
+            "$JAVA_HOME/bin/java" -cp "$out" "org.passwordvault.phone.${name}Test"
+          done
 
   linux-libraries:
     name: Core and protocol on Linux
@@ -93,6 +158,8 @@ jobs:
       - name: Toolchain
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The libraries written without Windows in mind; the apps aren't built on Linux yet.
       - name: Tests
         run: cargo test -p vault-core -p vault-sync-wire --locked
@@ -112,6 +179,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # fuzz/ is outside the workspace, so nothing else here builds it: an API change in the
       # crates broke two targets unseen until the nightly fuzz run. Checked on every push
       # (stable, no sanitizer), the daily run only fuzzes.
@@ -133,13 +201,15 @@ jobs:
       - name: Toolchain
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # A Secret Service for the tests that keep the Secret Key, as a desktop session has one:
       # GNOME Keyring on a D-Bus session of the job's own. The tests of a server without one
       # turn it off for their own processes.
       - name: Keyring
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-daemon
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gnome-keyring dbus-daemon
       - name: Clippy
         run: cargo clippy -p vault-cli --all-targets --locked -- -D warnings
       - name: Tests

@@ -20,6 +20,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
   # cargo-fuzz itself, built from crates.io at this exact version.
   CARGO_FUZZ_VERSION: 0.13.2
   SECONDS_PER_TARGET: 300
@@ -56,10 +57,13 @@ jobs:
       # everything else on stable.
       - name: Toolchain
         run: rustup toolchain install nightly --profile minimal
+      # One cache for every target (they build the same crates), written by one of them:
+      # eleven copies of it would take the repository's whole cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
-          key: ${{ matrix.target }}
+          key: nightly
+          save-if: ${{ matrix.target == 'vault_file' }}
       - name: cargo-fuzz
         run: cargo install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
       # Debug assertions on: an overflow is a finding too.

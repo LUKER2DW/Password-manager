@@ -6,19 +6,37 @@
 # (.github/codeql/suppress.py), never one dismissed by hand on GitHub.
 name: CodeQL
 
+# Documentation alone isn't analysed (as in ci.yml).
 on:
   push:
     branches: [main]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "vendor/**"
+      - ".github/**"
   pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "vendor/**"
+      - ".github/**"
   schedule:
     - cron: "41 5 * * 1"
   workflow_dispatch:
 
 permissions: {}
 
+# The Rust analysis takes half an hour: a push to main that cancelled the one before left
+# main without a finished analysis through a whole afternoon of pushes, and its alerts stale.
+# On main an analysis runs to its end, and of the pushes made meanwhile only the latest waits
+# for it (GitHub keeps one waiting run per group); the weekly run has a group of its own. A
+# pull request's newer push still replaces the older one.
 concurrency:
-  group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:

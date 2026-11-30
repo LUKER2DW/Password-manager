@@ -3,7 +3,7 @@
 # (vault_sync_wire::releases::RELEASE_KEYS), so these keys are what lets updates in.
 #
 # - The primary signs every release, in the release workflow: its secret half and password are
-#   secrets of the `android-release` environment (-SetSecrets puts them there), like the APK's
+#   secrets of the `release` environment (-SetSecrets puts them there), like the APK's
 #   key.
 # - The backup never goes to GitHub: it stays on this computer, to replace the primary if that
 #   one ever leaks (-SetSecrets -Backup, then a release whose RELEASE_KEYS drops the primary).
@@ -33,7 +33,7 @@
 param(
     [string]$Dir = "$env:APPDATA\PasswordVault\signing",
     [string]$Repository = "LUKER2DW/Password-manager",
-    # Put the key into the `android-release` environment (RELEASE_MANIFEST_KEY and
+    # Put the key into the `release` environment (RELEASE_MANIFEST_KEY and
     # RELEASE_MANIFEST_PASSWORD), making the keys first when there are none.
     [switch]$SetSecrets,
     # With -SetSecrets: the backup's key instead of the primary's.
@@ -167,17 +167,17 @@ if ($SetSecrets) {
     $role = if ($Backup) { "backup" } else { "primary" }
     # Both through gh's standard input: never on a command line, never printed.
     [Convert]::ToBase64String([IO.File]::ReadAllBytes($entry.key)) |
-        gh secret set RELEASE_MANIFEST_KEY --env android-release --repo $Repository
+        gh secret set RELEASE_MANIFEST_KEY --env release --repo $Repository
     if ($LASTEXITCODE -ne 0) { throw "gh secret set RELEASE_MANIFEST_KEY failed." }
     $plain = Get-KeyPassword $entry
     try {
-        $plain | gh secret set RELEASE_MANIFEST_PASSWORD --env android-release --repo $Repository
+        $plain | gh secret set RELEASE_MANIFEST_PASSWORD --env release --repo $Repository
         if ($LASTEXITCODE -ne 0) { throw "gh secret set RELEASE_MANIFEST_PASSWORD failed." }
     } finally {
         $plain = $null
     }
     Write-Host ""
-    Write-Host "The $role key is in the android-release environment of $Repository now: the release workflow signs with it."
+    Write-Host "The $role key is in the release environment of $Repository now: the release workflow signs with it."
     if ($Backup) {
         Write-Host "Release a version whose RELEASE_KEYS no longer lists the old primary, and make a new backup."
     }

@@ -28,9 +28,16 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-COMMENT = re.compile(r"^\s*(?://|#|/\*|\*|--)\s*codeql\[([^\]]+)\]\s*[:\-–—]?\s*(.*)$")
+COMMENT = re.compile(
+    r"^\s*(?://|#|/\*|\*(?=\s)|--)\s*codeql\[([^\]]+)\]\s*[:\-–—]?\s*(.*)$"
+)
 MIN_REASON_WORDS = 3
-PLAIN_COMMENT = re.compile(r"^\s*(?://|#|\*)")
+# A comment line: `//`, `#` (not a Rust attribute), or a block comment's `*` followed by a
+# space, `/` or nothing (not a dereference such as `*total += 1;`).
+PLAIN_COMMENT = re.compile(r"^\s*(?://|#(?!!?\[)|\*(?:\s|/|$))")
+# What may stand between a comment and the code it is about: a Java annotation (`@Override`)
+# or a Rust attribute (`#[allow(...)]`), alone on its line.
+ATTRIBUTE = re.compile(r"^\s*(?:@[A-Za-z_][\w.]*(?:\(.*\))?|#!?\[.*\])\s*$")
 TEST_CFG = re.compile(r"^#\[cfg\((?:all\()?test\b")
 TOP_MODULE = re.compile(r"^(?:pub(?:\([\w:]+\))? )?mod \w+ \{\s*$")
 
@@ -87,7 +94,8 @@ def comment_above(lines: list[str], line: int) -> re.Match | None:
     """The review comment above `line` (1-based): on the line right above it, or right above
     the statement it is part of. CodeQL points a multi-line call's alert at an argument, so
     the lines above it that open the call (ending in an open bracket or a comma) are passed
-    over; a blank line or one that ends a statement or a block stops the search."""
+    over, and so are a Java annotation or a Rust attribute between the comment and the code; a
+    blank line or one that ends a statement or a block stops the search."""
     index = line - 2
     for _ in range(8):
         if index < 0 or index >= len(lines):
@@ -97,7 +105,7 @@ def comment_above(lines: list[str], line: int) -> re.Match | None:
         if found:
             return found
         # A review comment may run over several lines: its later lines are plain comments.
-        if PLAIN_COMMENT.match(text):
+        if PLAIN_COMMENT.match(text) or ATTRIBUTE.match(text):
             index -= 1
             continue
         if not text.rstrip().endswith(("(", "[", ",")):

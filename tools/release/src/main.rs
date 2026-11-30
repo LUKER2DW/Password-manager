@@ -1,6 +1,6 @@
 //! `vault-release`: the release manifest (CRYPTO.md §9). The release workflow
 //! (`.github/workflows/release.yml`) writes `manifest.json` with it, signs it with the key in
-//! the `android-release` environment, and checks the signature against the keys the apps carry
+//! the `release` environment, and checks the signature against the keys the apps carry
 //! (`vault_sync_wire::releases::RELEASE_KEYS`) before anything is published; the maintainer
 //! makes the keys with it (`tools/release/make-manifest-keys.ps1`).
 //!
