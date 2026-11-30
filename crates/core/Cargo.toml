@@ -67,7 +67,7 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 # ssh.rs's tests put a passphrase on a test key (its salt from a predictable source).
-rand_core = "0.6"
+rand_core = "0.10"
 proptest = "1.12"
 serde_json = "1.0"
 tempfile = "3.27"
