@@ -23,7 +23,7 @@ A text missing from a catalogue shows in English, so a language can be finished 
 ```powershell
 cargo install slint-tr-extractor --version 1.18.1 --locked
 cd apps/mobile
-slint-tr-extractor ui/app.slint ../desktop/ui/theme.slint ../desktop/ui/widgets.slint ../desktop/ui/icons.slint ../desktop/ui/strength.slint ../desktop/ui/model.slint ../desktop/ui/card.slint -d vault-mobile --package-name vault-mobile -o translations/vault-mobile.pot
+slint-tr-extractor ui/app.slint ../desktop/ui/theme.slint ../desktop/ui/widgets.slint ../desktop/ui/icons.slint ../desktop/ui/strength.slint ../desktop/ui/model.slint ../desktop/ui/card.slint ../desktop/ui/bank.slint -d vault-mobile --package-name vault-mobile -o translations/vault-mobile.pot
 ```
 
 Then translate the new entries in `pt_BR/LC_MESSAGES/vault-mobile.po` (gettext's `msgmerge`, or

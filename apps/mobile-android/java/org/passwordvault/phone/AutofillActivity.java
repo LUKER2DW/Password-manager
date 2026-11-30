@@ -37,6 +37,9 @@ public class AutofillActivity extends Activity {
     static final String PASSWORD = "org.passwordvault.phone.PASSWORD";
     static final String CODE = "org.passwordvault.phone.CODE";
 
+    static final String PERSONAL = "org.passwordvault.phone.PERSONAL";
+    static final String TARGET = "org.passwordvault.phone.TARGET";
+
     private AutofillId usernameField;
     private AutofillId passwordField;
     private AutofillId codeField;
@@ -62,6 +65,13 @@ public class AutofillActivity extends Activity {
         String title = Autofill.word(this, "autofill_title");
         String cancel = Autofill.word(this, "autofill_cancel");
 
+        if (intent.getStringExtra(PERSONAL) != null) {
+            Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
+                if (ok == null) refuse(error);
+                else fillPersonal(place, item);
+            });
+            return;
+        }
         if (codeField != null) {
             fillCode(place, item, title, shown, cancel);
             return;
@@ -103,6 +113,77 @@ public class AutofillActivity extends Activity {
                 choose(found);
             }
         });
+    }
+
+    private void fillPersonal(Place place, String item) {
+        Intent intent = getIntent();
+        Place current = Place.read(this, intent.getExtras());
+        android.app.assist.AssistStructure structure = intent.getParcelableExtra(AutofillManager.EXTRA_ASSIST_STRUCTURE);
+        if (structure == null || !place.same(current) || !place.app.equals(getCallingPackage())
+                || !place.app.equals(structure.getActivityComponent().getPackageName()) || item == null) {
+            done(null);
+            return;
+        }
+        Fields fields = Fields.find(structure);
+        String field = intent.getStringExtra(PERSONAL);
+        AutofillId target = intent.getParcelableExtra(TARGET);
+        if (target == null || !target.equals(fields.focusedField) || !field.equals(fields.personalField)
+                || !fields.asksForPersonal() || fields.framedByAnotherSite()
+                || !current.same(Place.of(this, place.app, fields))) {
+            done(null);
+            return;
+        }
+        String[] values = Autofill.personal(current, field, item);
+        AutofillValue value = values == null || values.length != 1 ? null : personalValue(fields, values[0]);
+        if (value == null) {
+            done(null);
+            return;
+        }
+        Dataset.Builder dataset = new Dataset.Builder();
+        dataset.setValue(target, value, Autofill.row(this, Autofill.word(this, "autofill_title"), null));
+        done(dataset.build());
+    }
+
+    private static AutofillValue personalValue(Fields fields, String value) {
+        if ("card_expiry".equals(fields.personalField) && value.matches("[0-9]{2}/[0-9]{2}")) {
+            if ("month".equalsIgnoreCase(fields.personalHtmlType)
+                    && fields.personalType == android.view.View.AUTOFILL_TYPE_TEXT) {
+                return AutofillValue.forText("20" + value.substring(3) + "-" + value.substring(0, 2));
+            }
+            if (fields.personalType == android.view.View.AUTOFILL_TYPE_DATE) {
+                value = "20" + value.substring(3) + "-" + value.substring(0, 2) + "-01";
+            }
+        }
+        if (fields.personalType == android.view.View.AUTOFILL_TYPE_DATE) {
+            try {
+                java.time.LocalDate day = java.time.LocalDate.parse(value);
+                return AutofillValue.forDate(day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli());
+            } catch (java.time.DateTimeException invalid) {
+                return null;
+            }
+        }
+        if (fields.personalType == android.view.View.AUTOFILL_TYPE_LIST) {
+            if (fields.personalOptions == null) return null;
+            String translated = value;
+            if ("account_type".equals(fields.personalField)) {
+                switch (value) {
+                    case "Checking": translated = "Corrente"; break;
+                    case "Savings": translated = "Poupança"; break;
+                    case "Payment": translated = "Pagamento"; break;
+                    case "Salary": translated = "Salário"; break;
+                }
+            }
+            for (int i = 0; i < fields.personalOptions.length; i++) {
+                String option = String.valueOf(fields.personalOptions[i]).trim();
+                if (value.equalsIgnoreCase(option) || translated.equalsIgnoreCase(option)
+                        || ("bank_code".equals(fields.personalField) && option.startsWith(value + " "))
+                        || ("card_month".equals(fields.personalField) && value.matches("0[1-9]") && option.equals(value.substring(1)))) {
+                    return AutofillValue.forList(i);
+                }
+            }
+            return null;
+        }
+        return AutofillValue.forText(value);
     }
 
     /** A one-time code's field: one login's code, or (the vault locked) the person picks one. */

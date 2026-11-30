@@ -118,7 +118,7 @@ fn algorithm_name(totp: &Totp) -> &'static str {
 }
 
 /// The page's rows of `fields`: a hidden one's value only once it was shown after its check.
-fn rows(
+pub(super) fn rows(
     fields: &[view::FieldView],
     item: &ItemData,
     shown: &[usize],
@@ -182,8 +182,11 @@ impl Controller {
             app.set_d_fields(rows(&others, item, &shown, open));
         }
         app.set_d_documents_br(
-            item.kind == ItemKind::Identity && identity::get(item, identity::DOCUMENTS_OF) == "BR",
+            (item.kind == ItemKind::Identity
+                && identity::get(item, identity::DOCUMENTS_OF) == "BR")
+                || (item.kind == ItemKind::BankAccount && vault_core::bank::is_brazilian(item)),
         );
+        self.show_bank(id, item, open);
         let (host, port) = if item.kind == ItemKind::SshKey {
             (
                 field_value(item, ssh::HOST_FIELD),
@@ -513,8 +516,9 @@ impl Controller {
             }
             state.id_layout = wanted;
         }
-        if wanted == Some(ItemKind::Identity) {
-            // Most identities kept here are Brazilian ones; another country is one tap away.
+        if matches!(wanted, Some(ItemKind::Identity | ItemKind::BankAccount)) {
+            // Most identities and accounts kept here are Brazilian ones; another country is
+            // one tap away.
             self.app().set_ed_documents_br(true);
         }
         self.show_edit_fields();
@@ -665,19 +669,6 @@ impl Controller {
             },
         );
         identity::tidy(item);
-    }
-
-    /// The details as the bank account keeps them, then its extra fields as edited.
-    pub(super) fn bank_fields_into(&self, item: &mut ItemData) {
-        let from = self.extra_from();
-        let fields = {
-            let state = self.state.borrow();
-            let mut fields = state.edit_fields[..from].to_vec();
-            fields.extend(extra_fields::kept(&state.edit_fields[from..]));
-            fields
-        };
-        item.custom_fields = fields;
-        vault_core::bank::tidy(item);
     }
 
     /// "Fill in": the CEP (and only it) asked of ViaCEP off the screen's thread.
@@ -861,8 +852,13 @@ impl Controller {
             .find(|text| !text.is_empty())
             .cloned()
             .unwrap_or_default();
-        let (icon, has_icon) = self.picture(&item.url, &item.icon_url);
         let (glyph, glyph_color, glyph_bg) = super::icons::look_of(&item.icon_url);
+        // A bank account: its bank's monogram in its colour.
+        let bank = (item.kind == ItemKind::BankAccount)
+            .then(|| view::bank_look(&item.bank))
+            .flatten();
+        let site = view::bank_icon_site(&item.url, bank.as_ref());
+        let (icon, has_icon) = self.picture(site, &item.icon_url);
         ItemRow {
             brand: view::brand_mark(item.card_brand),
             glyph,
@@ -873,15 +869,22 @@ impl Controller {
             has_icon,
             title: item.title.as_str().into(),
             detail: detail.into(),
-            initial: super::initial(&item.title),
-            tint: super::tint(
-                item.kind,
-                if item.url.is_empty() {
-                    &item.title
-                } else {
-                    &item.url
-                },
-            ),
+            initial: match &bank {
+                Some(look) => look.monogram.as_str().into(),
+                None if item.kind == ItemKind::BankAccount => SharedString::new(),
+                None => super::initial(&item.title),
+            },
+            tint: match bank.as_ref().and_then(|look| look.colour) {
+                Some((r, g, b)) => slint::Color::from_rgb_u8(r, g, b),
+                None => super::tint(
+                    item.kind,
+                    if item.url.is_empty() {
+                        &item.title
+                    } else {
+                        &item.url
+                    },
+                ),
+            },
             kind: super::kind_index(item.kind),
             favorite: item.favorite,
             locked: item.locked,

@@ -169,6 +169,14 @@ mod error {
     pub const BAD_DATE: i32 = 226;
     /// The editor's Android app isn't a package name (`vault_core::app_address`).
     pub const BAD_APP_PACKAGE: i32 = 227;
+    /// A bank account's number that can't be one: its bank code, agência, conta, the
+    /// holder's CPF or CNPJ, its IBAN or its BIC.
+    pub const BANK_CODE: i32 = 228;
+    pub const BANK_BRANCH: i32 = 229;
+    pub const BANK_ACCOUNT: i32 = 230;
+    pub const BANK_TAX_NUMBER: i32 = 231;
+    pub const BANK_IBAN: i32 = 232;
+    pub const BANK_BIC: i32 = 233;
 }
 
 /// The sheets that ask for a password (app.slint `ask`, `confirming`).
@@ -232,6 +240,7 @@ mod editor {
 mod apps;
 mod attachments;
 mod attempts;
+mod bank;
 mod each_use;
 use each_use::{Ask, Use};
 mod extra_fields;
@@ -680,6 +689,15 @@ struct State {
     /// login's own code replaced once confirmed.
     link_to: Option<ItemId>,
     link_rows: Vec<ItemId>,
+    /// Bank accounts (bank.rs): the cards on the account's page and those "Link a card"
+    /// lists; the account a card's editor links it to and those its search lists; the
+    /// account on the card's page; the bank's name the editor filled in from its code.
+    bank_cards: Vec<ItemId>,
+    bank_link_rows: Vec<ItemId>,
+    card_account: Option<ItemId>,
+    card_account_rows: Vec<ItemId>,
+    card_account_page: Option<ItemId>,
+    bank_auto_name: String,
     replace_code: bool,
     /// A login just saved from an app that a site lists, which could share the site's login
     /// instead (`autofill::LinkOffer`), with its number for the question's answer.
@@ -838,6 +856,12 @@ impl Controller {
                 postal_lookup: sections::POSTAL_LOOKUP,
                 link_to: None,
                 link_rows: Vec::new(),
+                bank_cards: Vec::new(),
+                bank_link_rows: Vec::new(),
+                card_account: None,
+                card_account_rows: Vec::new(),
+                card_account_page: None,
+                bank_auto_name: String::new(),
                 replace_code: false,
                 app_link: None,
                 app_links_made: 0,
@@ -1115,8 +1139,21 @@ impl Controller {
             c.editor_site_icon();
         });
         on!(on_ed_title_edited, |c| c.editor_site_icon());
-        on!(on_ed_id_edited, |c, index, text| c
-            .id_field_edited(index, &text));
+        on!(on_ed_id_edited, |c, index, text| {
+            c.id_field_edited(index, &text);
+            c.bank_code_typed(index);
+        });
+        on!(on_bank_card_open, |c, index| c.bank_card_open(index));
+        on!(on_bank_link_search, |c, text| c.bank_link_search(&text));
+        on!(on_bank_card_link, |c, index| c.bank_card_link(index));
+        on!(on_bank_card_unlink, |c, index| c.bank_card_unlink(index));
+        on!(on_open_card_account, |c| c.open_card_account());
+        on!(on_card_account_unlink, |c| c.card_account_unlink());
+        on!(on_ed_card_account_search, |c, text| c
+            .card_account_search(&text));
+        on!(on_ed_card_account_pick, |c, index| c
+            .card_account_pick(index));
+        on!(on_ed_card_account_clear, |c| c.card_account_clear());
         on!(on_ed_id_hidden_edit, |c, index, show| c
             .id_hidden_edit(index, show));
         on!(on_ed_cep_fill, |c| c.cep_fill());
@@ -2404,6 +2441,12 @@ impl Controller {
             state.vault = None;
             state.secret_key = None;
             state.lent = false;
+            state.bank_cards.clear();
+            state.bank_link_rows.clear();
+            state.card_account_rows.clear();
+            state.card_account = None;
+            state.card_account_page = None;
+            state.bank_auto_name.clear();
             state.shown.clear();
             state.code_ids.clear();
             state.health_ids.clear();
@@ -2994,6 +3037,16 @@ impl Controller {
         app.set_d_passkeys(ModelRc::default());
         app.set_d_checked(false);
         app.set_d_leak(0);
+        app.set_d_bank_slip(Default::default());
+        app.set_d_bank_account(Default::default());
+        app.set_d_bank_numbers(Default::default());
+        app.set_d_bank_secrets(Default::default());
+        app.set_d_bank_blocks(Default::default());
+        app.set_d_bank_cards(Default::default());
+        app.set_d_bank_link_rows(Default::default());
+        app.set_d_card_account(Default::default());
+        app.set_d_card_account_line(Default::default());
+        app.set_d_bank_linking(false);
         app.set_d_fields(ModelRc::default());
         app.set_d_person(ModelRc::default());
         app.set_d_documents(ModelRc::default());
@@ -3419,11 +3472,16 @@ impl Controller {
             PhoneWindow::set_ed_ssh_host,
             PhoneWindow::set_ed_ssh_port,
             PhoneWindow::set_ed_code,
+            PhoneWindow::set_ed_pix_keys,
+            PhoneWindow::set_ed_card_account,
+            PhoneWindow::set_ed_card_account_line,
+            PhoneWindow::set_ed_card_account_query,
             PhoneWindow::set_ed_new_app,
         ] {
             clear(&app, SharedString::new());
         }
         app.set_ed_apps(ModelRc::default());
+        app.set_ed_card_account_rows(ModelRc::default());
         app.set_ed_favorite(false);
         app.set_ed_reprompt(false);
         app.set_ed_no_browser(false);
@@ -3529,6 +3587,8 @@ impl Controller {
             }
         }
         self.edit_fields_from(item.as_ref());
+        self.bank_editor_from(item.as_ref());
+        self.card_account_from(item.as_ref().filter(|item| item.kind == ItemKind::Card));
         self.editor_files_from(item.as_ref());
         self.publish_lengths();
         self.tick_editor_code();
@@ -3542,15 +3602,25 @@ impl Controller {
     fn editor_site_icon(&self) {
         let app = self.app();
         let website = app.get_ed_website();
-        let (icon, found) = self.picture(&website, "");
+        let kind = editor_item_kind(app.get_ed_kind());
+        let bank = (kind == ItemKind::BankAccount)
+            .then(|| {
+                view::editor_bank_look(&self.state.borrow().edit_fields, app.get_ed_documents_br())
+            })
+            .flatten();
+        let (icon, found) = self.picture(view::bank_icon_site(&website, bank.as_ref()), "");
         app.set_ed_site_icon(icon);
         app.set_ed_has_site_icon(found);
         let title = app.get_ed_title();
-        app.set_ed_initial(initial(if title.is_empty() { &website } else { &title }));
-        app.set_ed_tint(tint(
-            editor_item_kind(app.get_ed_kind()),
-            if website.is_empty() { &title } else { &website },
-        ));
+        app.set_ed_initial(match &bank {
+            Some(look) => look.monogram.as_str().into(),
+            None if kind == ItemKind::BankAccount => SharedString::new(),
+            None => initial(if title.is_empty() { &website } else { &title }),
+        });
+        app.set_ed_tint(match bank.and_then(|look| look.colour) {
+            Some((r, g, b)) => slint::Color::from_rgb_u8(r, g, b),
+            None => tint(kind, if website.is_empty() { &title } else { &website }),
+        });
     }
 
     fn show_editor_password(&self, shown: bool) {
@@ -3699,10 +3769,7 @@ impl Controller {
             }
             // A card's PIN is kept where a login keeps its password (an SSH key's private
             // key too, from the editor's own copy below).
-            if !matches!(
-                kind,
-                editor::AUTHENTICATOR | editor::SSH | editor::IDENTITY | editor::BANK
-            ) {
+            if !matches!(kind, editor::AUTHENTICATOR | editor::SSH | editor::IDENTITY) {
                 item.password = password.to_string();
             }
             // The first website is the one edited here (logins), any others stay; the Android
@@ -3721,9 +3788,13 @@ impl Controller {
             self.identity_fields_into(&mut item);
         } else if item.kind == ItemKind::BankAccount {
             self.bank_fields_into(&mut item);
+            if self.bank_numbers_wrong(&item) {
+                return;
+            }
         } else {
             self.extra_fields_into(&mut item);
         }
+        self.card_account_into(&mut item);
         if item.kind == ItemKind::SshKey {
             self.connection_into(&mut item);
         }
@@ -3768,6 +3839,7 @@ impl Controller {
             state.show_note = false;
         }
         self.close_editor();
+        self.fetch_icons();
         // A password from the generator that this login now uses leaves its history.
         self.publish_generated();
         self.publish_folders();

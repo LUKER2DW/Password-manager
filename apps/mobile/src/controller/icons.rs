@@ -10,7 +10,7 @@ use super::Controller;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::{collections::HashMap, path::PathBuf};
+    use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
     use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
     use vault_core::storage;
@@ -22,7 +22,9 @@ mod native {
     pub(in crate::controller) struct Icons {
         cache: IconCache,
         images: HashMap<String, Image>,
-        fetching: bool,
+        // A worker holds only a weak reference. Locking the vault or turning icons off
+        // cancels queued requests and discards late results from that batch.
+        fetching: Option<Arc<()>>,
     }
 
     /// Where an item's icon comes from: the picture chosen for it (a site or a link to a
@@ -81,8 +83,7 @@ mod native {
                 let _ = std::fs::remove_file(path);
             }
             let mut icons = self.icons.borrow_mut();
-            icons.cache = IconCache::default();
-            icons.images.clear();
+            *icons = Icons::default();
         }
 
         /// An item's icon (its chosen picture or its website's), when icons are on and one
@@ -114,7 +115,10 @@ mod native {
                 let Some(vault) = state.vault.as_ref() else {
                     return;
                 };
-                if !state.prefs.website_icons || state.inline || self.icons.borrow().fetching {
+                if !state.prefs.website_icons
+                    || state.inline
+                    || self.icons.borrow().fetching.is_some()
+                {
                     return;
                 }
                 let icons = self.icons.borrow();
@@ -122,7 +126,13 @@ mod native {
                     .summaries()
                     .unwrap_or_default()
                     .iter()
-                    .filter_map(|item| source(&item.url, &item.icon_url))
+                    .filter_map(|item| {
+                        let look = crate::view::bank_look(&item.bank);
+                        source(
+                            crate::view::bank_icon_site(&item.url, look.as_ref()),
+                            &item.icon_url,
+                        )
+                    })
                     .map(|source| (source.key(), source))
                     .filter(|(key, _)| icons.cache.needs_fetch(key))
                     .collect();
@@ -133,19 +143,29 @@ mod native {
             if sites.is_empty() {
                 return;
             }
-            self.icons.borrow_mut().fetching = true;
+            let batch = Arc::new(());
+            let pending = Arc::downgrade(&batch);
+            self.icons.borrow_mut().fetching = Some(batch);
             std::thread::spawn(move || {
                 for (site, source) in sites {
+                    if pending.strong_count() == 0 {
+                        return;
+                    }
+                    let result = pending.clone();
                     let icon = source.fetch();
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(c) = CURRENT.with(|current| current.borrow().upgrade()) {
+                        if result.strong_count() != 0
+                            && let Some(c) = CURRENT.with(|current| current.borrow().upgrade())
+                        {
                             c.icon_fetched(site, icon);
                         }
                     });
                 }
-                let _ = slint::invoke_from_event_loop(|| {
-                    if let Some(c) = CURRENT.with(|current| current.borrow().upgrade()) {
-                        c.icons.borrow_mut().fetching = false;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if pending.strong_count() != 0
+                        && let Some(c) = CURRENT.with(|current| current.borrow().upgrade())
+                    {
+                        c.icons.borrow_mut().fetching = None;
                         c.save_icons();
                     }
                 });

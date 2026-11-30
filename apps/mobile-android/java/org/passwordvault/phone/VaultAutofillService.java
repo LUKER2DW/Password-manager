@@ -76,7 +76,7 @@ public class VaultAutofillService extends AutofillService {
         }
         Fields fields = Fields.find(structure);
         // A frame of another site than the page around it: nothing is offered (Fields).
-        if ((fields.password == null && fields.username == null && fields.code == null)
+        if ((fields.password == null && fields.username == null && fields.code == null && !fields.asksForPersonal())
                 || fields.framedByAnotherSite()) {
             callback.onSuccess(null);
             return;
@@ -90,12 +90,32 @@ public class VaultAutofillService extends AutofillService {
                 Autofill.checkLinks(place);
                 String recipient = Autofill.recipient(place);
                 callback.onSuccess(recipient == null ? null
+                        : fields.asksForPersonal() ? respondPersonal(fields, place, recipient, inline)
                         : fields.asksForCode() ? respondCode(fields, place, inline)
                         : respond(fields, place, recipient, inline));
             } catch (Exception e) {
                 callback.onFailure(String.valueOf(e.getMessage()));
             }
         }).start();
+    }
+
+    private FillResponse respondPersonal(Fields fields, Place place, String recipient, InlineSuggestionsRequest inline) {
+        // Email-only sign-ins can also request a contact. Keep their existing login choices.
+        boolean emailLogin = fields.password == null && "email".equals(fields.personalField)
+                && fields.focusedField.equals(fields.username);
+        FillResponse.Builder response = new FillResponse.Builder();
+        int shown = emailLogin ? addLogins(response, fields, place, inline) : 0;
+        String[] choices = Autofill.personal(place, fields.personalField, null);
+        if (choices == null || choices.length < 2) return shown == 0 ? null : response.build();
+        for (int i = 0; i + 1 < choices.length; i += 2) {
+            String title = choices[i + 1];
+            Intent intent = asking(place, choices[i])
+                    .putExtra(AutofillActivity.PERSONAL, fields.personalField)
+                    .putExtra(AutofillActivity.TARGET, fields.focusedField);
+            response.addDataset(confirmedField(fields.focusedField, intent, title,
+                    place.shown(recipient), inline, shown++));
+        }
+        return response.build();
     }
 
     /** The offers for a one-time code's field: each login for the place that has a code. */
@@ -119,26 +139,30 @@ public class VaultAutofillService extends AutofillService {
         return shown == 0 ? null : response.build();
     }
 
-    private FillResponse respond(Fields fields, Place place, String recipient,
+    private int addLogins(FillResponse.Builder response, Fields fields, Place place,
             InlineSuggestionsRequest inline) {
-        FillResponse.Builder response = new FillResponse.Builder();
-        boolean any = false;
         int shown = 0;
         // id, title, username for each login (no passwords until one is chosen and confirmed).
         String[] logins = Autofill.openLogins(place);
         if (logins == null) {
             response.addDataset(locked(fields, place, null,
                     Autofill.word(this, "autofill_unlock"), null, inline, shown++));
-            any = true;
         } else {
             for (int i = 0; i + 2 < logins.length; i += 3) {
                 String user = logins[i + 2];
                 response.addDataset(locked(fields, place, logins[i],
                         user.isEmpty() ? logins[i + 1] : user, user.isEmpty() ? null : logins[i + 1],
                         inline, shown++));
-                any = true;
             }
         }
+        return shown;
+    }
+
+    private FillResponse respond(Fields fields, Place place, String recipient,
+            InlineSuggestionsRequest inline) {
+        FillResponse.Builder response = new FillResponse.Builder();
+        int shown = addLogins(response, fields, place, inline);
+        boolean any = shown > 0;
         if (fields.password != null) {
             String strong = Autofill.suggest();
             if (strong != null) {
@@ -217,13 +241,18 @@ public class VaultAutofillService extends AutofillService {
     private Dataset lockedCode(Fields fields, Place place, String item, String first,
             String second, InlineSuggestionsRequest inline, int index) {
         Intent intent = asking(place, item).putExtra(AutofillActivity.CODE, fields.code);
+        return confirmedField(fields.code, intent, first, second, inline, index);
+    }
+
+    private Dataset confirmedField(AutofillId id, Intent intent, String first, String second,
+            InlineSuggestionsRequest inline, int index) {
         Dataset.Builder dataset = new Dataset.Builder();
         android.widget.RemoteViews row = Autofill.row(this, first, second);
         InlinePresentation chip = Autofill.inline(this, inline, index, first, second);
         if (chip != null) {
-            dataset.setValue(fields.code, null, row, chip);
+            dataset.setValue(id, null, row, chip);
         } else {
-            dataset.setValue(fields.code, null, row);
+            dataset.setValue(id, null, row);
         }
         dataset.setAuthentication(pending(intent).getIntentSender());
         return dataset.build();
@@ -235,6 +264,7 @@ public class VaultAutofillService extends AutofillService {
         place.write(asked);
         return new Intent(this, AutofillActivity.class)
                 .putExtras(asked)
+                .putExtra(AutofillActivity.PERSONAL, (String) null)
                 .putExtra(AutofillActivity.ITEM, item);
     }
 

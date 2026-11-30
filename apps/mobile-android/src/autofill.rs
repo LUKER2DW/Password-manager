@@ -242,6 +242,46 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openLogin<'local>(
     )
 }
 
+/// The field is limited by its origin again here, even for an old pending offer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_personal<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    field: JString<'local>,
+    item: JString<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jobjectArray {
+    let asker = asker(&mut env, &app, &signers, browser, &domain, &scheme);
+    let Some(to) = Recipient::of(&asker) else {
+        return ptr::null_mut();
+    };
+    let https_web = asker.domain.is_some() && asker.scheme.as_deref() == Some("https");
+    let name = string(&mut env, &field).unwrap_or_default();
+    let Some(field) = autofill::FormField::parse(&name, https_web) else {
+        return ptr::null_mut();
+    };
+    if item.is_null() {
+        let Some(choices) = ask_app(move |c| c.autofill_choices(field)) else {
+            return ptr::null_mut();
+        };
+        strings(
+            &mut env,
+            &choices.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    } else {
+        let id = string(&mut env, &item).unwrap_or_default();
+        let Some(value) = ask_app(move |c| c.autofill_value(field, &id, &to)) else {
+            return ptr::null_mut();
+        };
+        strings(&mut env, &[value.as_str()])
+    }
+}
+
 /// `Autofill.openCodes`: id, title, username of each login for the place with a time-based
 /// code, from the open vault; null when locked.
 #[allow(unsafe_code)]

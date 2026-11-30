@@ -4061,6 +4061,10 @@ msgid "Autofill filled a password"
 msgstr "O preenchimento automático preencheu uma senha"
 
 msgctxt "Messages"
+msgid "Autofill filled personal information"
+msgstr "O preenchimento automático inseriu dados pessoais"
+
+msgctxt "Messages"
 msgid "Autofill filled a login"
 msgstr "O preenchimento automático preencheu um login"
 
@@ -5365,8 +5369,8 @@ msgid "The app's package name, as its page in the store shows it after id=. Noth
 msgstr "O nome de pacote do app, como a página dele na loja mostra depois de id=. Nada é preenchido nesse app ainda: na primeira vez que você entrar nele, salve o login quando o Android perguntar. O Android então mostra a assinatura do app, e a partir daí este login é preenchido só nesse app."
 
 msgctxt "PhoneWindow"
-msgid "Nothing changes on the phone itself: this version fixes the browser extension, the computer's app and the sync server your phone syncs through."
-msgstr "Nada muda no próprio celular: esta versão corrige a extensão do navegador, o app do computador e o servidor de sincronização pelo qual o seu celular sincroniza."
+msgid "Save bank accounts, copy a Pix key or IBAN, and link cards to their account. Update every device before saving a vault in the new format (v14). Confirm on your phone to fill an address or payment card, or a document or bank field on a supported HTTPS page."
+msgstr "Salve contas bancárias, copie uma chave Pix ou um IBAN e vincule cartões à conta. Atualize todos os aparelhos antes de salvar o cofre no novo formato (v14). Confirme no celular para preencher um endereço ou cartão, ou um campo de documento ou conta bancária em uma página HTTPS compatível."
 
 msgctxt "KindPicker"
 msgid "Bank"
@@ -5431,3 +5435,263 @@ msgstr "Conta principal"
 msgctxt "PhoneWindow"
 msgid "Test Bank"
 msgstr "Banco Teste"
+
+msgctxt "BankHeader"
+msgid "Account number"
+msgstr "Conta"
+
+msgctxt "BankHeader"
+msgid "BIC / SWIFT"
+msgstr "BIC / SWIFT"
+
+msgctxt "BankHeader"
+msgid "Bank account"
+msgstr "Conta bancária"
+
+msgctxt "BankHeader"
+msgid "Bank {}"
+msgstr "Banco {}"
+
+msgctxt "BankHeader"
+msgid "Bank {} · {}"
+msgstr "Banco {} · {}"
+
+msgctxt "BankHeader"
+msgid "Branch"
+msgstr "Agência"
+
+msgctxt "BankHeader"
+msgid "Holder"
+msgstr "Titular"
+
+msgctxt "BankHeader"
+msgid "IBAN"
+msgstr "IBAN"
+
+msgctxt "BankHeader"
+msgid "Main Pix key"
+msgstr "Chave Pix principal"
+
+msgctxt "BankHeader"
+msgid "Routing or sort code"
+msgstr "Routing ou sort code"
+
+msgctxt "BankHeader"
+msgid "The account's statement header"
+msgstr "O cabeçalho de extrato da conta"
+
+msgctxt "Messages"
+msgid "A BIC has 8 or 11 letters and digits, such as DEUTDEFF."
+msgstr "Um BIC tem 8 ou 11 letras e dígitos, como DEUTDEFF."
+
+msgctxt "Messages"
+msgid "A bank code is three digits, such as 341."
+msgstr "O código do banco tem três dígitos, como 341."
+
+msgctxt "Messages"
+msgid "Bank code"
+msgstr "Código do banco"
+
+msgctxt "Messages"
+msgid "Card and ATM password"
+msgstr "Senha do cartão e caixa eletrônico"
+
+msgctxt "Messages"
+msgid "Checking"
+msgstr "Corrente"
+
+msgctxt "Messages"
+msgid "E-mail"
+msgstr "E-mail"
+
+msgctxt "Messages"
+msgid "Holder's CPF or CNPJ"
+msgstr "CPF ou CNPJ do titular"
+
+msgctxt "Messages"
+msgid "Payment"
+msgstr "Pagamento"
+
+msgctxt "Messages"
+msgid "Pix key: CNPJ"
+msgstr "Chave Pix: CNPJ"
+
+msgctxt "Messages"
+msgid "Pix key: CPF"
+msgstr "Chave Pix: CPF"
+
+msgctxt "Messages"
+msgid "Pix key: e-mail"
+msgstr "Chave Pix: e-mail"
+
+msgctxt "Messages"
+msgid "Pix key: phone"
+msgstr "Chave Pix: telefone"
+
+msgctxt "Messages"
+msgid "Pix key: random key"
+msgstr "Chave Pix: chave aleatória"
+
+msgctxt "Messages"
+msgid "Random key"
+msgstr "Chave aleatória"
+
+msgctxt "Messages"
+msgid "Routing number or sort code"
+msgstr "Routing number ou sort code"
+
+msgctxt "Messages"
+msgid "Salary"
+msgstr "Salário"
+
+msgctxt "Messages"
+msgid "Savings"
+msgstr "Poupança"
+
+msgctxt "Messages"
+msgid "That isn't a CPF or a CNPJ: its check digits don't match. Check the number."
+msgstr "Isso não é um CPF nem um CNPJ: os dígitos verificadores não batem. Confira o número."
+
+msgctxt "Messages"
+msgid "That isn't a branch number: up to five digits, then maybe a dash and its check digit."
+msgstr "Isso não é uma agência: até cinco dígitos, e talvez um traço e o dígito verificador."
+
+msgctxt "Messages"
+msgid "That isn't an IBAN: its check digits don't match. Check it against your bank's."
+msgstr "Isso não é um IBAN: os dígitos verificadores não batem. Confira com o do seu banco."
+
+msgctxt "Messages"
+msgid "That isn't an account number: its digits, then maybe a dash and its check digit."
+msgstr "Isso não é uma conta: os dígitos dela, e talvez um traço e o dígito verificador."
+
+msgctxt "PhoneWindow"
+msgid "+ Link a card"
+msgstr "+ Vincular um cartão"
+
+msgctxt "PhoneWindow"
+msgid "A CPF or CNPJ, an e-mail, a phone (+55 11 90000-0000) or a random key"
+msgstr "Um CPF ou CNPJ, um e-mail, um telefone (+55 11 90000-0000) ou uma chave aleatória"
+
+msgctxt "PhoneWindow"
+msgid "Account in"
+msgstr "Conta no"
+
+msgctxt "PhoneWindow"
+msgid "Account type"
+msgstr "Tipo de conta"
+
+msgctxt "PhoneWindow"
+msgid "Bank account"
+msgstr "Conta bancária"
+
+msgctxt "PhoneWindow"
+msgid "Bank password"
+msgstr "Senha do banco"
+
+msgctxt "PhoneWindow"
+msgid "Branch and account"
+msgstr "Agência e conta"
+
+msgctxt "PhoneWindow"
+msgid "Cards on this account"
+msgstr "Cartões desta conta"
+
+msgctxt "PhoneWindow"
+msgid "Checking"
+msgstr "Corrente"
+
+msgctxt "PhoneWindow"
+msgid "Filled in from the code"
+msgstr "Preenchido pelo código"
+
+msgctxt "PhoneWindow"
+msgid "Find the account"
+msgstr "Encontre a conta"
+
+msgctxt "PhoneWindow"
+msgid "Find the card"
+msgstr "Encontre o cartão"
+
+msgctxt "PhoneWindow"
+msgid "Holder"
+msgstr "Titular"
+
+msgctxt "PhoneWindow"
+msgid "IBAN"
+msgstr "IBAN"
+
+msgctxt "PhoneWindow"
+msgid "Its name or its last digits"
+msgstr "O nome dele ou os últimos dígitos"
+
+msgctxt "PhoneWindow"
+msgid "Its name, bank or holder"
+msgstr "O nome dela, o banco ou o titular"
+
+msgctxt "PhoneWindow"
+msgid "Link a card"
+msgstr "Vincular um cartão"
+
+msgctxt "PhoneWindow"
+msgid "Numbers"
+msgstr "Números"
+
+msgctxt "PhoneWindow"
+msgid "One key per line, the main one first"
+msgstr "Uma chave por linha, a principal primeiro"
+
+msgctxt "PhoneWindow"
+msgid "Open the account"
+msgstr "Abrir a conta"
+
+msgctxt "PhoneWindow"
+msgid "Passwords"
+msgstr "Senhas"
+
+msgctxt "PhoneWindow"
+msgid "Payment"
+msgstr "Pagamento"
+
+msgctxt "PhoneWindow"
+msgid "Pix keys"
+msgstr "Chaves Pix"
+
+msgctxt "PhoneWindow"
+msgid "Salary"
+msgstr "Salário"
+
+msgctxt "PhoneWindow"
+msgid "Savings"
+msgstr "Poupança"
+
+msgctxt "PhoneWindow"
+msgid "Unlink"
+msgstr "Desvincular"
+
+msgctxt "PhoneWindow"
+msgid "{} · main key"
+msgstr "{} · chave principal"
+
+msgctxt "Words"
+msgid "A BIC has 8 or 11 letters and digits, such as DEUTDEFF."
+msgstr "Um BIC tem 8 ou 11 letras e dígitos, como DEUTDEFF."
+
+msgctxt "Words"
+msgid "A bank code is three digits, such as 341."
+msgstr "O código do banco tem três dígitos, como 341."
+
+msgctxt "Words"
+msgid "That isn't a CPF or a CNPJ: its check digits don't match. Check the number."
+msgstr "Isso não é um CPF nem um CNPJ: os dígitos verificadores não batem. Confira o número."
+
+msgctxt "Words"
+msgid "That isn't a branch number: up to five digits, then maybe a dash and its check digit."
+msgstr "Isso não é uma agência: até cinco dígitos, e talvez um traço e o dígito verificador."
+
+msgctxt "Words"
+msgid "That isn't an IBAN: its check digits don't match. Check it against your bank's."
+msgstr "Isso não é um IBAN: os dígitos verificadores não batem. Confira com o do seu banco."
+
+msgctxt "Words"
+msgid "That isn't an account number: its digits, then maybe a dash and its check digit."
+msgstr "Isso não é uma conta: os dígitos dela, e talvez um traço e o dígito verificador."

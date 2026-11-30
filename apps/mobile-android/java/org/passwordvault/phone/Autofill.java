@@ -102,6 +102,13 @@ final class Autofill {
      */
     static native int link(String number, int choice, boolean link, boolean takePassword);
 
+    static String[] personal(Place at, String field, String item) {
+        return personal(field, item, at.app, at.signers, at.browser, at.domain, at.scheme);
+    }
+
+    private static native String[] personal(String field, String item, String app, byte[] signers,
+            boolean browser, String domain, String scheme);
+
     private static native String recipient(String app, byte[] signers, boolean browser,
             String domain, String scheme);
 

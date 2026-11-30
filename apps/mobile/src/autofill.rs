@@ -521,6 +521,119 @@ pub(crate) fn behind_lock(vault: &Vault, item: &ItemData) -> bool {
     item.is_locked() || vault.guards(item)
 }
 
+/// One field requested by Android. The Java service supplies native hints for contact and
+/// cards. Only an HTTPS web control can select a document or banking field.
+#[derive(Clone, Copy, Debug)]
+pub enum FormField {
+    Personal(vault_core::personal_fill::PersonalField),
+    Address(&'static str),
+    Name,
+    GivenName,
+    FamilyName,
+    CardHolder,
+    CardNumber,
+    CardExpiry,
+    CardMonth,
+    CardYear,
+}
+
+impl FormField {
+    pub fn parse(name: &str, https_web: bool) -> Option<Self> {
+        use vault_core::identity as i;
+        Some(match name {
+            "name" => Self::Name,
+            "given" => Self::GivenName,
+            "family" => Self::FamilyName,
+            "email" => Self::Address(i::EMAIL),
+            "phone" => Self::Address(i::PHONE),
+            "mobile" => Self::Address(i::MOBILE),
+            "street" => Self::Address(i::ADDRESS),
+            "street_number" => Self::Address(i::STREET_NUMBER),
+            "complement" => Self::Address(i::COMPLEMENT),
+            "neighbourhood" => Self::Address(i::NEIGHBOURHOOD),
+            "city" => Self::Address(i::CITY),
+            "region" => Self::Address(i::REGION),
+            "postal" => Self::Address(i::POSTAL_CODE),
+            "country" => Self::Address(i::COUNTRY),
+            "company" => Self::Address(i::COMPANY),
+            "card_holder" => Self::CardHolder,
+            "card_number" => Self::CardNumber,
+            "card_expiry" => Self::CardExpiry,
+            "card_month" => Self::CardMonth,
+            "card_year" => Self::CardYear,
+            _ if https_web => Self::Personal(
+                serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()?,
+            ),
+            _ => return None,
+        })
+    }
+
+    fn kind(self) -> ItemKind {
+        match self {
+            Self::Personal(field) => field.kind(),
+            Self::CardHolder
+            | Self::CardNumber
+            | Self::CardExpiry
+            | Self::CardMonth
+            | Self::CardYear => ItemKind::Card,
+            _ => ItemKind::Identity,
+        }
+    }
+
+    fn available(self, vault: &Vault, item: &ItemData) -> bool {
+        item.kind == self.kind() && vault.reaches_browser(item, None) && !behind_lock(vault, item)
+    }
+
+    pub fn choices(self, vault: &Vault) -> Vec<String> {
+        let mut result = Vec::new();
+        for id in vault.item_ids() {
+            if let Ok(item) = vault.get_item(&id)
+                && self.available(vault, &item)
+            {
+                result.extend([id.to_hex(), item.title.clone()]);
+            }
+        }
+        result
+    }
+
+    /// Re-read after device confirmation and re-apply the item's sharing and lock rules.
+    pub fn read(self, vault: &Vault, id: &str) -> Option<(String, Zeroizing<String>)> {
+        use vault_core::{card, identity};
+        let item = vault.get_item(&ItemId::from_hex(id)?).ok()?;
+        if !self.available(vault, &item) {
+            return None;
+        }
+        let value = match self {
+            Self::Personal(field) => return Some((item.title.clone(), field.value(&item)?)),
+            Self::Address(name) => identity::get(&item, name),
+            Self::Name | Self::CardHolder => item.username.clone(),
+            Self::GivenName => item.username.split_whitespace().next()?.to_owned(),
+            Self::FamilyName => item
+                .username
+                .split_whitespace()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join(" "),
+            Self::CardNumber => {
+                let digits = card::digits(&identity::get(&item, card::NUMBER));
+                if !(12..=19).contains(&digits.len()) || !card::luhn_valid(&digits) {
+                    return None;
+                }
+                digits
+            }
+            Self::CardMonth | Self::CardYear | Self::CardExpiry => {
+                let expiry = card::parse_expiry(&identity::get(&item, card::EXPIRY))?;
+                match self {
+                    Self::CardMonth => format!("{:02}", expiry.0),
+                    Self::CardYear => expiry.1.to_string(),
+                    _ => card::format_expiry(expiry),
+                }
+            }
+        };
+        (!value.is_empty()).then(|| (item.title.clone(), Zeroizing::new(value)))
+    }
+}
+
 /// The logins of `vault` saved for `to`, by title. None behind the item lock.
 pub fn logins_for(vault: &Vault, to: &Recipient) -> Vec<Login> {
     let mut found: Vec<Login> = vault

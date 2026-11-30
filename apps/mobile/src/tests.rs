@@ -4612,35 +4612,73 @@ fn an_identity_is_made_on_the_phone_its_cep_filling_only_empty_fields() {
 }
 
 #[test]
-fn a_bank_account_is_made_on_the_phone_its_numbers_hidden() {
+fn a_bank_account_is_made_on_the_phone_and_a_card_linked_to_it() {
     let phone = Phone::open(|_, _| {});
     let app = &phone.app;
+    // A card first, to link.
+    app.invoke_new_item();
+    app.set_ed_kind(1);
+    app.invoke_ed_kind_changed();
+    app.set_ed_title("Debit card".into());
+    app.set_ed_card_number("4111 1111 1111 1111".into());
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    app.invoke_close_item();
+    // The account: a Brazilian one to start with, the bank named from its code.
     app.invoke_new_item();
     app.set_ed_kind(6);
     app.invoke_ed_kind_changed();
+    assert!(app.get_ed_documents_br());
     assert_eq!(
         app.get_ed_id_fields().row_count(),
         vault_core::bank::FIELDS.len()
     );
     app.set_ed_title("Main account".into());
     app.set_ed_username("Alex Test".into());
-    app.invoke_ed_id_edited(0, "Test Bank".into());
-    // The IBAN: typed in the hidden field, never in the screens' model.
-    app.invoke_ed_id_hidden_edit(1, false);
-    type_secret(app, 16, "GB82 WEST 1234 5698 7654 32");
-    assert_eq!(app.get_ed_id_fields().row_data(1).unwrap().value, "");
-    app.invoke_ed_id_edited(4, "0001".into());
-    app.invoke_ed_id_edited(7, "alex@example.invalid".into());
+    app.invoke_ed_id_edited(0, "341".into());
+    assert_eq!(
+        app.get_ed_id_fields().row_data(1).unwrap().value,
+        "Itaú Unibanco"
+    );
+    app.invoke_ed_id_edited(2, "0001-9".into());
+    app.invoke_ed_id_edited(3, "12345-6".into());
+    app.invoke_ed_id_edited(4, "Savings".into());
+    app.invoke_ed_id_edited(5, "529.982.247-25".into());
+    app.set_ed_pix_keys("alex@example.invalid\n+55 11 90000-0000".into());
+    type_secret(app, 3, "bank-pass-1");
     app.invoke_save_item();
     assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
     assert_eq!(app.get_d_kind(), 6);
-    let rows: Vec<_> = app.get_d_fields().iter().collect();
-    let iban = rows.iter().find(|row| row.code == 102).expect("the IBAN");
-    assert_eq!(iban.value, "", "hidden until its eye");
-    assert!(
-        rows.iter()
-            .any(|row| row.code == 105 && row.value == "0001")
+    assert_eq!(
+        app.get_d_bank_account().row_data(0).unwrap().value,
+        "Itaú Unibanco"
     );
+    let numbers: Vec<_> = app.get_d_bank_numbers().iter().collect();
+    assert_eq!(numbers[1].value, "12345-6", "the conta in clear");
+    assert_eq!(numbers[2].value, "529.982.247-25", "the CPF in clear");
+    assert_eq!(numbers[2].code, 112);
+    let blocks: Vec<_> = app.get_d_bank_blocks().iter().collect();
+    assert_eq!(blocks.len(), 2);
+    assert!(blocks[0].main && blocks[0].what == 3);
+    assert!(app.get_d_has_password());
+    // A card linked from the account's page.
+    app.invoke_bank_link_search("debit".into());
+    assert_eq!(app.get_d_bank_link_rows().row_count(), 1);
+    app.invoke_bank_card_link(0);
+    assert_eq!(app.get_d_bank_cards().row_count(), 1);
+    assert_eq!(
+        app.get_d_bank_cards().row_data(0).unwrap().tail,
+        "•••• 1111"
+    );
+    app.invoke_bank_card_open(0);
+    assert_eq!(app.get_d_card_account(), "Main account");
+    // The card's editor keeps the link on a save, and can take it away.
+    app.invoke_edit_item();
+    assert_eq!(app.get_ed_card_account(), "Main account");
+    app.invoke_save_item();
+    assert_eq!(app.get_d_card_account(), "Main account", "kept on a save");
+    app.invoke_card_account_unlink();
+    assert_eq!(app.get_d_card_account(), "");
     app.invoke_close_item();
     // Its own filter lists it.
     app.set_filter(8);
@@ -4652,15 +4690,17 @@ fn a_bank_account_is_made_on_the_phone_its_numbers_hidden() {
         .find(|item| item.title == "Main account")
         .unwrap();
     assert_eq!(item.kind, ItemKind::BankAccount);
-    assert_eq!(item.username, "Alex Test");
+    assert_eq!(item.password, "bank-pass-1");
     use vault_core::bank;
-    assert_eq!(bank::get(item, bank::BRANCH), "0001");
-    let iban = item
+    assert!(bank::is_brazilian(item));
+    assert_eq!(bank::get(item, bank::BRANCH), "0001-9");
+    assert_eq!(bank::pix_keys(item).len(), 2);
+    let cpf = item
         .custom_fields
         .iter()
-        .find(|f| f.name == bank::IBAN)
+        .find(|f| f.name == bank::HOLDER_TAX_NUMBER)
         .unwrap();
-    assert!(iban.sensitive && iban.value == "GB82 WEST 1234 5698 7654 32");
+    assert!(!cpf.sensitive && cpf.value == "529.982.247-25");
 }
 
 #[test]

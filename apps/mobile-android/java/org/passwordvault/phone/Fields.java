@@ -41,6 +41,15 @@ final class Fields {
     AutofillId code;
     /** The field of this form that has the focus, or null. */
     AutofillId focusedField;
+    String personalField;
+    int personalType;
+    String personalHtmlType;
+    CharSequence[] personalOptions;
+
+    boolean asksForPersonal() {
+        // Email can also be the username of a sign-in. Preserve the login offer there.
+        return personalField != null && !(password != null && "email".equals(personalField));
+    }
     /**
      * The domain of the page the fields are in ("accounts.example.com"), as the web view around
      * them gives it ("" for a page with none); null for the app's own fields.
@@ -175,7 +184,7 @@ final class Fields {
     }
 
     private boolean signsIn() {
-        return password != null || username != null || code != null;
+        return asksForPersonal() || password != null || username != null || code != null;
     }
 
     /**
@@ -263,9 +272,44 @@ final class Fields {
         return ids.toArray(new AutofillId[0]);
     }
 
+    private static boolean empty(ViewNode node) {
+        android.view.autofill.AutofillValue value = node.getAutofillValue();
+        if (value == null) return node.getText() == null || node.getText().length() == 0;
+        if (value.isText()) return value.getTextValue().length() == 0;
+        if (value.isList()) {
+            int at = value.getListValue();
+            CharSequence[] options = node.getAutofillOptions();
+            return at < 0 || (options != null && at < options.length && options[at] != null
+                    && options[at].toString().trim().matches("[-—]?"));
+        }
+        return false;
+    }
+
     /** Takes the node's field into this form, if it is one that counts. */
     private void take(ViewNode node) {
         AutofillId id = node.getAutofillId();
+        if (id != null && node.isFocused() && node.isEnabled() && node.getVisibility() == View.VISIBLE
+                && !isPassword(node) && empty(node)) {
+            boolean web = webDomain != null && !webDomain.isEmpty() && "https".equalsIgnoreCase(webScheme)
+                    && node.getHtmlInfo() != null;
+            String tag = web ? node.getHtmlInfo().getTag() : "";
+            String type = htmlAttribute(node, "type");
+            if (webDomain == null || (web && ("input".equalsIgnoreCase(tag) || "select".equalsIgnoreCase(tag))
+                    && (type == null || type.toLowerCase(Locale.ROOT).matches("text|email|tel|number|date|month")))) {
+                personalHtmlType = type;
+                personalType = node.getAutofillType();
+                personalOptions = node.getAutofillOptions();
+                personalField = PersonalFields.classify(web, node.getAutofillHints(),
+                        htmlAttribute(node, "autocomplete"), htmlAttribute(node, "name"),
+                        htmlAttribute(node, "id"), htmlAttribute(node, "aria-label"),
+                        node.getContentDescription() == null ? null : node.getContentDescription().toString());
+                if (personalType != View.AUTOFILL_TYPE_TEXT && personalType != View.AUTOFILL_TYPE_LIST
+                        && !(personalType == View.AUTOFILL_TYPE_DATE && ("card_expiry".equals(personalField)
+                            || "licence_expiry".equals(personalField) || "passport_expiry".equals(personalField)))) {
+                    personalField = null;
+                }
+            }
+        }
         if (id != null && node.getAutofillType() == View.AUTOFILL_TYPE_TEXT
                 && node.getVisibility() == View.VISIBLE && isTextInput(node)) {
             String value = textOf(node);

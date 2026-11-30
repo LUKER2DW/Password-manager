@@ -10,8 +10,9 @@ import "../../desktop/ui/fonts/JetBrainsMono-SemiBold.ttf";
 import { Button, QuietButton, EyeButton, LineField, NotesField, NoteText, ShownText, SecretField, HiddenValue, Well, Check, Slider, Choice, ItemIcon, MarkStroke, Logo, Rule, Backdrop, Countdown } from "../../desktop/ui/widgets.slint";
 import { Glyph, FolderLook, FieldColors, BrandMark, IconLook } from "../../desktop/ui/icons.slint";
 import { StrengthMeter } from "../../desktop/ui/strength.slint";
-import { CardFace } from "../../desktop/ui/card.slint";
-import { EditField, ExportCounts, LinkedApp, Messages, SecurityLine } from "../../desktop/ui/model.slint";
+import { CardFace, MiniCardFace } from "../../desktop/ui/card.slint";
+import { BankHeader } from "../../desktop/ui/bank.slint";
+import { BankBlock, BankSlip, EditField, ExportCounts, LinkedApp, MiniCard, Messages, SecurityLine } from "../../desktop/ui/model.slint";
 
 export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine, Messages }
 
@@ -227,6 +228,12 @@ export global Words {
         if (code == 46) { return @tr("That password is too easy to guess to guard the file on its own: whoever gets the file can try guesses for as long as they like. Use a generated passphrase, or a longer password that isn't made of common words."); }
         if (code == 47) { return @tr("Too many failed tries in a row: wait until the countdown ends, then try again."); }
         if (code == 227) { return @tr("That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."); }
+        if (code == 228) { return @tr("A bank code is three digits, such as 341."); }
+        if (code == 229) { return @tr("That isn't a branch number: up to five digits, then maybe a dash and its check digit."); }
+        if (code == 230) { return @tr("That isn't an account number: its digits, then maybe a dash and its check digit."); }
+        if (code == 231) { return @tr("That isn't a CPF or a CNPJ: its check digits don't match. Check the number."); }
+        if (code == 232) { return @tr("That isn't an IBAN: its check digits don't match. Check it against your bank's."); }
+        if (code == 233) { return @tr("A BIC has 8 or 11 letters and digits, such as DEUTDEFF."); }
         if (code == 220) { return @tr("That isn't a CEP: it has eight digits, like 01310-100."); }
         if (code == 221) { return @tr("No address has this CEP. Check it, or type the address."); }
         if (code == 222) { return @tr("The address service didn't answer ({}). Type the address, or try again later.", detail); }
@@ -2118,6 +2125,45 @@ component PageRow inherits Rectangle {
     }
 }
 
+// Items to pick one from (a card for a bank account, an account for a card): each row
+// tapped picks it.
+component PickRows inherits VerticalLayout {
+    in property <[ItemRow]> rows;
+    callback picked(int);
+    spacing: 2px;
+    for row[index] in root.rows: Rectangle {
+        height: 52px;
+        border-radius: Theme.radius;
+        background: pick-touch.pressed ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                ItemPicture {
+                    size: 32px;
+                    icon: row.icon;
+                    has-icon: row.has-icon;
+                    initial: row.initial;
+                    tint: row.tint;
+                    glyph: row.glyph;
+                    glyph-color: row.glyph-color;
+                    glyph-bg: row.glyph-bg;
+                    http: row.http;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: row.title; font-size: Theme.body; color: Theme.ink; overflow: elide; }
+                Text { text: row.detail; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
+            }
+        }
+        pick-touch := TouchArea { clicked => { root.picked(index); } }
+    }
+}
+
 // A detail of the item (an extra field, an identity's): its eye when it is hidden, its Copy.
 component FieldLine inherits PageRow {
     in property <DetailRow> detail;
@@ -2803,6 +2849,25 @@ export component PhoneWindow inherits Window {
     // identity's boxes and address, whose documents; an SSH key's connection; a code with no
     // login, its settings and setup key (shown after its check); the password's strength (1-4).
     in property <[DetailRow]> d-fields;
+    // A bank account's page (controller/bank.rs): its rows in their groups, its keys (Pix, or
+    // its IBAN abroad), its cards and "Link a card"'s search; a card's page: its account.
+    in property <BankSlip> d-bank-slip;
+    in property <[DetailRow]> d-bank-account;
+    in property <[DetailRow]> d-bank-numbers;
+    in property <[DetailRow]> d-bank-secrets;
+    in property <[BankBlock]> d-bank-blocks;
+    in property <[MiniCard]> d-bank-cards;
+    in-out property <bool> d-bank-linking;
+    in property <[ItemRow]> d-bank-link-rows;
+    in property <string> d-card-account;
+    in property <string> d-card-account-line;
+    callback bank-card-open(int);
+    callback bank-link-search(string);
+    callback bank-card-link(int);
+    callback bank-card-unlink(int);
+    callback open-card-account();
+    callback card-account-unlink();
+    property <string> bank-link-query;
     in property <[DetailRow]> d-person;
     in property <[DetailRow]> d-documents;
     in property <[DetailRow]> d-contact;
@@ -2918,6 +2983,15 @@ export component PhoneWindow inherits Window {
     in property <[EditField]> ed-id-fields;
     in property <int> ed-hidden-active: -1;
     in-out property <bool> ed-documents-br;
+    // A bank account's Pix keys, one per line; a card's bank account and its search.
+    in-out property <string> ed-pix-keys;
+    in property <string> ed-card-account;
+    in property <string> ed-card-account-line;
+    in-out property <string> ed-card-account-query;
+    in property <[ItemRow]> ed-card-account-rows;
+    callback ed-card-account-search(string);
+    callback ed-card-account-pick(int);
+    callback ed-card-account-clear();
     in property <bool> ed-cep-busy;
     callback ed-id-edited(int, string);
     callback ed-id-hidden-edit(int, bool);
@@ -3076,7 +3150,7 @@ export component PhoneWindow inherits Window {
     callback folder-delete();
     // About: the versions and what each brought (the newest first).
     property <[Release]> releases: [
-        { version: "0.6.1", notes: @tr("Nothing changes on the phone itself: this version fixes the browser extension, the computer's app and the sync server your phone syncs through.") },
+        { version: "0.6.1", notes: @tr("Save bank accounts, copy a Pix key or IBAN, and link cards to their account. Update every device before saving a vault in the new format (v14). Confirm on your phone to fill an address or payment card, or a document or bank field on a supported HTTPS page.") },
         { version: "0.6.0", notes: @tr("Logins appear in the keyboard's bar, an app a site lists can use that site's login and be linked to it, and a site's two-step code is offered in its field. Password health redrawn with a card for each problem and each login's problems in their colours. Codes show a line that runs out, act when the finger lets go and keep the order you give them on every device. Folders always within reach, and the vault's filters with their whole names.") },
         { version: "0.5.0", notes: @tr("Cards show their number, CVV and PIN one at a time, each after your fingerprint, and “One right answer lasts” asks less often. One-time codes stay shown until you hide them, always with their seconds, and run on time. Vault opens .vault files from your file manager, makes RSA keys, keeps notes with authenticator codes and clears a copied secret even from the background.") },
         { version: "0.4.7", notes: @tr("Your vault's passkeys in the phone's browsers and apps (Android 14 and later: turn Vault on in the phone's settings, under passwords and accounts), a filter for every item with a passkey, and the protected export now keeps attached files and passkeys.") },
@@ -6590,7 +6664,7 @@ export component PhoneWindow inherits Window {
                                 tint: root.d-tint;
                                 kind: root.d-kind;
                                 brand: root.d-brand;
-                                glyph: root.d-glyph != "" ? root.d-glyph : root.d-kind == 5 ? "user" : root.d-kind == 6 ? "bank" : "";
+                                glyph: root.d-glyph != "" ? root.d-glyph : root.d-kind == 5 ? "user" : root.d-kind == 6 && root.d-initial == "" ? "bank" : "";
                                 glyph-color: root.d-glyph-color;
                                 glyph-bg: root.d-glyph-bg;
                                 http: root.d-http;
@@ -6989,24 +7063,182 @@ export component PhoneWindow inherits Window {
                             }
                         }
 
-                        // ---- a bank account: its holder and its details in one box ----
+                        // ---- a card: the bank account it is linked to ----
+                        if root.d-kind == 1 && root.d-card-account != "": RowsCard {
+                            PageRow {
+                                label: @tr("Bank account");
+                                icon: "bank";
+                                value: root.d-card-account;
+                                note: root.d-card-account-line;
+                                VerticalLayout {
+                                    alignment: center;
+                                    RowButton { icon: "close"; label: @tr("Unlink"); clicked => { root.card-account-unlink(); } }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    RowButton { icon: "chevron-right"; label: @tr("Open the account"); clicked => { root.open-card-account(); } }
+                                }
+                            }
+                        }
+
+                        // ---- a bank account: its statement header (a picture of it), then its
+                        // rows in their groups, as every page lists them ----
+                        if root.d-kind == 6: BankHeader { icon: root.d-icon; has-icon: root.d-has-icon; slip: root.d-bank-slip; narrow: true; }
                         if root.d-kind == 6: RowsCard {
                             title: @tr("Account");
                             icon: "bank";
                             if root.d-username != "": PageRow {
-                                label: @tr("Account holder");
+                                label: @tr("Holder");
+                                icon: "user";
                                 value: root.d-username;
                                 VerticalLayout {
                                     alignment: center;
                                     RowButton { icon: "copy"; label: @tr("Copy"); clicked => { root.copy(0); } }
                                 }
                             }
+                            for row in root.d-bank-account: FieldLine {
+                                detail: row;
+                                br: root.d-documents-br;
+                                locked: root.d-check != 0;
+                                toggle(index) => { root.toggle-field(index); }
+                                copy(index) => { root.copy-field(index); }
+                            }
+                        }
+                        if root.d-kind == 6 && (root.d-bank-numbers.length > 0 || (!root.d-documents-br && root.d-bank-blocks.length > 0)): RowsCard {
+                            title: root.d-documents-br ? @tr("Branch and account") : @tr("Numbers");
+                            icon: "tag";
+                            if !root.d-documents-br: VerticalLayout {
+                                for block in root.d-bank-blocks: PageRow {
+                                    label: @tr("IBAN");
+                                    icon: "bank";
+                                    value: block.value;
+                                    mono: true;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        RowButton { icon: "copy"; label: @tr("Copy"); clicked => { root.copy-field(block.index); } }
+                                    }
+                                }
+                            }
+                            for row in root.d-bank-numbers: FieldLine {
+                                detail: row;
+                                br: root.d-documents-br;
+                                locked: root.d-check != 0;
+                                toggle(index) => { root.toggle-field(index); }
+                                copy(index) => { root.copy-field(index); }
+                            }
+                        }
+                        if root.d-kind == 6 && root.d-check == 0 && (root.d-has-password || root.d-bank-secrets.length > 0): RowsCard {
+                            title: @tr("Passwords");
+                            icon: "key";
+                            if root.d-has-password: PageRow {
+                                label: @tr("Bank password");
+                                icon: "key";
+                                value: root.d-password;
+                                hidden: root.d-password == "";
+                                in-clear: root.d-password != "";
+                                VerticalLayout {
+                                    alignment: center;
+                                    RowButton {
+                                        icon: root.d-password != "" ? "eye-off" : "eye";
+                                        label: root.d-password != "" ? @tr("Hide the password") : @tr("Show the password");
+                                        clicked => { root.toggle-password(); }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    RowButton { icon: "copy"; label: @tr("Copy the password"); clicked => { root.copy(1); } }
+                                }
+                            }
+                            for row in root.d-bank-secrets: FieldLine {
+                                detail: row;
+                                br: root.d-documents-br;
+                                locked: root.d-check != 0;
+                                toggle(index) => { root.toggle-field(index); }
+                                copy(index) => { root.copy-field(index); }
+                            }
+                        }
+                        if root.d-kind == 6 && root.d-fields.length > 0: RowsCard {
+                            title: @tr("More details");
+                            icon: "list";
                             for row in root.d-fields: FieldLine {
                                 detail: row;
                                 br: false;
                                 locked: root.d-check != 0;
                                 toggle(index) => { root.toggle-field(index); }
                                 copy(index) => { root.copy-field(index); }
+                            }
+                        }
+                        // Its Pix keys, right above its cards: an icon for each kind, the main
+                        // one marked so.
+                        if root.d-kind == 6 && root.d-documents-br && root.d-bank-blocks.length > 0: RowsCard {
+                            title: @tr("Pix keys");
+                            icon: "key";
+                            for block in root.d-bank-blocks: PageRow {
+                                label: block.main ? @tr("{} · main key", Messages.block-kind(block.what)) : Messages.block-kind(block.what);
+                                icon: block.what == 3 ? "mail" : block.what == 4 ? "phone" : block.what == 1 ? "user" : block.what == 2 ? "briefcase" : block.what == 5 ? "swap" : "key";
+                                value: block.value;
+                                mono: block.what != 3;
+                                VerticalLayout {
+                                    alignment: center;
+                                    RowButton { icon: "copy"; label: @tr("Copy"); clicked => { root.copy-field(block.index); } }
+                                }
+                            }
+                        }
+                        // Its cards, drawn as the cards page draws them; "Link a card" under
+                        // them, the same size.
+                        if root.d-kind == 6: RowsCard {
+                            title: @tr("Cards on this account");
+                            icon: "card";
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                for card[index] in root.d-bank-cards: HorizontalLayout {
+                                    spacing: 12px;
+                                    MiniCardFace {
+                                        brand: card.brand;
+                                        tail: card.tail;
+                                        expiry: card.expiry;
+                                        expired: card.expired;
+                                        title: card.title;
+                                        TouchArea { clicked => { root.bank-card-open(index); } }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        QuietButton { text: @tr("Unlink"); clicked => { root.bank-card-unlink(index); } }
+                                    }
+                                }
+                                if !root.d-bank-linking: Rectangle {
+                                    width: 150px;
+                                    height: 94px;
+                                    border-radius: 9px;
+                                    border-width: 1px;
+                                    border-color: Theme.rule;
+                                    background: link-card-touch.pressed ? Theme.hover : transparent;
+                                    accessible-role: button;
+                                    accessible-label: @tr("Link a card");
+                                    Text { text: @tr("+ Link a card"); font-size: Theme.body; color: Theme.graphite; }
+                                    link-card-touch := TouchArea {
+                                        clicked => {
+                                            root.bank-link-query = "";
+                                            root.bank-link-search("");
+                                        }
+                                    }
+                                }
+                                if root.d-bank-linking: LineField {
+                                    label: @tr("Find the card");
+                                    icon: "search";
+                                    placeholder: @tr("Its name or its last digits");
+                                    text <=> root.bank-link-query;
+                                    edited(text) => { root.bank-link-search(text); }
+                                }
+                                if root.d-bank-linking: PickRows {
+                                    rows: root.d-bank-link-rows;
+                                    picked(i) => { root.bank-card-link(i); }
+                                }
+                                if root.d-bank-linking: HorizontalLayout {
+                                    alignment: start;
+                                    QuietButton { text: @tr("Done"); clicked => { root.d-bank-linking = false; } }
+                                }
                             }
                         }
 
@@ -7168,14 +7400,14 @@ export component PhoneWindow inherits Window {
                                 alignment: center;
                                 IconTile {
                                     icon: root.ed-kind == 3 && root.ed-linked ? root.ed-linked-icon : root.ed-site-icon;
-                                    has-icon: root.ed-glyph == "" && (root.ed-kind == 3 && root.ed-linked ? root.ed-linked-has-icon : root.ed-kind == 0 && root.ed-has-site-icon);
+                                    has-icon: root.ed-glyph == "" && (root.ed-kind == 3 && root.ed-linked ? root.ed-linked-has-icon : (root.ed-kind == 0 || root.ed-kind == 6) && root.ed-has-site-icon);
                                     initial: root.ed-kind == 3 && root.ed-linked ? root.ed-linked-initial : root.ed-initial;
                                     tint: root.ed-kind == 3 && root.ed-linked ? root.ed-linked-tint : root.ed-tint;
                                     kind: root.ed-kind == 3 || root.ed-kind == 5 ? 0 : root.ed-kind;
                                     brand: root.ed-kind == 1 ? root.ed-card-mark : 0;
                                     glyph: root.ed-glyph != "" ? root.ed-glyph
                                         : root.ed-kind == 3 && root.ed-linked ? root.ed-linked-glyph
-                                        : root.ed-kind == 5 ? "user" : root.ed-kind == 6 ? "bank" : root.ed-kind == 4 ? "terminal"
+                                        : root.ed-kind == 5 ? "user" : root.ed-kind == 4 ? "terminal"
                                         : root.ed-kind == 3 && root.ed-title == "" ? "clock" : "";
                                     glyph-color: root.ed-glyph != "" ? root.ed-glyph-color : root.ed-kind == 3 && root.ed-linked ? root.ed-linked-glyph-color : 0;
                                     glyph-bg: root.ed-glyph != "" ? root.ed-glyph-bg : root.ed-kind == 3 && root.ed-linked ? root.ed-linked-glyph-bg : 0;
@@ -7273,9 +7505,9 @@ export component PhoneWindow inherits Window {
                                 }
                             }
                         }
-                        if root.ed-kind == 5: VerticalLayout {
+                        if root.ed-kind == 5 || root.ed-kind == 6: VerticalLayout {
                             spacing: 6px;
-                            Text { text: @tr("Documents of"); font-size: Theme.small; color: Theme.graphite; }
+                            Text { text: root.ed-kind == 6 ? @tr("Account in") : @tr("Documents of"); font-size: Theme.small; color: Theme.graphite; }
                             Choice {
                                 options: [@tr("Brazil"), @tr("Another country")];
                                 selected: root.ed-documents-br ? 0 : 1;
@@ -7573,22 +7805,91 @@ export component PhoneWindow inherits Window {
                             }
                         }
 
-                        // ---- a bank account: its details in their places (bank::FIELDS) ----
-                        if root.ed-kind == 6 && root.ed-id-fields.length >= 8: EditCard {
+                        // ---- a card: the bank account it is linked to ----
+                        if root.ed-kind == 1: EditCard {
+                            heading: @tr("Bank account");
+                            icon: "bank";
+                            if root.ed-card-account != "": HorizontalLayout {
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: root.ed-card-account; font-size: Theme.body; color: Theme.ink; overflow: elide; }
+                                    Text { text: root.ed-card-account-line; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    QuietButton { outlined: true; text: @tr("Unlink"); clicked => { root.ed-card-account-clear(); } }
+                                }
+                            }
+                            if root.ed-card-account == "": LineField {
+                                label: @tr("Find the account");
+                                icon: "search";
+                                placeholder: @tr("Its name, bank or holder");
+                                text <=> root.ed-card-account-query;
+                                edited(text) => { root.ed-card-account-search(text); }
+                            }
+                            if root.ed-card-account == "": PickRows {
+                                rows: root.ed-card-account-rows;
+                                picked(i) => { root.ed-card-account-pick(i); }
+                            }
+                        }
+
+                        // ---- a bank account: its details in their places (bank::FIELDS),
+                        // Brazil's or another country's; its Pix keys; its passwords ----
+                        if root.ed-kind == 6 && root.ed-id-fields.length >= 10: EditCard {
                             heading: @tr("Account");
                             icon: "bank";
-                            LineField { label: @tr("Account holder"); text <=> root.ed-username; }
-                            IdLine { field: root.ed-id-fields[0]; index: 0; label: Messages.bank-label(0); placeholder: @tr("Test Bank"); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
-                            IdLine { field: root.ed-id-fields[1]; index: 1; label: Messages.bank-label(1); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
-                            IdLine { field: root.ed-id-fields[2]; index: 2; label: Messages.bank-label(2); mono: true; placeholder: "DEUTDEFF"; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
-                            IdLine { field: root.ed-id-fields[3]; index: 3; label: Messages.bank-label(3); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
-                            HorizontalLayout {
+                            LineField { label: @tr("Holder"); text <=> root.ed-username; }
+                            if root.ed-documents-br: HorizontalLayout {
                                 spacing: 10px;
-                                IdLine { horizontal-stretch: 1; field: root.ed-id-fields[4]; index: 4; label: Messages.bank-label(4); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
-                                IdLine { horizontal-stretch: 1; field: root.ed-id-fields[5]; index: 5; label: Messages.bank-label(5); placeholder: @tr("Checking, savings"); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                                IdLine { width: 90px; placeholder: "341"; mono: true; field: root.ed-id-fields[0]; index: 0; label: Messages.bank-label(0, true); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                                IdLine { horizontal-stretch: 1; placeholder: @tr("Filled in from the code"); field: root.ed-id-fields[1]; index: 1; label: Messages.bank-label(1, true); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
                             }
-                            IdLine { field: root.ed-id-fields[6]; index: 6; label: Messages.bank-label(6); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
-                            IdLine { field: root.ed-id-fields[7]; index: 7; label: Messages.bank-label(7); placeholder: @tr("A CPF, an email, a phone or a random key"); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            if !root.ed-documents-br: IdLine {  field: root.ed-id-fields[1]; index: 1; label: Messages.bank-label(1, false); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            if root.ed-documents-br: HorizontalLayout {
+                                spacing: 10px;
+                                IdLine { horizontal-stretch: 1; placeholder: "0001-9"; mono: true; field: root.ed-id-fields[2]; index: 2; label: Messages.bank-label(2, true); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                                IdLine { horizontal-stretch: 1; placeholder: "12345-6"; mono: true; field: root.ed-id-fields[3]; index: 3; label: Messages.bank-label(3, true); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            }
+                            if root.ed-documents-br: IdLine { placeholder: "000.000.000-00"; mono: true; field: root.ed-id-fields[5]; index: 5; label: Messages.bank-label(5, true); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            if !root.ed-documents-br: IdLine { placeholder: "DE89 3704 0044 0532 0130 00"; mono: true; field: root.ed-id-fields[6]; index: 6; label: Messages.bank-label(6, false); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            if !root.ed-documents-br: HorizontalLayout {
+                                spacing: 10px;
+                                IdLine { horizontal-stretch: 1; placeholder: "DEUTDEFF"; mono: true; field: root.ed-id-fields[7]; index: 7; label: Messages.bank-label(7, false); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                                IdLine { horizontal-stretch: 1; mono: true; field: root.ed-id-fields[8]; index: 8; label: Messages.bank-label(8, false); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            }
+                            if !root.ed-documents-br: HorizontalLayout {
+                                spacing: 10px;
+                                IdLine { horizontal-stretch: 1; mono: true; field: root.ed-id-fields[3]; index: 3; label: Messages.bank-label(3, false); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                                IdLine { horizontal-stretch: 1; field: root.ed-id-fields[2]; index: 2; label: Messages.bank-label(2, false); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            }
+                            Text { text: @tr("Account type"); font-size: Theme.small; color: Theme.graphite; }
+                            Choice {
+                                options: [@tr("Checking"), @tr("Savings"), @tr("Payment"), @tr("Salary")];
+                                selected: root.ed-id-fields[4].value == "Checking" ? 0 : root.ed-id-fields[4].value == "Savings" ? 1 : root.ed-id-fields[4].value == "Payment" ? 2 : root.ed-id-fields[4].value == "Salary" ? 3 : -1;
+                                changed(index) => { root.ed-id-edited(4, index == 0 ? "Checking" : index == 1 ? "Savings" : index == 2 ? "Payment" : "Salary"); }
+                            }
+                        }
+                        if root.ed-kind == 6 && root.ed-documents-br: EditCard {
+                            heading: @tr("Pix keys");
+                            icon: "key";
+                            NotesField {
+                                label: @tr("One key per line, the main one first");
+                                placeholder: @tr("A CPF or CNPJ, an e-mail, a phone (+55 11 90000-0000) or a random key");
+                                field-height: 110px;
+                                text <=> root.ed-pix-keys;
+                            }
+                        }
+                        if root.ed-kind == 6 && root.ed-id-fields.length >= 10: EditCard {
+                            heading: @tr("Passwords");
+                            icon: "shield";
+                            SecretField {
+                                field: 3;
+                                eye: true;
+                                label: @tr("Bank password");
+                            }
+                            IdLine { mono: true; field: root.ed-id-fields[9]; index: 9; label: Messages.bank-label(9, root.ed-documents-br); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
                         }
 
                         // ---- an identity: its details in their places ----

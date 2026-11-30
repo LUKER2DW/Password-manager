@@ -37,6 +37,26 @@ fn now_seconds() -> u64 {
 use super::{Controller, notice};
 
 impl Controller {
+    pub fn autofill_choices(&self, field: autofill::FormField) -> Option<Vec<String>> {
+        Some(field.choices(self.state.borrow().vault.as_ref()?))
+    }
+
+    pub fn autofill_value(
+        &self,
+        field: autofill::FormField,
+        id: &str,
+        to: &Recipient,
+    ) -> Option<Zeroizing<String>> {
+        let (title, value) = field.read(self.state.borrow().vault.as_ref()?, id)?;
+        self.log_event(
+            super::security::kind::AUTOFILL_GAVE,
+            to.name(),
+            &title,
+            "personal",
+        );
+        Some(value)
+    }
+
     /// The logins of the open vault saved for `to`; `None` while the vault is locked.
     pub fn autofill_logins(&self, to: &Recipient) -> Option<Vec<Login>> {
         let state = self.state.borrow();

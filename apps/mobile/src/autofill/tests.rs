@@ -50,6 +50,58 @@ fn test_vault() -> Vault {
 }
 
 #[test]
+fn android_card_field_selection_returns_only_the_requested_detail() {
+    let mut vault = test_vault();
+    let mut item = ItemData::new(ItemKind::Card, "Synthetic card");
+    item.username = "Test holder".into();
+    vault_core::card::CardDetails {
+        number: "4242424242424242".into(),
+        expiry: "09/31".into(),
+        security_code: "456".into(),
+    }
+    .apply(&mut item);
+    let id = vault.add_item(&item).unwrap().to_hex();
+    for (field, expected) in [
+        ("card_number", "4242424242424242"),
+        ("card_holder", "Test holder"),
+        ("card_month", "09"),
+        ("card_year", "2031"),
+        ("card_expiry", "09/31"),
+    ] {
+        let field = FormField::parse(field, false).unwrap();
+        assert_eq!(field.read(&vault, &id).unwrap().1.as_str(), expected);
+    }
+    assert!(FormField::parse("security_code", true).is_none());
+}
+
+#[test]
+fn personal_fields_are_limited_by_the_form_item_kind_and_item_lock() {
+    assert!(FormField::parse("passport", false).is_none());
+    assert!(FormField::parse("iban", false).is_none());
+    assert!(FormField::parse("cc-csc", true).is_none());
+    assert!(FormField::parse("password", true).is_none());
+    let mut vault = test_vault();
+    let mut item = vault_core::identity::new("Test documents");
+    vault_core::identity::set(&mut item, vault_core::identity::PASSPORT, "T1234567");
+    let id = vault.add_item(&item).unwrap();
+    let passport = FormField::parse("passport", true).unwrap();
+    assert_eq!(
+        passport.choices(&vault),
+        vec![id.to_hex(), "Test documents".to_owned()]
+    );
+    assert_eq!(
+        passport.read(&vault, &id.to_hex()).unwrap().1.as_str(),
+        "T1234567"
+    );
+    let card = FormField::parse("card_number", false).unwrap();
+    assert!(card.read(&vault, &id.to_hex()).is_none());
+    item.reprompt = true;
+    vault.update_item(&id, &item).unwrap();
+    assert!(passport.choices(&vault).is_empty());
+    assert!(passport.read(&vault, &id.to_hex()).is_none());
+}
+
+#[test]
 fn sites_match_exactly_or_under_a_wildcard() {
     assert!(site_matches("https://github.com/login", "github.com"));
     assert!(site_matches("github.com", "GitHub.com"));

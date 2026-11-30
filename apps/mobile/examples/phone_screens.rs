@@ -623,30 +623,23 @@ fn main() {
     app.invoke_ed_kind_changed();
     app.set_ed_title("Main account".into());
     app.set_ed_username("Alex Demo da Silva".into());
-    for (index, text) in [
-        (0, "Demo Bank"),
-        (2, "DEMOBRSP"),
-        (4, "0001"),
-        (5, "Checking"),
-        (6, "999"),
-        (7, "alex@example.com"),
-    ] {
+    for (index, text) in [(0, "341"), (2, "0001-9"), (3, "12345-6"), (4, "Checking")] {
         app.invoke_ed_id_edited(index, text.into());
     }
-    app.invoke_ed_id_hidden_edit(1, false);
-    type_secret(&app, 16, "BR18 0036 0305 0000 1000 9795 493C 1");
-    app.invoke_ed_id_hidden_edit(3, false);
-    type_secret(&app, 16, "12345-6");
+    app.invoke_ed_id_edited(5, "529.982.247-25".into());
+    app.set_ed_pix_keys("alex@example.com\n+55 11 90000-0000".into());
+    type_secret(&app, 3, "demo-bank-pass");
     camera.shot(
         "editor-bank",
-        "A new bank account: holder, IBAN, BIC, account",
+        "A new bank account: holder, bank from its code, agência, conta, CPF",
     );
-    camera.shot_scrolled("editor-bank-end", "Branch, type, routing number, Pix key");
+    camera.shot_scrolled("editor-bank-end", "Type, Pix keys, passwords");
     app.invoke_save_item();
-    camera.shot(
-        "item-bank",
-        "A bank account: numbers hidden behind their eyes",
-    );
+    // The vault's card linked to it from its page.
+    app.invoke_bank_link_search("".into());
+    app.invoke_bank_card_link(0);
+    camera.shot("item-bank", "A bank account: its rows in groups");
+    camera.shot_scrolled("item-bank-end", "Its Pix keys, then its cards");
     app.invoke_close_item();
 
     // An SSH key with where it connects.
