@@ -250,7 +250,7 @@ the same certificate, and hands it to Android, which asks you and installs it on
 signed with the same key as the app already there. Someone who took the server over can
 withhold an update, never make the phone take one the manifest key didn't sign; and the phone
 never installs anything without you. The APKs are signed with the app's release key, which only the release workflow
-(a secret of its `android-release` environment) and the maintainer's own computer hold: whoever
+(a secret of its `release` environment) and the maintainer's own computer hold: whoever
 has that key can make updates, so it never goes near the server.
 
 ## Look after it

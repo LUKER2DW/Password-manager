@@ -1108,7 +1108,8 @@ public key = base64("Ed" ‖ key id ‖ Ed25519 public key)          (the second
 
 The trusted comment is exactly `vault-release v<version>`. A manifest is taken only when:
 `manifest.json` is at most 16 KiB and the signature 1 KiB; the signature's key id is one of the
-two keys the apps carry (`RELEASE_KEYS`: a primary and a backup) and both Ed25519 signatures
+keys the apps carry (`RELEASE_KEYS`: a primary and a backup; while one pair hands over to the
+next, both pairs, as in 0.6.2, docs/CODE_SIGNING.md) and both Ed25519 signatures
 verify under it (`minisign-verify`, which refuses an `s` not below the group order and the
 identity point; signatures made the old way, without the prehash, are refused); the manifest
 then reads strictly (schema 1, project `vault`, a version of three numbers, lowercase hex
@@ -1125,3 +1126,10 @@ Keys are made and used by `tools/release` (`vault-release`): the seed and the ke
 environment, never its command line. The release workflow signs with the primary in a job that
 gets the sealed key and its password only after the maintainer's approval, and checks the
 signature against `RELEASE_KEYS` with the apps' own code before anything is published.
+
+The APK itself is signed with the app's Android key (APK Signature Scheme v2 and v3; from 0.6.3
+on, scheme v3 alone with a proof-of-rotation lineage from the first key to the second, the
+first without the rollback capability). Before handing an update to Android's installer the
+phone requires the package to be this app and newer, and its signers to be the installed app's
+own, or a single signer whose proven signing history (the lineage, which Android verifies)
+holds the installed app's certificate before its own (`SignerCheck.java`).

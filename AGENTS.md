@@ -420,7 +420,10 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-All four must pass before a commit. Clippy runs with `-D warnings`. A change to
+All four must pass before a commit. Clippy runs with `-D warnings`. `tools/ci-local.ps1` runs
+what CI runs that a push could break (format, clippy, the WebAssembly clippy, the fuzz targets
+and their lockfile, the extension's tests, cargo-deny, the workflows' linters, the phone app's
+resources and Java); `-Tests` adds the tests, `-Linux` the Linux jobs in Docker. A change to
 `apps/mobile`, `apps/mobile-web` or a crate they use is also checked as the browser build CI
 makes of it, where the phone's sync and system calls are left out (code only they use needs
 `#[cfg(not(target_arch = "wasm32"))]`):
@@ -613,13 +616,16 @@ The APK and the browser build have their own scripts, `apps/mobile-android/build
   builds, signs and publishes `v<version>` (the desktop's installer `Vault-Setup-<version>.exe`
   with the update service, its portable zip and its exe, the CLI, the server for Linux and
   Windows and its image on ghcr.io, the APK, the extension, and `manifest.json` with its
-  signature), once the
-  maintainer approves the run's two signing jobs (the APK's and the manifest's,
-  docs/CODE_SIGNING.md).
+  signature), once the maintainer approves the run's one signing job, "Sign and publish" (the
+  APK's key and the manifest's, the `release` environment, docs/CODE_SIGNING.md).
 - The manifest keys are in `RELEASE_KEYS` (`crates/sync-wire/src/releases.rs`) and pinned by
   id in its test: changing them is a release of its own, signed with a key the apps already
   take (docs/CODE_SIGNING.md, "Changing the keys"). A test never uses them: tests sign with
   keys of their own (`releases::testing`, the `test-signing` feature).
+- Release checklist for a change of key (the manifest's or the APK's, docs/CODE_SIGNING.md):
+  the release signed by the new key comes **at least 7 days after** the release that carried
+  it (the apps read only the latest release; one that missed the carrier can't take the next).
+  The release workflow warns when it is sooner.
 
 ## 5. How to do common things
 

@@ -102,7 +102,7 @@ Keyfile [optional] ────────────────────�
 | Browser drop box | libsodium sealed box (X25519) | Only for logins saved while the vault is locked |
 | Security log | libsodium sealed box (X25519), a key pair of its own | Each entry written with the public key (also while locked), read only with the open vault (CRYPTO.md §3.11) |
 | Sync server requests | **Ed25519** signatures | One key per device and vault; no password reaches the server |
-| Releases | **Ed25519** in minisign's format (`minisign-verify`) | Every release's `manifest.json` (each file's size and SHA-256) signed in the release workflow after the maintainer's approval; every updater checks it against two embedded keys (CRYPTO.md §9) |
+| Releases | **Ed25519** in minisign's format (`minisign-verify`) | Every release's `manifest.json` (each file's size and SHA-256) signed in the release workflow after the maintainer's approval; every updater checks it against the embedded keys (CRYPTO.md §9) |
 | The Secret Key kept on Windows | **RSA-2048 OAEP-SHA-256** in the TPM (NCrypt's Platform Crypto Provider) | Wraps a random key that seals the Secret Key with the AEAD above; not exportable, no prompt (CRYPTO.md §2.2.1) |
 | Randomness | OS CSPRNG (`getrandom`) | |
 | Memory | `zeroize`; a global allocator that wipes every block it frees; typed secrets in one area locked in RAM; the vault and guard keys encrypted between uses (`CryptProtectMemory`, Windows) | A test reads the running app's memory after it locks (THREAT_MODEL §3) |

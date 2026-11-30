@@ -593,6 +593,26 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   (`-Ccontrol-flow-guard` in `.cargo/config.toml`, passed on to the C that cc compiles), so the
   tests run under it; the release checks ASLR, DEP and the guard in each exe
   (`apps/desktop/check-exe.ps1`). ⬜ Authenticode signing of the exes.
+- 🚧 Workflows that fail less and a key rotation (0.6.2). Done: release.yml builds the APK
+  unsigned and signs it in one job, "Sign and publish", the only one with the `release`
+  environment (one approval instead of two): `apps/mobile-android/sign-apk.ps1` signs it (with a
+  committed proof-of-rotation lineage when there is one) and checks its certificate, its
+  lineage and that a phone on the release before takes it; every run tries the same signing
+  with throwaway keys, both ways; a `gh` error in the version check fails the run instead of
+  skipping the release; a key change sooner than 7 days after the release that carried it is
+  warned of. `RELEASE_KEYS` lists the second manifest pair beside the first (0.6.2 is still
+  signed by the first primary); the phone takes an update whose signing history holds its own
+  certificate (`SignerCheck.java`, tested on a JDK in CI); `tools/release/rotate-apk-key.ps1`
+  makes the lineage offline. CI: the phone's resources and Java compiled on every push,
+  documentation-only pushes skipped, Rust caches written by main only, the memory test once,
+  retries for downloads only; CodeQL on main never cancelled (the Rust analysis hadn't finished
+  on main through a day of pushes), its review comments' script tested and tightened
+  (dereferences aren't comments, annotations and attributes are passed over); cargo-deny as a
+  pinned binary on the repository's toolchain; one cache for the fuzz targets;
+  `tools/ci-local.ps1` runs the same checks before a push. Left: 0.6.3 signed by the second keys
+  (docs/CODE_SIGNING.md, "The 0.6.2 rotation": the lineage, `RELEASE_CERTIFICATE`, the first
+  pair out of `RELEASE_KEYS`, the secrets swapped), at least 7 days after 0.6.2; a device test of
+  an update from a 0.6.2 build to a rotated one.
 
 ### M10 — Second review: hardening first, then features ⬜
 
@@ -633,7 +653,7 @@ committed by area. Items marked (owner) need the maintainer's own accounts or ke
   hibernation file, how far the release pipeline is trusted, the revealed password's Slint
   copy (THREAT_MODEL, ARCHITECTURE).
 - ✅ S8. Releases: the Gradle wrapper's download checked against its pinned SHA-256
-  (`distributionSha256Sum`); the `android-release` environment (the APK's signing key) needs
+  (`distributionSha256Sum`); the `release` environment (then `android-release`: the APK's signing key) needs
   the maintainer's approval for each run, admins included, only `main` may use it, and only a
   run that publishes asks for it (the others build with a key made for them), so no push
   alone signs and publishes an APK the phones take within the hour.
@@ -744,11 +764,11 @@ committed by area. Items marked (owner) need the maintainer's own accounts or ke
   signing through the SignPath Foundation. Done: every release holds `manifest.json` (each
   file's name, size and SHA-256, the commit, the APK's certificate) and its signature in
   minisign's format (CRYPTO.md §9), made in the release workflow by a job that gets the manifest
-  key only after the maintainer's approval (the `android-release` environment) and checks the
+  key only after the maintainer's approval (the `release` environment) and checks the
   signature with the apps' own code and keys before anything is published (`tools/release`,
   `vault-release`; keys made by `tools/release/make-manifest-keys.ps1`: a primary in the
   environment, a backup that stays on the maintainer's computer). The desktop app, the phone
-  and the sync server take a release only with that signature, by one of the two keys they
+  and the sync server take a release only with that signature, by one of the keys they
   carry (`RELEASE_KEYS`, pinned by id in a test), the manifest's version, its signed comment
   and the release's tag all agreeing, and never a version not newer than the one installed (a
   desktop that told of a version doesn't show an older one); the phone's package and the

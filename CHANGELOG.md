@@ -6,6 +6,23 @@ never use the apps with real passwords yet.
 
 ## [Unreleased]
 
+### Security
+- **New signing keys, taken over in two steps.** This version trusts a second pair of release
+  keys besides the first, and the phone app accepts an update signed by a new certificate when
+  the old one vouches for it (Android's proof of key rotation). It is still signed by the first
+  keys; the next version, at least a week later, is the first one signed by the new keys. Update
+  to this version before that one: a copy that skips it has to be installed again by hand.
+  docs/CODE_SIGNING.md lists the new keys and certificate.
+
+### Changed
+- Releases need one approval instead of two: a single job signs the phone app and the release
+  manifest, checks both the way the apps will, and publishes. The phone app is built unsigned
+  and signed only there, and every build tries the signing with throwaway keys.
+- Faster and steadier checks on GitHub: documentation-only changes skip the builds, the code
+  scanning of main is no longer cancelled by the next push, the phone app's resources and Java
+  are checked on every push, caches aren't filled by pull requests, and downloads are retried.
+  `tools/ci-local.ps1` runs the same checks before a push.
+
 ## [0.6.1] - 2026-11-30
 
 The browser extension must be 0.6.0 or newer (the app hands it 0.6.1). This version saves

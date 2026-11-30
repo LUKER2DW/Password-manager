@@ -12,6 +12,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo clippy -p vault-mobile-web --target wasm32-unknown-unknown --locked -- -D warnings  # phone changes
+./tools/ci-local.ps1   # what CI checks, before a push (-Tests, -Linux for more)
 cargo run -p vault-desktop --example screenshots -- target/screenshots   # visual review
 cargo run -p vault-mobile --example phone_screens -- target/phone-screens # the phone's screens
 ```
