@@ -61,6 +61,7 @@ pub fn kind_name(kind: ItemKind) -> &'static str {
         ItemKind::Passkey => "passkey",
         ItemKind::SshKey => "ssh-key",
         ItemKind::Identity => "identity",
+        ItemKind::BankAccount => "bank-account",
     }
 }
 
