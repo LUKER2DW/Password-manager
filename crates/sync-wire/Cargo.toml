@@ -16,7 +16,7 @@ workspace = true
 test-signing = ["dep:minisign"]
 
 [dependencies]
-ed25519-dalek = { version = "2.2", features = ["zeroize"] }
+ed25519-dalek = { version = "3.0", features = ["zeroize"] }
 getrandom = "0.4"
 # The release manifest's signature (releases.rs, CRYPTO.md §9): minisign's own verifier.
 minisign-verify = "0.3"

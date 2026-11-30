@@ -26,7 +26,7 @@ crypto_box = { version = "0.9", features = ["seal"] }
 # SEC1 for ECDSA) and kept in OpenSSH's. ssh-key reads and writes OpenSSH's form; the other
 # forms are read by the key types' own crates (rsa, p256, p384) and handed to it as numbers,
 # so ssh-key's own RSA and NIST features (on older releases of those crates) stay off.
-ed25519-dalek = { version = "2.2", features = ["zeroize", "pkcs8", "pem"] }
+ed25519-dalek = { version = "3.0", features = ["zeroize", "pkcs8", "pem"] }
 ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "std", "ed25519", "ecdsa", "encryption"] }
 # ssh-key's own wire format, to hand it an ECDSA scalar (the same release ssh-key uses).
 ssh-encoding = { version = "0.2", default-features = false, features = ["alloc"] }
