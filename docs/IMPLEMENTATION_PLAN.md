@@ -1577,6 +1577,32 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
 - ✅ U83. The desktop's security log shows ten lines a page, as the phone does, so its ‹ Page
   n of m › shows once the log holds more than ten; a line written while Settings shows it
   joins it on the page being read.
+- ✅ U84. Security sweep for a sync server reachable from the internet. Behind a proxy
+  (`tailscale serve` or `funnel`, Caddy, Docker's published port) every client reached the
+  server from the proxy's address, so one stranger's 20 failed tries slowed every enrollment
+  and 128 slow requests filled the connections of all. `serve --proxied`
+  (`VAULT_SERVER_PROXIED`, on with `--tailscale` and `--funnel`, set in both compose files)
+  counts each client by the last `X-Forwarded-For` entry (`api::client_address`) and caps the
+  connections in all only; every server caps the requests in flight per client (32) and gives
+  a body other than a copy's 15 seconds to arrive (then 408). Tests: `client_address`, a
+  stranger behind a proxy doesn't slow another, a body that never comes. docs/SERVER.md
+  "Behind a proxy".
+- ✅ U85. `serve --funnel`: Tailscale Funnel in front (`tailscale funnel --bg --https=443`),
+  with the public warning; `compose.tailscale.yaml` carries the `AllowFunnel` config in a
+  comment. docs/SERVER.md "Running it publicly (Tailscale Funnel)", with what it exposes and
+  what it doesn't; THREAT_MODEL A10.
+- ✅ U86. Copies and app packages sent from their files a piece at a time (64 KiB in memory),
+  no longer read whole: four downloads of 256 MiB packages could pass the compose file's
+  512 MiB. The copy is tagged through the same handle it is sent from, so a copy put in place
+  meanwhile is written and the reader gets the one before whole (test).
+- ✅ U87. The local pipes (`browser_link::Server`: the update service's, the browser link's,
+  the `vault` command's and its agent's) no longer wait with `FlushFileBuffers` for the caller
+  to read the answer: a caller that never read held the one instance for good (on the update
+  service's pipe, any interactive user could). They wait for the caller to hang up, 5 seconds
+  at most (test).
+- ✅ U88. The Tailscale container of `compose.tailscale.yaml` hardened (read-only, no
+  capabilities, no new privileges, memory and process limits); Dependabot follows the compose
+  files' images (`docker-compose`).
 
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 

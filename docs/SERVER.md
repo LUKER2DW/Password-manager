@@ -37,8 +37,9 @@ are.
 
 ## Set it up (Docker + Tailscale)
 
-The server should not be on the open internet. [Tailscale](https://tailscale.com) (free for
-personal use) gives your devices a private network and real HTTPS certificates.
+The server is best kept off the open internet. [Tailscale](https://tailscale.com) (free for
+personal use) gives your devices a private network and real HTTPS certificates. (For devices
+that can't run Tailscale, see *Running it publicly* below.)
 
 1. On the machine that will run it (a mini PC, a Raspberry Pi, a NAS, a small VPS), install
    Docker and Tailscale and sign Tailscale in.
@@ -112,6 +113,52 @@ Plain `http://` is accepted by the apps only to this computer or to a Tailscale 
 `https://`. (That is for this server, whose requests are signed and carry no password. A
 WebDAV place, which sends its password with every request, must be `https://` unless it is on
 this computer.)
+
+### Behind a proxy (`--proxied`)
+
+Behind `tailscale serve`, Caddy or Docker's published port, every request reaches the server
+from the proxy, so it would count all your devices and every stranger as one address: a
+stranger's failed tries would then slow down everyone's enrollment. `--proxied`
+(`VAULT_SERVER_PROXIED=true`) counts each client by the address the proxy puts last in
+`X-Forwarded-For` instead (Tailscale, Caddy and nginx all set it), and caps the connections
+in all only (they all come from the proxy). It is on by itself with `--tailscale` and
+`--funnel`, and set in both compose files.
+
+Set it **only when nothing but the proxy can reach the port** (listening on 127.0.0.1, or on
+Docker's network behind Tailscale's container). A client that reaches the port itself could
+name any address there and get past the limits per address. It gets nothing more: the
+invites, the signatures and the copies don't depend on those limits. `--proxied` and `--tls`
+don't go together (the proxy does the HTTPS).
+
+### Running it publicly (Tailscale Funnel)
+
+[Funnel](https://tailscale.com/kb/1223/funnel) opens the same `https://<machine>.<tailnet>.ts.net`
+address to the whole internet, for a device that can't run Tailscale (a work computer, a phone
+with another VPN). The HTTPS is still Tailscale's, ended on your own machine; Tailscale's relays
+pass the encrypted connection on and see only the name and the addresses.
+
+- Without Docker: `vault-server serve --funnel` runs `tailscale funnel --bg --https=443` in
+  front of the server (and turns `--proxied` on). The tailnet's policy must allow Funnel for
+  that machine (the `funnel` node attribute, in the admin console). `tailscale funnel reset`
+  closes it again.
+- With `compose.tailscale.yaml`: its comment at the top has the `serve.json` with the
+  `AllowFunnel` line; put it in place of the one at the end and run `up -d` again.
+
+What changes once it is public:
+
+| | Tailnet only | Public (Funnel) |
+|---|---|---|
+| Who reaches the health check and the enrollment | your tailnet's devices | anyone |
+| What a stranger gets without an invite | nothing | the same answer to every try, slowed after 20 failures (`invite`, then 429), never which vaults or devices are there |
+| Guessing an invite | — | 128 random bits, a few tries a minute per address: not possible |
+| Flooding it | your own devices | anyone: the limits below hold it (per client with `--proxied`), but a large flood from many addresses can still make sync slow or fail for a while |
+| What leaks if someone gets in | sealed copies only (the table above) | the same: the copies open only with the master password and the Secret Key |
+| Who sees that you sync, when and how much | Tailscale's relays at most | the same, and anyone can see that a vault server answers at that name (the name is in the public certificate logs either way) |
+
+So the vault's secrets are as safe either way; what Funnel costs is availability (anyone can
+try to slow the server down) and a little privacy (that the server exists). Keep the server up
+to date (`--self-update`, or Docker's `pull`), keep admin invites short (`--hours`), and turn
+Funnel off when no device needs it.
 
 ## Or on your home network, with its own HTTPS
 
@@ -243,19 +290,20 @@ has that key can make updates, so it never goes near the server.
 | Devices per vault | 32 |
 | Invites waiting, per vault | 8 |
 | Requests per device | a burst of 120, then 2 a second |
-| Failed or unsigned requests per address | a burst of 20, then 10 a minute (then 429) |
+| Failed or unsigned requests per address | a burst of 20, then 10 a minute (then 429); behind a proxy, per client with `--proxied` |
 | Clock difference allowed | 5 minutes (a device with a wrong clock is told so) |
 | Long-polls open per device | 4, each up to 60 seconds |
-| Connections open | 512 in all, 128 from one address (an IPv6 /64 is one address; a proxy in front is one for all its devices) |
+| Connections open | 512 in all, 128 from one address (an IPv6 /64 is one address; a proxy in front is one for all its devices, so with `--proxied` only the 512 in all) |
 | A request's headers | must arrive within 30 seconds; an idle connection is closed after 30 seconds |
 | An answer the client stops reading | the connection is closed after 60 seconds |
 | TLS handshakes (`serve --tls`) | 64 at once, 16 from one address, each within 10 seconds |
 | Requests in flight, all together | 256 (then 503, "busy") |
+| Requests in flight from one client | 32 (then 429) |
 | How long one request may take | 90 seconds (then 408) |
 | Copies being uploaded at once | 4, one per device; one must arrive within 60 seconds |
 | Copies and app packages being sent at once | 4, two per device |
 | An enrollment's body | 4 KiB |
-| Any other request's body | 64 KiB |
+| Any other request's body | 64 KiB, arrived within 15 seconds (then 408) |
 
 A device that syncs normally makes a handful of requests a minute: one waiting long-poll,
 and a list plus one upload after each change.
@@ -277,8 +325,9 @@ and a list plus one upload after each change.
   `--vault` only starts a vault (one with no device yet): offered for a vault that has
   devices, it is refused and left unused. Devices join a vault in use with an invite from a
   device already in (Add a device) or one made with `--vault <id>`.
-- **Memory for answers.** Copies and app packages are held in memory four at a time while
-  they are sent, two per device, so many downloads at once can't fill the memory. A vault's
+- **Memory for answers.** Copies and app packages are sent from their files a piece at a
+  time (64 KiB in memory each), four at a time, two per device, so downloads can't fill the
+  memory. A vault's
   live state is made only for an enrolled device, never for a stranger's enrollment try.
 - **One change at a time to the files.** The devices, the invites and the copies are
   changed under one lock, held in memory and on `store.lock`, so the admin commands run

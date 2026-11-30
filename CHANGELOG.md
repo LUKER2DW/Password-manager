@@ -23,6 +23,9 @@ never use the apps with real passwords yet.
   removes an item's extra fields (`--field`, `--hidden-field`, `--rename-field`,
   `--hide-field`, `--unhide-field`, `--remove-field`); a hidden value is typed, never written
   on the command line.
+- **The sync server on the internet, if you choose:** `vault-server serve --funnel` puts it
+  behind Tailscale Funnel for devices that can't run Tailscale; docs/SERVER.md, "Running it
+  publicly", says what that exposes (and that the vault's secrets stay as safe).
 - **A test website** (`tools/test-site`): every kind of form the apps and the extension deal
   with (sign-in, one-time codes, passkeys, sign-up rules, password change, identity, cards,
   card frames from another origin, hidden fields, a covered page), served over plain HTTP and
@@ -51,6 +54,16 @@ never use the apps with real passwords yet.
   ‹ › show once it holds more than ten (they needed 26 before).
 
 ### Fixed
+- **The sync server behind a proxy counts each client apart:** behind `tailscale serve`,
+  Caddy or Docker, one stranger's failed tries could slow every device's enrollment, and slow
+  requests could fill the connections of all. `vault-server serve --proxied` (on with
+  `--tailscale`, set in both compose files) counts clients by the address the proxy names;
+  every server also limits the requests one client has in flight and the time a small body
+  may take, and sends copies and phone app packages from their files instead of holding them
+  in memory.
+- **The app's local pipes can't be held:** a program that asked the update service (or the
+  browser link) something and never read the answer kept it busy for good; now 5 seconds at
+  most.
 - **The browser extension honours "One right answer lasts":** with a minute or five chosen in
   Settings → Item lock, showing, copying or filling a password or code from the extension no
   longer brings up Windows Hello or the PIN every time; one right answer (also the one that
