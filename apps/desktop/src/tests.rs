@@ -98,6 +98,8 @@ struct FakeHello {
     other_device: AtomicBool,
     /// Windows Hello says no (as when its chip is locked after wrong PINs).
     fail: AtomicBool,
+    /// How many times its prompt came up.
+    prompts: std::sync::atomic::AtomicU32,
 }
 
 impl DeviceVerifier for FakeHello {
@@ -111,6 +113,7 @@ impl DeviceVerifier for FakeHello {
         self.secret(vault_id)
     }
     fn secret(&self, vault_id: &str) -> Result<Zeroizing<Vec<u8>>, QuickUnlockError> {
+        self.prompts.fetch_add(1, Ordering::SeqCst);
         if self.cancel.load(Ordering::SeqCst) {
             return Err(QuickUnlockError::Cancelled);
         }
@@ -2343,7 +2346,9 @@ fn whole_app_flow_headless() {
     );
     let opened = json(ask(r#"{"type":"open_window","check":"4821"}"#));
     assert_eq!(opened["type"], "window_opened", "{opened}");
-    assert!(!app.get_secrets_open());
+    // The window's right answer is the first of "one right answer lasts" (five minutes
+    // here): what it opened stays open, and the window's first password asks nothing more.
+    assert!(app.get_secrets_open());
     let token = opened["window"].as_str().unwrap().to_owned();
     assert_eq!(token.len(), 32);
     let in_window = |token: &str, message: &str| {
@@ -2364,12 +2369,16 @@ fn whole_app_flow_headless() {
     assert_eq!(show(&id)["type"], "shown");
     assert_eq!(app.get_panel(), Panel::Detail);
     assert_eq!(app.get_detail_title(), "GitHub");
+    let shown = in_window(&token, &format!(r#"{{"type":"reveal","id":"{id}"}}"#));
+    assert_eq!(shown["type"], "reveal", "{shown}");
     assert_eq!(
         in_window(&token, r#"{"type":"close_window"}"#)["type"],
         "window_closed"
     );
+    // Lock closes it again, in the app and for the browser.
+    app.invoke_lock_secrets();
     app.invoke_select(0);
-    assert!(app.get_detail_locked(), "still locked in the app");
+    assert!(app.get_detail_locked(), "locked again in the app");
     assert!(!app.get_detail_has_password());
     // Windows Hello as the easy way in: turned on with the item lock, it opens locked items
     // in the app and for the extension, with nothing typed.
@@ -2399,8 +2408,47 @@ fn whole_app_flow_headless() {
     assert!(by_hello.contains(r#""password":""#), "{by_hello}");
     // Kept open for as long as one right answer lasts, as in the app; Lock closes it.
     assert!(app.get_secrets_open());
+    // Meanwhile nothing more is asked: an extension whose list of logins was taken before
+    // the lock opened still says `hello`, and Windows Hello doesn't come up again, for a
+    // fill, a code, a password shown or copied.
+    let prompts = hello.prompts.load(Ordering::SeqCst);
+    let again = ask(&format!(
+        r#"{{"type":"fill","url":"https://github.com/","id":"{id}","hello":true}}"#
+    ));
+    assert!(again.contains(r#""password":""#), "{again}");
+    let code = json(ask(&format!(
+        r#"{{"type":"reveal","id":"{id}","what":"code","hello":true}}"#
+    )));
+    assert_eq!(code["type"], "code_shown", "{code}");
+    // The code's end on the app's clock, to the millisecond: a whole period's step.
+    let period = code["period"].as_u64().unwrap();
+    assert_eq!(
+        code["ends"].as_u64().unwrap() % (period * 1000),
+        0,
+        "{code}"
+    );
+    let revealed = json(ask(&format!(
+        r#"{{"type":"reveal","id":"{id}","hello":true}}"#
+    )));
+    assert_eq!(revealed["type"], "reveal", "{revealed}");
+    let copied = json(ask(&format!(
+        r#"{{"type":"copy","id":"{id}","what":"password","hello":true}}"#
+    )));
+    assert_eq!(copied["type"], "copied", "{copied}");
+    assert_eq!(
+        hello.prompts.load(Ordering::SeqCst),
+        prompts,
+        "no prompt while one right answer lasts"
+    );
     app.invoke_lock_secrets();
     assert!(!app.get_secrets_open());
+    // Closed: the next one asks again.
+    let after = ask(&format!(
+        r#"{{"type":"fill","url":"https://github.com/","id":"{id}","hello":true}}"#
+    ));
+    assert!(after.contains(r#""password":""#), "{after}");
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), prompts + 1);
+    app.invoke_lock_secrets();
     // Cancelled at the prompt: the extension is told to ask for the PIN instead.
     hello.cancel.store(true, Ordering::SeqCst);
     let cancelled = ask(&format!(
@@ -2413,6 +2461,29 @@ fn whole_app_flow_headless() {
     app.invoke_unlock_item_hello();
     assert!(app.get_detail_locked() || !app.get_secrets_open());
     hello.cancel.store(false, Ordering::SeqCst);
+    // Every use asks, one right answer lasting five minutes: the PIN typed once in the
+    // browser isn't asked again until then (nor is Windows Hello), and Lock ends it.
+    app.invoke_lock_secrets();
+    app.set_browser_always_asks(true);
+    app.invoke_settings_changed();
+    let plain = format!(r#"{{"type":"fill","url":"https://github.com/","id":"{id}"}}"#);
+    assert!(ask(&plain).contains(r#""code":"item_locked""#));
+    assert!(fill("4821").contains(r#""password":""#));
+    let kept = ask(&plain);
+    assert!(kept.contains(r#""password":""#), "not asked again: {kept}");
+    let prompts = hello.prompts.load(Ordering::SeqCst);
+    let kept = ask(&format!(
+        r#"{{"type":"copy","id":"{id}","what":"code","hello":true}}"#
+    ));
+    assert!(kept.contains(r#""type":"copied""#), "{kept}");
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), prompts);
+    app.invoke_lock_secrets();
+    assert!(
+        ask(&plain).contains(r#""code":"item_locked""#),
+        "asked again"
+    );
+    app.set_browser_always_asks(false);
+    app.invoke_settings_changed();
     assert_eq!(app.get_detail_title(), "GitHub");
     assert!(!app.get_detail_has_password());
     assert_eq!(app.get_totp_count(), 1);

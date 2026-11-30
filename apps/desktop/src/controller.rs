@@ -3958,14 +3958,13 @@ impl Controller {
         self.state.borrow_mut().totp = totp;
         self.tick_totp();
         if self.state.borrow().totp.is_some() {
-            let weak = self.weak();
-            self.timers
-                .totp
-                .start(TimerMode::Repeated, Duration::from_secs(1), move || {
-                    if let Some(controller) = weak.upgrade() {
-                        controller.tick_totp();
-                    }
-                });
+            self.every_second(
+                |c| &c.timers.totp,
+                |c| {
+                    c.tick_totp();
+                    true
+                },
+            );
         }
     }
 
@@ -4927,14 +4926,29 @@ impl Controller {
         self.set_error(error::NONE, "");
         self.clear_secret(field::REPROMPT);
         self.tick_auth();
+        // Leaving the page stops the ticks (`tick_auth`).
+        self.every_second(
+            |c| &c.timers.auth,
+            |c| {
+                c.tick_auth();
+                c.app().get_panel() == Panel::Authenticator
+            },
+        );
+    }
+
+    /// Runs `tick` just after every whole second of the clock, on `timer`, for as long as it
+    /// answers `true` and the timer isn't stopped. A one-time code changes on a whole second
+    /// (its time step is `floor(unix_time / period)`): a timer started at any moment would
+    /// show its seconds up to one second late.
+    fn every_second(&self, timer: fn(&Controller) -> &Timer, tick: fn(&Controller) -> bool) {
         let weak = self.weak();
-        self.timers
-            .auth
-            .start(TimerMode::Repeated, Duration::from_secs(1), move || {
-                if let Some(controller) = weak.upgrade() {
-                    controller.tick_auth();
-                }
-            });
+        timer(self).start(TimerMode::SingleShot, until_next_second(), move || {
+            if let Some(controller) = weak.upgrade()
+                && tick(&controller)
+            {
+                controller.every_second(timer, tick);
+            }
+        });
     }
 
     /// Every item with a one-time code. Locked items are listed too, without their secret:
@@ -5096,6 +5110,8 @@ impl Controller {
         {
             let mut state = self.state.borrow_mut();
             state.secrets_open = false;
+            // What the browser was verified for ends with the lock (`browser.rs`).
+            state.browser_verified_until = None;
             state.spend_on_conceal = false;
             state.summaries_stale = true;
             if let Some(session) = state.session.as_mut() {
@@ -5630,14 +5646,13 @@ impl Controller {
         app.set_panel(Panel::Editor);
         // The setup key's code counts down while the editor is open.
         self.tick_editor_code();
-        let weak = self.weak();
-        self.timers
-            .totp
-            .start(TimerMode::Repeated, Duration::from_secs(1), move || {
-                if let Some(controller) = weak.upgrade() {
-                    controller.tick_totp();
-                }
-            });
+        self.every_second(
+            |c| &c.timers.totp,
+            |c| {
+                c.tick_totp();
+                true
+            },
+        );
         self.set_error(error::NONE, "");
     }
 
@@ -7596,6 +7611,15 @@ impl Controller {
 }
 
 /// Where a confirmed backup went, how big it is and when: `path (24 KB, 2026-11-21 14:03 UTC)`.
+/// How long until just after the next whole second of the clock (15 ms after it, so a tick
+/// never lands a hair before the second it is meant for).
+fn until_next_second() -> Duration {
+    let into = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_millis());
+    Duration::from_millis(u64::from(1000 - into) + 15)
+}
+
 fn backup_summary(path: &std::path::Path, len: usize, unix: i64) -> String {
     let size = if len < 1024 * 1024 {
         format!("{} KB", len.div_ceil(1024))

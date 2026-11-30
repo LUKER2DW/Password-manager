@@ -33,7 +33,7 @@ use vault_browser::{
     service::{self, Gate, Held, Kept, Opened},
     window,
 };
-use vault_core::{GuardCheck, GuardOpened, ItemData, ItemGuard, Vault, storage};
+use vault_core::{GuardCheck, GuardOpened, ItemData, ItemGuard, ItemId, Vault, storage};
 use vault_platform::{
     browser_link, dpapi, paths,
     quick_unlock::{self, DeviceVerifier},
@@ -328,6 +328,11 @@ impl Controller {
                 .clone()
                 .map(|verifier| (verifier, key_id));
         }
+        // One right answer still lasts (or the login is outside the lock): nothing to ask, and
+        // no prompt comes up for an extension whose list of logins is older than that answer.
+        if !self.browser_still_asks(asked) {
+            return None;
+        }
         let state = self.state.borrow();
         let vault = &state.session.as_ref()?.vault;
         let id = vault.id_hex();
@@ -339,6 +344,37 @@ impl Controller {
         // unlock key verifies the person (its prompt is Windows Hello all the same).
         (state.settings.browser_always_asks && quick_unlock::is_enrolled(&id))
             .then_some((verifier, id))
+    }
+
+    /// Whether the open vault would still ask the person before answering `asked`, as its
+    /// [`AppGate::locked`] decides: every use asking and not verified within "one right
+    /// answer lasts", or the item lock closed over the request's login. A passkey's request
+    /// always may: a site asking for user verification is asked each time.
+    fn browser_still_asks(&self, asked: &[u8]) -> bool {
+        if request_type(asked).starts_with("passkey") {
+            return true;
+        }
+        let state = self.state.borrow();
+        let Some(session) = state.session.as_ref() else {
+            return true;
+        };
+        if state.item_lock_open_for == vault_platform::device::ITEM_LOCK_EACH_USE {
+            return true;
+        }
+        let still_verified = state
+            .browser_verified_until
+            .is_some_and(|until| Instant::now() < until);
+        if state.settings.browser_always_asks && !still_verified {
+            return true;
+        }
+        if state.secrets_open {
+            return false;
+        }
+        let item = serde_json::from_slice::<serde_json::Value>(asked)
+            .ok()
+            .and_then(|value| value.get("id")?.as_str().and_then(ItemId::from_hex))
+            .and_then(|id| session.vault.get_item(&id).ok());
+        item.is_none_or(|item| item.is_locked() || session.vault.guards(&item))
     }
 
     /// What the extension can ask for when every use asks (Settings → Browser extension):
@@ -581,8 +617,8 @@ impl Controller {
             return bad();
         };
         let verified = hello && device.is_some();
-        drop(device);
         let refused = if self.state.borrow().session.is_none() {
+            drop(device);
             if !self.locked_window_has_logins() {
                 return Zeroizing::new(LOCKED.to_vec());
             }
@@ -597,7 +633,7 @@ impl Controller {
                 return Zeroizing::new(LOCKED.to_vec());
             }
         } else {
-            self.verify_window_open(check, verified)
+            self.verify_window_open(check, verified, device)
         };
         if let Some(response) = refused {
             return Zeroizing::new(
@@ -645,20 +681,31 @@ impl Controller {
     }
 
     /// The open vault's side of `open_window`: `None` once verified, else the answer (what can
-    /// verify, a wrong answer, the vault locked out).
+    /// verify, a wrong answer, the vault locked out). The window's check is the first right
+    /// answer of "one right answer lasts": unless that is one use, what it opened (the PIN,
+    /// the item password, Windows Hello with the item lock's key) stays open for that long,
+    /// and every use asking waits as long.
     fn verify_window_open(
         &self,
         check: Option<Secret>,
         verified: bool,
+        device: Option<Zeroizing<Vec<u8>>>,
     ) -> Option<protocol::Response> {
         let waiting = self.item_lock_wait() > 0;
         let presence = self.window_hello();
-        let (result, locked_out, wrong) = {
+        let (result, locked_out, wrong, kept_open) = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
             let attempts_before = state.guard_attempts;
-            // What the app had open stays open: only what this check opened is closed again.
+            // What the app had open stays open; with one use, what this check opened is
+            // closed again.
             let app_open = state.secrets_open;
+            let one_use = state.item_lock_open_for == vault_platform::device::ITEM_LOCK_EACH_USE;
+            let id = state.session.as_ref().map(|s| s.vault.id_hex());
+            // Windows Hello asked with the item lock's key (`window_hello_inputs`) opens it.
+            let device = device
+                .filter(|_| id.as_deref().is_some_and(quick_unlock::item_lock_enrolled))
+                .zip(id.as_deref().and_then(quick_unlock::item_lock_load));
             let mut gate = AppGate {
                 attempts: &mut state.guard_attempts,
                 app_open,
@@ -668,8 +715,8 @@ impl Controller {
                 always: true,
                 presence,
                 verified,
-                device: None,
-                keep_open: false,
+                device,
+                keep_open: !one_use,
                 opened: false,
                 locked_out: false,
                 save: false,
@@ -683,11 +730,27 @@ impl Controller {
             let session = state.session.as_mut()?;
             let result = service::verify_window(&mut session.vault, &mut gate, check, verified);
             let locked_out = gate.locked_out;
+            let kept_open = gate.keep_open && gate.opened && !locked_out && result.is_ok();
+            let save = gate.save;
+            if kept_open {
+                state.secrets_open = true;
+            }
+            if !one_use && result.is_ok() {
+                state.browser_verified_until =
+                    Some(Instant::now() + Duration::from_secs(u64::from(state.item_lock_open_for)));
+            }
             let wrong = (state.guard_attempts > attempts_before)
                 .then_some(true)
                 .or((attempts_before > 0 && state.guard_attempts == 0).then_some(false));
-            (result, locked_out, wrong)
+            (result, locked_out, wrong, kept_open.then_some(save))
         };
+        if let Some(save) = kept_open {
+            self.start_relock();
+            self.secrets_changed();
+            if save {
+                self.save_vault();
+            }
+        }
         match wrong {
             Some(true) => self.item_lock_failed(
                 vault_platform::security_log::item_lock::EXTENSION,
@@ -1024,12 +1087,14 @@ impl Controller {
             let answer = service::answer(request, vault, &mut gate);
             let (locked_out, save) = (gate.locked_out, gate.save);
             // A right answer in the browser, kept for as long as Settings says: the item lock
-            // stays open (the app's relock timer closes it), and every use asking waits too.
+            // stays open (the app's relock timer closes it), and every use asking waits too,
+            // whichever answered: Windows Hello, the PIN or the item password.
             let kept_open = gate.keep_open && gate.opened && !locked_out;
+            let right = (verified || gate.opened) && !locked_out;
             if kept_open {
                 state.secrets_open = true;
             }
-            if !one_use && verified && state.settings.browser_always_asks {
+            if !one_use && right && state.settings.browser_always_asks {
                 state.browser_verified_until = Some(
                     std::time::Instant::now()
                         + std::time::Duration::from_secs(u64::from(state.item_lock_open_for)),
