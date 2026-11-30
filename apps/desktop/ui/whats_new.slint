@@ -37,6 +37,16 @@ export global WhatsNew {
     }
     out property <[DesktopNotes]> releases: [
         {
+            version: "0.6.1",
+            summary: @tr("Fixes for the browser extension, the Authenticator and the sync server, and the vault command on Windows."),
+            points: "• " + @tr("The browser extension honours “One right answer lasts”: one right answer, also the one that opens its window, lasts as long as in the app, and its codes count down on the app's clock.")
+                + "\n• " + @tr("On a site whose certificate Windows doesn't trust, a one-time code is filled only after Fill anyway, as a password or a card is.")
+                + "\n• " + @tr("Authenticator: hold a code's row for a moment to move it, and the page scrolls by itself at its edges; a click still copies the code.")
+                + "\n• " + @tr("On the secure desktop what you type sits in the middle of the field, and the security log turns its pages ten lines at a time.")
+                + "\n• " + @tr("The installer asks whether to install the vault command and put it on PATH. The command keeps the vault open on Windows too (vault unlock), hides your secrets in what vault run shows and edits extra fields.")
+                + "\n• " + @tr("The sync server can sit behind Tailscale Funnel for devices without Tailscale, and holds up better behind a proxy."),
+        },
+        {
             version: "0.6.0",
             summary: @tr("Vault comes as an installer and as a portable copy, and tells you what each new version brings."),
             points: "• " + @tr("The installer puts Vault in Program Files, where only an administrator can change it, and a small update service keeps it up to date for everyone on the computer. It installs a new version once Vault is closed, or when you choose Install now (Settings → About).")

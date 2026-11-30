@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: vault-desktop-ui VERSION\n"
-"POT-Creation-Date: 2026-11-30 01:50+0000\n"
+"POT-Creation-Date: 2026-11-30 02:32+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10078,11 +10078,62 @@ msgstr ""
 #: ui/whats_new.slint:41
 msgctxt "WhatsNew"
 msgid ""
+"Fixes for the browser extension, the Authenticator and the sync server, and "
+"the vault command on Windows."
+msgstr ""
+
+#: ui/whats_new.slint:42
+msgctxt "WhatsNew"
+msgid ""
+"The browser extension honours “One right answer lasts”: one right "
+"answer, also the one that opens its window, lasts as long as in the app, and "
+"its codes count down on the app's clock."
+msgstr ""
+
+#: ui/whats_new.slint:43
+msgctxt "WhatsNew"
+msgid ""
+"On a site whose certificate Windows doesn't trust, a one-time code is filled "
+"only after Fill anyway, as a password or a card is."
+msgstr ""
+
+#: ui/whats_new.slint:44
+msgctxt "WhatsNew"
+msgid ""
+"Authenticator: hold a code's row for a moment to move it, and the page "
+"scrolls by itself at its edges; a click still copies the code."
+msgstr ""
+
+#: ui/whats_new.slint:45
+msgctxt "WhatsNew"
+msgid ""
+"On the secure desktop what you type sits in the middle of the field, and the "
+"security log turns its pages ten lines at a time."
+msgstr ""
+
+#: ui/whats_new.slint:46
+msgctxt "WhatsNew"
+msgid ""
+"The installer asks whether to install the vault command and put it on PATH. "
+"The command keeps the vault open on Windows too (vault unlock), hides your "
+"secrets in what vault run shows and edits extra fields."
+msgstr ""
+
+#: ui/whats_new.slint:47
+msgctxt "WhatsNew"
+msgid ""
+"The sync server can sit behind Tailscale Funnel for devices without "
+"Tailscale, and holds up better behind a proxy."
+msgstr ""
+
+#: ui/whats_new.slint:51
+msgctxt "WhatsNew"
+msgid ""
 "Vault comes as an installer and as a portable copy, and tells you what each "
 "new version brings."
 msgstr ""
 
-#: ui/whats_new.slint:42
+#: ui/whats_new.slint:52
 msgctxt "WhatsNew"
 msgid ""
 "The installer puts Vault in Program Files, where only an administrator can "
@@ -10091,7 +10142,7 @@ msgid ""
 "choose Install now (Settings → About)."
 msgstr ""
 
-#: ui/whats_new.slint:43
+#: ui/whats_new.slint:53
 msgctxt "WhatsNew"
 msgid ""
 "The portable copy keeps everything in its own folder, for a USB stick. It "
@@ -10099,28 +10150,28 @@ msgid ""
 "Secret Key stays on each computer you use it on."
 msgstr ""
 
-#: ui/whats_new.slint:44
+#: ui/whats_new.slint:54
 msgctxt "WhatsNew"
 msgid ""
 "After each update, the bell in the title bar and a notification of Windows "
 "say what changed, and this card shows it."
 msgstr ""
 
-#: ui/whats_new.slint:45
+#: ui/whats_new.slint:55
 msgctxt "WhatsNew"
 msgid ""
 "Password health redrawn: what to do first beside the score, a card for each "
 "problem and the logins in one table."
 msgstr ""
 
-#: ui/whats_new.slint:46
+#: ui/whats_new.slint:56
 msgctxt "WhatsNew"
 msgid ""
 "Authenticator: the seconds right by each code with its pie and a line that "
 "runs out, and codes dragged into your order, the same on the phone."
 msgstr ""
 
-#: ui/whats_new.slint:47
+#: ui/whats_new.slint:57
 msgctxt "WhatsNew"
 msgid ""
 "The browser extension asks for a card's security code before filling it, "
@@ -10129,21 +10180,21 @@ msgid ""
 "you open it."
 msgstr ""
 
-#: ui/whats_new.slint:48
+#: ui/whats_new.slint:58
 msgctxt "WhatsNew"
 msgid ""
 "Filling while the vault is locked also works with Windows Hello's unlock, "
 "and one right answer in the browser lasts as long as in the app."
 msgstr ""
 
-#: ui/whats_new.slint:49
+#: ui/whats_new.slint:59
 msgctxt "WhatsNew"
 msgid ""
 "The vault command works on Windows and Linux, with a full-screen interface "
 "in the terminal, over SSH too."
 msgstr ""
 
-#: ui/whats_new.slint:53
+#: ui/whats_new.slint:63
 msgctxt "WhatsNew"
 msgid ""
 "The biggest release so far: the app updates itself, the master password can "
@@ -10151,42 +10202,42 @@ msgid ""
 "browser extension opens only for you."
 msgstr ""
 
-#: ui/whats_new.slint:54
+#: ui/whats_new.slint:64
 msgctxt "WhatsNew"
 msgid ""
 "Updates: Vault looks for a new release every hour, checks it against the "
 "release's signed manifest and puts it in place; you choose when it restarts."
 msgstr ""
 
-#: ui/whats_new.slint:55
+#: ui/whats_new.slint:65
 msgctxt "WhatsNew"
 msgid ""
 "The master password can be typed on a secure desktop that other programs "
 "can't watch."
 msgstr ""
 
-#: ui/whats_new.slint:56
+#: ui/whats_new.slint:66
 msgctxt "WhatsNew"
 msgid ""
 "With the item lock on, showing or copying a password, a code, a card's "
 "number or a hidden field asks for Windows Hello or the item lock's PIN first."
 msgstr ""
 
-#: ui/whats_new.slint:57
+#: ui/whats_new.slint:67
 msgctxt "WhatsNew"
 msgid ""
 "A security log of what was done with the vault on each device, kept for two "
 "weeks."
 msgstr ""
 
-#: ui/whats_new.slint:58
+#: ui/whats_new.slint:68
 msgctxt "WhatsNew"
 msgid ""
 "Item pages and editors redesigned, with tags, expiry dates, templates, an "
 "archive, a trash and earlier versions of every item that you can restore."
 msgstr ""
 
-#: ui/whats_new.slint:59
+#: ui/whats_new.slint:69
 msgctxt "WhatsNew"
 msgid ""
 "Identities, SSH keys with an agent that asks before each signature, auto-"
@@ -10194,54 +10245,54 @@ msgid ""
 "from a screenshot."
 msgstr ""
 
-#: ui/whats_new.slint:60
+#: ui/whats_new.slint:70
 msgctxt "WhatsNew"
 msgid ""
 "The browser extension redrawn, opened with Windows Hello or the item lock's "
 "PIN, filling cards and addresses, with rules for each site."
 msgstr ""
 
-#: ui/whats_new.slint:80
+#: ui/whats_new.slint:90
 msgctxt "WhatsNewDialog"
 msgid "What's new in Vault {}"
 msgstr ""
 
-#: ui/whats_new.slint:87
+#: ui/whats_new.slint:97
 msgctxt "WhatsNewDialog"
 msgid "Vault was updated to version {}. Its notes are on its release page."
 msgstr ""
 
-#: ui/whats_new.slint:103
+#: ui/whats_new.slint:113
 msgctxt "WhatsNewDialog"
 msgid "Earlier: {}"
 msgstr ""
 
-#: ui/whats_new.slint:108
+#: ui/whats_new.slint:118
 msgctxt "WhatsNewDialog"
 msgid "Newer: {}"
 msgstr ""
 
-#: ui/whats_new.slint:116
+#: ui/whats_new.slint:126
 msgctxt "WhatsNewDialog"
 msgid "Release page"
 msgstr ""
 
-#: ui/whats_new.slint:122
+#: ui/whats_new.slint:132
 msgctxt "WhatsNewDialog"
 msgid "Close"
 msgstr ""
 
-#: ui/whats_new.slint:137
+#: ui/whats_new.slint:147
 msgctxt "HowItRunsDialog"
 msgid "This copy of Vault is portable"
 msgstr ""
 
-#: ui/whats_new.slint:137
+#: ui/whats_new.slint:147
 msgctxt "HowItRunsDialog"
 msgid "This copy of Vault isn't installed"
 msgstr ""
 
-#: ui/whats_new.slint:144
+#: ui/whats_new.slint:154
 msgctxt "HowItRunsDialog"
 msgid ""
 "Everything it keeps is in the data folder next to it, so it goes with the "
@@ -10250,7 +10301,7 @@ msgid ""
 "stays on each computer (type it, or scan your kit, once on each one)."
 msgstr ""
 
-#: ui/whats_new.slint:145
+#: ui/whats_new.slint:155
 msgctxt "HowItRunsDialog"
 msgid ""
 "It replaces itself when a new version is out, which also means another "
@@ -10259,7 +10310,7 @@ msgid ""
 "computer; the portable zip keeps everything in one folder, for a USB stick."
 msgstr ""
 
-#: ui/whats_new.slint:152
+#: ui/whats_new.slint:162
 msgctxt "HowItRunsDialog"
 msgid ""
 "Two things differ from the installed version. Other programs on the computer "
@@ -10271,23 +10322,23 @@ msgid ""
 "on, and then only on that computer."
 msgstr ""
 
-#: ui/whats_new.slint:153
+#: ui/whats_new.slint:163
 msgctxt "HowItRunsDialog"
 msgid ""
 "You can keep using this copy as it is: it keeps updating itself, as before."
 msgstr ""
 
-#: ui/whats_new.slint:164
+#: ui/whats_new.slint:174
 msgctxt "HowItRunsDialog"
 msgid "Keep this copy"
 msgstr ""
 
-#: ui/whats_new.slint:169
+#: ui/whats_new.slint:179
 msgctxt "HowItRunsDialog"
 msgid "Get the installer"
 msgstr ""
 
-#: ui/whats_new.slint:169
+#: ui/whats_new.slint:179
 msgctxt "HowItRunsDialog"
 msgid "Got it"
 msgstr ""

@@ -7748,3 +7748,31 @@ msgstr "Preencher com o cofre bloqueado também funciona com o desbloqueio do Wi
 msgctxt "WhatsNew"
 msgid "The vault command works on Windows and Linux, with a full-screen interface in the terminal, over SSH too."
 msgstr "O comando vault funciona no Windows e no Linux, com uma interface em tela cheia no terminal, por SSH também."
+
+msgctxt "WhatsNew"
+msgid "Fixes for the browser extension, the Authenticator and the sync server, and the vault command on Windows."
+msgstr "Correções na extensão do navegador, no Autenticador e no servidor de sincronização, e o comando vault no Windows."
+
+msgctxt "WhatsNew"
+msgid "The browser extension honours “One right answer lasts”: one right answer, also the one that opens its window, lasts as long as in the app, and its codes count down on the app's clock."
+msgstr "A extensão do navegador respeita “Uma resposta certa vale”: uma resposta certa, inclusive a que abre a janela dela, vale pelo mesmo tempo que no app, e os códigos dela contam no relógio do app."
+
+msgctxt "WhatsNew"
+msgid "On a site whose certificate Windows doesn't trust, a one-time code is filled only after Fill anyway, as a password or a card is."
+msgstr "Num site cujo certificado o Windows não considera confiável, um código de uso único só é preenchido depois de Preencher mesmo assim, como uma senha ou um cartão."
+
+msgctxt "WhatsNew"
+msgid "Authenticator: hold a code's row for a moment to move it, and the page scrolls by itself at its edges; a click still copies the code."
+msgstr "Autenticador: segure a linha de um código por um instante para movê-la, e a página rola sozinha nas bordas; um clique continua copiando o código."
+
+msgctxt "WhatsNew"
+msgid "On the secure desktop what you type sits in the middle of the field, and the security log turns its pages ten lines at a time."
+msgstr "Na tela segura o que você digita fica no meio do campo, e o registro de segurança vira as páginas de dez em dez linhas."
+
+msgctxt "WhatsNew"
+msgid "The installer asks whether to install the vault command and put it on PATH. The command keeps the vault open on Windows too (vault unlock), hides your secrets in what vault run shows and edits extra fields."
+msgstr "O instalador pergunta se deve instalar o comando vault e colocá-lo no PATH. O comando mantém o cofre aberto no Windows também (vault unlock), esconde seus segredos no que o vault run mostra e edita campos extras."
+
+msgctxt "WhatsNew"
+msgid "The sync server can sit behind Tailscale Funnel for devices without Tailscale, and holds up better behind a proxy."
+msgstr "O servidor de sincronização pode ficar atrás do Tailscale Funnel para aparelhos sem Tailscale, e aguenta melhor atrás de um proxy."
