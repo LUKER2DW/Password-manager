@@ -391,6 +391,20 @@ pub enum Request {
         #[serde(default)]
         hello: bool,
     },
+    /// Titles only, for the one kind of document or bank field the page asks for.
+    PersonalItems {
+        url: String,
+        field: vault_core::personal_fill::PersonalField,
+    },
+    PersonalFill {
+        url: String,
+        id: String,
+        field: vault_core::personal_fill::PersonalField,
+        #[serde(default)]
+        check: Option<Secret>,
+        #[serde(default)]
+        hello: bool,
+    },
     /// Opens the extension's window for the person ([`crate::window`]): with Windows Hello
     /// (`hello`, the system's own prompt) or the item lock's PIN or password typed there
     /// (`check`). Answered with the window's token ([`Response::WindowOpened`]), or, with
@@ -469,9 +483,15 @@ pub enum CopyWhat {
 }
 
 /// Something typed that must not linger: wiped when dropped, never printed.
-#[derive(Clone, PartialEq, Eq, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(transparent)]
 pub struct Secret(String);
+
+impl From<zeroize::Zeroizing<String>> for Secret {
+    fn from(mut value: zeroize::Zeroizing<String>) -> Self {
+        Self(std::mem::take(&mut *value))
+    }
+}
 
 impl Secret {
     pub fn as_str(&self) -> &str {
@@ -581,6 +601,10 @@ pub enum Response {
     },
     /// What an address fill types ([`Request::IdentityFill`]).
     IdentityFill(Box<IdentityFill>),
+    PersonalFill {
+        origin: String,
+        value: Secret,
+    },
     Vault {
         check: Check,
         hello: bool,
@@ -760,6 +784,10 @@ pub struct IdentityFill {
     pub address: String,
     pub city: String,
     pub region: String,
+    pub street_number: String,
+    pub complement: String,
+    pub neighbourhood: String,
+    pub mobile: String,
     pub postal_code: String,
     pub country: String,
     pub company: String,

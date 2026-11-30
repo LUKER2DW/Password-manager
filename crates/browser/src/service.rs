@@ -111,8 +111,12 @@ pub trait Gate {
     fn open(&mut self, vault: &mut Vault, secret: &str) -> Opened;
     /// Called after a login opened by [`Gate::open`] was read: lock again what that opened.
     fn close(&mut self, vault: &mut Vault);
-    /// Whether every password, code or passkey asks for the person, each time (then
-    /// [`Gate::locked`] is true for every login).
+    /// The browser verification is still within the configured reuse interval.
+    fn recently_verified(&self) -> bool {
+        false
+    }
+
+    /// Whether every use currently needs a fresh check.
     fn always(&self) -> bool {
         false
     }
@@ -171,6 +175,7 @@ pub fn wants_hello(message: &[u8]) -> bool {
             | Request::Copy { hello: true, .. }
             | Request::Update { hello: true, .. }
             | Request::CardFill { hello: true, .. }
+            | Request::PersonalFill { hello: true, .. }
             | Request::IdentityFill { hello: true, .. }
             | Request::PasskeyGet { hello: true, .. }
             | Request::PasskeyCreate { hello: true, .. }
@@ -747,6 +752,8 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         | Request::PasskeyGet { url, .. }
         | Request::PasskeyCreate { url, .. }
         | Request::Cards { url }
+        | Request::PersonalItems { url, .. }
+        | Request::PersonalFill { url, .. }
         | Request::Identities { url }
         | Request::IdentityFill { url, .. }
         | Request::PasskeySignal { url, .. }
@@ -1053,21 +1060,77 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                 .into()
             }
         }
-        (Request::Identities { .. }, Some(origin)) => {
+        (
+            Request::PersonalFill {
+                field,
+                id,
+                hello,
+                check,
+                ..
+            },
+            Some(origin),
+        ) => {
+            if gate.untrusted(origin.as_str()) {
+                return error(ErrorCode::UntrustedCertificate).into();
+            }
+            let verify = (!gate.recently_verified()).then_some(UserVerification::Required);
+            match with_item(
+                vault,
+                gate,
+                field.kind(),
+                &id,
+                check,
+                hello,
+                verify,
+                |_| true,
+                |_, _, item, _| (item.title.clone(), field.value(&item)),
+            ) {
+                Ok((title, Some(value))) => Outcome {
+                    filled: Some(title),
+                    ..Response::PersonalFill {
+                        origin: origin.as_str().to_owned(),
+                        value: value.into(),
+                    }
+                    .into()
+                },
+                Ok(_) => error(ErrorCode::NoMatch).into(),
+                Err(Response::Error {
+                    code: ErrorCode::Unsupported,
+                    ..
+                }) => item_locked(gate.check(vault)).into(),
+                Err(reply) => reply.into(),
+            }
+        }
+        (request @ (Request::Identities { .. } | Request::PersonalItems { .. }), Some(origin)) => {
+            let personal = matches!(request, Request::PersonalItems { .. });
+            let kind = match request {
+                Request::PersonalItems { field, .. } => field.kind(),
+                _ => ItemKind::Identity,
+            };
             let pairing = gate.pairing();
             let mut items: Vec<IdentityEntry> = vault
                 .item_ids()
                 .filter_map(|id| {
                     let item = vault.get_item(&id).ok()?;
-                    (item.kind == ItemKind::Identity && vault.reaches_browser(&item, pairing)).then(
-                        || IdentityEntry {
+                    (item.kind == kind && vault.reaches_browser(&item, pairing)).then(|| {
+                        IdentityEntry {
                             id: id.to_hex(),
                             title: item.title.clone(),
-                            name: item.username.clone(),
-                            summary: identity::summary(&item),
-                            locked: item.is_locked() || gate.locked(vault, &item),
-                        },
-                    )
+                            name: if personal {
+                                String::new()
+                            } else {
+                                item.username.clone()
+                            },
+                            summary: if personal {
+                                String::new()
+                            } else {
+                                identity::summary(&item)
+                            },
+                            locked: (personal && !gate.recently_verified())
+                                || item.is_locked()
+                                || gate.locked(vault, &item),
+                        }
+                    })
                 })
                 .collect();
             items.sort_by_key(|entry| entry.title.to_lowercase());
@@ -1075,7 +1138,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                 origin: origin.as_str().to_owned(),
                 check: gate.check(vault),
                 hello: gate.hello(vault),
-                always_asks: gate.always(),
+                always_asks: personal || gate.always(),
                 items,
             }
             .into()
@@ -1109,6 +1172,10 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                         address: identity::get(&item, identity::ADDRESS),
                         city: identity::get(&item, identity::CITY),
                         region: identity::get(&item, identity::REGION),
+                        street_number: identity::get(&item, identity::STREET_NUMBER),
+                        complement: identity::get(&item, identity::COMPLEMENT),
+                        neighbourhood: identity::get(&item, identity::NEIGHBOURHOOD),
+                        mobile: identity::get(&item, identity::MOBILE),
                         postal_code: identity::get(&item, identity::POSTAL_CODE),
                         country: identity::get(&item, identity::COUNTRY),
                         company: identity::get(&item, identity::COMPANY),
@@ -1811,6 +1878,7 @@ mod tests {
         hello: bool,
         /// Every use asks (Settings → Browser extension).
         always: bool,
+        recent: bool,
         held: Vec<(String, Zeroizing<String>, String)>,
         /// The window may list the whole vault; the pairing the requests come through.
         whole: bool,
@@ -1828,6 +1896,7 @@ mod tests {
                 closed: 0,
                 hello: false,
                 always: false,
+                recent: false,
                 held: Vec::new(),
                 whole: true,
                 pairing: None,
@@ -1837,6 +1906,9 @@ mod tests {
     }
 
     impl Gate for TestGate {
+        fn recently_verified(&self) -> bool {
+            self.recent
+        }
         fn whole_vault(&self) -> bool {
             self.whole
         }
@@ -3586,7 +3658,9 @@ mod tests {
             json!({"type": "cards", "url": url}),
         );
         assert_eq!(listed["type"], "cards", "{listed}");
-        let text = listed.to_string();
+        // A random item ID can contain the three digits of a test security code.
+        // Check the IDs separately and scan every other part of the reply.
+        let text = listed.to_string().replace(&open, "").replace(&locked, "");
         for secret in ["4242424242424242", "123", "5555555555554444", "999"] {
             assert!(!text.contains(secret), "{secret} listed");
         }
@@ -3598,6 +3672,7 @@ mod tests {
         assert_eq!(items[0]["holder"], "Test Person");
         assert_eq!(items[0]["expiry"], "03/31");
         assert_eq!(items[0]["locked"], false);
+        assert_eq!(items[1]["id"], locked);
         assert_eq!(items[1]["expired"], true);
         assert_eq!(items[1]["locked"], true);
 
@@ -3757,6 +3832,58 @@ mod tests {
         .unwrap();
         let reply: Value = serde_json::from_slice(&answer.bytes).unwrap();
         assert_eq!(reply, json!({"type": "password_rules", "rules": null}));
+    }
+
+    #[test]
+    fn transfer_details_require_verification_and_only_release_the_selected_field() {
+        let (mut vault, _, _) = vault();
+        let mut bank = vault_core::bank::new("Test account", false);
+        vault_core::bank::set(&mut bank, vault_core::bank::IBAN, "DE89370400440532013000");
+        bank.password = "test-only-password".into();
+        let id = vault.add_item(&bank).unwrap();
+        let mut gate = TestGate::new(Check::Pin);
+        let url = "https://shop.example/pay";
+        let mut request = json!({"type": "personal_items", "field":"iban", "url":url});
+        let (listed, _) = ask_with(Some(&mut vault), &mut gate, request.clone());
+        assert_eq!(listed["items"][0]["title"], "Test account");
+        assert_eq!(listed["items"][0]["locked"], true);
+        assert!(!listed.to_string().contains("DE89"));
+        request["type"] = json!("personal_fill");
+        request["id"] = json!(id.to_hex());
+        assert_eq!(
+            ask_with(Some(&mut vault), &mut gate, request.clone()).0["code"],
+            "item_locked"
+        );
+        request["check"] = json!("4821");
+        let (filled, _) = ask_with(Some(&mut vault), &mut gate, request.clone());
+        assert_eq!(
+            filled,
+            json!({"type":"personal_fill", "origin":"https://shop.example", "value":"DE89370400440532013000"})
+        );
+        request.as_object_mut().unwrap().remove("check");
+        gate.recent = true;
+        assert_eq!(
+            ask_with(Some(&mut vault), &mut gate, request.clone()).0["type"],
+            "personal_fill"
+        );
+        bank.reprompt = true;
+        vault.update_item(&id, &bank).unwrap();
+        assert_eq!(
+            ask_with(Some(&mut vault), &mut gate, request.clone()).0["code"],
+            "item_locked"
+        );
+        request["field"] = json!("passport");
+        assert_eq!(
+            ask_with(Some(&mut vault), &mut gate, request.clone()).0["code"],
+            "no_match"
+        );
+        request["field"] = json!("iban");
+        bank.no_browser = true;
+        vault.update_item(&id, &bank).unwrap();
+        assert_eq!(
+            ask_with(Some(&mut vault), &mut gate, request).0["code"],
+            "no_match"
+        );
     }
 
     #[test]
