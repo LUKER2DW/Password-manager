@@ -643,9 +643,40 @@ mod imp {
             // The answer may hold a password.
             zeroize::Zeroize::zeroize(&mut reply);
             written?;
-            // Waits until the caller has read the answer, so the disconnect doesn't drop it.
-            self.pipe.sync_all().ok();
+            // The disconnect that follows drops what the caller hasn't read yet, so it waits
+            // for the caller to hang up, which it does once it has the answer; but for
+            // `CLOSE_TIME` at most (not `FlushFileBuffers`, which waits for good): a caller
+            // that never reads holds the only instance of the pipe that long, no longer.
+            wait_for_close(&self.pipe, Instant::now() + CLOSE_TIME);
             Ok(true)
+        }
+    }
+
+    /// How long an answer waits for its caller to read it and hang up.
+    pub(super) const CLOSE_TIME: Duration = Duration::from_secs(5);
+
+    /// Returns once the client of `pipe` has closed its end (its next read from this side
+    /// fails: the pipe is broken), or at `until`.
+    fn wait_for_close(pipe: &File, until: Instant) {
+        loop {
+            let mut ready = 0u32;
+            // SAFETY: the handle belongs to `pipe`, alive for the call; no data is copied
+            // (null buffer of size 0) and `ready` is a valid output.
+            #[allow(unsafe_code)]
+            let open = unsafe {
+                PeekNamedPipe(
+                    pipe.as_raw_handle().cast(),
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut ready,
+                    std::ptr::null_mut(),
+                ) != 0
+            };
+            if !open || Instant::now() >= until {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -994,5 +1025,44 @@ mod tests {
         let thread = std::thread::spawn(move || picky.serve_one(|_| b"secret".to_vec()).unwrap());
         assert!(request(&name, &me, b"hello").is_err());
         assert!(!thread.join().unwrap());
+    }
+
+    /// A caller that sends a request and never reads the answer (nor hangs up) holds the pipe
+    /// for a few seconds, not for good: the next caller is answered.
+    #[cfg(windows)]
+    #[test]
+    fn a_caller_that_never_reads_holds_the_pipe_only_a_moment() {
+        use std::time::{Duration, Instant};
+        let name = format!("{}-test-stuck-{}", pipe_name().unwrap(), std::process::id());
+        let mut server = Server::bind_any(&name).unwrap();
+        let thread = std::thread::spawn(move || {
+            let started = Instant::now();
+            server.serve_one(|message| message.to_vec()).unwrap();
+            (server, started.elapsed())
+        });
+        let mut stuck = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .unwrap();
+        write_frame(&mut stuck, b"and then nothing").unwrap();
+        let (mut server, held) = thread.join().unwrap();
+        assert!(held >= imp::CLOSE_TIME, "{held:?}");
+        assert!(held < imp::CLOSE_TIME + Duration::from_secs(3), "{held:?}");
+        // The next caller, which reads and hangs up, is answered, and lets the pipe go at once.
+        let thread = std::thread::spawn(move || {
+            let started = Instant::now();
+            server
+                .serve_one(|message| [b"echo:".as_slice(), message].concat())
+                .unwrap();
+            started.elapsed()
+        });
+        assert_eq!(
+            request_if(&name, |_| true, b"hello").unwrap(),
+            b"echo:hello"
+        );
+        let held = thread.join().unwrap();
+        assert!(held < imp::CLOSE_TIME, "{held:?}");
+        drop(stuck);
     }
 }
