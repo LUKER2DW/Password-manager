@@ -19,8 +19,9 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Serve the API. Put HTTPS in front (tailscale serve, Caddy) or use `--tls`, and keep it
-    /// off the open internet: see docs/SERVER.md.
+    /// Serve the API. Put HTTPS in front (tailscale serve, Caddy) or use `--tls`. Best kept off
+    /// the open internet; to open it anyway, `--funnel` and docs/SERVER.md ("Running it
+    /// publicly").
     Serve {
         #[arg(long, env = "VAULT_SERVER_LISTEN", default_value = "127.0.0.1:8750")]
         listen: SocketAddr,
@@ -45,6 +46,20 @@ enum Command {
         /// 127.0.0.1 (the default).
         #[arg(long, env = "VAULT_SERVER_TAILSCALE")]
         tailscale: bool,
+        /// Like --tailscale, but open to the whole internet (`tailscale funnel --bg
+        /// --https=443`): for devices that can't run Tailscale. Everyone can then reach the
+        /// health check and the enrollment (an invite is still needed); see docs/SERVER.md,
+        /// "Running it publicly". Turns --proxied on.
+        #[arg(long, env = "VAULT_SERVER_FUNNEL")]
+        funnel: bool,
+        /// Only a proxy reaches this port (tailscale serve or funnel, Caddy, Docker's published
+        /// port): count each client by the address the proxy puts last in X-Forwarded-For, not
+        /// by the proxy's own, so one client's failures or slow requests don't hold up the
+        /// others. Set it ONLY when nothing but that proxy can reach the port: a client that
+        /// reaches it directly could name any address and get past the limits per address.
+        /// On by itself with --tailscale and --funnel.
+        #[arg(long, env = "VAULT_SERVER_PROXIED")]
+        proxied: bool,
         /// Update this server by itself: every 6 hours a newer release's server program for
         /// this platform is downloaded, checked against the release's signed manifest and put
         /// in place of this one; then the server stops with exit code 75 so its service
@@ -124,28 +139,54 @@ async fn main() -> Result<()> {
             app_updates,
             self_update,
             tailscale,
+            funnel,
+            proxied,
         } => {
+            let tailscale = tailscale || funnel;
+            let proxied = proxied || tailscale;
+            if proxied && tls {
+                anyhow::bail!(
+                    "--proxied (on with --tailscale and --funnel) is for a server behind a proxy \
+                     that does HTTPS itself: leave out --tls"
+                );
+            }
             if tailscale {
-                if !listen.ip().is_loopback() || tls {
+                if !listen.ip().is_loopback() {
                     anyhow::bail!(
-                        "--tailscale puts Tailscale's HTTPS in front: listen on 127.0.0.1 \
-                         (the default), without --tls"
+                        "--tailscale and --funnel put Tailscale's HTTPS in front: listen on \
+                         127.0.0.1 (the default)"
                     );
                 }
                 let command = vault_server::tailscale::command().context(
                     "the tailscale command wasn't found: install Tailscale on this machine and \
                      sign it in (or use compose.tailscale.yaml with Docker)",
                 )?;
-                let address = vault_server::tailscale::serve(&command, listen.port())?;
+                let address = vault_server::tailscale::serve(&command, listen.port(), funnel)?;
                 vault_server::tailscale::remember(&cli.data, &address)?;
-                eprintln!(
-                    "vault-server: Tailscale's HTTPS is in front, for your tailnet only. The \
-                     devices reach this server at:"
-                );
+                if funnel {
+                    eprintln!(
+                        "vault-server: PUBLIC: Tailscale Funnel puts this server on the open \
+                         internet. Anyone can reach its health check and try to enroll (an \
+                         invite is still needed, and the sealed copies open only with the \
+                         master password and the Secret Key). Stop it with: tailscale funnel \
+                         reset. The devices reach this server at:"
+                    );
+                } else {
+                    eprintln!(
+                        "vault-server: Tailscale's HTTPS is in front, for your tailnet only. The \
+                         devices reach this server at:"
+                    );
+                }
                 println!("  {address}");
                 eprintln!("vault-server: vault-server invite prints a link and a QR code with it.");
             }
-            if !listen.ip().is_loopback() && !tls {
+            if proxied && !tailscale {
+                eprintln!(
+                    "vault-server: --proxied: clients are counted by the X-Forwarded-For their \
+                     proxy sets. Only that proxy may reach {listen}."
+                );
+            }
+            if !listen.ip().is_loopback() && !tls && !proxied {
                 eprintln!(
                     "vault-server: listening on {listen}. Keep this port off the open internet \
                      (a Tailscale or WireGuard network, HTTPS in front)."
@@ -202,7 +243,7 @@ async fn main() -> Result<()> {
                 }
             };
             if !tls {
-                vault_server::serve(&cli.data, listener, stop).await?;
+                vault_server::serve_with(&cli.data, listener, proxied, stop).await?;
                 return restart_if_updated();
             }
             let tls = Tls::load_or_make(&cli.data, &tls_names)?;

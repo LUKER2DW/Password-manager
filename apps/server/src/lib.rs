@@ -21,14 +21,33 @@ pub use api::{Server, router};
 pub use store::Store;
 pub use tls::Tls;
 
-/// Serves the API on `listener` until `shutdown` resolves.
+/// Serves the API on `listener` until `shutdown` resolves, each client known by its
+/// connection's address.
 pub async fn serve(
     data: &Path,
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
-    let server = Server::new(Store::open(data)?);
-    connections::serve_on(listener, router(server), shutdown).await;
+    serve_with(data, listener, false, shutdown).await
+}
+
+/// [`serve`], or with `proxied` behind a proxy that alone reaches the port (`serve
+/// --proxied`): each client is then known by the address the proxy names
+/// ([`api::client_address`]), and the connections, all from the proxy, are capped in all
+/// only.
+pub async fn serve_with(
+    data: &Path,
+    listener: tokio::net::TcpListener,
+    proxied: bool,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let store = Store::open(data)?;
+    let (server, per_address) = if proxied {
+        (Server::behind_proxy(store), connections::MAX_CONNECTIONS)
+    } else {
+        (Server::new(store), connections::MAX_CONNECTIONS_PER_ADDRESS)
+    };
+    connections::serve_on(listener, router(server), per_address, shutdown).await;
     Ok(())
 }
 
@@ -50,7 +69,13 @@ pub async fn serve_tls(
         }),
     );
     let listener = tls::TlsListener::new(listener, tls).context("listening")?;
-    connections::serve_on(listener, app, shutdown).await;
+    connections::serve_on(
+        listener,
+        app,
+        connections::MAX_CONNECTIONS_PER_ADDRESS,
+        shutdown,
+    )
+    .await;
     Ok(())
 }
 

@@ -29,15 +29,20 @@ struct Running {
 
 impl Running {
     fn start(data: &Path) -> Self {
-        Self::start_with(data, false)
+        Self::start_with(data, false, false)
     }
 
     /// With the server's own HTTPS; `url` then carries the pin.
     fn start_tls(data: &Path) -> Self {
-        Self::start_with(data, true)
+        Self::start_with(data, true, false)
     }
 
-    fn start_with(data: &Path, tls: bool) -> Self {
+    /// As behind a proxy (`serve --proxied`): clients are known by `X-Forwarded-For`.
+    fn start_proxied(data: &Path) -> Self {
+        Self::start_with(data, false, true)
+    }
+
+    fn start_with(data: &Path, tls: bool, proxied: bool) -> Self {
         let data = data.to_owned();
         let tls = tls.then(|| vault_server::Tls::load_or_make(&data, &[]).unwrap());
         let pin = tls.as_ref().map(|tls| tls.pin.clone());
@@ -59,7 +64,7 @@ impl Running {
                         vault_server::serve_tls(&data, listener, std::sync::Arc::new(tls), stopped)
                             .await
                     }
-                    None => vault_server::serve(&data, listener, stopped).await,
+                    None => vault_server::serve_with(&data, listener, proxied, stopped).await,
                 }
                 .unwrap();
             });
@@ -924,4 +929,128 @@ fn a_stranger_doesnt_learn_which_devices_are_enrolled() {
         told.contains("its key isn't the one it joined with): join it again"),
         "{told}"
     );
+}
+
+/// An enrollment with a wrong invite, sent as from `client` (the address a proxy in front
+/// names in `X-Forwarded-For`): the status it gets.
+fn stranger_enrolls(url: &str, client: &str) -> u16 {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .build()
+        .into();
+    let key = DeviceKey::generate();
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let enroll = key.enroll(
+        &"0".repeat(32),
+        &"ab".repeat(16),
+        &DeviceId::generate().unwrap().to_hex(),
+        "Stranger",
+        time,
+    );
+    agent
+        .post(format!("{url}/v1/enroll"))
+        // What the client itself sent first, then what the proxy added: the last one counts.
+        .header("x-forwarded-for", format!("203.0.113.250, {client}"))
+        .header("content-type", "application/json")
+        .send(serde_json::to_vec(&enroll).unwrap())
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// Behind a proxy (`--proxied`), a stranger who failed too often is slowed down by the address
+/// the proxy names, and the other clients behind the same proxy are not. Without `--proxied`
+/// the header is nobody's word: every request from the proxy counts as the same client.
+#[test]
+fn behind_a_proxy_each_client_is_counted_by_its_own_address() {
+    for proxied in [true, false] {
+        let data = tempfile::tempdir().unwrap();
+        let running = if proxied {
+            Running::start_proxied(data.path())
+        } else {
+            Running::start(data.path())
+        };
+        let statuses: Vec<u16> = (0..25)
+            .map(|_| stranger_enrolls(&running.url, "198.51.100.7"))
+            .collect();
+        assert_eq!(statuses[0], 401, "{statuses:?}");
+        assert_eq!(*statuses.last().unwrap(), 429, "{statuses:?}");
+        let other = stranger_enrolls(&running.url, "198.51.100.8");
+        if proxied {
+            assert_eq!(other, 401, "another client isn't held up");
+        } else {
+            assert_eq!(other, 429, "the header is ignored");
+        }
+        // An address the client made up before the proxy's own doesn't count: the last does.
+        if proxied {
+            let spoofed = stranger_enrolls(&running.url, "198.51.100.7");
+            assert_eq!(spoofed, 429);
+        }
+    }
+}
+
+/// A body other than a copy must have arrived within 15 seconds: an enrollment (anyone may
+/// send one) whose body never comes ends without holding its slot for the whole request time.
+#[test]
+fn a_small_body_that_never_arrives_is_refused_soon() {
+    let data = tempfile::tempdir().unwrap();
+    let running = Running::start(data.path());
+    let mut request = ByHand::open(&running.url);
+    let started = Instant::now();
+    request.write(
+        b"POST /v1/enroll HTTP/1.1\r\nhost: test\r\nconnection: close\r\n\
+          content-type: application/json\r\ncontent-length: 200\r\n\r\n{\"vault\"",
+    );
+    let answered = request.head();
+    let waited = started.elapsed();
+    assert!(answered.starts_with("HTTP/1.1 408"), "{answered}");
+    assert!(
+        waited >= Duration::from_secs(14) && waited < Duration::from_secs(20),
+        "{waited:?}"
+    );
+}
+
+/// A copy is sent from its file a piece at a time. A copy put in place while another device is
+/// still reading the one before is written all the same, and the reader gets the one before
+/// whole, with the tag it was sent with.
+#[test]
+fn a_copy_is_sent_whole_while_a_newer_one_is_put_in_place() {
+    let data = tempfile::tempdir().unwrap();
+    let running = Running::start(data.path());
+    let vault = "ab".repeat(16);
+    let store = vault_server::Store::open(data.path()).unwrap();
+    let (writer, reader) = (TestDevice::new(), TestDevice::new());
+    store.enroll(&vault, writer.enrolled()).unwrap();
+    store.enroll(&vault, reader.enrolled()).unwrap();
+    // Larger than what the sockets hold, so the answer is still being sent below.
+    let before: Vec<u8> = (0..24 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    store.put(&vault, &writer.id, &before).unwrap();
+    let path = format!("/v1/vaults/{vault}/devices/{}", writer.id);
+    let mut head = format!("GET {path} HTTP/1.1\r\nhost: test\r\nconnection: close\r\n");
+    for (name, value) in reader.sign("GET", &path, b"").headers() {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    let mut download = ByHand::open(&running.url);
+    download.write(head.as_bytes());
+    let answered = download.head();
+    assert!(answered.starts_with("HTTP/1.1 200"), "{answered}");
+    assert!(
+        answered.contains(&format!("\"{}\"", wire::tag(&before))),
+        "{answered}"
+    );
+    // The writer puts a newer copy while the reader has read only the head.
+    let newer = b"the newer copy";
+    let signed = writer.sign("PUT", &path, newer);
+    let (status, text) = answer(&running.url, "PUT", &path, &signed, newer, true);
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(store.get(&vault, &writer.id).unwrap().unwrap(), newer);
+    let mut rest = Vec::new();
+    download.0.read_to_end(&mut rest).unwrap();
+    assert_eq!(rest.len(), before.len());
+    assert!(rest == before, "the copy before, whole");
 }

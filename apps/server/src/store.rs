@@ -393,6 +393,31 @@ impl Store {
         }
     }
 
+    /// `device`'s copy, opened to be sent a piece at a time, with its size and tag: read once
+    /// through the handle for the tag, then turned back to its start. A copy put in place
+    /// meanwhile is a file of its own (renamed over this one), so what is sent is what was
+    /// tagged.
+    pub fn open_copy(&self, vault: &str, device: &str) -> Result<Option<Opened>> {
+        let Some(mut file) = open_if_there(&self.copy_path(vault, device)?)? else {
+            return Ok(None);
+        };
+        let (size, digest) = digest_of(&mut file)?;
+        Ok(Some(Opened {
+            file,
+            size,
+            tag: wire::hex(&digest[..16]),
+        }))
+    }
+
+    /// The tag of `device`'s copy ([`wire::tag`]), read a piece at a time.
+    fn copy_tag(&self, vault: &str, device: &str) -> Result<Option<String>> {
+        let Some(mut file) = open_if_there(&self.copy_path(vault, device)?)? else {
+            return Ok(None);
+        };
+        let (_, digest) = digest_of(&mut file)?;
+        Ok(Some(wire::hex(&digest[..16])))
+    }
+
     /// Puts `device`'s copy in place, whoever is enrolled. The API writes a device's copy
     /// through [`Store::put_for`].
     pub fn put(&self, vault: &str, device: &str, bytes: &[u8]) -> Result<()> {
@@ -423,7 +448,7 @@ impl Store {
             return Ok(Err(Revoked));
         }
         if let Some(expected) = expected {
-            let current = self.get(vault, &signer.device)?.map(|b| wire::tag(&b));
+            let current = self.copy_tag(vault, &signer.device)?;
             if current.as_deref() != Some(expected) {
                 return Ok(Ok(false));
             }
@@ -489,13 +514,13 @@ impl Store {
         }
     }
 
-    /// The phone app's update package, when one was published.
-    pub fn app_package(&self) -> Result<Option<Vec<u8>>> {
-        match fs::read(self.root.join("app").join("android.apk")) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err.into()),
-        }
+    /// The phone app's update package opened to be sent a piece at a time, with its size.
+    pub fn open_app_package(&self) -> Result<Option<(fs::File, u64)>> {
+        let Some(file) = open_if_there(&self.root.join("app").join("android.apk"))? else {
+            return Ok(None);
+        };
+        let size = file.metadata()?.len();
+        Ok(Some((file, size)))
     }
 
     /// Stores a new invite for `vault` (or, with `None`, an admin invite good for any vault).
@@ -638,6 +663,41 @@ impl Store {
             None => self.root.join("admin-invites.json"),
         })
     }
+}
+
+/// A copy opened to be sent: the file at its start, its size and its tag ([`wire::tag`]).
+#[derive(Debug)]
+pub struct Opened {
+    pub file: fs::File,
+    pub size: u64,
+    pub tag: String,
+}
+
+fn open_if_there(path: &Path) -> Result<Option<fs::File>> {
+    match fs::File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// The size and SHA-256 of what `file` holds, read in pieces; the file is then back at its
+/// start.
+fn digest_of(file: &mut fs::File) -> Result<(u64, [u8; 32])> {
+    use std::io::{Read as _, Seek as _};
+    let mut hasher = Sha256::new();
+    let mut piece = vec![0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        let read = file.read(&mut piece)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&piece[..read]);
+        size += read as u64;
+    }
+    file.rewind()?;
+    Ok((size, hasher.finalize().into()))
 }
 
 /// Reads the copies in `files`. One that is gone by now (a listing takes no lock, and an admin

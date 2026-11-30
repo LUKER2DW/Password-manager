@@ -51,6 +51,13 @@ const ADDRESS_BURST: f64 = 20.0;
 const ADDRESS_PER_SECOND: f64 = 1.0 / 6.0;
 /// Requests in flight at once; more are refused (busy) instead of piling up.
 const MAX_IN_FLIGHT: usize = 256;
+/// Requests in flight at once from one client (an IPv6 /64 counts as one): one client holding
+/// many slow requests leaves room for the others.
+const MAX_IN_FLIGHT_PER_CLIENT: usize = 32;
+/// Every body but a copy's is small, and must have arrived within this. A stranger's request
+/// (an enrollment) can't be held open by sending its body slowly.
+const SMALL_BODY_TIME: Duration = Duration::from_secs(15);
+const SMALL_BODY_BYTES: usize = 64 * 1024;
 /// The longest a request may take: a long-poll waits up to a minute.
 const REQUEST_TIME: Duration = Duration::from_secs(90);
 /// Copies read at once (each up to 64 MB, held in memory until written), and per device.
@@ -84,6 +91,11 @@ pub struct Server {
     /// backwards across restarts and devices need not store anything about the server.
     start_seq: u64,
     in_flight: Semaphore,
+    /// Requests in flight per client.
+    clients: PerKey,
+    /// Behind a proxy that alone reaches the port (`serve --proxied`): a client is known by
+    /// the address the proxy puts last in `X-Forwarded-For`, not by the connection's.
+    proxied: bool,
     uploads: Semaphore,
     unchecked_uploads: Semaphore,
     downloads: Arc<Semaphore>,
@@ -102,7 +114,21 @@ struct LiveVault {
 }
 
 impl Server {
+    /// A server reached directly: each client is known by its connection's address.
     pub fn new(store: Store) -> Arc<Self> {
+        Self::build(store, false)
+    }
+
+    /// A server behind a proxy that alone reaches its port (`tailscale serve` or `funnel`,
+    /// Caddy, Docker's published port): each client is known by the address the proxy names
+    /// last in `X-Forwarded-For` ([`client_address`]). Only for such a server: where a client
+    /// could reach the port itself, it could name any address there and slip past the limits
+    /// per address (nothing more: invites and signatures don't depend on them).
+    pub fn behind_proxy(store: Store) -> Arc<Self> {
+        Self::build(store, true)
+    }
+
+    fn build(store: Store, proxied: bool) -> Arc<Self> {
         Arc::new(Self {
             store,
             vaults: Mutex::default(),
@@ -115,6 +141,8 @@ impl Server {
             touched: Mutex::default(),
             start_seq: now_millis(),
             in_flight: Semaphore::new(MAX_IN_FLIGHT),
+            clients: PerKey::default(),
+            proxied,
             uploads: Semaphore::new(UPLOADS),
             unchecked_uploads: Semaphore::new(UNCHECKED_UPLOADS),
             downloads: Arc::new(Semaphore::new(DOWNLOADS)),
@@ -237,20 +265,86 @@ pub fn router(server: Arc<Server>) -> Router {
         .with_state(server)
 }
 
-/// At most `MAX_IN_FLIGHT` requests at once, each answered within `REQUEST_TIME`: a client
-/// that opens many, or sends slowly, holds up no one for long.
+/// At most `MAX_IN_FLIGHT` requests at once and `MAX_IN_FLIGHT_PER_CLIENT` from one client,
+/// each answered within `REQUEST_TIME`, every body but a copy's arrived within
+/// `SMALL_BODY_TIME`: a client that opens many, or sends slowly, holds up no one for long.
+///
+/// The client's address is settled here (the connection's, or behind a proxy the one it
+/// names, [`client_address`]) and handed on as the `ConnectInfo` the handlers count by.
 async fn bounded(
     State(server): State<Arc<Server>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let Ok(_slot) = server.in_flight.try_acquire() else {
         return Refused(StatusCode::SERVICE_UNAVAILABLE, "busy").into_response();
     };
-    match tokio::time::timeout(REQUEST_TIME, next.run(request)).await {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or(SocketAddr::from(([0, 0, 0, 0], 0)), |info| info.0);
+    let client = client_address(peer, request.headers(), server.proxied);
+    request.extensions_mut().insert(ConnectInfo(client));
+    let Some(_mine) = server.clients.take(
+        &neighbourhood(client.ip()).to_string(),
+        MAX_IN_FLIGHT_PER_CLIENT,
+    ) else {
+        return Refused(StatusCode::TOO_MANY_REQUESTS, "slow_down").into_response();
+    };
+    let answered = tokio::time::timeout(REQUEST_TIME, async move {
+        // A copy is read by `put_copy` itself, with its own limits; every other body here.
+        let request = if request.method() == Method::PUT {
+            request
+        } else {
+            let (parts, body) = request.into_parts();
+            match tokio::time::timeout(
+                SMALL_BODY_TIME,
+                axum::body::to_bytes(body, SMALL_BODY_BYTES),
+            )
+            .await
+            {
+                Ok(Ok(bytes)) => axum::extract::Request::from_parts(parts, Body::from(bytes)),
+                Ok(Err(_)) => {
+                    return Refused(StatusCode::PAYLOAD_TOO_LARGE, "too_large").into_response();
+                }
+                Err(_) => return Refused(StatusCode::REQUEST_TIMEOUT, "too_slow").into_response(),
+            }
+        };
+        next.run(request).await
+    })
+    .await;
+    match answered {
         Ok(response) => response,
         Err(_) => Refused(StatusCode::REQUEST_TIMEOUT, "too_slow").into_response(),
     }
+}
+
+/// The address a request is counted by: the connection's (`peer`), or with `proxied` the one
+/// the proxy in front put last in `X-Forwarded-For` (each proxy adds the address it was
+/// reached from at the end; what comes before it is whatever the client sent). A request
+/// without one, or with one that isn't an address, is counted by the connection's.
+pub fn client_address(peer: SocketAddr, headers: &HeaderMap, proxied: bool) -> SocketAddr {
+    if !proxied {
+        return peer;
+    }
+    let last = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.rsplit(',').next())
+        .map(str::trim);
+    let ip = last.and_then(|text| {
+        text.parse::<IpAddr>()
+            .ok()
+            .or_else(|| text.parse::<SocketAddr>().ok().map(|a| a.ip()))
+            .or_else(|| {
+                text.strip_prefix('[')
+                    .and_then(|t| t.strip_suffix(']'))
+                    .and_then(|t| t.parse::<IpAddr>().ok())
+            })
+    });
+    ip.map_or(peer, |ip| SocketAddr::new(ip, 0))
 }
 
 /// Every answer: never kept by a cache on the way, never read as anything but what it says.
@@ -611,10 +705,12 @@ async fn get_copy(
     let sending = download_slot(&server, &vault, &signer).await?;
     let store = server.store.clone();
     let id = vault.clone();
-    let bytes = blocking(move || store.get(&id, &device)).await?;
+    // Opened (and tagged) first, then the device asked about again: one taken out meanwhile
+    // gets nothing. The copy is then sent from the file a piece at a time, never held whole.
+    let opened = blocking(move || store.open_copy(&id, &device)).await?;
     still_enrolled(&server, &vault, &signer).await?;
-    let bytes = bytes.ok_or(Refused(StatusCode::NOT_FOUND, "not_found"))?;
-    let tag = format!("\"{}\"", wire::tag(&bytes));
+    let opened = opened.ok_or(Refused(StatusCode::NOT_FOUND, "not_found"))?;
+    let tag = format!("\"{}\"", opened.tag);
     let unchanged = parts
         .headers
         .get(header::IF_NONE_MATCH)
@@ -625,7 +721,7 @@ async fn get_copy(
     } else {
         (
             [(header::CONTENT_TYPE, "application/octet-stream")],
-            sending.body(bytes),
+            sending.stream(opened.file, opened.size),
         )
             .into_response()
     };
@@ -662,15 +758,15 @@ async fn app_package(
     let signer = authorize(&server, &address, &vault, &parts, &body).await?;
     let sending = download_slot(&server, &vault, &signer).await?;
     let store = server.store.clone();
-    let package = blocking(move || store.app_package()).await?;
+    let package = blocking(move || store.open_app_package()).await?;
     still_enrolled(&server, &vault, &signer).await?;
-    let package = package.ok_or(Refused(StatusCode::NOT_FOUND, "no_update"))?;
+    let (file, size) = package.ok_or(Refused(StatusCode::NOT_FOUND, "no_update"))?;
     Ok((
         [(
             header::CONTENT_TYPE,
             "application/vnd.android.package-archive",
         )],
-        sending.body(package),
+        sending.stream(file, size),
     )
         .into_response())
 }
@@ -993,51 +1089,70 @@ struct Sending {
 }
 
 impl Sending {
-    /// `bytes` as an answer's body, sent in pieces; the slots go back once the last piece is
-    /// handed over (or the client goes away).
-    fn body(self, bytes: Vec<u8>) -> Body {
+    /// `file`'s first `size` bytes as an answer's body, read and sent a piece at a time (never
+    /// held whole in memory); the slots go back once the last piece is handed over (or the
+    /// client goes away).
+    fn stream(self, file: std::fs::File, size: u64) -> Body {
         Body::new(Pieces {
-            bytes,
-            at: 0,
+            file: tokio::fs::File::from_std(file),
+            left: size,
+            piece: vec![0; PIECE],
             _sending: self,
         })
     }
 }
 
-/// A body handed to the connection a piece at a time, so the connection asks for the next
-/// piece only once it has room, and what is queued never copies the whole.
+/// How much of a file is read and handed to the connection at a time.
+const PIECE: usize = 64 * 1024;
+
+/// A body read from a file and handed to the connection a piece at a time, so the connection
+/// asks for the next piece only once it has room, and at most one piece is in memory.
 #[derive(Debug)]
 struct Pieces {
-    bytes: Vec<u8>,
-    at: usize,
+    file: tokio::fs::File,
+    left: u64,
+    piece: Vec<u8>,
     _sending: Sending,
 }
 
 impl http_body::Body for Pieces {
     type Data = Bytes;
-    type Error = std::convert::Infallible;
+    type Error = std::io::Error;
 
     fn poll_frame(
         mut self: Pin<&mut Self>,
-        _: &mut Context<'_>,
+        cx: &mut Context<'_>,
     ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
-        const PIECE: usize = 64 * 1024;
         let this = &mut *self;
-        if this.at >= this.bytes.len() {
+        if this.left == 0 {
             return Poll::Ready(None);
         }
-        let end = this.bytes.len().min(this.at + PIECE);
-        let piece = Bytes::copy_from_slice(&this.bytes[this.at..end]);
-        this.at = end;
-        Poll::Ready(Some(Ok(http_body::Frame::data(piece))))
+        let want = usize::try_from(this.left).map_or(PIECE, |left| left.min(PIECE));
+        let mut buffer = tokio::io::ReadBuf::new(&mut this.piece[..want]);
+        match tokio::io::AsyncRead::poll_read(Pin::new(&mut this.file), cx, &mut buffer) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Err(err)) => Poll::Ready(Some(Err(err))),
+            Poll::Ready(Ok(())) => {
+                let read = buffer.filled();
+                if read.is_empty() {
+                    // Shorter than it was when opened: the answer ends broken rather than
+                    // short of what its length said.
+                    return Poll::Ready(Some(Err(std::io::ErrorKind::UnexpectedEof.into())));
+                }
+                this.left -= read.len() as u64;
+                Poll::Ready(Some(Ok(http_body::Frame::data(Bytes::copy_from_slice(
+                    read,
+                )))))
+            }
+        }
     }
 
     fn is_end_stream(&self) -> bool {
-        self.at >= self.bytes.len()
+        self.left == 0
     }
 
     fn size_hint(&self) -> http_body::SizeHint {
-        http_body::SizeHint::with_exact((self.bytes.len() - self.at) as u64)
+        http_body::SizeHint::with_exact(self.left)
     }
 }
 
@@ -1183,6 +1298,48 @@ mod tests {
         assert!(!close_to_now(i64::MIN));
         assert!(!close_to_now(i64::MAX));
         assert!(!close_to_now(unix_now() - wire::MAX_CLOCK_SKEW - 5));
+    }
+
+    #[test]
+    fn behind_a_proxy_the_client_is_the_address_it_names_last() {
+        let peer: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let headers = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append("x-forwarded-for", HeaderValue::from_str(value).unwrap());
+            }
+            headers
+        };
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let named = headers(&["192.0.2.1, 198.51.100.2"]);
+        // Reached directly, the header is nobody's word.
+        assert_eq!(client_address(peer, &named, false), peer);
+        assert_eq!(client_address(peer, &named, true).ip(), ip("198.51.100.2"));
+        // The last header line, its last entry; with a port, bracketed, IPv6.
+        let lines = headers(&["192.0.2.1", "198.51.100.3"]);
+        assert_eq!(client_address(peer, &lines, true).ip(), ip("198.51.100.3"));
+        for (value, expected) in [
+            ("198.51.100.4:4431", "198.51.100.4"),
+            ("2001:db8::7", "2001:db8::7"),
+            ("[2001:db8::8]", "2001:db8::8"),
+            ("[2001:db8::9]:443", "2001:db8::9"),
+            (" 198.51.100.5 ", "198.51.100.5"),
+        ] {
+            assert_eq!(
+                client_address(peer, &headers(&[value]), true).ip(),
+                ip(expected),
+                "{value}"
+            );
+        }
+        // Missing, or not an address: the connection's.
+        for value in ["", "unknown", "192.0.2.1, ", "_hidden"] {
+            assert_eq!(
+                client_address(peer, &headers(&[value]), true),
+                peer,
+                "{value}"
+            );
+        }
+        assert_eq!(client_address(peer, &HeaderMap::new(), true), peer);
     }
 
     #[test]

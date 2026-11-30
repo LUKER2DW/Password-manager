@@ -1,7 +1,9 @@
 //! Tailscale on the machine that runs the server (`serve --tailscale`): the server puts
 //! Tailscale's own HTTPS in front of itself (`tailscale serve`, a certificate Tailscale gets for
 //! the machine's `*.ts.net` name, reachable by the tailnet's devices only), and keeps the
-//! address the devices use, so `invite` makes links with it without `--address`.
+//! address the devices use, so `invite` makes links with it without `--address`. With
+//! `serve --funnel` the same name is open to the whole internet (`tailscale funnel`): see
+//! docs/SERVER.md, "Running it publicly".
 //!
 //! Nothing here talks to Tailscale's servers: it runs the `tailscale` command already installed
 //! and signed in on this machine, as the person would.
@@ -58,9 +60,10 @@ pub fn address_for(name: &str) -> String {
     format!("https://{name}")
 }
 
-/// Puts Tailscale's HTTPS in front of the server listening on `127.0.0.1:port`, for the
-/// tailnet only (`tailscale serve`, never `funnel`), and answers the address the devices use.
-pub fn serve(tailscale: &Path, port: u16) -> Result<String> {
+/// Puts Tailscale's HTTPS in front of the server listening on `127.0.0.1:port`, and answers
+/// the address the devices use: for the tailnet only (`tailscale serve`), or with `public`
+/// for the whole internet too (`tailscale funnel`, `serve --funnel`).
+pub fn serve(tailscale: &Path, port: u16, public: bool) -> Result<String> {
     let status = Command::new(tailscale)
         .args(["status", "--json"])
         .output()
@@ -73,19 +76,26 @@ pub fn serve(tailscale: &Path, port: u16) -> Result<String> {
     }
     let name = dns_name(&String::from_utf8_lossy(&status.stdout))
         .context("Tailscale gave this machine no name: turn MagicDNS on in its admin console")?;
+    let how = if public { "funnel" } else { "serve" };
     let served = Command::new(tailscale)
         .args([
-            "serve",
+            how,
             "--bg",
             "--https=443",
             &format!("http://127.0.0.1:{port}"),
         ])
         .output()
-        .context("running tailscale serve")?;
+        .with_context(|| format!("running tailscale {how}"))?;
     if !served.status.success() {
+        let more = if public {
+            " For Funnel, the tailnet's policy must also allow it for this machine (the \
+             funnel node attribute)."
+        } else {
+            ""
+        };
         bail!(
-            "tailscale serve failed ({}). Turn HTTPS certificates on in Tailscale's admin \
-             console (DNS), then try again.",
+            "tailscale {how} failed ({}). Turn HTTPS certificates on in Tailscale's admin \
+             console (DNS), then try again.{more}",
             String::from_utf8_lossy(&served.stderr).trim()
         );
     }

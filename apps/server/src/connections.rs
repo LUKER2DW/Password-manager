@@ -24,7 +24,8 @@ use crate::api::neighbourhood;
 
 /// Connections open at once, and from one address (an IPv6 /64 counts as one). A proxy in
 /// front (`tailscale serve`, Caddy, Docker's published port) is one address for all the
-/// devices behind it, hence the generous share.
+/// devices behind it, hence the generous share; a server told it is behind one (`serve
+/// --proxied`) caps them in all only, and counts each client's requests instead (`api.rs`).
 pub const MAX_CONNECTIONS: usize = 512;
 pub const MAX_CONNECTIONS_PER_ADDRESS: usize = 128;
 /// A request's headers must have arrived within this, and a connection left with no request
@@ -98,15 +99,17 @@ impl Drop for Counted {
 }
 
 /// Serves `app` on `listener` until `shutdown` resolves, then lets the requests under way
-/// finish (for up to [`STOP_TIME`]).
+/// finish (for up to [`STOP_TIME`]). At most [`MAX_CONNECTIONS`] are open at once, and
+/// `per_address` from one address.
 pub async fn serve_on<L>(
     mut listener: L,
     app: Router,
+    per_address: usize,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) where
     L: axum::serve::Listener<Addr = SocketAddr>,
 {
-    let counts = Counts::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_ADDRESS);
+    let counts = Counts::new(MAX_CONNECTIONS, per_address);
     let (stop, stopping) = tokio::sync::watch::channel(false);
     let mut shutdown = std::pin::pin!(shutdown);
     loop {
