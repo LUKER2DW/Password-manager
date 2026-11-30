@@ -48,6 +48,7 @@ use vault_platform::website_icons::{self as favicon, IconCache};
 mod attachments;
 mod attempts;
 mod autotype;
+mod bank;
 mod browser;
 mod capture;
 mod change;
@@ -83,6 +84,23 @@ mod watch;
 mod weigh;
 
 /// What to draw next to an item.
+/// A bank account's icon without a picture: its bank's monogram in its colour, or the bank
+/// line icon when its bank isn't known.
+fn bank_visual(visual: &mut IconVisual, look: Option<&view::BankLook>) {
+    if visual.has_image || !visual.glyph.is_empty() {
+        return;
+    }
+    match look {
+        Some(look) => {
+            visual.initial = SharedString::from(look.monogram.as_str());
+            if let Some((r, g, b)) = look.colour {
+                visual.tint = slint::Color::from_rgb_u8(r, g, b);
+            }
+        }
+        None => visual.initial = SharedString::new(),
+    }
+}
+
 struct IconVisual {
     image: Image,
     has_image: bool,
@@ -262,6 +280,14 @@ mod error {
     pub const BAD_APP_PACKAGE: i32 = 152;
     /// Auto-type found no window behind the app to type into.
     pub const AUTOTYPE_NO_WINDOW: i32 = 151;
+    /// A bank account's number that can't be one: its bank code, agência, conta, the
+    /// holder's CPF or CNPJ, its IBAN or its BIC.
+    pub const BANK_CODE: i32 = 250;
+    pub const BANK_BRANCH: i32 = 251;
+    pub const BANK_ACCOUNT: i32 = 252;
+    pub const BANK_TAX_NUMBER: i32 = 253;
+    pub const BANK_IBAN: i32 = 254;
+    pub const BANK_BIC: i32 = 255;
 }
 
 /// Notice codes (texts live in model.slint → Messages.notice).
@@ -696,6 +722,15 @@ struct State {
     /// lists.
     link_to: Option<ItemId>,
     link_rows: Vec<ItemId>,
+    /// Bank accounts (bank.rs): the cards on the account's page and those its "Link a card"
+    /// lists; the account a card's editor links it to and those its search lists; the
+    /// account on the card's page; the bank's name the editor filled in from its code.
+    bank_cards: Vec<ItemId>,
+    bank_link_rows: Vec<ItemId>,
+    card_account: Option<ItemId>,
+    card_account_rows: Vec<ItemId>,
+    card_account_page: Option<ItemId>,
+    bank_auto_name: String,
     /// The editor's files and SSH private key (attachments.rs), never in a Slint string.
     editor_files: Vec<vault_core::Attachment>,
     /// The edited login's passkeys still kept (credential ids, with their rows): one removed
@@ -1011,6 +1046,12 @@ impl Controller {
                 postal_lookup: vault_platform::postal_code::lookup,
                 link_to: None,
                 link_rows: Vec::new(),
+                bank_cards: Vec::new(),
+                bank_link_rows: Vec::new(),
+                card_account: None,
+                card_account_rows: Vec::new(),
+                card_account_page: None,
+                bank_auto_name: String::new(),
                 editor_files: Vec::new(),
                 editor_passkeys: Vec::new(),
                 editor_ssh: None,
@@ -1527,16 +1568,29 @@ impl Controller {
         on!(on_import_select_all, |c, on| c.import_select_all(on));
         on!(on_open_authenticator, |c| c.open_authenticator());
         on!(on_pick_vault, |c, index| c.pick_vault(index));
-        on!(on_field_edited, |c, index, is_name, text| c.edit_field(
-            index,
-            |f| {
+        on!(on_field_edited, |c, index, is_name, text| {
+            c.edit_field(index, |f| {
                 if is_name {
                     f.name = text.to_string();
                 } else {
                     f.value = text.to_string();
                 }
+            });
+            if !is_name {
+                c.bank_code_typed(index);
             }
-        ));
+        });
+        on!(on_bank_card_open, |c, index| c.bank_card_open(index));
+        on!(on_bank_link_search, |c, text| c.bank_link_search(&text));
+        on!(on_bank_card_link, |c, index| c.bank_card_link(index));
+        on!(on_bank_card_unlink, |c, index| c.bank_card_unlink(index));
+        on!(on_open_card_account, |c| c.open_card_account());
+        on!(on_card_account_unlink, |c| c.card_account_unlink());
+        on!(on_ed_card_account_search, |c, text| c
+            .card_account_search(&text));
+        on!(on_ed_card_account_pick, |c, index| c
+            .card_account_pick(index));
+        on!(on_ed_card_account_clear, |c| c.card_account_clear());
         on!(on_field_hidden, |c, index, on| c.field_hidden(index, on));
         on!(on_field_hidden_edit, |c, index, show| c
             .field_hidden_edit(index, show));
@@ -3417,6 +3471,15 @@ impl Controller {
             state.unsaved = false;
             state.session = None;
             state.pending = None;
+            state.editor_start = None;
+            state.id_layout = None;
+            state.edit_fields.clear();
+            state.bank_cards.clear();
+            state.bank_link_rows.clear();
+            state.card_account_rows.clear();
+            state.card_account = None;
+            state.card_account_page = None;
+            state.bank_auto_name.clear();
             state.summaries.clear();
             state.summaries_stale = true;
             state.visible.clear();
@@ -3476,6 +3539,18 @@ impl Controller {
         app.set_has_selection(false);
         app.set_revealed_password(SharedString::new());
         app.set_detail_notes(SharedString::new());
+        app.set_detail_bank_slip(Default::default());
+        app.set_detail_bank_blocks(Default::default());
+        app.set_detail_bank_cards(Default::default());
+        app.set_detail_bank_account_rows(Default::default());
+        app.set_detail_bank_number_rows(Default::default());
+        app.set_detail_bank_secret_rows(Default::default());
+        app.set_detail_bank_link_rows(Default::default());
+        app.set_detail_card_account(Default::default());
+        app.set_detail_card_account_line(Default::default());
+        app.set_detail_id_others(Default::default());
+        app.set_detail_bank_linking(false);
+        clear_editor_extras(&app);
         app.set_detail_fields(ModelRc::default());
         app.set_detail_urls(ModelRc::default());
         app.set_detail_apps(ModelRc::default());
@@ -3680,7 +3755,7 @@ impl Controller {
             .iter()
             .map(|&i| {
                 let s = &summaries[i];
-                let visual = self.icon_for(s.kind, &s.url, &s.icon_url, &s.title);
+                let visual = self.icon_for_summary(s);
                 ItemRow {
                     title: SharedString::from(s.title.as_str()),
                     subtitle: SharedString::from(view::subtitle(s)),
@@ -3924,9 +3999,11 @@ impl Controller {
             String::new()
         }));
         app.set_detail_documents_br(
-            item.kind == ItemKind::Identity
-                && vault_core::identity::get(&item, vault_core::identity::DOCUMENTS_OF) == "BR",
+            (item.kind == ItemKind::Identity
+                && vault_core::identity::get(&item, vault_core::identity::DOCUMENTS_OF) == "BR")
+                || (item.kind == ItemKind::BankAccount && vault_core::bank::is_brazilian(&item)),
         );
+        self.show_bank_detail(id, &item);
         let (unit, amount) = view::ago(item.updated_at, view::now_unix());
         app.set_detail_updated_unit(unit);
         app.set_detail_updated_amount(amount);
@@ -5474,7 +5551,8 @@ impl Controller {
             if new_kind == view::EDITOR_IDENTITY {
                 vault_core::identity::new("")
             } else if new_kind == view::EDITOR_BANK {
-                vault_core::bank::new("")
+                // Most accounts kept here are Brazilian ones; another country is one click away.
+                vault_core::bank::new("", true)
             } else {
                 ItemData::new(vault_core::ItemKind::Login, "")
             }
@@ -5628,6 +5706,8 @@ impl Controller {
         app.set_ed_ssh_host(named(vault_core::ssh::HOST_FIELD));
         app.set_ed_ssh_port(named(vault_core::ssh::PORT_FIELD));
         app.set_ed_cep_busy(false);
+        self.bank_editor_from(&item);
+        self.card_account_from((item.kind == ItemKind::Card).then_some(&item));
         self.end_hidden_edit();
         self.show_edit_fields();
         self.editor_files_from(&item);
@@ -5665,12 +5745,22 @@ impl Controller {
     fn editor_site_icon(&self) {
         let app = self.app();
         let url = app.get_ed_url();
-        let visual = self.icon_for(
+        let is_bank = app.get_ed_kind() == view::EDITOR_BANK;
+        let bank = is_bank
+            .then(|| {
+                view::editor_bank_look(&self.state.borrow().edit_fields, app.get_ed_documents_br())
+            })
+            .flatten();
+        let mut visual = self.icon_for(
             ItemKind::Login,
-            &url,
+            view::bank_icon_site(&url, bank.as_ref()),
             &app.get_ed_icon_url(),
             &app.get_ed_title(),
         );
+        // A bank account's tile is its bank's, from the code or the BIC typed.
+        if is_bank {
+            bank_visual(&mut visual, bank.as_ref());
+        }
         app.set_ed_site_icon(visual.image);
         app.set_ed_has_site_icon(visual.has_image);
         app.set_ed_tile_initial(visual.initial);
@@ -5899,8 +5989,12 @@ impl Controller {
             vault_core::identity::tidy(&mut item);
         }
         if kind == ItemKind::BankAccount {
-            vault_core::bank::tidy(&mut item);
+            self.bank_fields_into(&mut item);
+            if self.bank_numbers_wrong(&item) {
+                return;
+            }
         }
+        self.card_account_into(&mut item);
         self.editor_files_into(&mut item);
         if kind == ItemKind::Login {
             // Codes kept from before stay marked as used.
@@ -7302,9 +7396,33 @@ impl Controller {
         Some(image)
     }
 
+    /// An item's icon in a list: as [`Controller::icon_for`], and a bank account's bank (its
+    /// monogram in its colour, its website's icon while Website icons is on).
+    fn icon_for_summary(&self, s: &vault_core::ItemSummary) -> IconVisual {
+        if s.kind != ItemKind::BankAccount {
+            return self.icon_for(s.kind, &s.url, &s.icon_url, &s.title);
+        }
+        let look = view::bank_look(&s.bank);
+        let url = view::bank_icon_site(&s.url, look.as_ref());
+        let mut visual = self.icon_for(s.kind, url, &s.icon_url, &s.title);
+        bank_visual(&mut visual, look.as_ref());
+        visual
+    }
+
     fn apply_detail_icon(&self, item: &ItemData) {
-        let url = item.urls.first().map(String::as_str).unwrap_or_default();
-        let visual = self.icon_for(item.kind, url, &item.icon_url, &item.title);
+        let look = (item.kind == ItemKind::BankAccount)
+            .then(|| vault_core::bank::bank_of(item))
+            .flatten()
+            .and_then(|bank| view::bank_look(&bank.key));
+        let url = match (item.urls.first(), &look) {
+            (Some(url), _) => url.clone(),
+            (None, Some(look)) => look.site.clone(),
+            (None, None) => String::new(),
+        };
+        let mut visual = self.icon_for(item.kind, &url, &item.icon_url, &item.title);
+        if item.kind == ItemKind::BankAccount {
+            bank_visual(&mut visual, look.as_ref());
+        }
         let app = self.app();
         app.set_detail_icon(visual.image);
         app.set_detail_has_icon(visual.has_image);
@@ -7398,6 +7516,11 @@ impl Controller {
                 .filter_map(|s| {
                     if !s.icon_url.trim().is_empty() {
                         favicon::IconSource::parse(&s.icon_url)
+                    } else if all_sites && s.kind == ItemKind::BankAccount && s.url.is_empty() {
+                        // A bank account's bank: its own website, from the bundled list.
+                        view::bank_look(&s.bank)
+                            .and_then(|look| favicon::host_of(&look.site))
+                            .map(favicon::IconSource::Site)
                     } else if all_sites {
                         favicon::host_of(&s.url).map(favicon::IconSource::Site)
                     } else {
@@ -7839,6 +7962,11 @@ fn verify_current(
 
 /// What the editor showed of the item it closes on.
 fn clear_editor_extras(app: &AppWindow) {
+    app.set_ed_pix_keys(Default::default());
+    app.set_ed_card_account(Default::default());
+    app.set_ed_card_account_line(Default::default());
+    app.set_ed_card_account_query(Default::default());
+    app.set_ed_card_account_rows(Default::default());
     app.set_ed_code(SharedString::new());
     app.set_ed_cep_busy(false);
     app.set_ed_ssh_host(SharedString::new());

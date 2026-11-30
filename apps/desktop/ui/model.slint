@@ -253,6 +253,43 @@ export struct LinkedApp {
     address: string,  // the address as the item keeps it
 }
 
+// A bank account's statement header (view::BankSlip): a picture of the account, its details
+// all in the page's rows too.
+export struct BankSlip {
+    brazilian: bool,
+    bank: string,
+    code: string,
+    monogram: string,
+    colour: color,
+    has-colour: bool,
+    // The bank's colour is light: its monogram is written dark.
+    light: bool,
+    account-type: string,
+    first: string,
+    second: string,
+    holder: string,
+    bic: string,
+    // A Brazilian account's main Pix key.
+    pix: string,
+}
+
+// A card drawn small on its bank account's page (view::MiniCard).
+export struct MiniCard {
+    title: string,
+    brand: int,
+    tail: string,
+    expiry: string,
+    expired: bool,
+}
+
+// A block under the slip (view::BankBlock): a Pix key, or a number to give out.
+export struct BankBlock {
+    what: int,
+    value: string,
+    index: int,
+    main: bool,
+}
+
 export struct DetailField {
     label: string,
     value: string,
@@ -336,6 +373,7 @@ export global Messages {
         if (kind == 15) { return @tr("The master password was changed"); }
         if (kind == 16 && detail == "code") { return @tr("Autofill filled a one-time code"); }
         if (kind == 16 && detail == "password") { return @tr("Autofill filled a password"); }
+        if (kind == 16 && detail == "personal") { return @tr("Autofill filled personal information"); }
         if (kind == 16) { return @tr("Autofill filled a login"); }
         if (kind == 17) { return @tr("A passkey signed in"); }
         if (kind == 18 && detail != "") { return @tr("An SSH key signed for {}", detail); }
@@ -406,23 +444,69 @@ export global Messages {
         return @tr("other details");
     }
 
-    // A bank account's detail, by its place in vault_core::bank::FIELDS.
-    public pure function bank-label(i: int) -> string {
-        if (i == 0) { return @tr("Bank"); }
-        if (i == 1) { return @tr("IBAN"); }
-        if (i == 2) { return @tr("BIC / SWIFT"); }
+    // A bank account's detail, by its place in vault_core::bank::FIELDS; a Brazilian
+    // account's (`br`) by Brazil's own names.
+    public pure function bank-label(i: int, br: bool) -> string {
+        if (i == 0) { return @tr("Bank code"); }
+        if (i == 1) { return @tr("Bank"); }
+        if (i == 2) { return @tr("Branch"); }
         if (i == 3) { return @tr("Account number"); }
-        if (i == 4) { return @tr("Branch"); }
-        if (i == 5) { return @tr("Account type"); }
-        if (i == 6) { return @tr("Routing number"); }
-        if (i == 7) { return @tr("Pix key"); }
+        if (i == 4) { return @tr("Account type"); }
+        if (i == 5) { return @tr("Holder's CPF or CNPJ"); }
+        if (i == 6) { return @tr("IBAN"); }
+        if (i == 7) { return @tr("BIC / SWIFT"); }
+        if (i == 8) { return @tr("Routing number or sort code"); }
+        if (i == 9) { return @tr("Card and ATM password"); }
         return "";
     }
 
+    // A Pix key's kind (view::pix_code): 1 CPF, 2 CNPJ, 3 e-mail, 4 phone, 5 random key.
+    public pure function pix-label(what: int) -> string {
+        if (what == 1) { return @tr("Pix key: CPF"); }
+        if (what == 2) { return @tr("Pix key: CNPJ"); }
+        if (what == 3) { return @tr("Pix key: e-mail"); }
+        if (what == 4) { return @tr("Pix key: phone"); }
+        if (what == 5) { return @tr("Pix key: random key"); }
+        return @tr("Pix key");
+    }
+
+    // A key row's kind in small type beside it (view::BankBlock's `what`).
+    public pure function block-kind(what: int) -> string {
+        if (what == 1) { return @tr("CPF"); }
+        if (what == 2) { return @tr("CNPJ"); }
+        if (what == 3) { return @tr("E-mail"); }
+        if (what == 4) { return @tr("Phone"); }
+        if (what == 5) { return @tr("Random key"); }
+        if (what == 10) { return @tr("IBAN"); }
+        return @tr("Pix key");
+    }
+
+    // What a block under a bank account's slip holds (view::BankBlock's `what`).
+    public pure function block-label(what: int) -> string {
+        if (what == 10) { return @tr("IBAN"); }
+        if (what == 11) { return @tr("BIC / SWIFT"); }
+        if (what == 12) { return @tr("Account number"); }
+        if (what == 13) { return @tr("Routing number or sort code"); }
+        return Messages.pix-label(what);
+    }
+
+    // A kind of bank account, as vault_core::bank::ACCOUNT_TYPES keeps it.
+    public pure function account-type(kept: string) -> string {
+        if (kept == "Checking") { return @tr("Checking"); }
+        if (kept == "Savings") { return @tr("Savings"); }
+        if (kept == "Payment") { return @tr("Payment"); }
+        if (kept == "Salary") { return @tr("Salary"); }
+        return kept;
+    }
+
     // A detail an item's kind has a place for (view::FieldView's `code`): 1–100 an identity's,
-    // 101 on a bank account's.
+    // 101–110 a bank account's, 121–126 its Pix keys.
     public pure function field-label(code: int, br: bool) -> string {
-        if (code > 100) { return Messages.bank-label(code - 101); }
+        if (code > 120) { return Messages.pix-label(code - 120); }
+        // A verified holder document. Imported or incomplete numbers keep the general label.
+        if (code == 112) { return @tr("CPF"); }
+        if (code == 111) { return @tr("CNPJ"); }
+        if (code > 100) { return Messages.bank-label(code - 101, br); }
         return Messages.identity-label(code - 1, br);
     }
 
@@ -498,6 +582,12 @@ export global Messages {
     public pure function error(code: int, detail: string) -> string {
         if (code == 0) { return ""; }
         if (code == 150) { return @tr("That isn't a site: type its address, such as example.com."); }
+        if (code == 250) { return @tr("A bank code is three digits, such as 341."); }
+        if (code == 251) { return @tr("That isn't a branch number: up to five digits, then maybe a dash and its check digit."); }
+        if (code == 252) { return @tr("That isn't an account number: its digits, then maybe a dash and its check digit."); }
+        if (code == 253) { return @tr("That isn't a CPF or a CNPJ: its check digits don't match. Check the number."); }
+        if (code == 254) { return @tr("That isn't an IBAN: its check digits don't match. Check it against your bank's."); }
+        if (code == 255) { return @tr("A BIC has 8 or 11 letters and digits, such as DEUTDEFF."); }
         if (code == 1) { return @tr("That master password doesn't open this vault. Check Caps Lock and try again."); }
         if (code == 2) { return @tr("That Secret Key has a typo. Compare it with your emergency kit, group by group."); }
         if (code == 3) { return @tr("A Secret Key starts with S0- followed by four groups of seven characters."); }

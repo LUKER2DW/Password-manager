@@ -1,6 +1,6 @@
 //! Pure presentation rules (no UI types), so they can be unit-tested.
 
-use vault_core::{FolderId, ItemData, ItemKind, ItemSummary, card, health, identity, ssh};
+use vault_core::{FolderId, ItemData, ItemKind, ItemSummary, bank, card, health, identity, ssh};
 
 /// One extra field as shown on the item page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,15 +64,26 @@ pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
         // host and port are in its `ssh` command.
         .filter(|(_, f)| !(is_identity && f.name.eq_ignore_ascii_case(identity::DOCUMENTS_OF)))
         .filter(|(_, f)| !(is_ssh && (f.name == ssh::HOST_FIELD || f.name == ssh::PORT_FIELD)))
+        // Whose account it is is how it is laid out; a card's bank account is a link, shown
+        // as one.
+        .filter(|(_, f)| !(is_bank && f.name.eq_ignore_ascii_case(bank::ACCOUNT_OF)))
+        .filter(|(_, f)| !(is_card && f.name.eq_ignore_ascii_case(bank::CARD_LINK)))
         .map(|(index, f)| {
             let place = identity::FIELDS
                 .iter()
                 .position(|(name, _)| name.eq_ignore_ascii_case(&f.name))
                 .filter(|_| is_identity);
-            // A bank account's own detail: its place after the hundred an identity's take.
-            let bank_place = vault_core::bank::FIELDS
+            // A bank account's own detail: its place after the hundred an identity's take
+            // (101 on); a Pix key by its kind (121 on).
+            let bank_place = bank::FIELDS
                 .iter()
                 .position(|(name, _)| name.eq_ignore_ascii_case(&f.name))
+                .map(|place| place + 101)
+                .or_else(|| {
+                    f.name.eq_ignore_ascii_case(bank::PIX_KEY).then(|| {
+                        usize::try_from(120 + pix_code(bank::pix_kind(&f.value))).unwrap_or(0)
+                    })
+                })
                 .filter(|_| is_bank);
             let section = place.map_or(0, identity_section);
             let heading = if section != 0 && section != last_section {
@@ -95,7 +106,9 @@ pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
                 hideable: f.sensitive,
                 code: match (place, bank_place) {
                     (Some(p), _) => i32::try_from(p + 1).unwrap_or(0),
-                    (None, Some(p)) => i32::try_from(p + 101).unwrap_or(0),
+                    (None, Some(106)) if identity::cpf_valid(&f.value) => 112,
+                    (None, Some(106)) if identity::cnpj_valid(&f.value) => 111,
+                    (None, Some(code)) => i32::try_from(code).unwrap_or(0),
                     (None, None) => 0,
                 },
                 heading,
@@ -1157,6 +1170,48 @@ mod version_tests {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn bank_editor_keeps_a_custom_name_and_uses_only_the_selected_code_system() {
+        let mut fields = bank::layout(&bank::new("Test account", true));
+        let mut previous = String::new();
+        fields[0].value = "341".into();
+        assert!(update_bank_name(&mut fields, &mut previous, 0, true));
+        assert_eq!(fields[1].value, "Itaú Unibanco");
+        assert_eq!(
+            editor_bank_look(&fields, true).unwrap().site,
+            "https://itau.com.br"
+        );
+        fields[0].value.clear();
+        assert!(update_bank_name(&mut fields, &mut previous, 0, true));
+        assert!(fields[1].value.is_empty());
+        fields[1].value = "My branch".into();
+        fields[7].value = "DEUTDEFF".into();
+        assert!(!update_bank_name(&mut fields, &mut previous, 7, false));
+        assert_eq!(fields[1].value, "My branch");
+        fields[7].value = "341".into();
+        assert!(editor_bank_look(&fields, false).is_none());
+    }
+
+    #[test]
+    fn bank_holder_document_label_checks_the_number() {
+        let mut item = bank::new("Test account", true);
+        for (value, code) in [
+            ("529.982.247-25", 112),
+            ("11222333000181", 111),
+            ("11.222.333/0001-80", 106),
+            ("123", 106),
+        ] {
+            bank::set(&mut item, bank::HOLDER_TAX_NUMBER, value);
+            let row = bank_page(&item)
+                .numbers
+                .into_iter()
+                .find(|row| row.value == value)
+                .unwrap();
+            assert_eq!(row.code, code);
+            assert!(!row.hideable);
+        }
+    }
+
+    #[test]
     fn shown_chars_by_kind() {
         let kinds: Vec<i32> = super::shown_chars("aZ9 #é").map(|(_, k)| k).collect();
         assert_eq!(kinds, [0, 0, 1, 3, 2, 0]);
@@ -1699,6 +1754,310 @@ pub struct CardPage {
     pub masked: String,
     pub expiry: String,
     pub expired: bool,
+}
+
+/// A bank as an item's icon draws it: its monogram in its colour, and its website (for its
+/// icon while Website icons is on; `vault_core::bank`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BankLook {
+    pub name: String,
+    pub monogram: String,
+    pub colour: Option<(u8, u8, u8)>,
+    /// `https://<domain>`, or empty.
+    pub site: String,
+}
+
+/// The look of the bank whose key is `key` (`ItemSummary::bank`: a Brazilian bank's code or a
+/// BIC's first six characters), when the bundled lists know it.
+pub fn bank_look(key: &str) -> Option<BankLook> {
+    if key.is_empty() {
+        return None;
+    }
+    let bank = if key.len() == 3 {
+        bank::bank_by_code(key)
+    } else {
+        bank::bank_by_bic(key)
+    };
+    bank.map(bank_appearance)
+}
+
+fn bank_appearance(bank: bank::Bank) -> BankLook {
+    BankLook {
+        monogram: bank::monogram(&bank.name),
+        colour: bank.colour.map(|c| {
+            let [_, r, g, b] = c.to_be_bytes();
+            (r, g, b)
+        }),
+        site: if bank.domain.is_empty() {
+            String::new()
+        } else {
+            format!("https://{}", bank.domain)
+        },
+        name: bank.name,
+    }
+}
+
+/// The institution corresponding to the code currently in the account editor.
+pub fn editor_bank_look(fields: &[vault_core::CustomField], brazilian: bool) -> Option<BankLook> {
+    let name = if brazilian {
+        bank::BANK_CODE
+    } else {
+        bank::BIC
+    };
+    let field = fields.iter().find(|field| field.name == name)?;
+    if brazilian {
+        bank::bank_by_code(&field.value)
+    } else {
+        bank::bank_by_bic(&field.value)
+    }
+    .map(bank_appearance)
+}
+
+/// Refreshes only a name supplied by the editor when its bank code or BIC changes.
+pub fn update_bank_name(
+    fields: &mut [vault_core::CustomField],
+    previous: &mut String,
+    index: i32,
+    brazilian: bool,
+) -> bool {
+    let key = if brazilian {
+        bank::BANK_CODE
+    } else {
+        bank::BIC
+    };
+    if usize::try_from(index)
+        .ok()
+        .and_then(|i| fields.get(i))
+        .is_none_or(|f| f.name != key)
+    {
+        return false;
+    }
+    let name = editor_bank_look(fields, brazilian)
+        .map(|look| look.name)
+        .unwrap_or_default();
+    let Some(field) = fields.iter_mut().find(|f| f.name == bank::BANK_NAME) else {
+        return false;
+    };
+    if field.value == name || (!field.value.is_empty() && field.value != *previous) {
+        return false;
+    }
+    field.value.clone_from(&name);
+    *previous = name;
+    true
+}
+
+/// A saved website takes priority over the known bank's domain for an optional icon.
+pub fn bank_icon_site<'a>(website: &'a str, bank: Option<&'a BankLook>) -> &'a str {
+    if website.is_empty() {
+        bank.map_or("", |look| look.site.as_str())
+    } else {
+        website
+    }
+}
+
+/// A bank account's statement header, at the top of its page: a picture of the account (its
+/// details are all in the page's rows too).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BankSlip {
+    pub brazilian: bool,
+    pub bank: String,
+    pub code: String,
+    pub monogram: String,
+    pub colour: Option<(u8, u8, u8)>,
+    /// One of `bank::ACCOUNT_TYPES`, as kept (the page names it), or what was typed.
+    pub account_type: String,
+    /// Brazil: the branch and the account number; elsewhere: the IBAN in groups of four, else
+    /// the routing number or sort code with the account number.
+    pub first: String,
+    pub second: String,
+    pub holder: String,
+    pub bic: String,
+    /// A Brazilian account's main Pix key.
+    pub pix: String,
+}
+
+pub fn bank_slip(item: &ItemData) -> BankSlip {
+    if item.kind != ItemKind::BankAccount {
+        return BankSlip::default();
+    }
+    let brazilian = bank::is_brazilian(item);
+    let known = bank::bank_of(item);
+    let typed = bank::get(item, bank::BANK_NAME);
+    let name = if typed.is_empty() {
+        known.as_ref().map(|b| b.name.clone()).unwrap_or_default()
+    } else {
+        typed
+    };
+    let look = known.as_ref().and_then(|b| bank_look(&b.key));
+    let (first, second) = if brazilian {
+        (
+            bank::get(item, bank::BRANCH),
+            bank::get(item, bank::ACCOUNT_NUMBER),
+        )
+    } else {
+        match bank::get(item, bank::IBAN) {
+            iban if !iban.is_empty() => (bank::iban_grouped(&iban), String::new()),
+            _ => (
+                bank::get(item, bank::ROUTING_NUMBER),
+                bank::get(item, bank::ACCOUNT_NUMBER),
+            ),
+        }
+    };
+    BankSlip {
+        brazilian,
+        monogram: bank::monogram(&name),
+        colour: look.and_then(|l| l.colour),
+        bank: name,
+        code: if brazilian {
+            bank::get(item, bank::BANK_CODE)
+        } else {
+            String::new()
+        },
+        account_type: bank::get(item, bank::ACCOUNT_TYPE),
+        first,
+        second,
+        holder: item.username.clone(),
+        bic: if brazilian {
+            String::new()
+        } else {
+            bank::get(item, bank::BIC)
+        },
+        pix: if brazilian {
+            bank::pix_keys(item).into_iter().next().unwrap_or_default()
+        } else {
+            String::new()
+        },
+    }
+}
+
+/// One of a bank account's keys: a Pix key (Brazil) or its IBAN (elsewhere), each copied on
+/// its own; the first is the main one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BankBlock {
+    /// What it is: 1 to 6 a Pix key (CPF, CNPJ, e-mail, phone, random key, other), 10 the
+    /// IBAN, 11 the BIC, 12 the account number, 13 the routing number or sort code.
+    pub what: i32,
+    pub value: String,
+    /// Its place among the item's fields (what Copy copies).
+    pub index: usize,
+    pub main: bool,
+}
+
+pub fn pix_code(kind: bank::PixKind) -> i32 {
+    match kind {
+        bank::PixKind::Cpf => 1,
+        bank::PixKind::Cnpj => 2,
+        bank::PixKind::Email => 3,
+        bank::PixKind::Phone => 4,
+        bank::PixKind::Random => 5,
+        bank::PixKind::Other => 6,
+    }
+}
+
+pub fn bank_blocks(item: &ItemData) -> Vec<BankBlock> {
+    let mut blocks: Vec<BankBlock> = if bank::is_brazilian(item) {
+        item.custom_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.name.eq_ignore_ascii_case(bank::PIX_KEY) && !f.value.is_empty())
+            .map(|(index, f)| BankBlock {
+                what: pix_code(bank::pix_kind(&f.value)),
+                value: f.value.clone(),
+                index,
+                main: false,
+            })
+            .collect()
+    } else {
+        // Abroad, the IBAN is the number given out: the page's yellow Copy.
+        [(bank::IBAN, 10)]
+            .into_iter()
+            .filter_map(|(name, what)| {
+                let index = item
+                    .custom_fields
+                    .iter()
+                    .position(|f| f.name.eq_ignore_ascii_case(name) && !f.value.is_empty())?;
+                let value = item.custom_fields[index].value.clone();
+                Some(BankBlock {
+                    what,
+                    value: if what == 10 {
+                        bank::iban_grouped(&value)
+                    } else {
+                        value
+                    },
+                    index,
+                    main: false,
+                })
+            })
+            .collect()
+    };
+    if let Some(first) = blocks.first_mut() {
+        first.main = true;
+    }
+    blocks
+}
+
+/// A bank account's page in its groups: the account (bank, code, type, a branch abroad), the
+/// numbers (agência, conta and the holder's CPF or CNPJ; abroad the BIC, the account number
+/// and the routing number or sort code: the IBAN is its block), the card and ATM password, and
+/// the other fields.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BankPage {
+    pub account: Vec<FieldView>,
+    pub numbers: Vec<FieldView>,
+    pub secrets: Vec<FieldView>,
+    pub others: Vec<FieldView>,
+}
+
+pub fn bank_page(item: &ItemData) -> BankPage {
+    let brazilian = bank::is_brazilian(item);
+    let mut page = BankPage::default();
+    let fields = detail_fields(item, (1, 2000));
+    let order = |codes: &[i32]| -> Vec<FieldView> {
+        codes
+            .iter()
+            .filter_map(|code| fields.iter().find(|f| f.code == *code).cloned())
+            .collect()
+    };
+    page.account = if brazilian {
+        order(&[102, 101, 105])
+    } else {
+        order(&[102, 103, 105])
+    };
+    page.numbers = if brazilian {
+        order(&[103, 104, 106, 111, 112])
+    } else {
+        order(&[108, 104, 109])
+    };
+    page.secrets = order(&[110]);
+    page.others = fields.into_iter().filter(|f| f.code == 0).collect();
+    page
+}
+
+/// A card as a bank account's page draws it, small: its network, its number's last four
+/// digits and its expiry.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MiniCard {
+    pub title: String,
+    pub brand: i32,
+    pub tail: String,
+    pub expiry: String,
+    pub expired: bool,
+}
+
+pub fn mini_card(item: &ItemData, now: (u32, u32)) -> MiniCard {
+    let page = card_page(item, now);
+    let digits = card::digits(&card::CardDetails::from_item(item).number);
+    MiniCard {
+        title: item.title.clone(),
+        brand: brand_mark(card::detect_brand(&digits)),
+        tail: if digits.len() >= 4 {
+            format!("•••• {}", &digits[digits.len() - 4..])
+        } else {
+            String::new()
+        },
+        expiry: page.expiry,
+        expired: page.expired,
+    }
 }
 
 pub fn card_page(item: &ItemData, now: (u32, u32)) -> CardPage {

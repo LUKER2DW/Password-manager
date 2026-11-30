@@ -766,33 +766,57 @@ fn main() {
     );
     app.invoke_toggle_sidebar();
 
-    // A bank account: holder, IBAN and account number hidden, BIC, branch, Pix key.
+    // A Brazilian bank account: the bank named from its code, agência and conta, the holder's
+    // CPF hidden, two Pix keys, the internet banking password.
     app.invoke_select_category(11);
     app.invoke_new_item();
     app.set_ed_title("Main account".into());
     app.set_ed_username("Alex Demo da Silva".into());
+    for (index, value) in [(0, "341"), (2, "0001-9"), (3, "12345-6"), (4, "Checking")] {
+        app.invoke_field_edited(index, false, value.into());
+    }
+    app.invoke_field_edited(5, false, "529.982.247-25".into());
+    app.set_ed_pix_keys(
+        "alex@example.com\n+55 11 90000-0000\n7d9f2c1e-0a4b-4c3d-9e8f-1a2b3c4d4b3a".into(),
+    );
+    type_into(&app, 4, "demo-bank-pass");
+    camera.tall_shot(
+        "editor-bank",
+        "A Brazilian bank account: bank from its code, agência, conta, type, CPF; Pix keys; passwords",
+        1000,
+    );
+    app.invoke_save_item();
+    // The vault's card linked to it from its page.
+    app.invoke_bank_link_search("".into());
+    app.invoke_bank_card_link(0);
+    camera.tall_shot(
+        "vault-bank",
+        "A bank account's page: the slip (a picture), its Pix keys to copy, every detail in rows, its cards",
+        1100,
+    );
+    // Another country's: the IBAN and the BIC, the bank known from it.
+    app.invoke_new_item();
+    app.set_ed_title("Euro account".into());
+    app.set_ed_username("Alex Demo".into());
+    app.set_ed_documents_br(false);
     for (index, value) in [
-        (0, "Demo Bank"),
-        (2, "DEMOBRSP"),
-        (4, "0001"),
-        (5, "Checking"),
-        (6, "999"),
-        (7, "alex@example.com"),
+        (6, "DE89 3704 0044 0532 0130 00"),
+        (7, "DEUTDEFF"),
+        (3, "0532013000"),
+        (2, "Berlin"),
+        (4, "Checking"),
     ] {
         app.invoke_field_edited(index, false, value.into());
     }
-    for (index, value) in [(1, "BR18 0036 0305 0000 1000 9795 493C 1"), (3, "12345-6")] {
-        app.invoke_field_hidden_edit(index, false);
-        type_into(&app, 21, value);
-    }
     camera.shot(
-        "editor-bank",
-        "A new bank account: holder and bank, IBAN and BIC, account, branch, Pix key",
+        "editor-bank-abroad",
+        "An account abroad: IBAN, BIC, account, branch, type",
     );
     app.invoke_save_item();
-    camera.shot(
-        "vault-bank",
-        "A bank account's page: its numbers hidden until shown",
+    camera.tall_shot(
+        "vault-bank-abroad",
+        "An account abroad: its IBAN, BIC and account number to copy",
+        1000,
     );
     app.invoke_select_category(0);
 

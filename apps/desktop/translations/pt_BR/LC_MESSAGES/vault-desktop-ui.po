@@ -5613,6 +5613,10 @@ msgid "Autofill filled a password"
 msgstr "O preenchimento automático preencheu uma senha"
 
 msgctxt "Messages"
+msgid "Autofill filled personal information"
+msgstr "O preenchimento automático inseriu dados pessoais"
+
+msgctxt "Messages"
 msgid "Autofill filled a login"
 msgstr "O preenchimento automático preencheu um login"
 
@@ -7774,6 +7778,10 @@ msgid "The installer asks whether to install the vault command and put it on PAT
 msgstr "O instalador pergunta se deve instalar o comando vault e colocá-lo no PATH. O comando mantém o cofre aberto no Windows também (vault unlock), esconde seus segredos no que o vault run mostra e edita campos extras."
 
 msgctxt "WhatsNew"
+msgid "Save bank accounts, copy a Pix key or IBAN, and link cards to their account. Update every device before saving a vault in the new format (v14). The extension fills document and bank fields after verification and now includes house number, address complement, neighbourhood and mobile number in address forms."
+msgstr "Salve contas bancárias, copie uma chave Pix ou um IBAN e vincule cartões à conta. Atualize todos os aparelhos antes de salvar o cofre no novo formato (v14). A extensão preenche campos de documentos e contas bancárias após a verificação e agora inclui número, complemento, bairro e celular nos formulários de endereço."
+
+msgctxt "WhatsNew"
 msgid "The sync server can sit behind Tailscale Funnel for devices without Tailscale, and holds up better behind a proxy."
 msgstr "O servidor de sincronização pode ficar atrás do Tailscale Funnel para aparelhos sem Tailscale, e aguenta melhor atrás de um proxy."
 
@@ -7844,3 +7852,287 @@ msgstr "Código do banco"
 msgctxt "VaultIndex"
 msgid "Bank accounts"
 msgstr "Contas bancárias"
+
+msgctxt "AccountType"
+msgid "Account type"
+msgstr "Tipo de conta"
+
+msgctxt "AccountType"
+msgid "Checking"
+msgstr "Corrente"
+
+msgctxt "AccountType"
+msgid "None"
+msgstr "Nenhum"
+
+msgctxt "AccountType"
+msgid "Payment"
+msgstr "Pagamento"
+
+msgctxt "AccountType"
+msgid "Salary"
+msgstr "Salário"
+
+msgctxt "AccountType"
+msgid "Savings"
+msgstr "Poupança"
+
+msgctxt "BankHeader"
+msgid "Account number"
+msgstr "Conta"
+
+msgctxt "BankHeader"
+msgid "BIC / SWIFT"
+msgstr "BIC / SWIFT"
+
+msgctxt "BankHeader"
+msgid "Bank account"
+msgstr "Conta bancária"
+
+msgctxt "BankHeader"
+msgid "Bank {}"
+msgstr "Banco {}"
+
+msgctxt "BankHeader"
+msgid "Bank {} · {}"
+msgstr "Banco {} · {}"
+
+msgctxt "BankHeader"
+msgid "Branch"
+msgstr "Agência"
+
+msgctxt "BankHeader"
+msgid "Holder"
+msgstr "Titular"
+
+msgctxt "BankHeader"
+msgid "IBAN"
+msgstr "IBAN"
+
+msgctxt "BankHeader"
+msgid "Main Pix key"
+msgstr "Chave Pix principal"
+
+msgctxt "BankHeader"
+msgid "Routing or sort code"
+msgstr "Routing ou sort code"
+
+msgctxt "BankHeader"
+msgid "The account's statement header"
+msgstr "O cabeçalho de extrato da conta"
+
+msgctxt "DetailPage"
+msgid "+ Link a card"
+msgstr "+ Vincular um cartão"
+
+msgctxt "DetailPage"
+msgid "Account"
+msgstr "Conta"
+
+msgctxt "DetailPage"
+msgid "Bank account"
+msgstr "Conta bancária"
+
+msgctxt "DetailPage"
+msgid "Bank password"
+msgstr "Senha do banco"
+
+msgctxt "DetailPage"
+msgid "Branch and account"
+msgstr "Agência e conta"
+
+msgctxt "DetailPage"
+msgid "Cards on this account"
+msgstr "Cartões desta conta"
+
+msgctxt "DetailPage"
+msgid "Done"
+msgstr "Pronto"
+
+msgctxt "DetailPage"
+msgid "Find the card"
+msgstr "Encontre o cartão"
+
+msgctxt "DetailPage"
+msgid "Holder"
+msgstr "Titular"
+
+msgctxt "DetailPage"
+msgid "IBAN"
+msgstr "IBAN"
+
+msgctxt "DetailPage"
+msgid "Its name, the name on it, its last digits"
+msgstr "O nome dele, o nome impresso, os últimos dígitos"
+
+msgctxt "DetailPage"
+msgid "Link a card"
+msgstr "Vincular um cartão"
+
+msgctxt "DetailPage"
+msgid "More details"
+msgstr "Mais detalhes"
+
+msgctxt "DetailPage"
+msgid "No other card matches."
+msgstr "Nenhum outro cartão corresponde."
+
+msgctxt "DetailPage"
+msgid "Numbers"
+msgstr "Números"
+
+msgctxt "DetailPage"
+msgid "Passwords"
+msgstr "Senhas"
+
+msgctxt "DetailPage"
+msgid "Pix keys"
+msgstr "Chaves Pix"
+
+msgctxt "DetailPage"
+msgid "Unlink"
+msgstr "Desvincular"
+
+msgctxt "DetailPage"
+msgid "{} · main key"
+msgstr "{} · chave principal"
+
+msgctxt "EditorPage"
+msgid "A CPF or CNPJ, an e-mail, a phone (+55 11 90000-0000) or a random key"
+msgstr "Um CPF ou CNPJ, um e-mail, um telefone (+55 11 90000-0000) ou uma chave aleatória"
+
+msgctxt "EditorPage"
+msgid "ABA or sort code"
+msgstr "ABA ou sort code"
+
+msgctxt "EditorPage"
+msgid "Account in"
+msgstr "Conta no"
+
+msgctxt "EditorPage"
+msgid "Filled in from the code"
+msgstr "Preenchido pelo código"
+
+msgctxt "EditorPage"
+msgid "Find the account"
+msgstr "Encontre a conta"
+
+msgctxt "EditorPage"
+msgid "Hidden, and covered by the item lock"
+msgstr "Ocultas, e protegidas pelo bloqueio do item"
+
+msgctxt "EditorPage"
+msgid "Holder"
+msgstr "Titular"
+
+msgctxt "EditorPage"
+msgid "Internet banking password"
+msgstr "Senha do internet banking"
+
+msgctxt "EditorPage"
+msgid "Its name, bank or holder"
+msgstr "O nome dela, o banco ou o titular"
+
+msgctxt "EditorPage"
+msgid "One key per line"
+msgstr "Uma chave por linha"
+
+msgctxt "EditorPage"
+msgid "Passwords"
+msgstr "Senhas"
+
+msgctxt "EditorPage"
+msgid "Pix keys"
+msgstr "Chaves Pix"
+
+msgctxt "EditorPage"
+msgid "The account the card draws on: its page lists the card, and the card's page opens the account."
+msgstr "A conta de onde o cartão sai: a página dela lista o cartão, e a página do cartão abre a conta."
+
+msgctxt "EditorPage"
+msgid "The first is the main one"
+msgstr "A primeira é a principal"
+
+msgctxt "Messages"
+msgid "A BIC has 8 or 11 letters and digits, such as DEUTDEFF."
+msgstr "Um BIC tem 8 ou 11 letras e dígitos, como DEUTDEFF."
+
+msgctxt "Messages"
+msgid "A bank code is three digits, such as 341."
+msgstr "O código do banco tem três dígitos, como 341."
+
+msgctxt "Messages"
+msgid "Bank code"
+msgstr "Código do banco"
+
+msgctxt "Messages"
+msgid "Card and ATM password"
+msgstr "Senha do cartão e caixa eletrônico"
+
+msgctxt "Messages"
+msgid "Checking"
+msgstr "Corrente"
+
+msgctxt "Messages"
+msgid "E-mail"
+msgstr "E-mail"
+
+msgctxt "Messages"
+msgid "Holder's CPF or CNPJ"
+msgstr "CPF ou CNPJ do titular"
+
+msgctxt "Messages"
+msgid "Payment"
+msgstr "Pagamento"
+
+msgctxt "Messages"
+msgid "Pix key: CNPJ"
+msgstr "Chave Pix: CNPJ"
+
+msgctxt "Messages"
+msgid "Pix key: CPF"
+msgstr "Chave Pix: CPF"
+
+msgctxt "Messages"
+msgid "Pix key: e-mail"
+msgstr "Chave Pix: e-mail"
+
+msgctxt "Messages"
+msgid "Pix key: phone"
+msgstr "Chave Pix: telefone"
+
+msgctxt "Messages"
+msgid "Pix key: random key"
+msgstr "Chave Pix: chave aleatória"
+
+msgctxt "Messages"
+msgid "Random key"
+msgstr "Chave aleatória"
+
+msgctxt "Messages"
+msgid "Routing number or sort code"
+msgstr "Routing number ou sort code"
+
+msgctxt "Messages"
+msgid "Salary"
+msgstr "Salário"
+
+msgctxt "Messages"
+msgid "Savings"
+msgstr "Poupança"
+
+msgctxt "Messages"
+msgid "That isn't a CPF or a CNPJ: its check digits don't match. Check the number."
+msgstr "Isso não é um CPF nem um CNPJ: os dígitos verificadores não batem. Confira o número."
+
+msgctxt "Messages"
+msgid "That isn't a branch number: up to five digits, then maybe a dash and its check digit."
+msgstr "Isso não é uma agência: até cinco dígitos, e talvez um traço e o dígito verificador."
+
+msgctxt "Messages"
+msgid "That isn't an IBAN: its check digits don't match. Check it against your bank's."
+msgstr "Isso não é um IBAN: os dígitos verificadores não batem. Confira com o do seu banco."
+
+msgctxt "Messages"
+msgid "That isn't an account number: its digits, then maybe a dash and its check digit."
+msgstr "Isso não é uma conta: os dígitos dela, e talvez um traço e o dígito verificador."

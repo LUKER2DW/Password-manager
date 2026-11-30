@@ -1780,13 +1780,14 @@ export component ItemIcon inherits Rectangle {
         name: root.glyph;
         tint: IconLook.ink(root.glyph, root.glyph-color, root.glyph-bg);
     }
-    if !root.has-icon && root.glyph == "" && root.kind == 0: Text {
+    // A login's initial; a bank account's bank, by its monogram (two letters).
+    if !root.has-icon && root.glyph == "" && (root.kind == 0 || (root.kind == 6 && root.initial != "")): Text {
         text: root.initial;
-        font-size: root.size * 0.44;
+        font-size: root.kind == 6 ? root.size * 0.34 : root.size * 0.44;
         font-weight: 600;
         color: #FFFFFF;
     }
-    if !root.has-icon && root.glyph == "" && root.kind != 0: Path {
+    if !root.has-icon && root.glyph == "" && root.kind != 0 && !(root.kind == 6 && root.initial != ""): Path {
         width: parent.width * 0.58;
         height: parent.height * 0.58;
         viewbox-width: 24;

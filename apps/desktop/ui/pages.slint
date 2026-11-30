@@ -7,7 +7,9 @@ import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, Ico
 import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown, MenuCard, MenuEntry, MenuRule, MarkStroke } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
 import { StrengthMeter } from "strength.slint";
-import { CardFace } from "card.slint";
+import { CardFace, MiniCardFace } from "card.slint";
+import { BankBlock, BankSlip, MiniCard } from "model.slint";
+import { BankHeader } from "bank.slint";
 import { VaultMark } from "vault.slint";
 
 // The vault's icon and its colours (Settings → This vault): the icons, eight to a row, each in
@@ -440,7 +442,7 @@ component BoxRow inherits HorizontalLayout {
     if root.secret && !root.shown: Text {
         horizontal-stretch: 1;
         min-width: 0px;
-        text: "••••••••";
+        text: root.value != "" ? root.value : "••••••••";
         font-size: Theme.body;
         color: Theme.graphite;
         vertical-alignment: center;
@@ -522,12 +524,12 @@ component IdBox inherits Rectangle {
         if !root.two-columns: VerticalLayout {
             for row in root.rows: BoxRow {
                 label: root.label-of(row);
-                value: row.index == root.revealed-field ? root.revealed-field-value : row.value;
+                value: row.index == root.revealed-field && root.revealed-field-value != "" ? root.revealed-field-value : row.code == 105 ? Messages.account-type(row.value) : row.value;
                 note: row.note;
                 secret: row.sensitive;
                 hideable: row.hideable;
                 shown: row.index == root.revealed-field && root.revealed-field-value != "";
-                mono: row.sensitive;
+                mono: row.sensitive || (row.code >= 101 && row.code != 102 && row.code != 105);
                 reveal => { root.reveal(row.index); }
                 copy => { root.copy(row.index); }
             }
@@ -542,12 +544,12 @@ component IdBox inherits Rectangle {
                     if Math.mod(i, 2) == column: BoxRow {
                         label-width: 110px;
                         label: root.label-of(row);
-                        value: row.index == root.revealed-field ? root.revealed-field-value : row.value;
+                        value: row.index == root.revealed-field && root.revealed-field-value != "" ? root.revealed-field-value : row.code == 105 ? Messages.account-type(row.value) : row.value;
                         note: row.note;
                         secret: row.sensitive;
                         hideable: row.hideable;
                         shown: row.index == root.revealed-field && root.revealed-field-value != "";
-                        mono: row.sensitive;
+                        mono: row.sensitive || (row.code >= 101 && row.code != 102 && row.code != 105);
                         reveal => { root.reveal(row.index); }
                         copy => { root.copy(row.index); }
                     }
@@ -724,8 +726,31 @@ export component DetailPage inherits Rectangle {
     // An SSH key's `ssh` command, to copy.
     in property <string> ssh-command;
     callback copy-ssh-command();
-    // An identity's documents are Brazilian: labelled RG, CPF, CNH…
+    // An identity's documents are Brazilian: labelled RG, CPF, CNH… (a bank account is a
+    // Brazilian one: its agência and conta).
     in property <bool> documents-br;
+    // A bank account: its slip (a picture), the blocks under it (Pix keys, or the numbers
+    // given out abroad), the cards linked to it and "Link a card"'s search.
+    in property <[BankBlock]> bank-blocks;
+    in property <BankSlip> bank-slip;
+    in property <[MiniCard]> bank-cards;
+    // Its details in boxes (view::bank_page): the account, the numbers, the card and ATM
+    // password.
+    in property <[DetailField]> bank-account-rows;
+    in property <[DetailField]> bank-number-rows;
+    in property <[DetailField]> bank-secret-rows;
+    in-out property <bool> bank-linking;
+    in property <[ItemRow]> bank-link-rows;
+    callback bank-card-open(int);
+    callback bank-link-search(string);
+    callback bank-card-link(int);
+    callback bank-card-unlink(int);
+    property <string> bank-link-query;
+    // A card: the bank account it is linked to, and its line.
+    in property <string> card-account;
+    in property <string> card-account-line;
+    callback open-card-account();
+    callback card-account-unlink();
     // When the item last changed (Messages.ago; -1 unknown).
     in property <int> updated-unit: -1;
     in property <int> updated-amount;
@@ -842,7 +867,7 @@ export component DetailPage inherits Rectangle {
     callback unlock-item-hello();
     callback lock-secrets();
     // Whether the card of facts has a row to show (a note with nothing else has none).
-    property <bool> has-facts: root.locked || (root.kind != 5 && !root.card-face && (
+    property <bool> has-facts: root.locked || (root.kind != 5 && root.kind != 6 && !root.card-face && (
         root.username != "" || root.has-password || root.history-count > 0 || root.totp-code != ""
         || root.ssh-command != "" || ((root.kind == 0 || root.kind == 3) && root.urls.length > 0)
         || root.fields.length > 0 || root.codes-total > 0));
@@ -962,8 +987,8 @@ export component DetailPage inherits Rectangle {
             }
             if root.has-facts: FactCard {
 
-            if root.username != "" && root.kind != 5 && !root.card-face: FieldRow {
-                label: root.kind == 1 ? @tr("Name on card") : root.kind == 5 ? @tr("Full name") : root.kind == 6 ? @tr("Account holder") : root.kind == 4 ? @tr("User") : root.username-is-email ? @tr("Email") : @tr("Username");
+            if root.username != "" && root.kind != 5 && root.kind != 6 && !root.card-face: FieldRow {
+                label: root.kind == 1 ? @tr("Name on card") : root.kind == 5 ? @tr("Full name") : root.kind == 6 ? @tr("Holder") : root.kind == 4 ? @tr("User") : root.username-is-email ? @tr("Email") : @tr("Username");
                 icon: root.username-is-email ? "mail" : "user";
                 value: root.username;
                 QuietButton {
@@ -989,8 +1014,8 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
-            if root.has-password && !root.card-face: FieldRow {
-                label: root.kind == 1 ? @tr("PIN") : root.kind == 4 ? @tr("Private key") : @tr("Password");
+            if root.has-password && root.kind != 6 && !root.card-face: FieldRow {
+                label: root.kind == 1 ? @tr("PIN") : root.kind == 4 ? @tr("Private key") : root.kind == 6 ? @tr("Bank password") : @tr("Password");
                 icon: root.kind == 1 ? "pin" : root.kind == 4 ? "terminal" : "key";
                 // A private key is many lines: shown whole under its row.
                 value: root.revealed-password == "" ? "••••••••••••"
@@ -1207,12 +1232,13 @@ export component DetailPage inherits Rectangle {
             }
 
             for field in root.fields: VerticalLayout {
-            if root.kind != 5 && !root.card-face: field-row := FieldRow {
+            if root.kind != 5 && root.kind != 6 && !root.card-face: field-row := FieldRow {
                 property <bool> shown: field.index == root.revealed-field && root.revealed-field-value != "";
                 label: field.code > 0 ? Messages.field-label(field.code, root.documents-br) : field.label;
                 heading: Messages.identity-section(field.heading);
                 icon: field.icon;
-                value: self.shown ? root.revealed-field-value : field.sensitive ? "••••••••" : field.value;
+                value: self.shown ? root.revealed-field-value : field.sensitive ? "••••••••" : field.code == 105 ? Messages.account-type(field.value) : field.value;
+                mono: field.code >= 101 && field.code != 102 && field.code != 105 && field.code != 123;
                 secret: field.sensitive;
                 in-clear: self.shown;
                 warning: field.warning;
@@ -1482,6 +1508,232 @@ export component DetailPage inherits Rectangle {
                             font-size: Theme.body;
                             color: Theme.ink;
                             wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            // A card's bank account: a link to it (set in the card's editor or on the
+            // account's page).
+            if root.kind == 1 && root.card-account != "": VerticalLayout {
+                padding-top: 14px;
+                FieldRow {
+                    label: @tr("Bank account");
+                    icon: "bank";
+                    value: root.card-account-line != "" ? root.card-account + " · " + root.card-account-line : root.card-account;
+                    QuietButton { text: @tr("Open"); clicked => { root.open-card-account(); } }
+                    QuietButton { text: @tr("Unlink"); tint: Theme.graphite; clicked => { root.card-account-unlink(); } }
+                }
+            }
+            // A bank account's details as every item's page lists them: one card of rows, each
+            // with its icon, its value and its Copy, under the headings of its groups (the
+            // account, its numbers, its passwords, its other fields, its Pix keys); its cards
+            // after them.
+            if root.kind == 6: VerticalLayout {
+                spacing: 16px;
+                // Its statement header (a picture of it: every detail is in the rows under it).
+                BankHeader { icon: root.icon; has-icon: root.has-icon; slip: root.bank-slip; narrow: !root.wide; }
+                if !root.locked: FactCard {
+                    FieldRow {
+                        heading: @tr("Account");
+                        label: @tr("Holder");
+                        icon: "user";
+                        value: root.username;
+                        QuietButton { text: @tr("Copy"); clicked => { root.copy-username(); } }
+                    }
+                    for row in root.bank-account-rows: FieldRow {
+                        label: Messages.field-label(row.code, root.documents-br);
+                        icon: row.code == 105 ? "list" : "bank";
+                        value: row.code == 105 ? Messages.account-type(row.value) : row.value;
+                        mono: row.code == 101;
+                        QuietButton { text: @tr("Copy"); clicked => { root.copy-field(row.index); } }
+                    }
+                }
+                if !root.locked && root.bank-number-rows.length > 0: FactCard {
+                    for row[i] in root.bank-number-rows: number-row := FieldRow {
+                        property <bool> shown: row.index == root.revealed-field && root.revealed-field-value != "";
+                        heading: i == 0 ? (root.documents-br ? @tr("Branch and account") : @tr("Numbers")) : "";
+                        label: Messages.field-label(row.code, root.documents-br);
+                        icon: row.sensitive ? "shield" : "tag";
+                        value: self.shown ? root.revealed-field-value : row.value;
+                        mono: true;
+                        secret: row.sensitive;
+                        in-clear: self.shown;
+                        if row.hideable: EyeButton {
+                            open: number-row.shown;
+                            clicked => { root.reveal-field(row.index); }
+                        }
+                        QuietButton { text: @tr("Copy"); clicked => { root.copy-field(row.index); } }
+                    }
+                }
+                if !root.locked && (root.has-password || root.bank-secret-rows.length > 0): FactCard {
+                    if root.has-password: FieldRow {
+                        heading: @tr("Passwords");
+                        label: @tr("Bank password");
+                        icon: "key";
+                        value: root.revealed-password != "" ? root.revealed-password : "••••••••••••";
+                        secret: true;
+                        in-clear: root.revealed-password != "";
+                        EyeButton {
+                            open: root.revealed-password != "";
+                            clicked => {
+                                if root.revealed-password != "" {
+                                    root.conceal();
+                                } else {
+                                    root.reveal();
+                                }
+                            }
+                        }
+                        QuietButton { text: @tr("Copy"); clicked => { root.copy-password(); } }
+                    }
+                    for row in root.bank-secret-rows: secret-row := FieldRow {
+                        property <bool> shown: row.index == root.revealed-field && root.revealed-field-value != "";
+                        heading: root.has-password ? "" : @tr("Passwords");
+                        label: Messages.field-label(row.code, root.documents-br);
+                        icon: "pin";
+                        value: self.shown ? root.revealed-field-value : "••••••";
+                        secret: true;
+                        in-clear: self.shown;
+                        EyeButton {
+                            open: secret-row.shown;
+                            clicked => { root.reveal-field(row.index); }
+                        }
+                        QuietButton { text: @tr("Copy"); clicked => { root.copy-field(row.index); } }
+                    }
+                }
+                if !root.locked && root.id-others.length > 0: FactCard {
+                    for row[i] in root.id-others: other-row := FieldRow {
+                        property <bool> shown: row.index == root.revealed-field && root.revealed-field-value != "";
+                        heading: i == 0 ? @tr("More details") : "";
+                        label: row.label;
+                        icon: row.icon;
+                        value: self.shown ? root.revealed-field-value : row.sensitive ? "••••••••" : row.value;
+                        secret: row.sensitive;
+                        in-clear: self.shown;
+                        if row.hideable: EyeButton {
+                            open: other-row.shown;
+                            clicked => { root.reveal-field(row.index); }
+                        }
+                        QuietButton { text: @tr("Copy"); clicked => { root.copy-field(row.index); } }
+                    }
+                }
+                if !root.locked && root.bank-blocks.length > 0: FactCard {
+                    // Its Pix keys (abroad, its IBAN): an icon for each kind, the kind beside
+                    // the key, the main one marked so.
+                    for block[i] in root.bank-blocks: FieldRow {
+                        heading: i == 0 ? (root.documents-br ? @tr("Pix keys") : @tr("IBAN")) : "";
+                        label: block.main && root.documents-br ? @tr("{} · main key", Messages.block-kind(block.what)) : Messages.block-kind(block.what);
+                        icon: block.what == 3 ? "mail" : block.what == 4 ? "phone" : block.what == 1 ? "user" : block.what == 2 ? "briefcase" : block.what == 5 ? "swap" : block.what == 10 ? "bank" : "key";
+                        value: block.value;
+                        mono: block.what != 3;
+                        QuietButton { text: @tr("Copy"); clicked => { root.copy-field(block.index); } }
+                    }
+                }
+                // Its cards, drawn small as the cards page draws them; "Link a card" beside
+                // them, the same size.
+                if !root.trashed: Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-top: 10px;
+                        spacing: 8px;
+                        Text {
+                            text: @tr("Cards on this account");
+                            font-size: Theme.small;
+                            font-weight: 600;
+                            color: Theme.graphite;
+                            height: 26px;
+                            vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            for card[index] in root.bank-cards: VerticalLayout {
+                                spacing: 4px;
+                                MiniCardFace {
+                                    brand: card.brand;
+                                    tail: card.tail;
+                                    expiry: card.expiry;
+                                    expired: card.expired;
+                                    title: card.title;
+                                    TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.bank-card-open(index); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    QuietButton { text: @tr("Unlink"); tint: Theme.graphite; clicked => { root.bank-card-unlink(index); } }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    width: 150px;
+                                    height: 94px;
+                                    border-radius: 9px;
+                                    border-width: 1px;
+                                    border-color: link-touch.has-hover ? Theme.graphite : Theme.rule;
+                                    background: link-touch.has-hover ? Theme.hover : transparent;
+                                    accessible-role: button;
+                                    accessible-label: @tr("Link a card");
+                                    Text { text: @tr("+ Link a card"); font-size: Theme.body; color: Theme.graphite; }
+                                    link-touch := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => {
+                                            root.bank-link-query = "";
+                                            root.bank-link-search("");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.bank-linking: LineField {
+                            label: @tr("Find the card");
+                            icon: "search";
+                            placeholder: @tr("Its name, the name on it, its last digits");
+                            text <=> root.bank-link-query;
+                            edited(text) => { root.bank-link-search(text); }
+                        }
+                        if root.bank-linking: VerticalLayout {
+                            spacing: 2px;
+                            for row[index] in root.bank-link-rows: Rectangle {
+                                height: 40px;
+                                border-radius: Theme.radius;
+                                background: pick-touch.has-hover ? Theme.hover : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ItemIcon {
+                                            size: 24px;
+                                            kind: row.kind;
+                                            icon: row.icon;
+                                            has-icon: row.has-icon;
+                                            initial: row.initial;
+                                            tint: row.tint;
+                                            glyph: row.glyph;
+                                            glyph-color: row.glyph-color;
+                                            glyph-bg: row.glyph-bg;
+                                        }
+                                    }
+                                    Text { text: row.title; font-size: Theme.body; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                                    Text { horizontal-stretch: 1; text: row.subtitle; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; overflow: elide; }
+                                }
+                                pick-touch := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.bank-card-link(index); }
+                                }
+                            }
+                            if root.bank-link-rows.length == 0: Text { text: @tr("No other card matches."); font-size: Theme.small; color: Theme.graphite; }
+                            HorizontalLayout {
+                                alignment: start;
+                                QuietButton { text: @tr("Done"); clicked => { root.bank-linking = false; } }
+                            }
                         }
                     }
                 }
@@ -2246,6 +2498,19 @@ component SiteField inherits VerticalLayout {
     }
 }
 
+// A bank account's type, chosen from vault_core::bank::ACCOUNT_TYPES (kept in English, named
+// in the person's language).
+component AccountType inherits Dropdown {
+    in property <string> kept;
+    callback kept-changed(string);
+    label: @tr("Account type");
+    options: [@tr("None"), @tr("Checking"), @tr("Savings"), @tr("Payment"), @tr("Salary")];
+    selected: root.kept == "Checking" ? 1 : root.kept == "Savings" ? 2 : root.kept == "Payment" ? 3 : root.kept == "Salary" ? 4 : 0;
+    changed(index) => {
+        root.kept-changed(index == 1 ? "Checking" : index == 2 ? "Savings" : index == 3 ? "Payment" : index == 4 ? "Salary" : "");
+    }
+}
+
 // One of an identity's details in the editor: a plain value, or a document number typed as a
 // secret (one hidden field at a time in a SecretField, its dots otherwise).
 component IdField inherits VerticalLayout {
@@ -2464,6 +2729,16 @@ export component EditorPage inherits Rectangle {
     callback link-search-edited(string);
     callback link-pick(int);
     callback link-clear();
+    // A bank account's Pix keys, one per line (the first the main one).
+    in-out property <string> pix-keys;
+    // A card's bank account: the one it is linked to (its title and line), or the search.
+    in property <string> card-account;
+    in property <string> card-account-line;
+    in-out property <string> card-account-query;
+    in property <[ItemRow]> card-account-rows;
+    callback card-account-search(string);
+    callback card-account-pick(int);
+    callback card-account-clear();
     // Files attached to the item.
     in property <[FileRow]> files;
     callback file-add();
@@ -2561,7 +2836,7 @@ export component EditorPage inherits Rectangle {
                 VerticalLayout {
                     alignment: end;
                     Dropdown {
-                        width: root.kind == 5 ? 170px : 210px;
+                        width: root.kind == 6 ? 150px : root.kind == 5 ? 170px : 210px;
                         label: @tr("Folder");
                         icon: "folder";
                         empty-text: @tr("No folder");
@@ -2570,11 +2845,11 @@ export component EditorPage inherits Rectangle {
                         selected <=> root.folder;
                     }
                 }
-                if root.kind == 5: VerticalLayout {
+                if root.kind == 5 || root.kind == 6: VerticalLayout {
                     alignment: end;
                     Dropdown {
-                        width: 160px;
-                        label: @tr("Documents of");
+                        width: root.kind == 6 ? 140px : 160px;
+                        label: root.kind == 6 ? @tr("Account in") : @tr("Documents of");
                         options: [@tr("Another country"), @tr("Brazil")];
                         selected: root.documents-br ? 1 : 0;
                         changed(index) => { root.documents-br = index == 1; }
@@ -3185,35 +3460,139 @@ export component EditorPage inherits Rectangle {
                 }
             }
 
-            // ---- Bank account: its details (vault_core::bank::FIELDS, in their places) ----
-            if root.kind == 6 && root.id-fields.length >= 8: EditCard {
+            // ---- Card: the bank account it is linked to ----
+            if root.kind == 1: EditCard {
+                heading: @tr("Bank account");
+                icon: "bank";
+                if root.card-account != "": HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text { text: root.card-account; font-size: Theme.body; color: Theme.ink; overflow: elide; }
+                        Text { text: root.card-account-line; font-size: Theme.small; color: Theme.graphite; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        QuietButton { outlined: true; text: @tr("Unlink"); clicked => { root.card-account-clear(); } }
+                    }
+                }
+                if root.card-account == "": LineField {
+                    label: @tr("Find the account");
+                    icon: "search";
+                    placeholder: @tr("Its name, bank or holder");
+                    text <=> root.card-account-query;
+                    edited(text) => { root.card-account-search(text); }
+                }
+                if root.card-account == "" && root.card-account-rows.length > 0: VerticalLayout {
+                    spacing: 2px;
+                    for row[index] in root.card-account-rows: Rectangle {
+                        height: 40px;
+                        border-radius: Theme.radius;
+                        background: account-touch.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                ItemIcon {
+                                    size: 24px;
+                                    kind: row.kind;
+                                    icon: row.icon;
+                                    has-icon: row.has-icon;
+                                    initial: row.initial;
+                                    tint: row.tint;
+                                    glyph: row.glyph;
+                                    glyph-color: row.glyph-color;
+                                    glyph-bg: row.glyph-bg;
+                                }
+                            }
+                            Text { text: row.title; font-size: Theme.body; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                            Text { horizontal-stretch: 1; text: row.subtitle; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; overflow: elide; }
+                        }
+                        account-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.card-account-pick(index); }
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("The account the card draws on: its page lists the card, and the card's page opens the account.");
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    wrap: word-wrap;
+                }
+            }
+
+            // ---- Bank account: its details (vault_core::bank::FIELDS, in their places),
+            // Brazil's or another country's; its Pix keys; its passwords ----
+            if root.kind == 6 && root.id-fields.length >= 10: EditCard {
                 heading: @tr("Account");
                 icon: "bank";
-                aside: @tr("Numbers stay hidden until you show them");
                 HorizontalLayout {
                     spacing: 12px;
                     LineField {
-                        horizontal-stretch: 1;
-                        label: @tr("Account holder");
+                        horizontal-stretch: 2;
+                        label: @tr("Holder");
                         text <=> root.username;
                     }
-                    IdField { horizontal-stretch: 1; field: root.id-fields[0]; index: 0; label: Messages.bank-label(0); placeholder: @tr("Test Bank"); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    if root.documents-br: IdField { width: 90px; placeholder: "341"; mono: true; field: root.id-fields[0]; index: 0; label: Messages.bank-label(0, true); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 2; placeholder: root.documents-br ? @tr("Filled in from the code") : ""; field: root.id-fields[1]; index: 1; label: Messages.bank-label(1, root.documents-br); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
                 }
+                if root.documents-br: HorizontalLayout {
+                    spacing: 12px;
+                    IdField { width: 130px; placeholder: "0001-9"; mono: true; field: root.id-fields[2]; index: 2; label: Messages.bank-label(2, true); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { horizontal-stretch: 1; placeholder: "12345-6"; mono: true; field: root.id-fields[3]; index: 3; label: Messages.bank-label(3, true); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    AccountType { width: 170px; kept: root.id-fields[4].value; kept-changed(kept) => { root.field-edited(4, false, kept); } }
+                }
+                if root.documents-br: HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; placeholder: "000.000.000-00"; mono: true; field: root.id-fields[5]; index: 5; label: Messages.bank-label(5, true); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if !root.documents-br: HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; placeholder: "DE89 3704 0044 0532 0130 00"; mono: true; field: root.id-fields[6]; index: 6; label: Messages.bank-label(6, false); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 170px; placeholder: "DEUTDEFF"; mono: true; field: root.id-fields[7]; index: 7; label: Messages.bank-label(7, false); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                if !root.documents-br: HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; mono: true; field: root.id-fields[3]; index: 3; label: Messages.bank-label(3, false); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    IdField { width: 200px; placeholder: @tr("ABA or sort code"); mono: true; field: root.id-fields[8]; index: 8; label: Messages.bank-label(8, false); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                }
+                if !root.documents-br: HorizontalLayout {
+                    spacing: 12px;
+                    IdField { horizontal-stretch: 1; field: root.id-fields[2]; index: 2; label: Messages.bank-label(2, false); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    AccountType { width: 170px; kept: root.id-fields[4].value; kept-changed(kept) => { root.field-edited(4, false, kept); } }
+                }
+            }
+            if root.kind == 6 && root.documents-br: EditCard {
+                heading: @tr("Pix keys");
+                icon: "key";
+                aside: @tr("The first is the main one");
+                NotesField {
+                    label: @tr("One key per line");
+                    placeholder: @tr("A CPF or CNPJ, an e-mail, a phone (+55 11 90000-0000) or a random key");
+                    field-height: 96px;
+                    text <=> root.pix-keys;
+                }
+            }
+            if root.kind == 6 && root.id-fields.length >= 10: EditCard {
+                heading: @tr("Passwords");
+                icon: "shield";
+                aside: @tr("Hidden, and covered by the item lock");
                 HorizontalLayout {
                     spacing: 12px;
-                    IdField { horizontal-stretch: 1; field: root.id-fields[1]; index: 1; label: Messages.bank-label(1); placeholder: "DE89 3704 0044 0532 0130 00"; mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
-                    IdField { width: 170px; field: root.id-fields[2]; index: 2; label: Messages.bank-label(2); placeholder: "DEUTDEFF"; mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    IdField { horizontal-stretch: 1; field: root.id-fields[3]; index: 3; label: Messages.bank-label(3); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
-                    IdField { width: 120px; field: root.id-fields[4]; index: 4; label: Messages.bank-label(4); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
-                    IdField { width: 160px; field: root.id-fields[5]; index: 5; label: Messages.bank-label(5); placeholder: @tr("Checking, savings"); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    IdField { width: 170px; field: root.id-fields[6]; index: 6; label: Messages.bank-label(6); mono: true; hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
-                    IdField { horizontal-stretch: 1; field: root.id-fields[7]; index: 7; label: Messages.bank-label(7); placeholder: @tr("A CPF, an email, a phone or a random key"); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
+                    SecretField {
+                        horizontal-stretch: 1;
+                        field: 4;
+                        eye: true;
+                        label: @tr("Internet banking password");
+                        icon: "key";
+                        error: root.error-code == 23;
+                    }
+                    IdField { width: 220px; mono: true; field: root.id-fields[9]; index: 9; label: Messages.bank-label(9, root.documents-br); hidden-active: root.hidden-active; edited(i, t) => { root.field-edited(i, false, t); } hidden-edit(i, s) => { root.field-hidden-edit(i, s); } }
                 }
             }
 
@@ -6233,7 +6612,7 @@ export component AuthenticatorPage inherits Rectangle {
         running: root.scroll-way != 0;
         triggered => {
             let before = page.content-y;
-            page.content-y = max(min(0px, page.visible-height - page.viewport-height),
+            page.content-y = max(min(0px, page.visible-height - page.content-height),
                 min(0px, page.content-y - root.scroll-way * 12px));
             root.drag-dy += before - page.content-y;
         }

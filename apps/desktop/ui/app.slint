@@ -2,7 +2,7 @@ import { Theme, Sketch, Secrets, Clip, ShownChar } from "theme.slint";
 // The monospace font, built in (see Theme.mono-font).
 import "fonts/JetBrainsMono-Regular.ttf";
 import "fonts/JetBrainsMono-SemiBold.ttf";
-import { FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, LinkedApp, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
+import { BankBlock, BankSlip, MiniCard, FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, LinkedApp, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { OnboardingScreen, UnlockScreen, RecoverScreen } from "welcome.slint";
 import { VaultIndex, ItemList, VaultMark } from "vault.slint";
 import { DetailPage, EditorPage, GeneratorPage, SettingsPage, KitPage, TransferPage, AuthenticatorPage, HealthPage, UpdateCard } from "pages.slint";
@@ -916,6 +916,24 @@ export component AppWindow inherits Window {
     in property <string> detail-ssh-command;
     callback copy-ssh-command();
     in property <bool> detail-documents-br;
+    // A bank account's page (controller/bank.rs): its slip, its blocks, its cards and "Link a
+    // card"'s search; a card's page: the account it is linked to.
+    in property <[BankBlock]> detail-bank-blocks;
+    in property <BankSlip> detail-bank-slip;
+    in property <[MiniCard]> detail-bank-cards;
+    in property <[DetailField]> detail-bank-account-rows;
+    in property <[DetailField]> detail-bank-number-rows;
+    in property <[DetailField]> detail-bank-secret-rows;
+    in-out property <bool> detail-bank-linking;
+    in property <[ItemRow]> detail-bank-link-rows;
+    in property <string> detail-card-account;
+    in property <string> detail-card-account-line;
+    callback bank-card-open(int);
+    callback bank-link-search(string);
+    callback bank-card-link(int);
+    callback bank-card-unlink(int);
+    callback open-card-account();
+    callback card-account-unlink();
     in property <int> detail-updated-unit: -1;
     in property <int> detail-updated-amount;
     // An identity's page in boxes (view::identity_page).
@@ -1071,6 +1089,15 @@ export component AppWindow inherits Window {
     // An identity's own details (vault_core::identity::FIELDS) and whose documents they are.
     in property <[EditField]> ed-id-fields;
     in-out property <bool> ed-documents-br;
+    // A bank account's Pix keys, one per line; a card's bank account and its search.
+    in-out property <string> ed-pix-keys;
+    in property <string> ed-card-account;
+    in property <string> ed-card-account-line;
+    in-out property <string> ed-card-account-query;
+    in property <[ItemRow]> ed-card-account-rows;
+    callback ed-card-account-search(string);
+    callback ed-card-account-pick(int);
+    callback ed-card-account-clear();
     in property <bool> ed-cep-busy;
     callback ed-cep-fill();
     // An SSH key: where it connects, and its private key while shown.
@@ -1678,6 +1705,22 @@ export component AppWindow inherits Window {
                 ssh-command: root.detail-ssh-command;
                 copy-ssh-command => { root.copy-ssh-command(); }
                 documents-br: root.detail-documents-br;
+                bank-blocks: root.detail-bank-blocks;
+                bank-slip: root.detail-bank-slip;
+                bank-cards: root.detail-bank-cards;
+                bank-account-rows: root.detail-bank-account-rows;
+                bank-number-rows: root.detail-bank-number-rows;
+                bank-secret-rows: root.detail-bank-secret-rows;
+                bank-linking <=> root.detail-bank-linking;
+                bank-link-rows: root.detail-bank-link-rows;
+                bank-card-open(i) => { root.bank-card-open(i); }
+                bank-link-search(t) => { root.bank-link-search(t); }
+                bank-card-link(i) => { root.bank-card-link(i); }
+                bank-card-unlink(i) => { root.bank-card-unlink(i); }
+                card-account: root.detail-card-account;
+                card-account-line: root.detail-card-account-line;
+                open-card-account => { root.open-card-account(); }
+                card-account-unlink => { root.card-account-unlink(); }
                 updated-unit: root.detail-updated-unit;
                 updated-amount: root.detail-updated-amount;
                 id-person: root.detail-id-person;
@@ -1827,6 +1870,14 @@ export component AppWindow inherits Window {
                 link-search-edited(t) => { root.ed-link-search-edited(t); }
                 link-pick(i) => { root.ed-link-pick(i); }
                 link-clear => { root.ed-link-clear(); }
+                pix-keys <=> root.ed-pix-keys;
+                card-account: root.ed-card-account;
+                card-account-line: root.ed-card-account-line;
+                card-account-query <=> root.ed-card-account-query;
+                card-account-rows: root.ed-card-account-rows;
+                card-account-search(t) => { root.ed-card-account-search(t); }
+                card-account-pick(i) => { root.ed-card-account-pick(i); }
+                card-account-clear => { root.ed-card-account-clear(); }
                 notes <=> root.ed-notes;
                 favorite <=> root.ed-favorite;
                 reprompt <=> root.ed-reprompt;

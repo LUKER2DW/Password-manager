@@ -549,6 +549,38 @@ impl<'a> Extension<'a> {
 
 #[cfg(windows)]
 #[test]
+fn a_personal_fill_verifies_even_with_every_use_switched_off() {
+    use serde_json::{Value, json};
+    use vault_core::identity;
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let (path, _, _forget) = vault_file(dir.path(), "personal.vault", &[], |vault| {
+        vault
+            .set_item_guard(false, GuardCheck::Pin, Some("4821"), Some(PASSWORD))
+            .unwrap();
+        let mut item = identity::new("Test documents");
+        identity::set(&mut item, identity::PASSPORT, "T1234567");
+        vault.add_item(&item).unwrap();
+    });
+    let (app, controller) = open_app(&path, None);
+    let extension = Extension::pair(&controller, &app);
+    let url = "https://shop.example";
+    let ask = |request: Value| -> Value {
+        serde_json::from_str(&extension.ask(&request.to_string())).unwrap()
+    };
+    let list = ask(json!({"type":"personal_items", "url":url, "field":"passport"}));
+    assert_eq!(list["items"][0]["locked"], true);
+    assert!(!list.to_string().contains("T1234567"));
+    let mut request =
+        json!({"type":"personal_fill", "url":url, "field":"passport", "id":list["items"][0]["id"]});
+    assert_eq!(ask(request.clone())["code"], "item_locked");
+    request["check"] = json!("4821");
+    assert_eq!(ask(request)["value"], "T1234567");
+}
+
+#[cfg(windows)]
+#[test]
 fn the_browser_hears_updated_only_once_it_is_on_disk() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();

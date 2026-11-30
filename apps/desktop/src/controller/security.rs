@@ -119,6 +119,7 @@ pub(super) fn extension_event(
         // A card or an identity typed into a page (F5).
         "card_fill" => gave::CARD,
         "identity_fill" => gave::IDENTITY,
+        "personal_fill" => "personal",
         _ => gave::LOGIN,
     };
     event(gave_kind, title, what)

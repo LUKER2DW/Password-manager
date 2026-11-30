@@ -823,59 +823,6 @@ fn whole_app_flow_headless() {
     app.invoke_delete_for_good();
     app.invoke_select_category(0);
 
-    // ---- a bank account: its own details, the IBAN typed as a secret ----
-    app.invoke_select_category(crate::view::CATEGORY_BANK);
-    app.invoke_new_item();
-    assert_eq!(app.get_ed_kind(), crate::view::EDITOR_BANK);
-    assert_eq!(
-        app.get_ed_id_fields().row_count(),
-        vault_core::bank::FIELDS.len()
-    );
-    app.set_ed_title("Main account".into());
-    app.set_ed_username("Test Holder".into());
-    app.invoke_field_edited(0, false, "Test Bank".into());
-    app.invoke_field_hidden_edit(1, false);
-    type_into(&app, 21, "DE89 3704 0044 0532 0130 00");
-    app.invoke_field_edited(7, false, "holder@example.invalid".into());
-    app.invoke_field_add();
-    let extra = i32::try_from(vault_core::bank::FIELDS.len()).unwrap();
-    app.invoke_field_edited(extra, true, "Manager".into());
-    app.invoke_field_edited(extra, false, "Test Manager".into());
-    app.invoke_save_item();
-    yes_if_asked(&app);
-    assert_eq!(app.get_detail_kind(), 6);
-    assert_eq!(app.get_detail_username(), "Test Holder");
-    let fields: Vec<_> = app.get_detail_fields().iter().collect();
-    let iban = fields.iter().find(|f| f.code == 102).expect("the IBAN");
-    assert!(
-        iban.sensitive && iban.value.is_empty(),
-        "hidden on the page"
-    );
-    assert!(
-        fields
-            .iter()
-            .any(|f| f.code == 108 && f.value == "holder@example.invalid")
-    );
-    assert!(fields.iter().any(|f| f.code == 0 && f.label == "Manager"));
-    let listed = (0..app.get_items().row_count())
-        .filter_map(|i| app.get_items().row_data(i))
-        .filter(|row| row.title == "Main account")
-        .count();
-    assert_eq!(listed, 1, "in the bank accounts' list");
-    app.invoke_edit_item();
-    assert_eq!(app.get_ed_kind(), crate::view::EDITOR_BANK);
-    assert_eq!(app.get_ed_id_fields().row_data(1).unwrap().length, 27);
-    assert_eq!(app.get_ed_fields().row_count(), 1);
-    app.invoke_cancel_edit();
-    app.invoke_delete_item();
-    app.invoke_select_category(10);
-    let trashed = (0..app.get_items().row_count())
-        .find(|&i| app.get_items().row_data(i).unwrap().title == "Main account")
-        .unwrap();
-    app.invoke_select(i32::try_from(trashed).unwrap());
-    app.invoke_delete_for_good();
-    app.invoke_select_category(0);
-
     // ---- an authenticator linked to a login: the code lives in the login ----
     app.invoke_new_item();
     app.set_ed_kind(0);
@@ -4297,6 +4244,156 @@ fn an_update_installs_itself_and_asks_to_restart() {
 /// The title bar's toolbar: the vault's name and mark (the file's while locked), its icon (in
 /// the vault, last seen here while locked), the sidebar, the search, and Restart after an
 /// update locking the vault.
+#[test]
+fn a_bank_account_shows_its_details_and_links_its_cards() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let path = dir.path().join("bank.vault");
+    let app = AppWindow::new().unwrap();
+    let _controller = Controller::install(&app, path, Runner::Inline, None).unwrap();
+    type_into(&app, 0, PASSWORD);
+    type_into(&app, 1, PASSWORD);
+    app.invoke_create_vault();
+    app.set_onboarding_guard(3);
+    app.invoke_create_vault();
+    assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+    let _cleanup = ForgetOnDrop(app.get_vault_id().to_string());
+    app.set_kit_saved(true);
+    app.invoke_finish_onboarding();
+    assert_eq!(app.get_screen(), Screen::Vault);
+
+    // ---- a bank account (Brazil's): the bank named from its code, numbers in clear, Pix keys,
+    // the internet banking password; a card linked to it from both sides ----
+    app.invoke_new_item();
+    app.set_ed_kind(1);
+    app.set_ed_title("Debit card".into());
+    app.set_ed_card_number("4111 1111 1111 1111".into());
+    app.invoke_card_number_edited("4111 1111 1111 1111".into());
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(app.get_panel(), Panel::Detail, "{}", app.get_error_code());
+    assert_eq!(app.get_detail_card_account(), "", "not linked yet");
+    app.invoke_select_category(crate::view::CATEGORY_BANK);
+    app.invoke_new_item();
+    assert_eq!(app.get_ed_kind(), crate::view::EDITOR_BANK);
+    assert!(
+        app.get_ed_documents_br(),
+        "a Brazilian account to start with"
+    );
+    assert_eq!(
+        app.get_ed_id_fields().row_count(),
+        vault_core::bank::FIELDS.len()
+    );
+    app.set_ed_title("Main account".into());
+    app.set_ed_username("Test Holder".into());
+    app.invoke_field_edited(0, false, "341".into());
+    assert_eq!(
+        app.get_ed_id_fields().row_data(1).unwrap().value,
+        "Itaú Unibanco",
+        "named from its code"
+    );
+    app.invoke_field_edited(2, false, "0001-9".into());
+    app.invoke_field_edited(3, false, "12345-6".into());
+    app.invoke_field_edited(4, false, "Checking".into());
+    app.invoke_field_edited(5, false, "123".into());
+    app.set_ed_pix_keys("holder@example.invalid\n\n+55 11 90000-0000".into());
+    type_into(&app, 4, "bank-pass-1");
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(app.get_error_code(), 253, "not a CPF or a CNPJ");
+    app.invoke_field_edited(5, false, "529.982.247-25".into());
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(app.get_panel(), Panel::Detail, "{}", app.get_error_code());
+    assert_eq!(app.get_detail_kind(), 6);
+    assert_eq!(app.get_detail_username(), "Test Holder");
+    assert!(app.get_detail_has_password());
+    let blocks: Vec<_> = app.get_detail_bank_blocks().iter().collect();
+    assert_eq!(blocks.len(), 2, "two Pix keys");
+    assert!(
+        blocks[0].main && blocks[0].what == 3,
+        "the e-mail first, the main one"
+    );
+    let account: Vec<_> = app.get_detail_bank_account_rows().iter().collect();
+    assert_eq!(account[0].value, "Itaú Unibanco", "named from its code");
+    let numbers: Vec<_> = app.get_detail_bank_number_rows().iter().collect();
+    assert_eq!(numbers[2].value, "529.982.247-25", "the CPF in clear");
+    assert_eq!(blocks[1].what, 4, "a phone");
+    let fields: Vec<_> = app.get_detail_fields().iter().collect();
+    let conta = fields.iter().find(|f| f.code == 104).expect("the conta");
+    assert!(!conta.sensitive && conta.value == "12345-6", "in clear");
+    let cpf = fields.iter().find(|f| f.code == 112).expect("the CPF");
+    assert!(!cpf.sensitive && cpf.value == "529.982.247-25", "in clear");
+    assert!(!fields.iter().any(|f| f.label == "Account of"));
+    // Its bank's monogram in the list.
+    let row = (0..app.get_items().row_count())
+        .filter_map(|i| app.get_items().row_data(i))
+        .find(|row| row.title == "Main account")
+        .unwrap();
+    assert_eq!(row.initial, "IU");
+    assert_eq!(row.subtitle, "Itaú Unibanco · 0001-9 / 12345-6");
+    // A card linked from the account's page, then opened, then unlinked from its own page.
+    app.invoke_bank_link_search("debit".into());
+    assert!(app.get_detail_bank_linking());
+    assert_eq!(app.get_detail_bank_link_rows().row_count(), 1);
+    app.invoke_bank_card_link(0);
+    assert_eq!(app.get_detail_bank_cards().row_count(), 1);
+    app.invoke_bank_card_open(0);
+    assert_eq!(app.get_detail_title(), "Debit card");
+    assert_eq!(app.get_detail_card_account(), "Main account");
+    app.invoke_open_card_account();
+    assert_eq!(app.get_detail_title(), "Main account");
+    app.invoke_bank_card_open(0);
+    app.invoke_card_account_unlink();
+    assert_eq!(app.get_detail_card_account(), "");
+    // And linked again from the card's editor, which keeps it when the card is saved.
+    app.invoke_edit_item();
+    app.invoke_ed_card_account_search("main".into());
+    assert_eq!(app.get_ed_card_account_rows().row_count(), 1);
+    app.invoke_ed_card_account_pick(0);
+    assert_eq!(app.get_ed_card_account(), "Main account");
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(app.get_detail_card_account(), "Main account");
+    app.invoke_edit_item();
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(
+        app.get_detail_card_account(),
+        "Main account",
+        "kept on a save"
+    );
+    app.invoke_delete_item();
+    // The account's editor: its numbers as typed, its Pix keys one per line.
+    app.invoke_select_category(crate::view::CATEGORY_BANK);
+    let account = (0..app.get_items().row_count())
+        .find(|&i| app.get_items().row_data(i).unwrap().title == "Main account")
+        .unwrap();
+    app.invoke_select(i32::try_from(account).unwrap());
+    assert_eq!(
+        app.get_detail_bank_cards().row_count(),
+        0,
+        "the card is in the trash"
+    );
+    app.invoke_edit_item();
+    assert_eq!(app.get_ed_id_fields().row_data(3).unwrap().value, "12345-6");
+    assert_eq!(
+        app.get_ed_pix_keys(),
+        "holder@example.invalid\n+55 11 90000-0000"
+    );
+    // Another country's: an IBAN that can't be one is refused.
+    app.set_ed_documents_br(false);
+    app.invoke_field_edited(6, false, "DE89 3704 0044 0532 0130 01".into());
+    app.invoke_save_item();
+    yes_if_asked(&app);
+    assert_eq!(app.get_error_code(), 254);
+    app.invoke_lock();
+    assert!(app.get_ed_pix_keys().is_empty());
+    assert!(app.get_detail_bank_slip().first.is_empty());
+    assert_eq!(app.get_detail_bank_number_rows().row_count(), 0);
+}
+
 #[test]
 fn the_toolbar_shows_the_vault_and_keeps_its_choices_here() {
     use vault_sync_wire::releases::{

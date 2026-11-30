@@ -342,8 +342,9 @@ impl Controller {
         }
         // Every use asks, and the item lock has no Windows Hello here: the vault's quick
         // unlock key verifies the person (its prompt is Windows Hello all the same).
-        (state.settings.browser_always_asks && quick_unlock::is_enrolled(&id))
-            .then_some((verifier, id))
+        ((state.settings.browser_always_asks || request_type(asked) == "personal_fill")
+            && quick_unlock::is_enrolled(&id))
+        .then_some((verifier, id))
     }
 
     /// Whether the open vault would still ask the person before answering `asked`, as its
@@ -364,7 +365,9 @@ impl Controller {
         let still_verified = state
             .browser_verified_until
             .is_some_and(|until| Instant::now() < until);
-        if state.settings.browser_always_asks && !still_verified {
+        if (state.settings.browser_always_asks || request_type(asked) == "personal_fill")
+            && !still_verified
+        {
             return true;
         }
         if state.secrets_open {
@@ -712,6 +715,7 @@ impl Controller {
                 waiting,
                 hello: false,
                 // As when every use asks: Windows Hello verifies the person, opening nothing.
+                recently_verified: false,
                 always: true,
                 presence,
                 verified,
@@ -954,7 +958,10 @@ impl Controller {
                 return None;
             }
             let kind = request_type(request);
-            if !matches!(kind.as_str(), "logins" | "fill" | "card_fill" | "code") {
+            if !matches!(
+                kind.as_str(),
+                "logins" | "fill" | "personal_items" | "personal_fill" | "card_fill" | "code"
+            ) {
                 return None;
             }
             let url = serde_json::from_slice::<serde_json::Value>(request)
@@ -1014,7 +1021,8 @@ impl Controller {
         {
             return answer;
         }
-        let changes = changes_vault(&request_type(request));
+        let request_kind = request_type(request);
+        let changes = changes_vault(&request_kind);
         if changes && self.changed_outside() {
             self.set_error(error::CHANGED_OUTSIDE, "");
             self.notify_long(notice::NOT_SAVED, "");
@@ -1065,8 +1073,11 @@ impl Controller {
                 app_open: state.secrets_open && !one_use,
                 waiting,
                 hello,
+                recently_verified: still_verified,
                 always: state.settings.browser_always_asks && !still_verified,
-                presence,
+                presence: presence
+                    && (state.settings.browser_always_asks
+                        || matches!(request_kind.as_str(), "personal_fill" | "personal_items")),
                 verified,
                 keep_open: !one_use,
                 opened: false,
@@ -1094,7 +1105,10 @@ impl Controller {
             if kept_open {
                 state.secrets_open = true;
             }
-            if !one_use && right && state.settings.browser_always_asks {
+            if !one_use
+                && right
+                && (state.settings.browser_always_asks || request_kind == "personal_fill")
+            {
                 state.browser_verified_until = Some(
                     std::time::Instant::now()
                         + std::time::Duration::from_secs(u64::from(state.item_lock_open_for)),
@@ -1612,6 +1626,7 @@ struct AppGate<'a> {
     hello: bool,
     /// Every password, code or passkey asks for the person, each time (Settings).
     always: bool,
+    recently_verified: bool,
     /// Windows Hello can verify the person here (a key of this vault on this computer).
     presence: bool,
     /// Windows Hello verified the person for this very request.
@@ -1668,7 +1683,11 @@ impl Gate for AppGate<'_> {
     }
 
     fn hello(&self, vault: &Vault) -> bool {
-        (self.hello && vault.item_guard().encrypts()) || (self.always && self.presence)
+        (self.hello && vault.item_guard().encrypts()) || self.presence
+    }
+
+    fn recently_verified(&self) -> bool {
+        self.recently_verified
     }
 
     fn always(&self) -> bool {

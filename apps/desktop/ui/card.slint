@@ -3,6 +3,69 @@
 import { Theme } from "theme.slint";
 import { BrandMark } from "icons.slint";
 
+// A card drawn small, on its bank account's page: its face, its network, its number's last
+// four digits and its expiry (the same faces as `CardFace`'s).
+export component MiniCardFace inherits Rectangle {
+    in property <int> brand;
+    in property <string> tail;
+    in property <string> expiry;
+    in property <bool> expired;
+    in property <string> title;
+    width: 150px;
+    height: 94px;
+    border-radius: 9px;
+    background: root.brand == 1 ? @linear-gradient(135deg, #1D3F8F 0%, #2F66D0 100%)
+        : root.brand == 2 ? @linear-gradient(135deg, #2A2523 0%, #5A3B26 100%)
+        : root.brand == 3 ? @linear-gradient(135deg, #1F6C78 0%, #3FA2A8 100%)
+        : root.brand == 4 ? @linear-gradient(135deg, #1E1E22 0%, #3A3A44 100%)
+        : @linear-gradient(135deg, #243040 0%, #3A4A60 100%);
+    border-width: 1px;
+    border-color: #FFFFFF22;
+    clip: true;
+    accessible-role: image;
+    accessible-label: root.title;
+    // The chip.
+    Rectangle {
+        x: 12px;
+        y: 30px;
+        width: 22px;
+        height: 17px;
+        border-radius: 3px;
+        background: @linear-gradient(135deg, #E8C76A 0%, #B98E2C 100%);
+    }
+    BrandMark {
+        x: parent.width - self.width - 8px;
+        y: 6px;
+        brand: root.brand;
+        size: 34px;
+    }
+    Text {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 60px;
+        text: root.title;
+        font-size: 10px;
+        color: #FFFFFFB0;
+        overflow: elide;
+    }
+    Text {
+        x: 12px;
+        y: 54px;
+        text: root.tail;
+        font-family: Theme.mono-font;
+        font-size: 13px;
+        color: #FFFFFF;
+    }
+    Text {
+        x: 12px;
+        y: 74px;
+        text: root.expiry;
+        font-family: Theme.mono-font;
+        font-size: 10px;
+        color: root.expired ? #FFB0A8 : #FFFFFFB0;
+    }
+}
+
 // A card on its item page, drawn as the card itself: the chip, the contactless mark, the
 // network, the number (masked until its eye shows it), the name and the expiry; its back (the
 // stripe, the signature strip and the CVV) turns into view while the CVV is shown or copied.
