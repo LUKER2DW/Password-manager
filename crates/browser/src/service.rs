@@ -854,10 +854,18 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         }
         (
             Request::Code {
-                id, check, hello, ..
+                id,
+                check,
+                hello,
+                anyway,
+                ..
             },
             Some(origin),
         ) => {
+            // As for a password: a code is typed only once the person says "Fill anyway".
+            if !anyway && gate.untrusted(origin.as_str()) {
+                return error(ErrorCode::UntrustedCertificate).into();
+            }
             match read_login(vault, gate, &id, check, hello, |item| {
                 item_matches(&item.urls, &origin)
             }) {
@@ -1807,6 +1815,8 @@ mod tests {
         /// The window may list the whole vault; the pairing the requests come through.
         whole: bool,
         pairing: Option<[u8; 8]>,
+        /// The origin whose certificate Windows refused, if any.
+        untrusted: Option<String>,
     }
 
     impl TestGate {
@@ -1821,6 +1831,7 @@ mod tests {
                 held: Vec::new(),
                 whole: true,
                 pairing: None,
+                untrusted: None,
             }
         }
     }
@@ -1831,6 +1842,9 @@ mod tests {
         }
         fn pairing(&self) -> Option<[u8; 8]> {
             self.pairing
+        }
+        fn untrusted(&self, origin: &str) -> bool {
+            self.untrusted.as_deref() == Some(origin)
         }
         fn check(&self, _vault: &Vault) -> Check {
             self.kind
@@ -3115,6 +3129,35 @@ mod tests {
         assert!(ask(&mut held, json!({"type": "vault"})).is_none());
         assert!(ask(&mut held, json!({"type": "status"})).is_none());
         assert!(answer_generator(b"not json", &mut held).is_none());
+    }
+
+    #[test]
+    fn a_code_waits_for_fill_anyway_where_the_certificate_is_refused() {
+        let (mut vault, _, _) = vault();
+        let mut mail = ItemData::login("Mail", "me", "mail-secret", "https://mail.example");
+        mail.totp = "otpauth://totp/Mail:me?secret=JBSWY3DPEHPK3PXP&issuer=Mail".into();
+        let id = vault.add_item(&mail).unwrap().to_hex();
+        let mut gate = TestGate::new(Check::Pin);
+        gate.untrusted = Some("https://mail.example".into());
+        let code = |anyway: bool| json!({"type": "code", "url": "https://mail.example/2fa", "id": id, "anyway": anyway});
+        // Neither the password nor the code before the person says so.
+        let (refused, _) = ask_with(Some(&mut vault), &mut gate, code(false));
+        assert_eq!(refused["code"], "untrusted_certificate", "{refused}");
+        assert!(refused.get("check").is_none() || refused["check"].is_null());
+        let (refused, _) = ask_with(
+            Some(&mut vault),
+            &mut gate,
+            json!({"type": "fill", "url": "https://mail.example/", "id": id}),
+        );
+        assert_eq!(refused["code"], "untrusted_certificate");
+        // "Fill anyway": the code comes.
+        let (filled, _) = ask_with(Some(&mut vault), &mut gate, code(true));
+        assert_eq!(filled["type"], "code", "{filled}");
+        assert_eq!(filled["origin"], "https://mail.example");
+        // Another site's refused certificate changes nothing here.
+        gate.untrusted = Some("https://other.example".into());
+        let (filled, _) = ask_with(Some(&mut vault), &mut gate, code(false));
+        assert_eq!(filled["type"], "code", "{filled}");
     }
 
     #[test]

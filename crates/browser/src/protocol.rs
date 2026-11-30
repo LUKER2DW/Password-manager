@@ -124,7 +124,9 @@ pub enum Request {
         anyway: bool,
     },
     /// The current one-time code of login `id`, to type into the page at `url`. Refused
-    /// unless the login is saved for that page's origin, as for [`Request::Fill`].
+    /// unless the login is saved for that page's origin, as for [`Request::Fill`], and, on a
+    /// site whose certificate Windows refused, until the person fills anyway (`anyway`): a
+    /// page in the middle relays a code as it is typed.
     Code {
         url: String,
         id: String,
@@ -132,6 +134,8 @@ pub enum Request {
         check: Option<Secret>,
         #[serde(default)]
         hello: bool,
+        #[serde(default)]
+        anyway: bool,
     },
     /// The logins the extension's own window lists: who and where, never a password. Only the
     /// logins of the open page `url` (S18), unless the person let the window list the whole
