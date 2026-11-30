@@ -116,3 +116,6 @@ $sorted = $banks.Keys | Sort-Object -Culture '' | ForEach-Object { "$_`t$($banks
 $path = Join-Path $data 'banks-br.txt'
 [System.IO.File]::WriteAllText($path, ((($notice + $sorted) -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
 Write-Host "banks-br.txt: $($banks.Count) banks"
+
+# The website icons' fallback marks (Simple Icons).
+& (Join-Path $PSScriptRoot 'brand-marks.ps1')
