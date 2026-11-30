@@ -24,8 +24,24 @@ const say = (id, text, bad) => {
   out.className = "out" + (bad ? " warn" : "");
 };
 
-if (!window.isSecureContext || !window.PublicKeyCredential) {
-  document.getElementById("insecure").hidden = false;
+{
+  const address = /^[0-9.]+$/.test(location.hostname) || location.hostname.includes(":");
+  const why = !window.isSecureContext || location.protocol !== "https:"
+    ? "it isn't HTTPS."
+    : address
+      ? "an address is never a passkey's site; use the host name."
+      : !window.PublicKeyCredential
+        ? "this browser has no passkeys here."
+        : "";
+  if (why) {
+    document.getElementById("why").textContent = why;
+    document.getElementById("insecure").hidden = false;
+    fetch("/api/info").then((r) => r.json()).then((info) => {
+      const host = (info.trusted_names || [])[0];
+      if (host) document.getElementById("fix").href = `https://${host}:${location.port || 443}/passkeys.html`;
+      if (host) document.getElementById("fix").textContent = `Open it on ${host}`;
+    });
+  }
 }
 
 document.getElementById("register").addEventListener("click", async () => {

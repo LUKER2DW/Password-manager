@@ -113,3 +113,11 @@ th { color: var(--muted); font-weight: 500; width: 40%; }
 .out { white-space: pre-wrap; font-size: 0.85rem; }
 dialog { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); max-width: 420px; width: 90%; }
 dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.good-text { color: var(--good); }
+.bad-text { color: var(--bad); }
+.qr-box { background: #fff; border-radius: 8px; padding: 8px; width: 232px; margin: 12px 0; }
+.qr { display: block; width: 216px; height: 216px; }
+.steps { padding-left: 1.2em; }
+.steps li { margin: 4px 0; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; padding: 4px 14px 12px; }
+legend { color: var(--muted); font-size: 0.9rem; padding: 0 6px; }

@@ -18,6 +18,8 @@ hand. Every account here is a test account; type nothing real.</p>
 <tr><th>demo@example.com</th><td class="mono">test-password-1</td></tr>
 <tr><th>totp-demo</th><td><span class="mono">test-password-2</span>, then a one-time code from the
 setup key <span class="mono">JBSWY3DPEHPK3PXP</span></td></tr>
+<tr><th>needs-2fa@example.com</th><td><span class="mono">test-password-3</span>; the first sign-in
+makes you set up two-step verification with a QR code</td></tr>
 </table>
 <p class="note">New accounts come from <a href="/signup.html">Sign up</a>. Passwords are kept
 hashed; the list of names is at <a href="/api/accounts">/api/accounts</a>.</p>
@@ -29,8 +31,9 @@ hashed; the list of names is at <a href="/api/accounts">/api/accounts</a>.</p>
 <a class="tile" href="/login-two-step.html"><b>Two steps</b><span>The username first, the password on the next page</span></a>
 <a class="tile" href="/login-js.html"><b>No form</b><span>Fields outside a form, sent by script</span></a>
 <a class="tile" href="/login-modal.html"><b>In a dialog</b><span>The form opens in a dialog over the page</span></a>
-<a class="tile" href="/otp.html"><b>One-time codes</b><span>A code field, six boxes, the code on its own page</span></a>
-<a class="tile" href="/passkeys.html"><b>Passkeys</b><span>Create one, sign in with it, the passkey in the username field</span></a>
+<a class="tile" href="/otp.html"><b>One-time codes</b><span>A code field, six boxes, the code on its own page, a sign-in that makes you add two-step</span></a>
+<a class="tile" href="/2fa-check"><b>Check an authenticator</b><span>Scan a QR code, type the codes it makes, see if each is right, late or early</span></a>
+<a class="tile" href="/passkeys.html"><b>Passkeys</b><span>Create one, sign in with it, the passkey in the username field (needs the trusted host name)</span></a>
 </div>
 
 <h2>Accounts</h2>
@@ -39,11 +42,18 @@ hashed; the list of names is at <a href="/api/accounts">/api/accounts</a>.</p>
 <a class="tile" href="/change-password.html"><b>Change password</b><span>Current, new and confirmation (also at /.well-known/change-password)</span></a>
 </div>
 
-<h2>Details</h2>
+<h2>Contact and identity</h2>
 <div class="grid">
-<a class="tile" href="/identity.html"><b>Identity and address</b><span>Name, documents (CPF, RG), phone, address with CEP</span></a>
+<a class="tile" href="/identity.html"><b>Contact and address</b><span>Name, email, phone, birth date, address with CEP, work</span></a>
+<a class="tile" href="/documents.html"><b>Identity documents</b><span>CPF, RG, título, SUS, driver's licence (CNH), identity card, passport</span></a>
+<a class="tile" href="/travel.html"><b>Travel and vehicles</b><span>Known traveller and redress numbers; plate, RENAVAM, VIN, make and model</span></a>
+</div>
+
+<h2>Payments</h2>
+<div class="grid">
 <a class="tile" href="/card.html"><b>Payment card</b><span>Number, name, expiry (one field and split), security code, billing address</span></a>
 <a class="tile" href="/card-frames.html"><b>Card in frames</b><span>The card fields in frames of another origin, as payment pages do</span></a>
+<a class="tile" href="/payments.html"><b>Bank accounts and loyalty</b><span>IBAN and BIC, agência and conta, Pix key, loyalty and frequent-flyer numbers</span></a>
 </div>
 
 <h2>Tricky pages</h2>
@@ -52,14 +62,16 @@ hashed; the list of names is at <a href="/api/accounts">/api/accounts</a>.</p>
 <a class="tile" href="/overlay.html"><b>Covered page</b><span>A see-through layer over the page, to check clicks reach only what is seen</span></a>
 </div>
 
-<h2>The same site two ways</h2>
+<h2>The same site three ways</h2>
 <table>
 <tr><th>http://…</th><td>Plain HTTP: no encryption, the warnings for sites without HTTPS</td></tr>
-<tr><th>https://…</th><td>The same address and port with HTTPS and a self-signed certificate: the
-warning for an untrusted certificate</td></tr>
+<tr><th>https://<i>address</i>…</th><td>HTTPS with a certificate nobody trusts: the warning for an
+untrusted certificate</td></tr>
+<tr><th>https://<i>host name</i>…</th><td>HTTPS with the site's certificate for its name, trusted once you
+<a href="/trust.html">install it</a>: no warning, and passkeys work</td></tr>
 </table>
-<p class="note">The line at the top of each page says which one you are on and links to the other.
-The card frames come from the site's other name (an address and a host name), another origin.</p>
+<p class="note">The line at the top of each page says which one you are on and links to the others.
+The card frames come from the site's other name, another origin.</p>
 </main>
 <script src="/scheme.js"></script>
 </body>

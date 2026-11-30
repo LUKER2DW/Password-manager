@@ -8,6 +8,7 @@
 FROM python:3.13-alpine
 RUN apk add --no-cache openssl
 COPY serve.py start.sh /app/
+COPY vendor /app/vendor
 COPY site /app/site
 # A copy made on Windows may carry CRLF line ends, which a shell script can't start with.
 RUN sed -i 's/\r$//' /app/start.sh && chmod 0755 /app/start.sh && chmod -R a+rX /app

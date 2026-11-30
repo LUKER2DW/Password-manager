@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Travel and vehicles · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Travel and vehicles</h1>
+<p class="lead">A flight check-in asks for a traveller's numbers; a car rental, a parking app
+or an insurance quote asks for a vehicle's. Test values only (a VIN that passes the check:
+<span class="mono">1M8GDM9AXKP042788</span>).</p>
+
+<form class="card" method="post" action="/details">
+<fieldset>
+<legend>Traveller</legend>
+<div class="row">
+<label>First name
+<input name="given-name" autocomplete="given-name">
+</label>
+<label>Last name
+<input name="family-name" autocomplete="family-name">
+</label>
+</div>
+<div class="row">
+<label>Known traveller number (KTN)
+<input name="known-traveler-number" id="ktn" maxlength="10">
+</label>
+<label>Redress number
+<input name="redress-number" maxlength="13">
+</label>
+</div>
+<div class="row">
+<label>Passport number
+<input name="passport-number">
+</label>
+<label>Passport expiry
+<input type="date" name="passport-expiry">
+</label>
+</div>
+<div class="row">
+<label>Email
+<input type="email" name="email" autocomplete="email">
+</label>
+<label>Mobile
+<input type="tel" name="tel" autocomplete="tel">
+</label>
+</div>
+</fieldset>
+<button>Check in</button>
+</form>
+
+<form class="card" method="post" action="/details">
+<fieldset>
+<legend>Vehicle</legend>
+<div class="row">
+<label>Licence plate (placa)
+<input name="license-plate" id="plate" placeholder="ABC1D23" maxlength="8">
+</label>
+<label>RENAVAM
+<input name="renavam" inputmode="numeric" maxlength="11">
+</label>
+</div>
+<label>VIN / chassi
+<input name="vin" id="vin" maxlength="17">
+</label>
+<div class="row">
+<label>Make
+<input name="vehicle-make" placeholder="Fiat">
+</label>
+<label>Model
+<input name="vehicle-model" placeholder="Argo">
+</label>
+<label>Year
+<input name="vehicle-year" inputmode="numeric" maxlength="4">
+</label>
+</div>
+<div class="row">
+<label>Colour
+<input name="vehicle-color">
+</label>
+<label>Owner
+<input name="vehicle-owner" autocomplete="name">
+</label>
+</div>
+</fieldset>
+<button>Get a quote</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

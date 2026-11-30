@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trust this site · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Trust this site's certificate</h1>
+<p class="lead">Browsers allow passkeys only on a host name (never an address like
+<span class="mono">192.168.…</span>) with a certificate they trust. This site has a second
+certificate for its host names alone; install it as trusted on your computer and the site
+opens there without a warning, passkeys included.</p>
+
+<div class="card">
+<h2>What it changes</h2>
+<table>
+<tr><th>https://<span id="host">its host name</span>:<span class="port"></span></th><td>Trusted once installed: no warning, passkeys work</td></tr>
+<tr><th>https://<span id="address">its address</span>:<span class="port"></span></th><td>Stays untrusted: the warning for an untrusted certificate</td></tr>
+<tr><th>http://…</th><td>No HTTPS at all</td></tr>
+</table>
+<p class="note">The certificate is not an authority (CA:FALSE): trusting it can't make any
+other certificate trusted; it vouches for this site's host names and nothing else. Its key
+stays on the server running the site. Remove it when you stop testing.</p>
+</div>
+
+<div class="card">
+<h2>Install it on Windows</h2>
+<ol class="steps">
+<li><a id="download" href="/trust/certificate.crt">Download the certificate</a> and open it.</li>
+<li>Install Certificate… → Current User → "Place all certificates in the following store" →
+Browse → <b>Trusted Root Certification Authorities</b> → Finish, and confirm.</li>
+<li>Close every browser window, then open the site by its host name.</li>
+</ol>
+<p class="note">To remove it: <span class="mono">certmgr.msc</span> → Trusted Root
+Certification Authorities → Certificates → the site's name → Delete. On a phone: Settings →
+Security → Encryption &amp; credentials → Install a certificate → CA certificate.</p>
+<p class="warn" id="none" hidden>This site was started without a certificate to trust (no host
+name in its names).</p>
+</div>
+</main>
+<script src="/scheme.js"></script>
+<script>
+fetch("/api/info").then((r) => r.json()).then((info) => {
+  for (const port of document.querySelectorAll(".port")) port.textContent = location.port || "443";
+  const host = (info.trusted_names || [])[0];
+  const address = (info.aliases || []).find((a) => /^[0-9.]+$/.test(a));
+  if (host) document.getElementById("host").textContent = host;
+  if (address) document.getElementById("address").textContent = address;
+  if (!info.trusted_certificate) {
+    document.getElementById("none").hidden = false;
+    document.getElementById("download").removeAttribute("href");
+  }
+});
+</script>
+</body>
+</html>

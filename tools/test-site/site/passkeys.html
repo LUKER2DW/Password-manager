@@ -10,10 +10,13 @@
 <main class="narrow">
 <p class="crumbs"><a href="/">Test site</a></p>
 <h1>Passkeys</h1>
-<p class="lead">Browsers allow passkeys only on HTTPS with a certificate they trust (or on
-<span class="mono">localhost</span>): with a self-signed certificate they refuse, which is
-itself worth seeing. The site checks the challenge and the origin, not the signature.</p>
-<p class="warn" id="insecure" hidden>This page isn't a secure context here: passkeys won't work.</p>
+<p class="lead">Browsers allow passkeys only on a <b>host name</b> (never an address such as
+<span class="mono">192.168.…</span>: "This is an invalid domain") over HTTPS with a certificate
+they <b>trust</b>. Open this page by the site's host name after
+<a href="/trust.html">installing its certificate</a>. The site checks the challenge and the
+origin, not the signature.</p>
+<p class="warn" id="insecure" hidden>This page can't use passkeys as it was opened:
+<span id="why"></span> <a id="fix" href="/trust.html">How to fix it</a></p>
 
 <div class="card">
 <h2>Create a passkey</h2>

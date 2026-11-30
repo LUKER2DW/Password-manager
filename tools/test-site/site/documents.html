@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Identity documents · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Identity documents</h1>
+<p class="lead">Driver's licence, identity card and passport, as sign-up, rental and travel
+sites ask for them. There are no standard <code>autocomplete</code> names for documents: a
+manager has to read the names and labels, and never put a CPF where an RG goes. Test values
+only.</p>
+
+<form class="card" method="post" action="/details">
+<fieldset>
+<legend>Brazilian documents</legend>
+<div class="row">
+<label>CPF
+<input name="cpf" id="cpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14">
+</label>
+<label>RG
+<input name="rg" id="rg" placeholder="MG-00.000.000">
+</label>
+</div>
+<div class="row">
+<label>Órgão emissor
+<input name="rg-orgao" placeholder="SSP">
+</label>
+<label>UF do RG
+<input name="rg-uf" maxlength="2">
+</label>
+<label>Data de emissão
+<input type="date" name="rg-emissao">
+</label>
+</div>
+<div class="row">
+<label>Título de eleitor
+<input name="titulo-eleitor" inputmode="numeric">
+</label>
+<label>Zona
+<input name="zona" inputmode="numeric" maxlength="4">
+</label>
+<label>Seção
+<input name="secao" inputmode="numeric" maxlength="4">
+</label>
+</div>
+<label>Cartão do SUS
+<input name="cns" inputmode="numeric" maxlength="18">
+</label>
+</fieldset>
+
+<fieldset>
+<legend>Driver's licence</legend>
+<div class="row">
+<label>Licence number (CNH)
+<input name="drivers-license" id="drivers-license" inputmode="numeric">
+</label>
+<label>Category
+<select name="license-category">
+<option value="">—</option><option>A</option><option>B</option><option>AB</option>
+<option>C</option><option>D</option><option>E</option>
+</select>
+</label>
+</div>
+<div class="row">
+<label>Issued on
+<input type="date" name="license-issued">
+</label>
+<label>Valid until
+<input type="date" name="license-expiry">
+</label>
+<label>Issuing state
+<input name="license-state" maxlength="2">
+</label>
+</div>
+</fieldset>
+
+<fieldset>
+<legend>Identity card</legend>
+<div class="row">
+<label>ID card number
+<input name="id-card-number">
+</label>
+<label>Issuing country
+<select name="id-card-country" autocomplete="country">
+<option value="">—</option><option value="BR">Brazil</option><option value="PT">Portugal</option>
+<option value="US">United States</option>
+</select>
+</label>
+</div>
+<div class="row">
+<label>Issued on
+<input type="date" name="id-card-issued">
+</label>
+<label>Expires on
+<input type="date" name="id-card-expiry">
+</label>
+</div>
+</fieldset>
+
+<fieldset>
+<legend>Passport</legend>
+<div class="row">
+<label>Passport number
+<input name="passport-number" id="passport">
+</label>
+<label>Nationality
+<input name="nationality">
+</label>
+</div>
+<div class="row">
+<label>Issuing country
+<select name="passport-country">
+<option value="">—</option><option value="BR">Brazil</option><option value="PT">Portugal</option>
+<option value="US">United States</option>
+</select>
+</label>
+<label>Issued on
+<input type="date" name="passport-issued">
+</label>
+<label>Expires on
+<input type="date" name="passport-expiry">
+</label>
+</div>
+<div class="row">
+<label>Surname (as on the passport)
+<input name="passport-surname" autocomplete="family-name">
+</label>
+<label>Given names
+<input name="passport-given" autocomplete="given-name">
+</label>
+</div>
+<label>Birth date
+<input type="date" name="bday" autocomplete="bday">
+</label>
+</fieldset>
+<button>Send (shows what was filled)</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

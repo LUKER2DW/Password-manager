@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank accounts and loyalty · Test site</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="narrow">
+<p class="crumbs"><a href="/">Test site</a></p>
+<h1>Bank accounts and loyalty cards</h1>
+<p class="lead">Payments beyond cards: an IBAN for a transfer, a Brazilian account and Pix key,
+a loyalty or frequent-flyer number. Cards are on <a href="/card.html">Payment card</a>. Test
+values only (an IBAN that passes the check: <span class="mono">DE89 3704 0044 0532 0130 00</span>).</p>
+
+<form class="card" method="post" action="/details">
+<fieldset>
+<legend>IBAN transfer</legend>
+<label>Account holder
+<input name="account-holder" autocomplete="name">
+</label>
+<label>IBAN
+<input name="iban" id="iban" placeholder="DE00 0000 0000 0000 0000 00" maxlength="42">
+</label>
+<div class="row">
+<label>BIC / SWIFT
+<input name="bic" maxlength="11">
+</label>
+<label>Bank
+<input name="bank-name">
+</label>
+</div>
+</fieldset>
+
+<fieldset>
+<legend>Conta bancária (Brasil)</legend>
+<div class="row">
+<label>Banco
+<select name="banco">
+<option value="">—</option><option value="001">001 · Banco do Brasil</option>
+<option value="033">033 · Santander</option><option value="104">104 · Caixa</option>
+<option value="237">237 · Bradesco</option><option value="260">260 · Nu Pagamentos</option>
+<option value="341">341 · Itaú</option>
+</select>
+</label>
+<label>Tipo
+<select name="tipo-conta">
+<option value="">—</option><option>Corrente</option><option>Poupança</option><option>Pagamento</option>
+</select>
+</label>
+</div>
+<div class="row">
+<label>Agência
+<input name="agencia" inputmode="numeric" maxlength="6">
+</label>
+<label>Conta
+<input name="conta" inputmode="numeric" maxlength="14">
+</label>
+<label>Dígito
+<input name="digito" maxlength="2">
+</label>
+</div>
+<div class="row">
+<label>CPF do titular
+<input name="cpf-titular" inputmode="numeric" placeholder="000.000.000-00" maxlength="14">
+</label>
+<label>Chave Pix
+<input name="chave-pix" placeholder="CPF, e-mail, telefone ou aleatória">
+</label>
+</div>
+</fieldset>
+
+<fieldset>
+<legend>US account</legend>
+<div class="row">
+<label>Routing number
+<input name="routing-number" inputmode="numeric" maxlength="9">
+</label>
+<label>Account number
+<input name="account-number" inputmode="numeric">
+</label>
+</div>
+</fieldset>
+<button>Send (shows what was filled)</button>
+</form>
+
+<form class="card" method="post" action="/details">
+<fieldset>
+<legend>Loyalty card</legend>
+<div class="row">
+<label>Programme
+<input name="loyalty-program" placeholder="Supermarket club">
+</label>
+<label>Member number
+<input name="loyalty-number" id="loyalty" inputmode="numeric">
+</label>
+</div>
+<label>Name on the card
+<input name="loyalty-name" autocomplete="name">
+</label>
+</fieldset>
+<fieldset>
+<legend>Frequent flyer</legend>
+<div class="row">
+<label>Airline programme
+<select name="ffp-program">
+<option value="">—</option><option>LATAM Pass</option><option>Smiles</option><option>TudoAzul</option>
+</select>
+</label>
+<label>Frequent flyer number
+<input name="frequent-flyer-number" inputmode="numeric">
+</label>
+</div>
+</fieldset>
+<button>Send</button>
+</form>
+</main>
+<script src="/scheme.js"></script>
+</body>
+</html>

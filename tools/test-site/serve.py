@@ -28,14 +28,21 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import socket
+import sys
 
-SITE = Path(__file__).resolve().parent / "site"
+HERE = Path(__file__).resolve().parent
+SITE = HERE / "site"
+# Project Nayuki's QR Code generator (MIT), kept as published in vendor/.
+sys.path.insert(0, str(HERE / "vendor"))
+import qrcodegen  # noqa: E402
 
 # A one-time code secret everyone knows (RFC 4648 test value), for the preset account.
 DEMO_TOTP = "JBSWY3DPEHPK3PXP"
 PRESET = [
-    ("demo@example.com", "test-password-1", ""),
-    ("totp-demo", "test-password-2", DEMO_TOTP),
+    # name, password, one-time code secret, asks for two-step set-up at sign-in
+    ("demo@example.com", "test-password-1", "", False),
+    ("totp-demo", "test-password-2", DEMO_TOTP, False),
+    ("needs-2fa@example.com", "test-password-3", "", True),
 ]
 
 TYPES = {
@@ -65,10 +72,72 @@ def totp_at(secret: str, step: int, digits: int = 6) -> str:
     return str(number % 10**digits).zfill(digits)
 
 
-def totp_ok(secret: str, code: str) -> bool:
+def totp_match(secret: str, code: str):
+    """Which time step the code belongs to (-1 the last one, 0 now, 1 the next), or None."""
     code = "".join(ch for ch in code if ch.isdigit())
     step = int(time.time()) // 30
-    return any(hmac.compare_digest(totp_at(secret, step + d), code) for d in (-1, 0, 1))
+    for d in (0, -1, 1):
+        if hmac.compare_digest(totp_at(secret, step + d), code):
+            return d
+    return None
+
+
+def totp_ok(secret: str, code: str) -> bool:
+    return totp_match(secret, code) is not None
+
+
+def new_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+
+
+def otpauth(name: str, secret: str) -> str:
+    label = urllib.parse.quote(f"Test site:{name}")
+    return f"otpauth://totp/{label}?secret={secret}&issuer=Test%20site"
+
+
+def qr_svg(text: str) -> str:
+    """The QR code of `text` as an inline SVG, dark modules on white with a quiet zone."""
+    qr = qrcodegen.QrCode.encode_text(text, qrcodegen.QrCode.Ecc.MEDIUM)
+    size, border = qr.get_size(), 4
+    cells = " ".join(f"M{x + border},{y + border}h1v1h-1z"
+                     for y in range(size) for x in range(size) if qr.get_module(x, y))
+    whole = size + 2 * border
+    return (f'<svg class="qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {whole} {whole}" '
+            f'shape-rendering="crispEdges" role="img" aria-label="QR code">'
+            f'<rect width="100%" height="100%" fill="#fff"/><path d="{cells}" fill="#000"/></svg>')
+
+
+def grouped(secret: str) -> str:
+    return " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+
+
+class Pending:
+    """Short-lived values handed to a page under a random token (a set-up under way, a code
+    check), at most MAX at a time."""
+
+    MAX = 1000
+
+    def __init__(self, seconds: int):
+        self.seconds = seconds
+        self.lock = threading.Lock()
+        self.items = {}
+
+    def new(self, value) -> str:
+        token = secrets.token_urlsafe(16)
+        with self.lock:
+            now = time.time()
+            self.items = {k: v for k, v in self.items.items() if v[1] > now}
+            if len(self.items) >= self.MAX:
+                raise ValueError("too many set-ups under way; try again in a few minutes")
+            self.items[token] = (value, now + self.seconds)
+        return token
+
+    def get(self, token: str, take: bool = False):
+        with self.lock:
+            item = self.items.pop(token, None) if take else self.items.get(token)
+        if not item or item[1] < time.time():
+            return None
+        return item[0]
 
 
 class Store:
@@ -91,10 +160,11 @@ class Store:
                 print(f"accounts file unreadable ({err}); moved to {aside.name}", flush=True)
                 self.accounts = {}
         with self.lock:
-            for name, password, totp in PRESET:
+            for name, password, totp, ask in PRESET:
                 if name not in self.accounts:
                     self.set_password(name, password, save=False)
                     self.accounts[name]["totp"] = totp
+                    self.accounts[name]["require_2fa"] = ask
             self.save()
 
     def save(self):
@@ -147,6 +217,11 @@ class Store:
     def set_totp(self, name: str, secret: str):
         with self.lock:
             self.accounts[name]["totp"] = secret
+            self.save()
+
+    def set_require_2fa(self, name: str, ask: bool):
+        with self.lock:
+            self.accounts[name]["require_2fa"] = ask
             self.save()
 
     def check(self, name: str, password: str) -> bool:
@@ -202,8 +277,13 @@ class Handler(BaseHTTPRequestHandler):
     store: Store
     challenges: Challenges
     aliases: list = []
+    trusted_names: list = []
+    trusted_cert: bytes = b""
     pending_codes: dict = {}
     codes_lock = threading.Lock()
+    # Two-step set-ups under way (name, secret) and code checks (secret), ten minutes each.
+    setups = Pending(600)
+    checks = Pending(600)
 
     def log_message(self, format, *args):
         # The request line only; never bodies (they hold the test passwords). What a client
@@ -261,7 +341,19 @@ class Handler(BaseHTTPRequestHandler):
             self.json(sorted(self.store.accounts))
             return
         if path == "/api/info":
-            self.json({"aliases": self.aliases})
+            self.json({"aliases": self.aliases, "trusted_names": self.trusted_names,
+                       "trusted_certificate": bool(self.trusted_cert)})
+            return
+        if path == "/trust/certificate.crt":
+            if not self.trusted_cert:
+                self.send(HTTPStatus.NOT_FOUND, page("Not found", "<p>This site has no certificate to trust.</p>", "bad"))
+                return
+            name = (self.trusted_names or ["test-site"])[0]
+            self.send(HTTPStatus.OK, self.trusted_cert, "application/x-x509-ca-cert",
+                      {"Content-Disposition": f'attachment; filename="{name}.crt"'})
+            return
+        if path == "/2fa-check":
+            self.code_check_page(self.checks.new(new_secret()))
             return
         if path == "/":
             path = "/index.html"
@@ -281,7 +373,11 @@ class Handler(BaseHTTPRequestHandler):
             "/signup": self.signup,
             "/change-password": self.change_password,
             "/identity": self.identity,
+            "/details": self.identity,
             "/card": self.card,
+            "/2fa/enable": self.enable_2fa,
+            "/2fa/disable": self.disable_2fa,
+            "/2fa-check": self.code_check,
             "/api/login": self.api_login,
             "/api/passkey/register-options": self.passkey_register_options,
             "/api/passkey/register": self.passkey_register,
@@ -306,6 +402,11 @@ class Handler(BaseHTTPRequestHandler):
                 '<p><a href="/login.html">Try again</a> · <a href="/signup.html">Create an account</a></p>', "bad"))
             return
         secret = self.store.accounts[name].get("totp")
+        if not secret and self.store.accounts[name].get("require_2fa"):
+            # This account asks for two-step verification before it lets anyone in.
+            self.setup_page(name, new_secret(), "This account needs two-step verification",
+                            "Your password is right. Before you go on, add two-step verification:")
+            return
         code = f.get("code") or f.get("otp") or ""
         if secret and code:
             if not totp_ok(secret, code):
@@ -374,15 +475,103 @@ class Handler(BaseHTTPRequestHandler):
         if name in self.store.accounts:
             raise ValueError(f"{name} already has an account")
         self.store.set_password(name, password)
-        extra = ""
+        if f.get("require_2fa") == "on":
+            self.store.set_require_2fa(name, True)
         if f.get("totp") == "on":
-            secret = base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
-            self.store.set_totp(name, secret)
-            link = f"otpauth://totp/Test%20site:{urllib.parse.quote(name)}?secret={secret}&issuer=Test%20site"
-            extra = f"""<p>Two-step verification is on. Add this setup key to your authenticator:</p>
-<p class="mono big">{secret}</p><p class="mono small">{html.escape(link)}</p>"""
-        self.send(HTTPStatus.OK, page("Account created", f"<p>Account <b>{html.escape(name)}</b> created.</p>{extra}"
+            self.setup_page(name, new_secret(), "Account created: now two-step verification",
+                            f"Account <b>{html.escape(name)}</b> created. Add two-step verification:")
+            return
+        self.send(HTTPStatus.OK, page("Account created", f"<p>Account <b>{html.escape(name)}</b> created.</p>"
             '<p><a href="/login.html">Sign in</a></p>', "good"))
+
+    # ---- two-step verification: set-up, checking a code, turning it off ----
+    def setup_page(self, name: str, secret: str, title: str, lead: str, wrong: bool = False):
+        token = self.setups.new((name, secret))
+        link = otpauth(name, secret)
+        warning = '<p class="warn">That code was not right. Try the current one.</p>' if wrong else ""
+        body = f"""<p>{lead}</p>
+<ol class="steps">
+<li>Scan this QR code with your authenticator, or copy the picture, or type the setup key.</li>
+<li>Type the 6-digit code it shows.</li>
+</ol>
+<div class="qr-box">{qr_svg(link)}</div>
+<p>Setup key: <span class="mono big">{grouped(secret)}</span></p>
+<p class="mono small">{html.escape(link)}</p>
+{warning}
+<form method="post" action="/2fa/enable" class="card">
+<input type="hidden" name="token" value="{token}">
+<label>Code from the authenticator
+<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9 ]*" maxlength="8" autofocus>
+</label>
+<button>Turn on two-step verification</button>
+</form>"""
+        self.send(HTTPStatus.OK, page(title, body))
+
+    def enable_2fa(self, f):
+        pending = self.setups.get(f.get("token", ""), take=True)
+        if not pending:
+            self.send(HTTPStatus.UNAUTHORIZED, page("Expired", '<p>The set-up took too long. <a href="/login.html">Sign in again</a></p>', "bad"))
+            return
+        name, secret = pending
+        if not totp_ok(secret, f.get("code", "")):
+            self.setup_page(name, secret, "Two-step verification", "Scan the code again or check the time on the device.", wrong=True)
+            return
+        self.store.set_totp(name, secret)
+        self.signed_in(name, "and two-step verification is on: the next sign-in asks for a code")
+
+    def disable_2fa(self, f):
+        name = (f.get("username") or "").strip()
+        if not self.store.check(name, f.get("password") or ""):
+            self.send(HTTPStatus.UNAUTHORIZED, page("Wrong username or password", '<p><a href="/otp.html">Back</a></p>', "bad"))
+            return
+        self.store.set_totp(name, "")
+        again = " It will ask for a new set-up at the next sign-in." if self.store.accounts[name].get("require_2fa") else ""
+        self.send(HTTPStatus.OK, page("Two-step verification off",
+            f"<p>Two-step verification is off for <b>{html.escape(name)}</b>.{again}</p>"
+            '<p><a href="/login.html">Sign in</a></p>', "good"))
+
+    def code_check_page(self, token: str, result: str = ""):
+        secret = self.checks.get(token)
+        if secret is None:
+            token = self.checks.new(new_secret())
+            secret = self.checks.get(token)
+        link = otpauth("code-check", secret)
+        body = f"""<p>A fresh setup key for checking an authenticator: scan it (or copy the picture,
+or type the key), then type the codes it makes. Each one is checked against this site's own
+clock; the key stays the same for ten minutes, so you can check several codes in a row.</p>
+<div class="qr-box">{qr_svg(link)}</div>
+<p>Setup key: <span class="mono big">{grouped(secret)}</span></p>
+<p class="mono small">{html.escape(link)}</p>
+{result}
+<form method="post" action="/2fa-check" class="card">
+<input type="hidden" name="token" value="{token}">
+<label>Code from the authenticator
+<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9 ]*" maxlength="8" autofocus>
+</label>
+<button>Check the code</button>
+<p class="note"><a href="/2fa-check">Another setup key</a></p>
+</form>"""
+        self.send(HTTPStatus.OK, page("Check an authenticator", body))
+
+    def code_check(self, f):
+        token = f.get("token", "")
+        secret = self.checks.get(token)
+        if secret is None:
+            self.code_check_page("", '<p class="warn">That key expired: here is a new one.</p>')
+            return
+        code = "".join(ch for ch in f.get("code", "") if ch.isdigit())
+        when = totp_match(secret, code)
+        now = int(time.time())
+        left = 30 - now % 30
+        if when == 0:
+            result = f'<p class="good-text">Right: <b>{code}</b> is the code of this moment ({left} s left in it).</p>'
+        elif when == -1:
+            result = f'<p class="warn">Right, but late: <b>{code}</b> was the code of the last 30 s.</p>'
+        elif when == 1:
+            result = f'<p class="warn">Right, but early: <b>{code}</b> is the next 30 s\'s code (the device\'s clock runs ahead).</p>'
+        else:
+            result = f'<p class="bad-text">Wrong: <b>{html.escape(code) or "nothing"}</b> is none of the last, current or next codes.</p>'
+        self.code_check_page(token, result)
 
     def change_password(self, f):
         name = (f.get("username") or "").strip()
@@ -516,12 +705,31 @@ class Server(ThreadingHTTPServer):
             self.slots.release()
 
 
+def is_address(name: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
+
+
+def tls_context(cert: str, key: str) -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert, key)
+    return context
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--listen", action="append", default=[], help="host:port; HTTP, and HTTPS on the same port when --cert and --key are given")
     parser.add_argument("--cert", help="the certificate (PEM) for HTTPS, self-signed")
     parser.add_argument("--key", help="its private key (PEM)")
     parser.add_argument("--alias", default="", help="the names this site is reached by, comma-separated (another origin for the card frames)")
+    parser.add_argument("--trusted-cert", help="a certificate for the host names in --alias only (no addresses), which the person may install as trusted: answered to clients that ask for those names")
+    parser.add_argument("--trusted-key", help="its private key (PEM)")
     parser.add_argument("--data", default=str(Path.home() / ".test-site" / "accounts.json"))
     args = parser.parse_args()
     if not args.listen:
@@ -532,9 +740,20 @@ def main():
     Handler.aliases = [a.strip() for a in args.alias.split(",") if a.strip()]
     context = None
     if args.cert and args.key:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(args.cert, args.key)
+        context = tls_context(args.cert, args.key)
+        if args.trusted_cert and args.trusted_key:
+            # A client asking for one of the host names (SNI) gets the certificate the person
+            # can trust; one asking for an address, or none, gets the untrusted one.
+            trusted = tls_context(args.trusted_cert, args.trusted_key)
+            names = {a.lower() for a in Handler.aliases if not is_address(a)}
+            Handler.trusted_names = sorted(names)
+            Handler.trusted_cert = Path(args.trusted_cert).read_bytes()
+
+            def choose(sock, server_name, _context):
+                if server_name and server_name.lower() in names:
+                    sock.context = trusted
+
+            context.sni_callback = choose
     servers = []
     for spec in args.listen:
         host, port = spec.rsplit(":", 1)
