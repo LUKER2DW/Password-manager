@@ -16,8 +16,41 @@ updates:
       # and break the phone app: it is moved by hand, with the Android code.
       - dependency-name: jni
         versions: [">= 0.22"]
+      # Major versions of the RustCrypto crates move together and ssh-key 0.6 pins the ones
+      # it was built with (ed25519-dalek 2, rand_core 0.6, ssh-encoding 0.2…): a lone major
+      # bump never builds (its pull request only fails CI). Moved by hand, all at once, when
+      # ssh-key moves.
+      - dependency-name: "ed25519-dalek"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ssh-encoding"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ssh-key"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "rand_core"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "p256"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "p384"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ecdsa"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "rsa"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # The fuzz targets' own lockfile (fuzz/ is outside the workspace).
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      fuzz:
         patterns: ["*"]
         update-types: [minor, patch]
 
