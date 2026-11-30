@@ -63,6 +63,32 @@ pub(super) fn identity_layout(item: &ItemData) -> Vec<CustomField> {
     fields
 }
 
+/// The kind whose own details lead the editor's fields, for editor kind `kind`.
+pub(super) fn own_kind(kind: i32) -> Option<ItemKind> {
+    match kind {
+        editor::IDENTITY => Some(ItemKind::Identity),
+        editor::BANK => Some(ItemKind::BankAccount),
+        _ => None,
+    }
+}
+
+/// How many own details `kind` has at the head of the editor's fields.
+pub(super) fn own_count(kind: ItemKind) -> usize {
+    match kind {
+        ItemKind::Identity => identity::FIELDS.len(),
+        ItemKind::BankAccount => vault_core::bank::FIELDS.len(),
+        _ => 0,
+    }
+}
+
+/// The item's own details first, every one its kind offers in order, then its other fields.
+fn own_layout(item: &ItemData) -> Vec<CustomField> {
+    match item.kind {
+        ItemKind::BankAccount => vault_core::bank::layout(item),
+        _ => identity_layout(item),
+    }
+}
+
 pub(super) fn field_value(item: &ItemData, name: &str) -> String {
     item.custom_fields
         .iter()
@@ -437,16 +463,20 @@ impl Controller {
 
     /// The editor opened on `item` (or a new one): an identity's details in their places.
     pub(super) fn edit_fields_from(&self, item: Option<&ItemData>) {
-        let identity = self.app().get_ed_kind() == editor::IDENTITY;
+        let own = own_kind(self.app().get_ed_kind());
         {
             let mut state = self.state.borrow_mut();
-            state.edit_fields = match item {
-                Some(item) if identity => identity_layout(item),
-                None if identity => identity_layout(&ItemData::new(ItemKind::Identity, "")),
-                Some(item) => extra_fields::extra_fields_of(item),
-                None => Vec::new(),
+            state.edit_fields = match (item, own) {
+                (Some(item), Some(kind)) => {
+                    let mut shaped = item.clone();
+                    shaped.kind = kind;
+                    own_layout(&shaped)
+                }
+                (None, Some(kind)) => own_layout(&ItemData::new(kind, "")),
+                (Some(item), None) => extra_fields::extra_fields_of(item),
+                (None, None) => Vec::new(),
             };
-            state.id_layout = identity;
+            state.id_layout = own;
         }
         self.app().set_ed_documents_br(
             item.is_some_and(|item| identity::get(item, identity::DOCUMENTS_OF) == "BR"),
@@ -463,26 +493,27 @@ impl Controller {
         // field is a login's password and a card's PIN.
         self.clear_fields(&[super::field::ITEM_PASSWORD]);
         self.app().set_ed_password(SharedString::new());
-        let identity = self.app().get_ed_kind() == editor::IDENTITY;
+        let wanted = own_kind(self.app().get_ed_kind());
         let laid_out = self.state.borrow().id_layout;
-        if identity == laid_out {
+        if wanted == laid_out {
             return;
         }
         self.end_hidden_edit();
         {
             let mut state = self.state.borrow_mut();
-            if identity {
-                let mut item = ItemData::new(ItemKind::Identity, "");
-                item.custom_fields = std::mem::take(&mut state.edit_fields);
-                state.edit_fields = identity_layout(&item);
-            } else {
+            if let Some(old) = laid_out {
                 state
                     .edit_fields
-                    .retain(|f| !identity::is_reserved(&f.name) || !f.value.is_empty());
+                    .retain(|f| !extra_fields::is_own(old, &f.name) || !f.value.is_empty());
             }
-            state.id_layout = identity;
+            if let Some(kind) = wanted {
+                let mut item = ItemData::new(kind, "");
+                item.custom_fields = std::mem::take(&mut state.edit_fields);
+                state.edit_fields = own_layout(&item);
+            }
+            state.id_layout = wanted;
         }
-        if identity {
+        if wanted == Some(ItemKind::Identity) {
             // Most identities kept here are Brazilian ones; another country is one tap away.
             self.app().set_ed_documents_br(true);
         }
@@ -497,7 +528,7 @@ impl Controller {
                 field.value.zeroize();
             }
             state.edit_fields.clear();
-            state.id_layout = false;
+            state.id_layout = None;
             state.field_asking = None;
         }
         let app = self.app();
@@ -636,6 +667,19 @@ impl Controller {
         identity::tidy(item);
     }
 
+    /// The details as the bank account keeps them, then its extra fields as edited.
+    pub(super) fn bank_fields_into(&self, item: &mut ItemData) {
+        let from = self.extra_from();
+        let fields = {
+            let state = self.state.borrow();
+            let mut fields = state.edit_fields[..from].to_vec();
+            fields.extend(extra_fields::kept(&state.edit_fields[from..]));
+            fields
+        };
+        item.custom_fields = fields;
+        vault_core::bank::tidy(item);
+    }
+
     /// "Fill in": the CEP (and only it) asked of ViaCEP off the screen's thread.
     pub(super) fn cep_fill(&self) {
         let index = identity::FIELDS
@@ -662,7 +706,9 @@ impl Controller {
     fn cep_found(&self, found: Result<Address, LookupError>) {
         let app = self.app();
         app.set_ed_cep_busy(false);
-        if !self.state.borrow().id_layout || app.get_page() != Page::Editor {
+        if self.state.borrow().id_layout != Some(ItemKind::Identity)
+            || app.get_page() != Page::Editor
+        {
             return; // the editor closed or turned into another kind meanwhile
         }
         let address = match found {

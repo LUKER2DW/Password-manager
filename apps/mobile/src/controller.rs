@@ -226,6 +226,7 @@ mod editor {
     pub const AUTHENTICATOR: i32 = 3;
     pub const SSH: i32 = 4;
     pub const IDENTITY: i32 = 5;
+    pub const BANK: i32 = 6;
 }
 
 mod apps;
@@ -375,6 +376,8 @@ fn system_edit(buffer: &mut SecretBuffer, text: &str, cursor: usize) -> usize {
 }
 /// The list's filter for the items in the trash (format v11).
 const TRASH_FILTER: i32 = 7;
+/// The list's filter for bank accounts (format v14; after the trash's, added later).
+const BANK_FILTER: i32 = 8;
 const NOTICE_FOR: Duration = Duration::from_secs(3);
 
 /// How long until just after the clock's next whole second: when a one-time code changes.
@@ -416,6 +419,7 @@ pub(super) fn tint(kind: ItemKind, key: &str) -> Color {
         ItemKind::Passkey => (0x5C, 0x4B, 0x7A),
         ItemKind::SshKey => (0x3E, 0x4A, 0x5C),
         ItemKind::Identity => (0x7A, 0x5A, 0x3C),
+        ItemKind::BankAccount => (0x2E, 0x6B, 0x5E),
         ItemKind::Login => {
             // FNV-1a: tiny, stable across runs and platforms.
             let hash = key.to_lowercase().bytes().fold(0x811C_9DC5u32, |h, b| {
@@ -444,6 +448,7 @@ fn kind_index(kind: ItemKind) -> i32 {
         ItemKind::Passkey => 3,
         ItemKind::SshKey => 4,
         ItemKind::Identity => 5,
+        ItemKind::BankAccount => 6,
     }
 }
 
@@ -462,6 +467,7 @@ fn editor_kind(item: &ItemData) -> i32 {
         ItemKind::SecureNote => editor::NOTE,
         ItemKind::SshKey => editor::SSH,
         ItemKind::Identity => editor::IDENTITY,
+        ItemKind::BankAccount => editor::BANK,
         ItemKind::Login if item.password.is_empty() && !item.totp.is_empty() => {
             editor::AUTHENTICATOR
         }
@@ -476,6 +482,7 @@ fn editor_item_kind(kind: i32) -> ItemKind {
         editor::NOTE => ItemKind::SecureNote,
         editor::SSH => ItemKind::SshKey,
         editor::IDENTITY => ItemKind::Identity,
+        editor::BANK => ItemKind::BankAccount,
         _ => ItemKind::Login,
     }
 }
@@ -664,7 +671,7 @@ struct State {
     /// kind); the hidden one being typed (secret field 16); the extra field a question is
     /// about (removing it, showing it in clear).
     edit_fields: Vec<vault_core::CustomField>,
-    id_layout: bool,
+    id_layout: Option<ItemKind>,
     hidden_active: Option<usize>,
     field_asking: Option<usize>,
     /// The CEP look-up: ViaCEP, or the tests' stand-in (they never reach the network).
@@ -825,7 +832,7 @@ impl Controller {
                 show_setup_key: false,
                 strength: None,
                 edit_fields: Vec::new(),
-                id_layout: false,
+                id_layout: None,
                 hidden_active: None,
                 field_asking: None,
                 postal_lookup: sections::POSTAL_LOOKUP,
@@ -2724,6 +2731,7 @@ impl Controller {
                     4 => item.kind == ItemKind::SecureNote,
                     5 => item.kind == ItemKind::SshKey,
                     6 => item.passkeys > 0,
+                    BANK_FILTER => item.kind == ItemKind::BankAccount,
                     _ => true,
                 };
                 let text = format!(
@@ -3672,8 +3680,11 @@ impl Controller {
         item.notes = app.get_ed_notes().to_string();
         item.favorite = app.get_ed_favorite();
         item.reprompt = app.get_ed_reprompt();
-        // Out of autofill and the browser: what fills (logins, cards, identities).
-        if matches!(kind, editor::LOGIN | editor::CARD | editor::IDENTITY) {
+        // Out of autofill and the browser: what fills (logins, cards, identities, accounts).
+        if matches!(
+            kind,
+            editor::LOGIN | editor::CARD | editor::IDENTITY | editor::BANK
+        ) {
             item.no_browser = app.get_ed_no_browser();
         }
         if kind != editor::AUTHENTICATOR && kind != editor::SSH {
@@ -3688,7 +3699,10 @@ impl Controller {
             }
             // A card's PIN is kept where a login keeps its password (an SSH key's private
             // key too, from the editor's own copy below).
-            if !matches!(kind, editor::AUTHENTICATOR | editor::SSH | editor::IDENTITY) {
+            if !matches!(
+                kind,
+                editor::AUTHENTICATOR | editor::SSH | editor::IDENTITY | editor::BANK
+            ) {
                 item.password = password.to_string();
             }
             // The first website is the one edited here (logins), any others stay; the Android
@@ -3705,6 +3719,8 @@ impl Controller {
         }
         if item.kind == ItemKind::Identity {
             self.identity_fields_into(&mut item);
+        } else if item.kind == ItemKind::BankAccount {
+            self.bank_fields_into(&mut item);
         } else {
             self.extra_fields_into(&mut item);
         }

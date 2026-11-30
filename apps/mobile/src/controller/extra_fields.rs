@@ -27,6 +27,7 @@ pub(super) fn is_own(kind: ItemKind, name: &str) -> bool {
             .any(|reserved| name.eq_ignore_ascii_case(reserved)),
         ItemKind::SshKey => sections::is_ssh_own(name),
         ItemKind::Identity => identity::is_reserved(name),
+        ItemKind::BankAccount => vault_core::bank::is_reserved(name),
         _ => false,
     }
 }
@@ -61,11 +62,9 @@ impl Controller {
     /// Where the extra fields start among the edited ones (after an identity's details).
     pub(super) fn extra_from(&self) -> usize {
         let state = self.state.borrow();
-        if state.id_layout {
-            identity::FIELDS.len().min(state.edit_fields.len())
-        } else {
-            0
-        }
+        state.id_layout.map_or(0, |kind| {
+            sections::own_count(kind).min(state.edit_fields.len())
+        })
     }
 
     /// The place of the extra field at `index` (a place among every edited field).

@@ -617,6 +617,38 @@ fn main() {
     camera.shot_scrolled("item-identity-end", "Contact, and the address in one block");
     app.invoke_close_item();
 
+    // A bank account: its holder, the IBAN and account number hidden, the Pix key.
+    app.invoke_new_item();
+    app.set_ed_kind(6);
+    app.invoke_ed_kind_changed();
+    app.set_ed_title("Main account".into());
+    app.set_ed_username("Alex Demo da Silva".into());
+    for (index, text) in [
+        (0, "Demo Bank"),
+        (2, "DEMOBRSP"),
+        (4, "0001"),
+        (5, "Checking"),
+        (6, "999"),
+        (7, "alex@example.com"),
+    ] {
+        app.invoke_ed_id_edited(index, text.into());
+    }
+    app.invoke_ed_id_hidden_edit(1, false);
+    type_secret(&app, 16, "BR18 0036 0305 0000 1000 9795 493C 1");
+    app.invoke_ed_id_hidden_edit(3, false);
+    type_secret(&app, 16, "12345-6");
+    camera.shot(
+        "editor-bank",
+        "A new bank account: holder, IBAN, BIC, account",
+    );
+    camera.shot_scrolled("editor-bank-end", "Branch, type, routing number, Pix key");
+    app.invoke_save_item();
+    camera.shot(
+        "item-bank",
+        "A bank account: numbers hidden behind their eyes",
+    );
+    app.invoke_close_item();
+
     // An SSH key with where it connects.
     app.invoke_new_item();
     app.set_ed_kind(4);

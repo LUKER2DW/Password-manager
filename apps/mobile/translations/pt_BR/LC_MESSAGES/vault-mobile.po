@@ -5367,3 +5367,67 @@ msgstr "O nome de pacote do app, como a página dele na loja mostra depois de id
 msgctxt "PhoneWindow"
 msgid "Nothing changes on the phone itself: this version fixes the browser extension, the computer's app and the sync server your phone syncs through."
 msgstr "Nada muda no próprio celular: esta versão corrige a extensão do navegador, o app do computador e o servidor de sincronização pelo qual o seu celular sincroniza."
+
+msgctxt "KindPicker"
+msgid "Bank"
+msgstr "Banco"
+
+msgctxt "Messages"
+msgid "Account number"
+msgstr "Número da conta"
+
+msgctxt "Messages"
+msgid "Account type"
+msgstr "Tipo de conta"
+
+msgctxt "Messages"
+msgid "BIC / SWIFT"
+msgstr "BIC / SWIFT"
+
+msgctxt "Messages"
+msgid "Bank"
+msgstr "Banco"
+
+msgctxt "Messages"
+msgid "Bank account"
+msgstr "Conta bancária"
+
+msgctxt "Messages"
+msgid "Branch"
+msgstr "Agência"
+
+msgctxt "Messages"
+msgid "IBAN"
+msgstr "IBAN"
+
+msgctxt "Messages"
+msgid "Pix key"
+msgstr "Chave Pix"
+
+msgctxt "Messages"
+msgid "Routing number"
+msgstr "Código do banco"
+
+msgctxt "PhoneWindow"
+msgid "A CPF, an email, a phone or a random key"
+msgstr "Um CPF, um e-mail, um telefone ou uma chave aleatória"
+
+msgctxt "PhoneWindow"
+msgid "Account holder"
+msgstr "Titular da conta"
+
+msgctxt "PhoneWindow"
+msgid "Bank accounts"
+msgstr "Contas bancárias"
+
+msgctxt "PhoneWindow"
+msgid "Checking, savings"
+msgstr "Corrente, poupança"
+
+msgctxt "PhoneWindow"
+msgid "Main account"
+msgstr "Conta principal"
+
+msgctxt "PhoneWindow"
+msgid "Test Bank"
+msgstr "Banco Teste"

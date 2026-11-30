@@ -4612,6 +4612,58 @@ fn an_identity_is_made_on_the_phone_its_cep_filling_only_empty_fields() {
 }
 
 #[test]
+fn a_bank_account_is_made_on_the_phone_its_numbers_hidden() {
+    let phone = Phone::open(|_, _| {});
+    let app = &phone.app;
+    app.invoke_new_item();
+    app.set_ed_kind(6);
+    app.invoke_ed_kind_changed();
+    assert_eq!(
+        app.get_ed_id_fields().row_count(),
+        vault_core::bank::FIELDS.len()
+    );
+    app.set_ed_title("Main account".into());
+    app.set_ed_username("Alex Test".into());
+    app.invoke_ed_id_edited(0, "Test Bank".into());
+    // The IBAN: typed in the hidden field, never in the screens' model.
+    app.invoke_ed_id_hidden_edit(1, false);
+    type_secret(app, 16, "GB82 WEST 1234 5698 7654 32");
+    assert_eq!(app.get_ed_id_fields().row_data(1).unwrap().value, "");
+    app.invoke_ed_id_edited(4, "0001".into());
+    app.invoke_ed_id_edited(7, "alex@example.invalid".into());
+    app.invoke_save_item();
+    assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
+    assert_eq!(app.get_d_kind(), 6);
+    let rows: Vec<_> = app.get_d_fields().iter().collect();
+    let iban = rows.iter().find(|row| row.code == 102).expect("the IBAN");
+    assert_eq!(iban.value, "", "hidden until its eye");
+    assert!(
+        rows.iter()
+            .any(|row| row.code == 105 && row.value == "0001")
+    );
+    app.invoke_close_item();
+    // Its own filter lists it.
+    app.set_filter(8);
+    app.invoke_filter_changed(8);
+    assert_eq!(app.get_items().row_count(), 1);
+    let items = items_of(&phone.file());
+    let item = items
+        .iter()
+        .find(|item| item.title == "Main account")
+        .unwrap();
+    assert_eq!(item.kind, ItemKind::BankAccount);
+    assert_eq!(item.username, "Alex Test");
+    use vault_core::bank;
+    assert_eq!(bank::get(item, bank::BRANCH), "0001");
+    let iban = item
+        .custom_fields
+        .iter()
+        .find(|f| f.name == bank::IBAN)
+        .unwrap();
+    assert!(iban.sensitive && iban.value == "GB82 WEST 1234 5698 7654 32");
+}
+
+#[test]
 fn an_ssh_key_keeps_its_connection_and_its_private_key_asks_every_time() {
     let phone = Phone::open(|_, _| {});
     let (app, controller) = (&phone.app, &phone.controller);

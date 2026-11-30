@@ -2125,7 +2125,7 @@ component FieldLine inherits PageRow {
     in property <bool> locked;
     callback toggle(int);
     callback copy(int);
-    label: root.detail.code > 0 ? Messages.identity-label(root.detail.code - 1, root.br) : root.detail.label;
+    label: root.detail.code > 0 ? Messages.field-label(root.detail.code, root.br) : root.detail.label;
     note: root.detail.note;
     value: root.detail.value;
     mono: root.detail.secret;
@@ -2390,6 +2390,7 @@ component KindPicker inherits VerticalLayout {
         { kind: 0, name: @tr("Login"), icon: "key" },
         { kind: 1, name: @tr("Card"), icon: "card" },
         { kind: 2, name: @tr("Note"), icon: "note" },
+        { kind: 6, name: @tr("Bank"), icon: "bank" },
     ];
     property <[{kind: int, name: string, icon: string}]> second: [
         { kind: 3, name: @tr("2FA"), icon: "clock" },
@@ -2684,7 +2685,7 @@ export component PhoneWindow inherits Window {
     in-out property <string> search;
     in-out property <int> filter;       // 0 all, 1 favourites, 2 logins, 3 cards, 4 notes, 5 SSH, 6 passkeys, 7 the trash
     in-out property <int> folder-filter: -1;  // one folder of `folders`, or -1 every item
-    property <[string]> filter-names: [@tr("All"), @tr("Favourites"), @tr("Logins"), @tr("Cards"), @tr("Notes"), @tr("SSH"), @tr("Passkeys"), @tr("Trash")];
+    property <[string]> filter-names: [@tr("All"), @tr("Favourites"), @tr("Logins"), @tr("Cards"), @tr("Notes"), @tr("SSH"), @tr("Passkeys"), @tr("Trash"), @tr("Bank accounts")];
     callback search-changed(string);
     callback filter-changed(int);
     callback open-item(int);
@@ -4137,7 +4138,7 @@ export component PhoneWindow inherits Window {
                                     spacing: 8px;
                                     Rectangle {
                                         height: 36px;
-                                        width: Math.min(folder-button.preferred-width + 28px, root.width - 2 * root.gutter - (root.folder-filter >= 0 ? 44px : 0px) - 3 * 44px);
+                                        width: Math.min(folder-button.preferred-width + 28px, root.width - 2 * root.gutter - (root.folder-filter >= 0 ? 44px : 0px) - 4 * 44px);
                                         border-radius: Theme.radius;
                                         background: folder-touch.pressed ? Theme.hover : root.folder-filter >= 0 ? Theme.selected : transparent;
                                         border-width: 1px;
@@ -4198,10 +4199,10 @@ export component PhoneWindow inherits Window {
                                         }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
-                                    for index in [1, 6, 7]: Filter {
+                                    for index in [1, 8, 6, 7]: Filter {
                                         text: root.filter-names[index];
                                         star: index == 1;
-                                        glyph: index == 6 ? "fingerprint" : index == 7 ? "trash" : "";
+                                        glyph: index == 6 ? "fingerprint" : index == 7 ? "trash" : index == 8 ? "bank" : "";
                                         active: root.filter == index;
                                         clicked => {
                                             root.filter = index;
@@ -6589,7 +6590,7 @@ export component PhoneWindow inherits Window {
                                 tint: root.d-tint;
                                 kind: root.d-kind;
                                 brand: root.d-brand;
-                                glyph: root.d-glyph != "" ? root.d-glyph : root.d-kind == 5 ? "user" : "";
+                                glyph: root.d-glyph != "" ? root.d-glyph : root.d-kind == 5 ? "user" : root.d-kind == 6 ? "bank" : "";
                                 glyph-color: root.d-glyph-color;
                                 glyph-bg: root.d-glyph-bg;
                                 http: root.d-http;
@@ -6988,8 +6989,29 @@ export component PhoneWindow inherits Window {
                             }
                         }
 
+                        // ---- a bank account: its holder and its details in one box ----
+                        if root.d-kind == 6: RowsCard {
+                            title: @tr("Account");
+                            icon: "bank";
+                            if root.d-username != "": PageRow {
+                                label: @tr("Account holder");
+                                value: root.d-username;
+                                VerticalLayout {
+                                    alignment: center;
+                                    RowButton { icon: "copy"; label: @tr("Copy"); clicked => { root.copy(0); } }
+                                }
+                            }
+                            for row in root.d-fields: FieldLine {
+                                detail: row;
+                                br: false;
+                                locked: root.d-check != 0;
+                                toggle(index) => { root.toggle-field(index); }
+                                copy(index) => { root.copy-field(index); }
+                            }
+                        }
+
                         // ---- the other details (a note's, an SSH key's, an identity's work) ----
-                        if root.d-kind != 0 && root.d-kind != 1 && root.d-fields.length > 0: RowsCard {
+                        if root.d-kind != 0 && root.d-kind != 1 && root.d-kind != 6 && root.d-fields.length > 0: RowsCard {
                             title: root.d-kind == 5 ? Messages.identity-section(5) : @tr("More details");
                             icon: root.d-kind == 5 ? "briefcase" : "list";
                             for row in root.d-fields: FieldLine {
@@ -7153,7 +7175,7 @@ export component PhoneWindow inherits Window {
                                     brand: root.ed-kind == 1 ? root.ed-card-mark : 0;
                                     glyph: root.ed-glyph != "" ? root.ed-glyph
                                         : root.ed-kind == 3 && root.ed-linked ? root.ed-linked-glyph
-                                        : root.ed-kind == 5 ? "user" : root.ed-kind == 4 ? "terminal"
+                                        : root.ed-kind == 5 ? "user" : root.ed-kind == 6 ? "bank" : root.ed-kind == 4 ? "terminal"
                                         : root.ed-kind == 3 && root.ed-title == "" ? "clock" : "";
                                     glyph-color: root.ed-glyph != "" ? root.ed-glyph-color : root.ed-kind == 3 && root.ed-linked ? root.ed-linked-glyph-color : 0;
                                     glyph-bg: root.ed-glyph != "" ? root.ed-glyph-bg : root.ed-kind == 3 && root.ed-linked ? root.ed-linked-glyph-bg : 0;
@@ -7170,6 +7192,7 @@ export component PhoneWindow inherits Window {
                                     : root.ed-kind == 3 ? @tr("Taken from the setup key")
                                     : root.ed-kind == 4 ? @tr("Home server")
                                     : root.ed-kind == 5 ? @tr("Me")
+                                    : root.ed-kind == 6 ? @tr("Main account")
                                     : @tr("The site or app");
                                 text <=> root.ed-title;
                                 error: root.error-code == 5;
@@ -7550,6 +7573,24 @@ export component PhoneWindow inherits Window {
                             }
                         }
 
+                        // ---- a bank account: its details in their places (bank::FIELDS) ----
+                        if root.ed-kind == 6 && root.ed-id-fields.length >= 8: EditCard {
+                            heading: @tr("Account");
+                            icon: "bank";
+                            LineField { label: @tr("Account holder"); text <=> root.ed-username; }
+                            IdLine { field: root.ed-id-fields[0]; index: 0; label: Messages.bank-label(0); placeholder: @tr("Test Bank"); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            IdLine { field: root.ed-id-fields[1]; index: 1; label: Messages.bank-label(1); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            IdLine { field: root.ed-id-fields[2]; index: 2; label: Messages.bank-label(2); mono: true; placeholder: "DEUTDEFF"; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            IdLine { field: root.ed-id-fields[3]; index: 3; label: Messages.bank-label(3); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                IdLine { horizontal-stretch: 1; field: root.ed-id-fields[4]; index: 4; label: Messages.bank-label(4); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                                IdLine { horizontal-stretch: 1; field: root.ed-id-fields[5]; index: 5; label: Messages.bank-label(5); placeholder: @tr("Checking, savings"); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            }
+                            IdLine { field: root.ed-id-fields[6]; index: 6; label: Messages.bank-label(6); mono: true; hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                            IdLine { field: root.ed-id-fields[7]; index: 7; label: Messages.bank-label(7); placeholder: @tr("A CPF, an email, a phone or a random key"); hidden-active: root.ed-hidden-active; edited(i, t) => { root.ed-id-edited(i, t); } hidden-edit(i, s) => { root.ed-id-hidden-edit(i, s); } }
+                        }
+
                         // ---- an identity: its details in their places ----
                         if root.ed-kind == 5 && root.ed-id-fields.length >= 35: EditCard {
                             heading: Messages.identity-section(1);
@@ -7868,7 +7909,7 @@ export component PhoneWindow inherits Window {
                         EditCard {
                             OptionRow { text: @tr("Favorite"); checked <=> root.ed-favorite; }
                             OptionRow { text: @tr("Lock this item's secrets"); checked <=> root.ed-reprompt; }
-                            if root.ed-kind == 0 || root.ed-kind == 1 || root.ed-kind == 5: OptionRow { text: @tr("Keep out of autofill"); checked <=> root.ed-no-browser; }
+                            if root.ed-kind == 0 || root.ed-kind == 1 || root.ed-kind == 5 || root.ed-kind == 6: OptionRow { text: @tr("Keep out of autofill"); checked <=> root.ed-no-browser; }
                             if root.ed-kind != 3 && root.ed-kind != 4: OptionRow { text: @tr("Use as a template"); checked <=> root.ed-template; }
                         }
                         if root.error-code != 0: ErrorLine { text: Words.error(root.error-code, root.error-detail); }
