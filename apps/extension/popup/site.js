@@ -186,8 +186,17 @@ export async function fill(entry, back) {
 /** Types the current one-time code of `entry` into the page in front. */
 export async function fillTheCode(entry, back) {
   const tab = here.tab;
-  const reply = await guarded(entry, here.site, { type: "code", url: tab.url, id: entry.id }, t("fillCode"), back);
+  // As for a password: on a site whose certificate Windows refused, only after "Fill anyway"
+  // (a page in the middle relays a code as it is typed).
+  if (here.site?.untrusted_certificate === true && !here.trustAnyway) return showSite();
+  const request = { type: "code", url: tab.url, id: entry.id };
+  if (here.trustAnyway) request.anyway = true;
+  const reply = await guarded(entry, here.site, request, t("fillCode"), back);
   if (!reply) return;
+  if (reply.code === "untrusted_certificate") {
+    here.site = { ...here.site, untrusted_certificate: true };
+    return showSite();
+  }
   if (reply.type !== "code") return explainRefusal(reply, here.site);
   const now = await chrome.tabs.get(tab.id);
   if (originOf(now.url) !== reply.origin) return outcome("pageChanged");

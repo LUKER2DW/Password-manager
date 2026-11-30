@@ -175,6 +175,18 @@ test("a login picked in the card is filled into the card's own field and form on
   assert.equal(scripted.at(-1).args[3], "");
 });
 
+test("a code for a site whose certificate Windows refused waits for the extension's window", async () => {
+  answers = {
+    logins: { ...LOGINS, items: [{ ...LOGINS.items[0], has_code: true }] },
+    code: { type: "error", code: "untrusted_certificate" },
+  };
+  scripted.length = 0;
+  const t = tab();
+  const outcome = await t.frame({ kind: "frame-code", id: "item-1", offer: "offer-7" });
+  assert.deepEqual(outcome, { done: false, popup: true }, "Fill anyway is chosen in the window");
+  assert.equal(scripted.length, 0, "nothing typed into the page");
+});
+
 test("a sandboxed document at the site's address is not the site", async () => {
   answers = { logins: LOGINS, save: { type: "saved", existing: false, queued: false } };
   const t = tab();

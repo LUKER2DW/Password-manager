@@ -258,7 +258,9 @@ async function codeFromFrame(tab, id, offer) {
   if (!entry) return { done: false };
   const reply = await ask({ type: "code", url: tab.url, id, hello: entry.locked && listed.hello });
   if (reply.type !== "code") {
-    const popup = reply.code === "item_locked" && (await continueInPopup());
+    // The PIN, or "Fill anyway" on a site whose certificate Windows refused: decided in the
+    // extension's own window, never inside a page.
+    const popup = (reply.code === "item_locked" || reply.code === "untrusted_certificate") && (await continueInPopup());
     return { done: false, popup };
   }
   const now = await chrome.tabs.get(tab.id);
