@@ -35,6 +35,10 @@
 #define Service "VaultUpdater"
 
 [Setup]
+; The installer speaks Windows' own display language (Brazilian Portuguese or English) without
+; asking: the app has a language setting of its own, and an update installs silently anyway.
+ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
 ; Never change the AppId: it is how an upgrade finds the installed copy.
 AppId={{3194C592-B53E-4E41-A079-E020E2225604}
 AppName={#AppName}
