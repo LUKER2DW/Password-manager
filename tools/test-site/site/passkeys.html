@@ -10,10 +10,10 @@
 <main class="narrow">
 <p class="crumbs"><a href="/">Test site</a></p>
 <h1>Passkeys</h1>
-<p class="lead">Browsers allow passkeys only on HTTPS with a valid certificate: use the
-<b>:8092</b> address. The site checks the challenge and the origin, not the signature.</p>
-<p class="warn" id="insecure" hidden>This page isn't a secure context here: passkeys won't work.
-Open it on :8092.</p>
+<p class="lead">Browsers allow passkeys only on HTTPS with a certificate they trust (or on
+<span class="mono">localhost</span>): with a self-signed certificate they refuse, which is
+itself worth seeing. The site checks the challenge and the origin, not the signature.</p>
+<p class="warn" id="insecure" hidden>This page isn't a secure context here: passkeys won't work.</p>
 
 <div class="card">
 <h2>Create a passkey</h2>

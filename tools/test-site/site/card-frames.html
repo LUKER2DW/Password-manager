@@ -39,19 +39,30 @@ fill them only once the person allows that origin for this site.</p>
 </main>
 <script src="/scheme.js"></script>
 <script>
-const otherPort = location.port === "8093" ? "8092" : "8093";
-const other = `https://${location.hostname}:${otherPort}`;
-document.getElementById("other").textContent = other;
-document.getElementById("whole").src = `${other}/card-frame.html`;
-for (const frame of document.querySelectorAll("iframe[data-field]")) {
-  frame.src = `${other}/card-frame.html?field=${frame.dataset.field}`;
-}
+// Another origin: the same site under another of its names (an address and a host name, as
+// the server lists them), same scheme and port. With HTTPS, open that name once and accept its
+// certificate, or the browser won't load its frames.
+let other = "";
+fetch("/api/info").then((r) => r.json()).then(({ aliases }) => {
+  const name = (aliases || []).find((a) => a !== location.hostname);
+  if (!name) {
+    document.getElementById("other").textContent = "(no other name: start the server with --alias)";
+    return;
+  }
+  other = `${location.protocol}//${name.includes(":") ? `[${name}]` : name}${location.port ? ":" + location.port : ""}`;
+  document.getElementById("other").textContent = other;
+  document.getElementById("whole").src = `${other}/card-frame.html`;
+  for (const frame of document.querySelectorAll("iframe[data-field]")) {
+    frame.src = `${other}/card-frame.html?field=${frame.dataset.field}`;
+  }
+});
 const filled = {};
 addEventListener("message", (e) => {
-  if (e.origin !== other || !e.data || e.data.kind !== "filled") return;
+  if (!other || e.origin !== other || !e.data || e.data.kind !== "filled") return;
   filled[e.data.field] = e.data.length;
 });
 document.getElementById("pay").addEventListener("click", () => {
+  if (!other) return;
   for (const frame of document.querySelectorAll("iframe")) {
     frame.contentWindow.postMessage({ kind: "collect" }, other);
   }

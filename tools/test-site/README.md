@@ -13,30 +13,33 @@ they deal with:
 - tricky pages: invisible fields beside the real ones, a form added later, shadow DOM, a frame,
   a field that becomes a password field, and a see-through layer over the page (clickjacking).
 
+One port serves it two ways: plain HTTP (the warnings for a site without HTTPS) and HTTPS with
+a self-signed certificate (the warning for an untrusted certificate). A connection that starts
+with a TLS handshake gets HTTPS; any other gets HTTP.
+
 Every account is a test account. Two are ready: `demo@example.com` / `test-password-1`, and
 `totp-demo` / `test-password-2` with the setup key `JBSWY3DPEHPK3PXP`. Passwords are kept
-hashed (PBKDF2-SHA-256) in a JSON file; the server logs request lines only, never bodies.
+hashed (PBKDF2-SHA-256) in a JSON file, at most 500 accounts; the server logs request lines
+only, never bodies, and holds at most 64 connections at once.
 
 ## On this computer
 
 ```sh
-python3 tools/test-site/serve.py --http 127.0.0.1:8090
+python3 tools/test-site/serve.py --listen 127.0.0.1:8080
 ```
 
-Standard library only (Python 3.8+). `--https host:port,cert.pem,key.pem` adds HTTPS.
+Standard library only (Python 3.8+). With `--cert` and `--key` (a self-signed pair) the same
+port also answers HTTPS; `--alias name1,name2` lists the names the site is reached by, so the
+card frames can come from another origin.
 
-## On a server, inside Tailscale
+## In a container
 
-`sudo sh install.sh` (run from this folder, on the server) installs it as the systemd service
-`vault-test-site`, listening only on the machine's Tailscale addresses:
+```sh
+docker build -t test-site tools/test-site
+docker run -p 8080:8080 -v test-site:/data -e TEST_SITE_NAMES=192.168.1.10,server.local test-site
+```
 
-| Address | What it tests |
-|---|---|
-| `http://<machine>.<tailnet>.ts.net:8090` | A site without HTTPS |
-| `https://<machine>.<tailnet>.ts.net:8091` | HTTPS with a self-signed certificate (the untrusted-certificate warning) |
-| `https://<machine>.<tailnet>.ts.net:8092` | HTTPS with a real certificate (`tailscale cert`): the normal case, passkeys |
-| `https://<machine>.<tailnet>.ts.net:8093` | The same under another origin: the payment frames |
-
-The real certificate is renewed weekly by `vault-test-site-cert.timer`. The service runs as its
-own system user with systemd's sandboxing (`ProtectSystem=strict`, no capabilities). To update,
-copy the folder again and rerun `install.sh`.
+`start.sh` makes the self-signed certificate at the first start (for every name in
+`TEST_SITE_NAMES`, again when the list changes) and keeps it with the accounts in `/data`. The
+container runs as uid 1000. Keep it on a private network: it is a test site, not a hardened
+server.

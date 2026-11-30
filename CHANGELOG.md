@@ -25,8 +25,8 @@ never use the apps with real passwords yet.
   on the command line.
 - **A test website** (`tools/test-site`): every kind of form the apps and the extension deal
   with (sign-in, one-time codes, passkeys, sign-up rules, password change, identity, cards,
-  card frames from another origin, hidden fields, a covered page), served over plain HTTP, a
-  self-signed certificate and a real one, for trying them by hand.
+  card frames from another origin, hidden fields, a covered page), served over plain HTTP and
+  HTTPS with a self-signed certificate on one port, for trying them by hand.
 
 ### Changed
 - **`vault rm` moves the item to the trash,** as the apps do (they restore it for 30 days);

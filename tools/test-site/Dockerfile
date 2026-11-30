@@ -1,0 +1,20 @@
+# The test site in a container: HTTP and HTTPS (a self-signed certificate made at the first
+# start, kept in /data) on port 8080. TEST_SITE_NAMES lists the names and addresses the site is
+# reached by, comma-separated: they go into the certificate and give the card frames another
+# origin.
+#
+#   docker build -t test-site tools/test-site
+#   docker run -p 8080:8080 -v test-site:/data -e TEST_SITE_NAMES=localhost,127.0.0.1 test-site
+FROM python:3.13-alpine
+RUN apk add --no-cache openssl
+COPY serve.py start.sh /app/
+COPY site /app/site
+# A copy made on Windows may carry CRLF line ends, which a shell script can't start with.
+RUN sed -i 's/\r$//' /app/start.sh && chmod 0755 /app/start.sh && chmod -R a+rX /app
+ENV TEST_SITE_DATA=/data \
+    TEST_SITE_NAMES=localhost \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+USER 1000:1000
+EXPOSE 8080
+CMD ["/app/start.sh"]

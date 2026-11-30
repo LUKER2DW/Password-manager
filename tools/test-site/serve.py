@@ -5,8 +5,8 @@ change, one-time codes, identity and address, payment cards, passkeys and tricky
 Standard library only. Every account is a test account, kept in a JSON file with its password
 hashed (PBKDF2-SHA-256); nothing real belongs here. See README.md.
 
-    python3 serve.py --http 127.0.0.1:8090                      # plain HTTP, this computer
-    python3 serve.py --http tailscale:8090 --https tailscale:8091,self.crt,self.key
+    python3 serve.py --listen 127.0.0.1:8080                    # plain HTTP, this computer
+    python3 serve.py --listen 0.0.0.0:8080 --cert self.crt --key self.key   # HTTP and HTTPS
 """
 
 import argparse
@@ -94,7 +94,15 @@ class Store:
     def digest(password: str, salt: bytes) -> str:
         return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200_000).hex()
 
+    # A test site on a shared network: a bound on what strangers can add.
+    MAX_ACCOUNTS = 500
+
+    def room_for(self, name: str):
+        if name not in self.accounts and len(self.accounts) >= self.MAX_ACCOUNTS:
+            raise ValueError(f"this test site holds at most {self.MAX_ACCOUNTS} accounts")
+
     def set_password(self, name: str, password: str, save=True):
+        self.room_for(name)
         salt = secrets.token_bytes(16)
         account = self.accounts.setdefault(name, {"totp": "", "passkeys": {}})
         account["salt"] = salt.hex()
@@ -149,6 +157,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "TestSite/1"
     store: Store
     challenges: Challenges
+    aliases: list = []
     pending_codes: dict = {}
 
     def log_message(self, format, *args):
@@ -195,6 +204,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/accounts":
             self.json(sorted(self.store.accounts))
+            return
+        if path == "/api/info":
+            self.json({"aliases": self.aliases})
             return
         if path == "/":
             path = "/index.html"
@@ -249,7 +261,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if secret:
             token = secrets.token_urlsafe(16)
-            Handler.pending_codes[token] = (name, time.time() + 300)
+            now = time.time()
+            Handler.pending_codes = {k: v for k, v in Handler.pending_codes.items() if v[1] > now}
+            Handler.pending_codes[token] = (name, now + 300)
             body = f"""<p>Password right. Now the one-time code for <b>{html.escape(name)}</b>.</p>
 <form method="post" action="/login/code" class="card">
 <input type="hidden" name="token" value="{token}">
@@ -294,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
         name = (f.get("username") or f.get("email") or "").strip()
         password = f.get("new-password") or f.get("password") or ""
         confirm = f.get("confirm-password", password)
-        if not name or len(password) < 8:
+        if not name or len(name) > 128 or len(password) < 8:
             raise ValueError("a username and a password of 8 characters or more are needed")
         if password != confirm:
             raise ValueError("the two passwords differ")
@@ -349,6 +363,9 @@ class Handler(BaseHTTPRequestHandler):
         name = (f.get("username") or "").strip()
         if not name:
             raise ValueError("a username is needed")
+        if len(name) > 128:
+            raise ValueError("a username of 128 characters at most")
+        self.store.room_for(name)
         account = self.store.accounts.setdefault(name, {"totp": "", "passkeys": {}, "salt": "", "hash": ""})
         account.setdefault("passkeys", {})
         user_id = account.setdefault("user_id", b64url(secrets.token_bytes(16)))
@@ -397,76 +414,69 @@ class Handler(BaseHTTPRequestHandler):
         self.json({"ok": False, "error": "no account has this passkey"}, HTTPStatus.UNAUTHORIZED)
 
 
-def tailscale_addresses():
-    import subprocess
+class Server(ThreadingHTTPServer):
+    """One port for both HTTP and HTTPS: a connection whose first byte starts a TLS handshake
+    (0x16) gets TLS with the self-signed certificate, any other is plain HTTP."""
 
-    out = subprocess.run(["tailscale", "ip"], capture_output=True, text=True, check=True).stdout
-    return [line.strip() for line in out.splitlines() if line.strip()]
-
-
-class DualServer(ThreadingHTTPServer):
     daemon_threads = True
+    # At most this many connections at once; more are closed straight away.
+    MAX_CONNECTIONS = 64
 
-    def __init__(self, address, handler, context=None):
-        host = address[0]
-        self.address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    def __init__(self, address, context=None):
+        self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.context = context
-        super().__init__(address, handler)
+        self.slots = threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+        super().__init__(address, Handler)
 
     def finish_request(self, request, client_address):
-        # TLS is set up here, on the connection's own thread: a slow or broken handshake
-        # never holds up the others.
-        if not self.context:
+        # Set up on the connection's own thread: a slow or broken client holds up nothing else.
+        if not self.slots.acquire(blocking=False):
+            return
+        try:
+            request.settimeout(10)
+            try:
+                first = request.recv(1, socket.MSG_PEEK)
+            except OSError:
+                return
+            if first == b"" and self.context:
+                try:
+                    request = self.context.wrap_socket(request, server_side=True)
+                except (ssl.SSLError, OSError):
+                    return
             request.settimeout(30)
-            self.RequestHandlerClass(request, client_address, self)
-            return
-        request.settimeout(10)
-        try:
-            secure = self.context.wrap_socket(request, server_side=True)
-        except (ssl.SSLError, OSError):
-            return
-        try:
-            secure.settimeout(30)
-            self.RequestHandlerClass(secure, client_address, self)
+            try:
+                self.RequestHandlerClass(request, client_address, self)
+            finally:
+                if isinstance(request, ssl.SSLSocket):
+                    request.close()
         finally:
-            secure.close()
-
-
-def listen(spec: str, context=None):
-    host, port = spec.rsplit(":", 1)
-    host = host.strip("[]")
-    hosts = tailscale_addresses() if host == "tailscale" else [host]
-    servers = []
-    for h in hosts:
-        servers.append(DualServer((h, int(port)), Handler, context))
-        print(f"listening on {'https' if context else 'http'}://[{h}]:{port}" if ":" in h
-              else f"listening on {'https' if context else 'http'}://{h}:{port}", flush=True)
-    return servers
+            self.slots.release()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--http", action="append", default=[], help="host:port for plain HTTP ('tailscale:8090' = this machine's Tailscale addresses)")
-    parser.add_argument("--https", action="append", default=[], help="host:port[,certfile,keyfile] (the files default to --cert and --key)")
-    parser.add_argument("--cert")
-    parser.add_argument("--key")
+    parser.add_argument("--listen", action="append", default=[], help="host:port; HTTP, and HTTPS on the same port when --cert and --key are given")
+    parser.add_argument("--cert", help="the certificate (PEM) for HTTPS, self-signed")
+    parser.add_argument("--key", help="its private key (PEM)")
+    parser.add_argument("--alias", default="", help="the names this site is reached by, comma-separated (another origin for the card frames)")
     parser.add_argument("--data", default=str(Path.home() / ".test-site" / "accounts.json"))
     args = parser.parse_args()
+    if not args.listen:
+        parser.error("nothing to listen on: give --listen host:port")
 
     Handler.store = Store(Path(args.data))
     Handler.challenges = Challenges()
-    servers = []
-    for spec in args.http:
-        servers += listen(spec)
-    for spec in args.https:
-        parts = spec.split(",")
-        address, cert, key = parts[0], (parts[1] if len(parts) > 1 else args.cert), (parts[2] if len(parts) > 2 else args.key)
+    Handler.aliases = [a.strip() for a in args.alias.split(",") if a.strip()]
+    context = None
+    if args.cert and args.key:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(cert, key)
-        servers += listen(address, context)
-    if not servers:
-        parser.error("nothing to listen on: give --http and/or --https")
+        context.load_cert_chain(args.cert, args.key)
+    servers = []
+    for spec in args.listen:
+        host, port = spec.rsplit(":", 1)
+        servers.append(Server((host.strip("[]"), int(port)), context))
+        print(f"listening on {spec}: http{' and https' if context else ''}", flush=True)
     threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers]
     for t in threads:
         t.start()

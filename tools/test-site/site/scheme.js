@@ -1,36 +1,18 @@
-// A line at the top of every page: which origin this is and the same page on the others.
-// The ports follow README.md: 8090 plain HTTP, 8091 HTTPS with a self-signed certificate,
-// 8092 HTTPS with a real certificate, 8093 the same with another origin (frames).
+// A line at the top of every page: how this page was reached (plain HTTP or HTTPS with the
+// site's self-signed certificate) and the same page the other way, on the same port.
 (() => {
-  const host = location.hostname;
-  const kinds = {
-    "8090": ["http", "No HTTPS"],
-    "8091": ["https", "HTTPS, self-signed certificate"],
-    "8092": ["https", "HTTPS, real certificate"],
-    "8093": ["https", "HTTPS, real certificate (another origin)"],
-  };
-  const [cls, text] = kinds[location.port] ||
-    (location.protocol === "https:" ? ["https", "HTTPS"] : ["http", "No HTTPS"]);
+  const secure = location.protocol === "https:";
   const bar = document.createElement("div");
   bar.className = "banner";
   const tag = document.createElement("span");
-  tag.className = "tag " + cls;
-  tag.textContent = text;
+  tag.className = "tag " + (secure ? "https" : "http");
+  tag.textContent = secure ? "HTTPS, self-signed certificate" : "No HTTPS";
   const origin = document.createElement("span");
   origin.className = "mono";
   origin.textContent = location.origin;
-  bar.append(tag, origin);
-  const others = document.createElement("span");
-  others.className = "note";
-  others.append("Same page on: ");
-  for (const [port, scheme] of [["8090", "http"], ["8091", "https"], ["8092", "https"]]) {
-    if (port === location.port) continue;
-    const a = document.createElement("a");
-    a.href = `${scheme}://${host}:${port}${location.pathname}`;
-    a.textContent = `:${port}`;
-    a.style.marginRight = "8px";
-    others.append(a);
-  }
-  bar.append(others);
+  const other = document.createElement("a");
+  other.href = `${secure ? "http" : "https"}://${location.host}${location.pathname}`;
+  other.textContent = secure ? "Same page without HTTPS" : "Same page with HTTPS";
+  bar.append(tag, origin, other);
   document.body.prepend(bar);
 })();

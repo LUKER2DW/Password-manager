@@ -52,13 +52,14 @@ hashed; the list of names is at <a href="/api/accounts">/api/accounts</a>.</p>
 <a class="tile" href="/overlay.html"><b>Covered page</b><span>A see-through layer over the page, to check clicks reach only what is seen</span></a>
 </div>
 
-<h2>The origins</h2>
+<h2>The same site two ways</h2>
 <table>
-<tr><th>:8090</th><td>Plain HTTP: no encryption, the warnings for sites without HTTPS</td></tr>
-<tr><th>:8091</th><td>HTTPS with a self-signed certificate: the warning for an untrusted certificate</td></tr>
-<tr><th>:8092</th><td>HTTPS with a real certificate: the normal case, and passkeys</td></tr>
-<tr><th>:8093</th><td>The same as :8092 under another origin, for frames from another site</td></tr>
+<tr><th>http://…</th><td>Plain HTTP: no encryption, the warnings for sites without HTTPS</td></tr>
+<tr><th>https://…</th><td>The same address and port with HTTPS and a self-signed certificate: the
+warning for an untrusted certificate</td></tr>
 </table>
+<p class="note">The line at the top of each page says which one you are on and links to the other.
+The card frames come from the site's other name (an address and a host name), another origin.</p>
 </main>
 <script src="/scheme.js"></script>
 </body>
