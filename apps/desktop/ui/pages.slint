@@ -6200,10 +6200,10 @@ export component AuthenticatorPage inherits Rectangle {
         interval: 30ms;
         running: root.scroll-way != 0;
         triggered => {
-            let before = page.viewport-y;
-            page.viewport-y = max(min(0px, page.visible-height - page.viewport-height),
-                min(0px, page.viewport-y - root.scroll-way * 12px));
-            root.drag-dy += before - page.viewport-y;
+            let before = page.content-y;
+            page.content-y = max(min(0px, page.visible-height - page.viewport-height),
+                min(0px, page.content-y - root.scroll-way * 12px));
+            root.drag-dy += before - page.content-y;
         }
     }
 
@@ -6349,7 +6349,7 @@ export component AuthenticatorPage inherits Rectangle {
                     moved => {
                         if (root.drag-from == index) {
                             root.drag-dy = self.mouse-y - self.pressed-y;
-                            root.drag-pointer = slot.y + page.viewport-y + self.mouse-y;
+                            root.drag-pointer = slot.y + page.content-y + self.mouse-y;
                         } else if (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
                             hold.running = false;
                         }
@@ -6369,7 +6369,7 @@ export component AuthenticatorPage inherits Rectangle {
                         if (mover.pressed && root.drag-from < 0 && root.can-move) {
                             mover.held = true;
                             root.drag-dy = 0px;
-                            root.drag-pointer = slot.y + page.viewport-y + mover.mouse-y;
+                            root.drag-pointer = slot.y + page.content-y + mover.mouse-y;
                             root.drag-from = index;
                             escape.focus();
                         }
