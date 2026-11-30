@@ -297,7 +297,10 @@ fn document(vault: &Vault, sealed: bool) -> Result<Zeroizing<String>, vault_core
             // a bank account by its own key.
             ItemKind::BankAccount => {
                 entry["secureNote"] = json!({ "type": 0 });
-                entry["bankAccount"] = json!({ "holder": item.username });
+                entry["bankAccount"] = json!({
+                    "holder": item.username,
+                    "password": (!item.password.is_empty()).then_some(&item.password),
+                });
             }
             // Its details are fields; the code is its PIN (`json.rs` reads it back as one).
             ItemKind::Card => {
@@ -1048,17 +1051,18 @@ mod tests {
         let mut history = ItemData::login("Test login", "me", "now", "https://login.example");
         history.notes = "first line\nsecond: line".into();
         vault.add_item(&history).unwrap();
-        let mut account = vault_core::bank::new("Test account");
+        let mut account = vault_core::bank::new("Test account", true);
         account.username = "A Holder".into();
+        account.password = "bank password".into();
+        vault_core::bank::set(&mut account, vault_core::bank::BANK_CODE, "341");
         vault_core::bank::set(
             &mut account,
-            vault_core::bank::IBAN,
-            "GB82 WEST 1234 5698 7654 32",
+            vault_core::bank::HOLDER_TAX_NUMBER,
+            "529.982.247-25",
         );
-        vault_core::bank::set(
+        vault_core::bank::set_pix_keys(
             &mut account,
-            vault_core::bank::PIX_KEY,
-            "holder@example.invalid",
+            &["holder@example.invalid".into(), "+55 11 90000-0000".into()],
         );
         account.custom_fields.push(CustomField {
             name: "Manager".into(),
@@ -1105,14 +1109,15 @@ mod tests {
             let outcome = report.preview(&vault).unwrap();
             assert_eq!((outcome.added, outcome.duplicates), (0, vault.len()));
         }
-        // And counted: five passwords (with the PIN, the key and the note's), two code secrets.
+        // And counted: six passwords (with the PIN, the key, the note's and the bank's), two
+        // code secrets.
         let in_clear = export_report(&vault, ExportFormat::Json).unwrap().in_clear;
-        assert_eq!((in_clear.passwords, in_clear.otp_secrets), (5, 2));
+        assert_eq!((in_clear.passwords, in_clear.otp_secrets), (6, 2));
         assert_eq!(in_clear.notes, 3);
         let csv = export_csv(&vault).unwrap();
         let report = import_csv(csv.as_bytes()).unwrap();
         let passwords = report.items.iter().filter(|i| !i.password.is_empty());
-        assert_eq!(passwords.count(), 5);
+        assert_eq!(passwords.count(), 6);
     }
 
     #[test]

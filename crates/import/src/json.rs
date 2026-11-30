@@ -77,6 +77,9 @@ struct Item {
 struct BankAccountBlock {
     #[serde(default)]
     holder: Option<String>,
+    /// The internet banking password.
+    #[serde(default)]
+    password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -354,10 +357,12 @@ pub(crate) fn import_json(bytes: &[u8]) -> Result<ImportReport, ImportError> {
             }
         }
         if item.kind == ItemKind::BankAccount {
-            item.username = source
-                .bank_account
-                .as_ref()
+            let block = source.bank_account.as_ref();
+            item.username = block
                 .and_then(|block| block.holder.clone())
+                .unwrap_or_default();
+            item.password = block
+                .and_then(|block| block.password.clone())
                 .unwrap_or_default();
             vault_core::bank::tidy(&mut item);
         }
