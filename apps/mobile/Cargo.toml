@@ -54,7 +54,7 @@ vault-browser = { path = "../../crates/browser" }
 # Settings → Import and export: another manager's export (no browser stores on a phone).
 vault-import = { path = "../../crates/import", default-features = false }
 # Settings → Sync → Add a device: the invite as a QR code (the desktop's).
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 # Passkeys for the phone's browsers and apps: WebAuthn's base64url.
 base64 = "0.23.1"
 # Pictures attached to an item, shown in the app (the decoders the platform crate builds).
