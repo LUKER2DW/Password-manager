@@ -81,6 +81,14 @@ updates:
     cooldown:
       default-days: 7
 
+  # The test site's image (tools/test-site/Dockerfile).
+  - package-ecosystem: docker
+    directory: /tools/test-site
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
   # The images the compose files run (the Tailscale container beside the server).
   - package-ecosystem: docker-compose
     directory: /apps/server
