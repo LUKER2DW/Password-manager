@@ -374,6 +374,12 @@ On top of that:
   the latest 30 seconds after the answer). Someone who sits down at an unlocked, unattended
   computer then gets names and usernames, never a locked secret. With one use, what the app
   opened is not open for the browser extension, which asks for each use on its own side.
+  Otherwise one right answer in the browser (Windows Hello, the PIN or the item password, the
+  one that opens the extension's window included) lasts as long as one in the app: until the
+  period runs out, Lock is pressed or the period is shortened, the app answers the extension
+  without asking and brings up no Windows Hello prompt; the decision is the app's, never the
+  extension's. A passkey's sign-in still asks each time the site asks for user verification,
+  period or not: that is a promise to the site about that sign-in.
   Wrong answers wait: from the third in a row 30 s, doubling up to 15 min, counted in the
   device state (no secret: a count and two clocks, as for unlocks) so that neither locking
   the vault nor restarting the app clears it, and enforced by the app, not only on screen;

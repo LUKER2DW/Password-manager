@@ -38,6 +38,18 @@ never use the apps with real passwords yet.
 - **The installer no longer asks for a language:** it speaks Windows' own (Brazilian Portuguese
   or English); the app keeps its own language setting.
 
+### Fixed
+- **The browser extension honours "One right answer lasts":** with a minute or five chosen in
+  Settings → Item lock, showing, copying or filling a password or code from the extension no
+  longer brings up Windows Hello or the PIN every time; one right answer (also the one that
+  opens the extension's window) lasts as long as it does in the app. Passkeys still ask
+  whenever the site asks to verify you.
+- **One-time codes keep time:** the extension's codes count down with the app's clock (they
+  could be a second or more late), for every period, and the app's own codes change on the
+  second instead of up to a second after it.
+- **A double click on the extension's eye** no longer shows a code that keeps coming back
+  after it is hidden.
+
 ## [0.6.0] - 2026-11-29
 
 Vaults are saved in format v13 (the order of the Authenticator's codes, kept in the vault so

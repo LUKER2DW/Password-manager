@@ -1533,6 +1533,29 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   only), and a test holds it (`an_app_added_in_the_editor_fills_only_after_a_save_proves_its_signer`:
   never offered before, another account's save binds nothing, the account's save binds it to
   that signer and keeps the website, another signer gets nothing).
+- ✅ U76. "One right answer lasts" honoured by the extension (U58 left three holes): the app
+  brought up Windows Hello for every request that said `hello`, and the extension's lists of
+  logins, taken before the lock opened, still said it; now the app asks for Hello only when
+  its gate would ask (every use asking and not verified within the period, or the lock closed
+  over that login), for fills, codes, passwords shown or copied, cards and addresses alike.
+  With every use asking, a right PIN or item password starts the period as Hello did; the
+  check that opens the extension's window is its first right answer (what it opened stays
+  open); the lock closing (its timer, Lock, a shorter period) ends what the browser was
+  verified for. Passkeys still ask whenever the site asks for user verification. Tests in
+  `apps/desktop/src/tests.rs` (Hello's prompts counted).
+- ✅ U77. The extension's codes on the app's clock: a shown code's answer carries `ends`, the
+  millisecond its step ends (`floor(unix / period) + 1` periods, the code, `left` and the codes
+  after it read from one moment), and the window times it from that on the computer's clock
+  instead of `left` whole seconds from the answer's arrival (late by up to a second plus the
+  way there); an older app's `left` still works. The idle clock is computed in whole
+  milliseconds. The app's own codes (Authenticator, the item page, the editor) tick just
+  after each whole second instead of once a second from whenever the page opened (up to a
+  second behind). Tests for 30 s and 60 s periods (`service.rs`, `popup.test.mjs`).
+- ✅ U78. The extension reviewed again (popup views, worker, content scripts, inline frame,
+  passkeys, link, update; the browser crate's service): a second click on an eye while its
+  password or code was on its way showed it twice, and the first one's clock kept writing the
+  code back after the eye hid it (and a password's timer took the eye from the second); the
+  eye now ignores clicks while it asks, and what was shown goes before it shows again.
 
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 
