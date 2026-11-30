@@ -31,6 +31,8 @@ never use the apps with real passwords yet.
 - **`--totp VALUE` is refused:** a one-time code's secret written on the command line stays in
   the shell's history. Use `--totp -` (a hidden prompt, or standard input with
   `--password-stdin`); `vault edit --totp ""` still removes a code.
+- **The installer no longer asks for a language:** it speaks Windows' own (Brazilian Portuguese
+  or English); the app keeps its own language setting.
 
 ## [0.6.0] - 2026-11-29
 
