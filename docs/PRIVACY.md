@@ -50,6 +50,12 @@ which apps may use its sign-ins (Digital Asset Links): without it, an app could 
 website and be handed its login. The site sees the request as any visit (the phone's address
 and the time); it learns that some app on the phone asked for its sign-in, not which login.
 
+While quick unlock is available, the running Vault app can keep account labels in memory
+when it locks. Android's autofill UI can show them for the verified website or signed app
+they belong to. This list contains no passwords or codes and is never written to disk.
+The lock screen in Vault does not show the list. Autofill uses installed app icons and
+site icons already cached or bundled with Vault.
+
 ## The browser extension
 
 It talks only to the desktop app on the same computer (the browser's native messaging, then a

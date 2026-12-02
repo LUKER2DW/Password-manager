@@ -13,9 +13,10 @@ look right in both apps' screenshots. The controller's submodules are `attempts.
 unlocks, the wait, removing the copy after 10 when chosen), `passwords.rs` (a new master
 password's review, the export's floor), `syncing.rs` (sync on
 the phone, updates from the server), `settings.rs` (vaults on the phone, fingerprint unlock,
-import, "Check this password"), `filling.rs` (autofill from the open vault),
+import, "Check this password"), `filling.rs` (autofill and quick-unlock account labels kept in memory),
 `attachments.rs` (files and SSH keys), `preview.rs` (previews of attached pictures, text and
-PDFs), `icons.rs` (website icons and the preset `glyph:` icons), `each_use.rs` (every use of a
+PDFs), `icons.rs` (verified Android app icons, website icons from the sealed local cache, and the preset
+`glyph:` icons), `each_use.rs` (every use of a
 secret asks the phone's check first: a fingerprint, a face or the screen lock, else the item
 lock's PIN; an SSH private key asks every time), `sections.rs` (the item page's details,
 an identity's and an SSH key's sections, the setup key and its live code, the CEP look-up, a
@@ -38,7 +39,7 @@ screens, `src/shell.rs` talks to the activity over JNI, `src/system.rs` is the `
 controller asks, `src/autofill.rs` answers autofill and `src/passkeys.rs` the passkey
 provider. The Java side is in
 `java/org/passwordvault/phone/`: `VaultActivity` (Android's `NativeActivity` plus the file
-picker, "save as", Back, screenshots, updates), `Biometrics` (the Keystore key behind the
+picker, "save as", Back, screenshots, updates), `AppIcons` (drawing a verified installed app's icon), `Biometrics` (the Keystore key behind the
 fingerprint), `VaultAutofillService`, `AutofillActivity`, `Autofill`, `Fields` and `Place`
 (autofill, and who would receive a login), `VaultCredentialService`, `PasskeyActivity` and
 `Passkeys` (passkeys through the Credential Manager, Android 14+), `PdfPreview` and `Wipe`
@@ -46,5 +47,6 @@ fingerprint), `VaultAutofillService`, `AutofillActivity`, `Autofill`, `Fields` a
 window of the app gets: other apps' overlays hidden, accessibility tools only). `res/` holds
 the launcher icon and the words and layouts of autofill and the passkey provider. Build:
 `apps/mobile-android/build.ps1` (docs/MOBILE.md §7.2), which runs `check-library.ps1` (the
-native library loads on Android 12, the oldest it installs on) and `check-manifest.ps1` (the
-built APK's manifest keeps its protections and opens nothing else); the release runs both.
+native library loads on Android 12 and exports the Java shell's JNI entry points) and
+`check-manifest.ps1` (the built APK's manifest keeps its protections and opens nothing else).
+The release runs both.

@@ -1652,6 +1652,28 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   phone confirms the recipient with the system prompt and rechecks the selected item.
   Addresses include the house number, complement, neighbourhood and mobile number.
 
+- 🚧 U94. Android autofill reported as failing. Reproduce on a device with a test vault in
+  native apps and browsers. Record the Android version, keyboard, selected provider and where
+  the flow stops: suggestions in the keyboard or dropdown, account selection, confirmation,
+  field filling or saving. Reviewed `AutofillService`, inline suggestions, Credential Manager,
+  Chromium's virtual field metadata, Bitwarden and KeePassDX. The service now scopes offers
+  to Android's focused ID, accepts Chromium's multi-token hints and select controls, and
+  checks the recipient and IDs in the authentication request. A confirmed dataset is single
+  use. On Android 16, the request reached Vault but package visibility blocked the signer of a
+  native test app without HTTPS links. Querying launcher activities let Vault check its signer.
+  The repaired build offered the login on Gboard, filled both fields on confirmation, and left
+  them empty on cancellation. With the vault locked, device authentication filled the native
+  login, the native address field, and the login and TOTP on a local HTTPS fixture in Chrome
+  158. The fixture used a locally accepted, untrusted TLS certificate. Locked personal fields
+  use the same in-place quick unlock as logins and codes. Confirmed the locked card and WebView
+  address offers and the app icon in Gboard. The device matrix still needs coverage for full
+  card, document and bank fills, linked WebViews, saving, and other browsers and keyboards.
+  Login labels now come first and are available during in-process quick unlock. When there are
+  more accounts than direct offers, the account picker shows all matches. App icons and local
+  website icons brand suggestions, with the Vault icon as a fallback. Password generation is
+  offered in new-password fields.
+  Follow the [Android test procedure](MOBILE.md#setting-up-and-checking-android-autofill).
+
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 
 The command reviewed against other managers' (1Password's `op`, Bitwarden's `bw`,

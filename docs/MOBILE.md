@@ -132,7 +132,7 @@ thumb (bottom of the form, not the top bar), nothing that needs hover.
 | Screen | ✅ `FLAG_SECURE` unless "Allow screenshots" is turned on: no screenshots, blank in the app switcher. The windows autofill and the passkey provider show over another app, and the account list autofill shows in a dialog (a window of its own, which the activity's flags don't reach), are always out of screenshots and recordings and hide other apps' overlays, setting or not (`Shield.guardAlways`, M11 U63). No autofill service sees the app's own screens (`IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS`): another manager can't offer to save the master password |
 | Clipboard | Marked sensitive (`EXTRA_IS_SENSITIVE`, Android 13+), cleared after the timeout |
 | Background | Locks when the app leaves the screen for longer than the auto-lock time; at once with "Lock as soon as I leave the app" |
-| Autofill | ✅ Offers only the logins saved for the website's exact domain (or under a saved `*.example.com`, never one over a public suffix such as `*.co.uk` or `*.github.io`; a `*` only in an address's path is no rule), or for an app by the `androidapp://<SHA-256 certificate>@<package>` saved in the login. Who would receive a login is worked out from the fields that get it (`Place.java`, `autofill::Recipient`): a website only when a browser known by its package and signing certificate names it, over https, for fields under the same web view; else the app itself, by its package and Android-verified signing lineage. A facet for an earlier signer remains valid only while Android includes it in that app's verified rotation history. A differently signed app with the same package, an app with ambiguous or unavailable signer data, any other browser, an app under a known browser's name, and pages that aren't https get nothing; a domain given by any other app counts only when that website's Digital Asset Links file lists the app (`delegate_permission/common.get_login_creds`, its package and a certificate Android proved; fetched over HTTPS when the field is tapped, kept a day for yes and an hour for no, M11 U68): then the app gets the site's logins as well as its own, and without that its own only. The cases of AutoFail (USENIX Security 2026): a sandboxed frame or another opaque origin, which a browser names "null", is nobody's site (never one bucket for all of them); fields of another frame's origin are never one form with the page's, so a login goes only into the fields of the origin it is for; a form in a frame of another site than the page around it (not the same registrable domain) gets no offer and saves nothing, since the person sees the page, not the frame (`Fields.framedByAnotherSite`, `autofill::same_site`); and the list of offers tells no app which sites have logins: an app that isn't a browser known by its certificate sees only its own logins, whatever domain it claims, and a locked vault shows one "Unlock" line for everyone. Saving follows the same rule, for the page the offer was made for. A form with several password fields (a sign-up's confirmation, a change of password): a login fills the first, "Use a strong password" fills the new ones (as the form names them, else the only one, both of two, or the last two of three or more) and never a change form's current password, and what is saved is the new password, not the current one (M11 U64). A legacy package-only app facet is never filled; Android's explicit save confirmation shows the current signer and is the only path that rebinds it. None behind the item lock is offered or changed: a new password for one is kept as a login of its own, behind the lock. Every fill asks for a fingerprint or the phone's lock first; a phone with no screen lock gets nothing. The offers are also suggestions in the keyboard's bar when the keyboard asks for them (Android 11 on, AndroidX Autofill's templates): the same titles and usernames, nothing secret (M11 U67). A one-time code's field (Android's OTP hints, HTML's `one-time-code`, or its names, "code" alone only in a form that signs in) offers the logins for that place with a time-based code, their own key or the authenticator linked into them; the code is made after the confirmation, filled and never copied (M11 U69) |
+| Autofill | ✅ Offers only the logins saved for the website's exact domain (or under a saved `*.example.com`, never one over a public suffix such as `*.co.uk` or `*.github.io`; a `*` only in an address's path is no rule), or for an app by the `androidapp://<SHA-256 certificate>@<package>` saved in the login. Who would receive a login is worked out from the fields that get it (`Place.java`, `autofill::Recipient`): a website only when a browser known by its package and signing certificate names it, over https, for fields under the same web view; else the app itself, by its package and Android-verified signing lineage. A facet for an earlier signer remains valid only while Android includes it in that app's verified rotation history. A differently signed app with the same package, an app with ambiguous or unavailable signer data, any other browser, an app under a known browser's name, and pages that aren't https get nothing; a domain given by any other app counts only when that website's Digital Asset Links file lists the app (`delegate_permission/common.get_login_creds`, its package and a certificate Android proved; fetched over HTTPS when the field is tapped, kept a day for yes and an hour for no, M11 U68): then the app gets the site's logins as well as its own, and without that its own only. The cases of AutoFail (USENIX Security 2026): a sandboxed frame or another opaque origin, which a browser names "null", is nobody's site (never one bucket for all of them); fields of another frame's origin are never one form with the page's, so a login goes only into the fields of the origin it is for; a form in a frame of another site than the page around it (not the same registrable domain) gets no offer and saves nothing, since the person sees the page, not the frame (`Fields.framedByAnotherSite`, `autofill::same_site`); and the list of offers tells no app which sites have logins: an app that isn't a browser known by its certificate sees only its own logins, whatever domain it claims, and a locked vault shows account labels for verified recipients only when quick unlock is current and the vault has been open in this process. Saving follows the same rule, for the page the offer was made for. A form with several password fields (a sign-up's confirmation, a change of password): a login fills the first, "Generate password" fills the new ones (as the form names them, or from the order of several password fields) and never a change form's current password, and what is saved is the new password, not the current one (M11 U64). A legacy package-only app facet is never filled; Android's explicit save confirmation shows the current signer and is the only path that rebinds it. None behind the item lock is offered or changed: a new password for one is kept as a login of its own, behind the lock. Every fill asks for a fingerprint or the phone's lock first; a phone with no screen lock gets nothing. The offers are also suggestions in the keyboard's bar when the keyboard asks for them (Android 11 on, AndroidX Autofill's templates): the same titles and usernames, nothing secret (M11 U67). A one-time code's field (Android's OTP hints, HTML's `one-time-code`, or its names, "code" alone only in a form that signs in) offers the logins for that place with a time-based code, their own key or the authenticator linked into them; the code is made after the confirmation, filled and never copied (M11 U69) |
 | Typed secrets | Slint secure field → locked buffer in Rust, through an input connection that keeps no text (§6.1); the keyboard is told the field is a password (no suggestions, no learning) |
 | Keyboard | ✅ Every text field asks the keyboard not to learn what is typed (`IME_FLAG_NO_PERSONALIZED_LEARNING`, the flag Gboard's incognito mode follows): titles, usernames, notes, card numbers, recovery codes and searches never come back as suggestions in other apps. Slint's Java side sets no such flag and the app can't reach it, so the APK builds Slint's Android backend from `vendor/` with that one line added (`vendor/README.md`; a test fails if a Slint update leaves the copy behind). The secret fields ask for a password keyboard, which learns nothing anyway. A keyboard app that ignores the flag still sees and may keep what it is handed: that is the keyboard's choice (THREAT_MODEL.md) |
 | Backups | ✅ Nothing of the app goes into Android's cloud backup or its copy to a new phone: `allowBackup` is off (which, since Android 12, stops the cloud backup only) and `data_extraction_rules.xml` leaves every storage domain out of both. A vault moves by sync or an export; the Keystore keys never leave the phone |
@@ -441,7 +441,7 @@ What is in this first build (M7.1):
   screenshots** (off: `FLAG_SECURE`).
 - **Autofill** (`VaultAutofillService`, `AutofillActivity`, `src/autofill.rs` in vault-mobile):
   the logins for exactly the website or app asking; a fingerprint or the phone's lock before
-  every fill; "Use a strong password" on password fields; a login's one-time code on a code's
+  every fill; "Generate password" on new-password fields; a login's one-time code on a code's
   field; "Save to Vault?" after a sign-in, into the open vault or, while it is locked, its drop
   box (CRYPTO.md §3.5). The offers show under the field and, when the keyboard asks, in its
   bar. An app that names a website gets that site's logins and passkeys only when the site's
@@ -493,14 +493,70 @@ computer's, or the browser's in the web preview), English or Português, and the
 once. The catalogue is checked by `cargo test -p vault-mobile i18n`: the template lists every
 text of the sources, and every text has a Portuguese one with the same placeholders.
 
+### Installed app icons
+
+On Android, a login can use the icon of an installed app linked to it by package and signing
+certificate. The item list, login header and linked app rows show the icon. If several linked
+apps have icons, the first available one is used for the login. An explicit item icon takes
+priority. A package-only link stays generic until a save from that app confirms its signer.
+Vault reads these icons from Android, independently of the website icon setting.
+
 ### Autofilling personal information
 
-With the vault open, focus an empty contact, address or card field in an app that supplies
-Android autofill hints. In an HTTPS web view, a recognised HTML field can also request an
-identity document or transfer detail. Choose the item and confirm the recipient on the
-system prompt. A selection fills one control. Guarded items are excluded. Card fills cover
-the holder, number and expiry. Type the security code yourself.
+Focus an empty contact, address or card field in an app that supplies Android autofill hints.
+In an HTTPS web view, a recognised HTML field can also request an identity document or transfer
+detail. Choose the item and confirm the recipient on the system prompt. A selection fills one
+control. Offers include only items with a value eligible for that field. Guarded items are
+excluded. Card fills cover the holder, number and expiry. Type the security code yourself.
+For direct filling while the vault is locked, enable the phone's biometric or screen-lock unlock
+in Vault's security settings. The generic unlock offer then asks Android to authenticate and
+continues on the form, with a picker when more than one item fits. This covers logins, time-based
+codes and supported personal fields. Vault opens for manual unlock when quick unlock is unavailable
+or the master password is due.
 
-For a device check, use the test site's `identity.html`, `card.html`, `documents.html`
-and `payments.html` over HTTPS. Check cancellation, a field with an existing value and
-a native text box named CPF with no hint. None should receive a document number.
+### Setting up and checking Android autofill
+
+1. Choose Vault as Android's preferred autofill service. In Chrome, also choose **Autofill
+   using another service** in **Settings → Autofill services** and restart Chrome when asked.
+   Chrome 137 and later use Android Autofill for external providers. Check equivalent settings
+   if the browser has its own provider switch.
+2. Tap an eligible field. Android can show offers under the field, or in the keyboard's row
+   if the keyboard supports inline suggestions. Try Android's **Autofill** action from the
+   field's menu when available. The offers use the field's ID from the Android request. The
+   keyboard uses the username as the login label. The dropdown also shows the login title.
+   **Choose account** opens the complete list when the visible offers cannot fit everyone.
+   **Generate password** appears
+   on sign-up and password-change fields that take a new password.
+3. Select a suggestion. The authentication activity checks the signed app, reported site and
+   fields in Android's request before showing the prompt. Confirm the recipient, then use the
+   phone's authentication. Android uses the returned dataset once. A later selection requires
+   a new confirmation.
+
+Before quick unlock, Android can show the account labels for the verified recipient if the
+vault was opened in this app process. Vault keeps only matching metadata in memory, without
+passwords or one-time codes, and clears it when changing vaults. After a restart, or until
+there is a current account list, **Fill from Vault** opens the usual confirmation and picker.
+Suggestions use an installed app's icon, or the verified site's cached icon or bundled mark.
+When there is no icon available, the Vault icon is shown. Autofill makes no icon requests.
+
+Availability depends on the browser, keyboard and form metadata. Vault checks the certificate
+of a browser before accepting its reported site. A signed native app gets its own saved login.
+An embedded WebView can get a website's login when the website's Digital Asset Links verify the
+host app and Android exposes the fields. Apps whose signing information is unavailable to Vault
+are skipped. Credential Manager on Android 14 and later is the separate integration for Vault
+passkeys. This form service handles passwords, time-based codes and personal fields.
+
+Use a test vault on a physical device and record the Android version, browser or app, keyboard,
+provider and the last stage that worked. Check a signed native login and a WebView, then the
+test site's `login.html`, `login-two-step.html`, `otp.html`, `identity.html`, `card.html`,
+`documents.html` and `payments.html` over HTTPS. Repeat with the vault locked. Check both
+confirmation and cancellation, and verify which field received the result. A filled field
+already containing personal data, a native text box merely named CPF, and a form in a
+cross-site frame must receive no document or bank value. Check that an unrelated web host or a
+different signed app receives no saved login.
+
+[Android Autofill](https://developer.android.com/identity/autofill/autofill-services) ·
+[Keyboard suggestions](https://developer.android.com/identity/autofill/ime-autofill) ·
+[Credential providers](https://developer.android.com/identity/sign-in/credential-provider) ·
+[Bitwarden Android autofill](https://bitwarden.com/help/auto-fill-android/) ·
+[KeePassDX autofill](https://github.com/Kunzisoft/KeePassDX/wiki/AutoFill)
