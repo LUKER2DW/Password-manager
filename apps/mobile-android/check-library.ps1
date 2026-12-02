@@ -4,6 +4,7 @@
 # the library before the app's first line runs, so a missing symbol is a crash at start that no
 # test on a computer shows (0.4.2 and 0.4.3: Skia, built with a newer NDK, needed a libc++
 # function the older NDK's libc++ lacked).
+# The Java shell's own JNI declarations must also be exported by this copy of the library.
 #   check-library.ps1 -Library <libvault_mobile_android.so> -Ndk <NDK folder> [-Api 31]
 # Run by build.ps1 and .github/workflows/release.yml; pwsh on Linux too.
 param(
@@ -47,8 +48,24 @@ $missing = foreach ($line in & $nm -D --undefined-only $Library) {
 if ($LASTEXITCODE -ne 0) { throw "llvm-nm failed on $Library" }
 foreach ($name in $missing) { $problems += "takes $name, which no library it loads has at API $Api" }
 
+$exports = [System.Collections.Generic.HashSet[string]]::new()
+foreach ($line in & $nm -D --defined-only $Library) {
+    if ($line -match '\s[A-Za-z]\s+(Java_\S+)$') { [void]$exports.Add($Matches[1]) }
+}
+if ($LASTEXITCODE -ne 0) { throw "llvm-nm failed to list the exports of $Library" }
+$java = Join-Path $PSScriptRoot 'java/org/passwordvault/phone'
+$declaration = '(?m)^\s*(?:(?:private|public|protected|static|final)\s+)*native\s+\S+\s+(\w+)\s*\('
+foreach ($source in Get-ChildItem -LiteralPath $java -Filter '*.java' -File) {
+    foreach ($match in [regex]::Matches((Get-Content -LiteralPath $source.FullName -Raw), $declaration)) {
+        $method = $match.Groups[1].Value
+        $class = $source.BaseName.Replace('_', '_1')
+        $symbol = "Java_org_passwordvault_phone_${class}_$($method.Replace('_', '_1'))"
+        if (-not $exports.Contains($symbol)) { $problems += "missing the Java shell's native entry point $($source.BaseName).$method" }
+    }
+}
+
 if ($problems.Count -gt 0) {
     $problems | ForEach-Object { Write-Host "  $_" }
-    throw "$(Split-Path -Leaf $Library) wouldn't load on Android: $($problems.Count) problem(s), listed above"
+    throw "$(Split-Path -Leaf $Library) failed the Android native library checks: $($problems.Count) problem(s), listed above"
 }
-Write-Host "$(Split-Path -Leaf $Library): loads on Android $Api and later ($($needed.Count) system libraries, every symbol found)."
+Write-Host "$(Split-Path -Leaf $Library): Android $Api system symbols and Java shell entry points verified."
