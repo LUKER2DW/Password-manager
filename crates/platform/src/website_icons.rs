@@ -55,6 +55,11 @@ use serde::{Deserialize, Serialize};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 
 pub const ICON_SIZE: u32 = 64;
+
+/// A bundled site mark. This lookup never contacts a site.
+pub fn bundled_mark(host: &str) -> Option<&'static [u8]> {
+    marks::pixels(&cache_key(host))
+}
 /// The User-Agent every request carries: a current desktop Chrome's, as most visitors send.
 /// Refresh it with the bundled lists (`tools/site-lists`), about twice a year.
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
