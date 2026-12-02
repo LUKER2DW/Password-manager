@@ -1602,6 +1602,8 @@ pub struct ItemSummary {
     pub versions: usize,
     /// The packages of the Android apps among its addresses (`crate::app_address`).
     pub apps: Vec<String>,
+    /// Signed app addresses used by the phone to look up installed icons.
+    pub signed_apps: Vec<String>,
 }
 
 impl ItemSummary {
@@ -1686,6 +1688,12 @@ impl ItemSummary {
             no_browser: data.no_browser,
             versions: data.versions.len(),
             apps: crate::app_address::packages(&data.urls),
+            signed_apps: data
+                .urls
+                .iter()
+                .filter(|url| crate::app_address::parse(url).is_some_and(|app| app.signed))
+                .cloned()
+                .collect(),
         }
     }
 }
