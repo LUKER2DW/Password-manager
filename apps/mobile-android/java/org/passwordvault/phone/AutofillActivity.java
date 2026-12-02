@@ -3,14 +3,19 @@ package org.passwordvault.phone;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.assist.AssistStructure;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.autofill.Dataset;
 import android.view.autofill.AutofillId;
 import android.view.autofill.AutofillManager;
 import android.view.autofill.AutofillValue;
 import android.widget.Toast;
 import java.util.Arrays;
+import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * What runs when an autofill offer is chosen: a screen of its own, with nothing on it but the
@@ -33,6 +38,8 @@ public class AutofillActivity extends Activity {
     }
 
     static final String ITEM = "org.passwordvault.phone.ITEM";
+    static final String QUICK = "org.passwordvault.phone.QUICK";
+    static final String PICK_ACCOUNT = "org.passwordvault.phone.PICK_ACCOUNT";
     static final String USERNAME = "org.passwordvault.phone.USERNAME";
     static final String PASSWORD = "org.passwordvault.phone.PASSWORD";
     static final String CODE = "org.passwordvault.phone.CODE";
@@ -43,6 +50,9 @@ public class AutofillActivity extends Activity {
     private AutofillId usernameField;
     private AutofillId passwordField;
     private AutofillId codeField;
+    private byte[] personalSecret;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable expireChoice = () -> done(null);
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -51,24 +61,30 @@ public class AutofillActivity extends Activity {
         Autofill.useFolder(getFilesDir().getAbsolutePath());
         Intent intent = getIntent();
         Place place = Place.read(this, intent.getExtras());
-        String recipient = place == null || !place.app.equals(getCallingPackage())
-                ? null : Autofill.recipient(place);
-        if (recipient == null) {
+        AutofillId target = intent.getParcelableExtra(TARGET);
+        String personal = intent.getStringExtra(PERSONAL);
+        usernameField = intent.getParcelableExtra(USERNAME);
+        passwordField = intent.getParcelableExtra(PASSWORD);
+        codeField = intent.getParcelableExtra(CODE);
+        Fields fields = requestedFields(place, target);
+        String recipient = fields == null ? null : Autofill.recipient(place);
+        if (recipient == null || !sameFields(fields, personal)) {
             done(null);
             return;
         }
         String item = intent.getStringExtra(ITEM);
-        usernameField = intent.getParcelableExtra(USERNAME);
-        passwordField = intent.getParcelableExtra(PASSWORD);
-        codeField = intent.getParcelableExtra(CODE);
         String shown = place.shown(recipient);
         String title = Autofill.word(this, "autofill_title");
         String cancel = Autofill.word(this, "autofill_cancel");
 
-        if (intent.getStringExtra(PERSONAL) != null) {
+        if (personal != null) {
+            if (item == null) {
+                unlockForFill(title, shown, cancel, secret -> choosePersonal(place, fields, secret));
+                return;
+            }
             Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
                 if (ok == null) refuse(error);
-                else fillPersonal(place, item);
+                else fillPersonal(place, fields, item, null);
             });
             return;
         }
@@ -76,22 +92,43 @@ public class AutofillActivity extends Activity {
             fillCode(place, item, title, shown, cancel);
             return;
         }
-        if (item != null) {
+        boolean pickAccount = intent.getBooleanExtra(PICK_ACCOUNT, false);
+        if (!intent.getBooleanExtra(QUICK, false) && (item != null || pickAccount)) {
             Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
                 if (ok == null) {
                     refuse(error);
                     return;
                 }
-                // username, password; null when the vault was locked meanwhile.
-                String[] login = Autofill.openLogin(item, place);
-                if (login == null) {
-                    openApp();
-                } else {
-                    fill(login[0], login[1]);
-                }
+                if (pickAccount) chooseOpen(place);
+                else fillOpen(place, item);
             });
             return;
         }
+        unlockForFill(title, shown, cancel, secret -> {
+            // title, username, password for each login.
+            String[] found = Autofill.openWithSecret(getFilesDir().getAbsolutePath(), secret, item, place);
+            if (found == null) openApp();
+            else choose(found);
+        });
+    }
+
+    private void fillOpen(Place place, String item) {
+        String[] login = Autofill.openLogin(item, place);
+        if (login == null) openApp();
+        else fill(login[0], login[1]);
+    }
+
+    private void chooseOpen(Place place) {
+        String[] offers = Autofill.openLogins(place);
+        if (offers == null) {
+            openApp();
+            return;
+        }
+        chooseLogin(offers, 1, 2, which -> fillOpen(place, offers[3 * which]));
+    }
+
+    /** Open just for this request with the existing device-bound quick unlock. */
+    private void unlockForFill(String title, String shown, String cancel, Consumer<byte[]> answer) {
         String home = getFilesDir().getAbsolutePath();
         String vault = Autofill.lockedVault(home);
         byte[] sealed = vault == null ? null : Autofill.lockedSealed(home);
@@ -104,43 +141,79 @@ public class AutofillActivity extends Activity {
                 refuse(error);
                 return;
             }
-            // title, username, password for each login.
-            String[] found = Autofill.openWithSecret(home, secret, place);
-            Arrays.fill(secret, (byte) 0);
-            if (found == null) {
-                openApp();
-            } else {
-                choose(found);
+            try {
+                if (!isFinishing() && !isDestroyed()) answer.accept(secret);
+            } finally {
+                Arrays.fill(secret, (byte) 0);
             }
         });
     }
 
-    private void fillPersonal(Place place, String item) {
-        Intent intent = getIntent();
-        Place current = Place.read(this, intent.getExtras());
-        android.app.assist.AssistStructure structure = intent.getParcelableExtra(AutofillManager.EXTRA_ASSIST_STRUCTURE);
-        if (structure == null || !place.same(current) || !place.app.equals(getCallingPackage())
-                || !place.app.equals(structure.getActivityComponent().getPackageName()) || item == null) {
+    /** Bind the selected offer to the exact fields and recipient in Android's request. */
+    private Fields requestedFields(Place place, AutofillId target) {
+        AssistStructure structure = getIntent().getParcelableExtra(AutofillManager.EXTRA_ASSIST_STRUCTURE);
+        if (place == null || !place.app.equals(getCallingPackage())
+                || structure == null || structure.getActivityComponent() == null
+                || !place.app.equals(structure.getActivityComponent().getPackageName())) return null;
+        Fields fields = Fields.find(structure, target);
+        return fields != null && !fields.framedByAnotherSite()
+                && place.same(Place.of(this, place.app, fields)) ? fields : null;
+    }
+
+    private boolean sameFields(Fields fields, String personal) {
+        if (personal != null) return personal.equals(fields.personalField) && fields.asksForPersonal();
+        if (codeField != null) return codeField.equals(fields.code) && fields.asksForCode();
+        // An email-only field can have both a login and a contact offer.
+        return !fields.asksForCode() && (!fields.asksForPersonal() || "email".equals(fields.personalField))
+                && Objects.equals(usernameField, fields.username) && Objects.equals(passwordField, fields.password);
+    }
+
+    private void choosePersonal(Place place, Fields fields, byte[] secret) {
+        String[] choices = Autofill.personal(place, fields.personalField, null,
+                getFilesDir().getAbsolutePath(), secret);
+        if (choices == null) {
+            openApp();
+            return;
+        }
+        if (choices.length < 2) {
+            Toast.makeText(this, Autofill.word(this, "autofill_no_personal"), Toast.LENGTH_LONG).show();
             done(null);
             return;
         }
-        Fields fields = Fields.find(structure);
-        String field = intent.getStringExtra(PERSONAL);
-        AutofillId target = intent.getParcelableExtra(TARGET);
-        if (target == null || !target.equals(fields.focusedField) || !field.equals(fields.personalField)
-                || !fields.asksForPersonal() || fields.framedByAnotherSite()
-                || !current.same(Place.of(this, place.app, fields))) {
+        if (choices.length == 2) {
+            fillPersonal(place, fields, choices[0], secret);
+            return;
+        }
+        String[] titles = new String[choices.length / 2];
+        for (int i = 0; i < titles.length; i++) titles[i] = choices[2 * i + 1];
+        personalSecret = secret.clone();
+        handler.postDelayed(expireChoice, 30_000);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(Autofill.word(this, "autofill_title"))
+                .setItems(titles, (shown, which) -> {
+                    if (personalSecret != null) fillPersonal(place, fields, choices[2 * which], personalSecret);
+                })
+                .setOnCancelListener(shown -> done(null))
+                .create();
+        Shield.guard(dialog);
+        dialog.show();
+    }
+
+    private void fillPersonal(Place place, Fields fields, String item, byte[] secret) {
+        Place current = Place.read(this, getIntent().getExtras());
+        if (!place.same(current) || !place.app.equals(getCallingPackage())
+                || Autofill.recipient(current) == null) {
             done(null);
             return;
         }
-        String[] values = Autofill.personal(current, field, item);
+        String[] values = Autofill.personal(current, fields.personalField, item, getFilesDir().getAbsolutePath(), secret);
         AutofillValue value = values == null || values.length != 1 ? null : personalValue(fields, values[0]);
         if (value == null) {
             done(null);
             return;
         }
         Dataset.Builder dataset = new Dataset.Builder();
-        dataset.setValue(target, value, Autofill.row(this, Autofill.word(this, "autofill_title"), null));
+        dataset.setValue(fields.focusedField, value, Autofill.row(this, Autofill.word(this, "autofill_title"), null));
         done(dataset.build());
     }
 
@@ -204,21 +277,9 @@ public class AutofillActivity extends Activity {
             });
             return;
         }
-        String home = getFilesDir().getAbsolutePath();
-        String vault = Autofill.lockedVault(home);
-        byte[] sealed = vault == null ? null : Autofill.lockedSealed(home);
-        if (sealed == null || !Biometrics.available(this)) {
-            openApp();
-            return;
-        }
-        Biometrics.open(this, vault, sealed, title, shown, cancel, (secret, error) -> {
-            if (secret == null) {
-                refuse(error);
-                return;
-            }
+        unlockForFill(title, shown, cancel, secret -> {
             // title, username, code for each login with one.
-            String[] found = Autofill.codesWithSecret(home, secret, place);
-            Arrays.fill(secret, (byte) 0);
+            String[] found = Autofill.codesWithSecret(getFilesDir().getAbsolutePath(), secret, place);
             if (found == null) {
                 openApp();
             } else {
@@ -267,24 +328,29 @@ public class AutofillActivity extends Activity {
 
     /** Several logins for this place: the person picks one. */
     private void choose(String[] found) {
-        int count = found.length / 3;
+        chooseLogin(found, 0, 1, which -> fill(found[which * 3 + 1], found[which * 3 + 2]));
+    }
+
+    private void chooseLogin(String[] entries, int titleIndex, int userIndex, java.util.function.IntConsumer answer) {
+        int count = entries.length / 3;
         if (count == 0) {
             Toast.makeText(this, Autofill.word(this, "autofill_nothing"), Toast.LENGTH_LONG).show();
             done(null);
             return;
         }
         if (count == 1) {
-            fill(found[1], found[2]);
+            answer.accept(0);
             return;
         }
         String[] names = new String[count];
         for (int i = 0; i < count; i++) {
-            String user = found[i * 3 + 1];
-            names[i] = user.isEmpty() ? found[i * 3] : user + " · " + found[i * 3];
+            String user = entries[i * 3 + userIndex];
+            String title = entries[i * 3 + titleIndex];
+            names[i] = user.isEmpty() ? title : title.isEmpty() || title.equals(user) ? user : user + " · " + title;
         }
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(Autofill.word(this, "autofill_title"))
-                .setItems(names, (shown, which) -> fill(found[which * 3 + 1], found[which * 3 + 2]))
+                .setTitle(Autofill.word(this, "autofill_choose_account"))
+                .setItems(names, (shown, which) -> answer.accept(which))
                 .setOnCancelListener(shown -> done(null))
                 .create();
         // The usernames and titles: out of screenshots, and no overlay over the list.
@@ -315,14 +381,37 @@ public class AutofillActivity extends Activity {
     }
 
     private void done(Dataset dataset) {
+        clearChoice();
         if (dataset == null) {
             setResult(RESULT_CANCELED);
         } else {
             Intent data = new Intent();
             data.putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset);
+            // Android otherwise replaces the original offer with the decoded dataset.
+            data.putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true);
             setResult(RESULT_OK, data);
         }
         finish();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (personalSecret != null) done(null);
+    }
+
+    @Override
+    protected void onDestroy() {
+        clearChoice();
+        super.onDestroy();
+    }
+
+    private void clearChoice() {
+        handler.removeCallbacks(expireChoice);
+        if (personalSecret != null) {
+            Arrays.fill(personalSecret, (byte) 0);
+            personalSecret = null;
+        }
     }
 
     /** The prompt was cancelled (nothing to say) or couldn't run (the reason, briefly). */

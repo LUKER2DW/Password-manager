@@ -158,6 +158,11 @@ impl std::fmt::Debug for RsaNumbers {
 }
 
 pub trait System {
+    /// An installed Android app's icon in 64 × 64 RGBA, after matching the saved signer.
+    fn installed_app_icon(&self, _package: &str, _signer: &[u8; 32]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Strong biometrics (Android's Class 3: a fingerprint, or a face where it is as strong)
     /// are set up, so a key can be kept that only they release.
     fn biometrics(&self) -> bool {

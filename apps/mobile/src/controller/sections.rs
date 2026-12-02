@@ -858,7 +858,7 @@ impl Controller {
             .then(|| view::bank_look(&item.bank))
             .flatten();
         let site = view::bank_icon_site(&item.url, bank.as_ref());
-        let (icon, has_icon) = self.picture(site, &item.icon_url);
+        let (icon, has_icon) = self.picture_with_apps(site, &item.icon_url, &item.signed_apps);
         ItemRow {
             brand: view::brand_mark(item.card_brand),
             glyph,
@@ -964,7 +964,7 @@ impl Controller {
             .into(),
         );
         let website = login.urls.first().cloned().unwrap_or_default();
-        let (icon, has_icon) = self.picture(&website, &login.icon_url);
+        let (icon, has_icon) = self.picture_with_apps(&website, &login.icon_url, &login.urls);
         let (glyph, glyph_color, glyph_bg) = super::icons::look_of(&login.icon_url);
         app.set_ed_linked_icon(icon);
         app.set_ed_linked_has_icon(has_icon);

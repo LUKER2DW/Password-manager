@@ -22,6 +22,7 @@ mod native {
     pub(in crate::controller) struct Icons {
         cache: IconCache,
         images: HashMap<String, Image>,
+        installed: HashMap<String, Option<Image>>,
         // A worker holds only a weak reference. Locking the vault or turning icons off
         // cancels queued requests and discards late results from that batch.
         fetching: Option<Arc<()>>,
@@ -105,6 +106,52 @@ mod native {
             ));
             icons.images.insert(key, image.clone());
             Some(image)
+        }
+
+        pub(in crate::controller) fn installed_icon(&self, address: &str) -> Option<Image> {
+            let (package, signer) = crate::autofill::app_facet(address)?;
+            if !vault_core::app_address::valid_package(package) {
+                return None;
+            }
+            self.icons
+                .borrow_mut()
+                .installed
+                .entry(address.to_owned())
+                .or_insert_with(|| {
+                    const SIZE: u32 = 64;
+                    let pixels = self.system().installed_app_icon(package, &signer)?;
+                    if pixels.len() != (SIZE * SIZE * 4) as usize {
+                        return None;
+                    }
+                    Some(Image::from_rgba8(
+                        SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&pixels, SIZE, SIZE),
+                    ))
+                })
+                .clone()
+        }
+
+        /// Android may have installed, updated or removed an app while Vault was in the background.
+        pub(in crate::controller) fn invalidate_installed_icons(&self) -> bool {
+            let mut icons = self.icons.borrow_mut();
+            let had_icons = !icons.installed.is_empty();
+            icons.installed.clear();
+            had_icons
+        }
+
+        /// A verified form's site icon from the already loaded cache.
+        #[cfg(target_os = "android")]
+        pub fn autofill_website_icon(&self, host: &str) -> Option<Vec<u8>> {
+            let state = self.state.borrow();
+            if !state.prefs.website_icons {
+                return None;
+            }
+            Some(
+                self.icons
+                    .borrow()
+                    .cache
+                    .get(&icons::cache_key(host))?
+                    .to_vec(),
+            )
         }
 
         /// Asks the sites that have no icon yet, a few at a time, off the UI thread. Not
@@ -208,6 +255,12 @@ mod native {
         pub(in crate::controller) fn icon_for(&self, _url: &str, _icon_url: &str) -> Option<Image> {
             None
         }
+        pub(in crate::controller) fn installed_icon(&self, _address: &str) -> Option<Image> {
+            None
+        }
+        pub(in crate::controller) fn invalidate_installed_icons(&self) -> bool {
+            false
+        }
     }
 }
 
@@ -240,5 +293,22 @@ impl Controller {
             Some(image) => (image, true),
             None => (Image::default(), false),
         }
+    }
+
+    /// An explicit icon wins. Otherwise use the first linked app whose installed icon is available.
+    pub(super) fn picture_with_apps(
+        &self,
+        url: &str,
+        icon_url: &str,
+        addresses: &[String],
+    ) -> (Image, bool) {
+        if icon_url.trim().is_empty()
+            && let Some(icon) = addresses
+                .iter()
+                .find_map(|address| self.installed_icon(address))
+        {
+            return (icon, true);
+        }
+        self.picture(url, icon_url)
     }
 }

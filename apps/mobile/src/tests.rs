@@ -2693,6 +2693,39 @@ fn autofill_changes_no_login_behind_the_item_lock() {
     assert_eq!(save("open", "late-pw"), None);
 }
 
+#[test]
+fn locked_autofill_labels_require_quick_unlock_and_the_same_vault_revision() {
+    let from = form_of("com.example.app");
+    let phone = Phone::open(|vault, _| {
+        vault
+            .add_item(&ItemData::login(
+                "Phone login",
+                "person@example.test",
+                "fixture-password",
+                &app_address("com.example.app"),
+            ))
+            .unwrap();
+    });
+    let (app, controller) = (&phone.app, &phone.controller);
+    app.invoke_lock_now();
+    assert!(controller.autofill_locked_logins(&from).is_none());
+    phone.unlock(PASSWORD);
+
+    let system = Rc::new(FakeSystem::default());
+    controller.set_system(system.clone());
+    app.invoke_bio_toggled(true);
+    let secret = system.handed.borrow_mut().take().unwrap();
+    controller.biometric_sealed(Ok(flip(&secret)));
+    app.invoke_lock_now();
+    let labels = controller.autofill_locked_logins(&from).unwrap();
+    assert_eq!(&labels[1..], &["Phone login", "person@example.test"]);
+
+    let mut replaced = std::fs::read(&phone.path).unwrap();
+    replaced.push(0);
+    std::fs::write(&phone.path, replaced).unwrap();
+    assert!(controller.autofill_locked_logins(&from).is_none());
+}
+
 /// bank.example lists the bank's app (signed with `[7; 32]`) for its sign-ins.
 struct BankLists;
 
@@ -2915,6 +2948,64 @@ fn the_editor_adds_and_removes_an_app_by_package_name() {
             "androidapp://com.example.wallet".to_owned()
         ]
     );
+}
+
+#[test]
+fn installed_app_icons_follow_the_signed_links_and_respect_the_items_chosen_icon() {
+    struct AppIconSystem(Cell<bool>);
+
+    impl System for AppIconSystem {
+        fn installed_app_icon(&self, package: &str, signer: &[u8; 32]) -> Option<Vec<u8>> {
+            (self.0.get() && package == "com.example.app" && signer == &[7; 32])
+                .then(|| [50, 100, 180, 255].repeat(64 * 64))
+        }
+    }
+
+    let phone = Phone::open(|vault, _| {
+        let signed = app_address("com.example.app");
+        let wrong_signer = format!("androidapp://{}@com.example.app", "08".repeat(32));
+        let mut linked = ItemData::login("Linked", "user", "test-password", "https://example.test");
+        linked.urls.extend([wrong_signer, signed.clone()]);
+        vault.add_item(&linked).unwrap();
+        let mut custom = ItemData::login("Custom", "user", "test-password", &signed);
+        custom.icon_url = "glyph:star:0:0".into();
+        vault.add_item(&custom).unwrap();
+        vault
+            .add_item(&ItemData::login(
+                "Unverified",
+                "user",
+                "test-password",
+                "androidapp://com.example.app",
+            ))
+            .unwrap();
+    });
+    let system = Rc::new(AppIconSystem(Cell::new(true)));
+    phone.controller.set_system(system.clone());
+    phone.controller.came_back(false);
+    let app = &phone.app;
+    let row = |title: &str| {
+        app.get_items()
+            .iter()
+            .find(|row| row.title == title)
+            .unwrap()
+    };
+    assert!(row("Linked").has_icon);
+    assert!(!row("Unverified").has_icon);
+    assert_eq!(row("Custom").glyph, "star");
+    assert!(!row("Custom").has_icon);
+    assert!(!app.get_website_icons());
+
+    phone.open_item("Linked");
+    assert!(app.get_d_has_icon());
+    assert!(!app.get_d_apps().row_data(0).unwrap().has_icon);
+    assert!(app.get_d_apps().row_data(1).unwrap().has_icon);
+    app.invoke_edit_item();
+    assert!(app.get_ed_apps().row_data(1).unwrap().has_icon);
+
+    system.0.set(false);
+    phone.controller.came_back(false);
+    assert!(!row("Linked").has_icon);
+    assert!(!app.get_ed_apps().row_data(1).unwrap().has_icon);
 }
 
 #[test]

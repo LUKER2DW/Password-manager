@@ -145,7 +145,11 @@ impl To {
 
     /// Whether `item` is saved for this place.
     fn fits(&self, item: &ItemData) -> bool {
-        item.urls.iter().any(|url| match self {
+        self.fits_urls(&item.urls)
+    }
+
+    fn fits_urls(&self, urls: &[String]) -> bool {
+        urls.iter().any(|url| match self {
             Self::Site(domain) => site_matches(url, domain),
             Self::App(app) => app.matches(url),
             Self::Linked(app, domain) => app.matches(url) || site_matches(url, domain),
@@ -465,7 +469,7 @@ fn certificate_hex(certificate: &[u8; 32]) -> String {
         .collect()
 }
 
-fn app_facet(url: &str) -> Option<(&str, [u8; 32])> {
+pub(crate) fn app_facet(url: &str) -> Option<(&str, [u8; 32])> {
     let url = url.trim();
     let scheme = url.get(..APP_ADDRESS.len())?;
     let facet = url.get(APP_ADDRESS.len()..)?.trim_end_matches('/');
@@ -589,6 +593,7 @@ impl FormField {
         for id in vault.item_ids() {
             if let Ok(item) = vault.get_item(&id)
                 && self.available(vault, &item)
+                && self.value(&item).is_some()
             {
                 result.extend([id.to_hex(), item.title.clone()]);
             }
@@ -598,14 +603,18 @@ impl FormField {
 
     /// Re-read after device confirmation and re-apply the item's sharing and lock rules.
     pub fn read(self, vault: &Vault, id: &str) -> Option<(String, Zeroizing<String>)> {
-        use vault_core::{card, identity};
         let item = vault.get_item(&ItemId::from_hex(id)?).ok()?;
         if !self.available(vault, &item) {
             return None;
         }
+        Some((item.title.clone(), self.value(&item)?))
+    }
+
+    fn value(self, item: &ItemData) -> Option<Zeroizing<String>> {
+        use vault_core::{card, identity};
         let value = match self {
-            Self::Personal(field) => return Some((item.title.clone(), field.value(&item)?)),
-            Self::Address(name) => identity::get(&item, name),
+            Self::Personal(field) => return field.value(item),
+            Self::Address(name) => identity::get(item, name),
             Self::Name | Self::CardHolder => item.username.clone(),
             Self::GivenName => item.username.split_whitespace().next()?.to_owned(),
             Self::FamilyName => item
@@ -615,14 +624,14 @@ impl FormField {
                 .collect::<Vec<_>>()
                 .join(" "),
             Self::CardNumber => {
-                let digits = card::digits(&identity::get(&item, card::NUMBER));
+                let digits = card::digits(&identity::get(item, card::NUMBER));
                 if !(12..=19).contains(&digits.len()) || !card::luhn_valid(&digits) {
                     return None;
                 }
                 digits
             }
             Self::CardMonth | Self::CardYear | Self::CardExpiry => {
-                let expiry = card::parse_expiry(&identity::get(&item, card::EXPIRY))?;
+                let expiry = card::parse_expiry(&identity::get(item, card::EXPIRY))?;
                 match self {
                     Self::CardMonth => format!("{:02}", expiry.0),
                     Self::CardYear => expiry.1.to_string(),
@@ -630,7 +639,7 @@ impl FormField {
                 }
             }
         };
-        (!value.is_empty()).then(|| (item.title.clone(), Zeroizing::new(value)))
+        (!value.trim().is_empty()).then(|| Zeroizing::new(value))
     }
 }
 
@@ -640,13 +649,7 @@ pub fn logins_for(vault: &Vault, to: &Recipient) -> Vec<Login> {
         .item_ids()
         .filter_map(|id| {
             let item = vault.get_item(&id).ok()?;
-            // "Keep out of autofill" (`no_browser`): never offered here either.
-            let usable = item.kind == ItemKind::Login
-                && item.is_active()
-                && !item.no_browser
-                && !behind_lock(vault, &item)
-                && !(item.password.is_empty() && item.username.is_empty())
-                && to.0.fits(&item);
+            let usable = offerable_login(vault, &item) && to.0.fits(&item);
             usable.then(|| Login {
                 id: id.to_hex(),
                 title: item.title.clone(),
@@ -659,12 +662,90 @@ pub fn logins_for(vault: &Vault, to: &Recipient) -> Vec<Login> {
     found
 }
 
+fn offerable_login(vault: &Vault, item: &ItemData) -> bool {
+    item.kind == ItemKind::Login
+        && item.is_active()
+        && !item.no_browser
+        && !behind_lock(vault, item)
+        && !(item.password.is_empty() && item.username.is_empty())
+}
+
+/// Login labels left in the running app after lock, empty of passwords and setup keys.
+#[derive(ZeroizeOnDrop)]
+pub(crate) struct LoginLabel {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) username: String,
+    urls: Vec<String>,
+}
+
+impl LoginLabel {
+    pub(crate) fn snapshot(vault: &Vault) -> Vec<Self> {
+        let mut labels: Vec<_> = vault
+            .item_ids()
+            .filter_map(|id| {
+                let item = vault.get_item(&id).ok()?;
+                if !offerable_login(vault, &item) {
+                    return None;
+                }
+                let urls: Vec<_> = item
+                    .urls
+                    .iter()
+                    .filter_map(|url| label_address(url))
+                    .collect();
+                (!urls.is_empty()).then(|| Self {
+                    id: id.to_hex(),
+                    title: item.title.clone(),
+                    username: item.username.clone(),
+                    urls,
+                })
+            })
+            .collect();
+        labels.sort_by_key(|label| label.title.to_lowercase());
+        labels
+    }
+
+    pub(crate) fn for_recipient(labels: &[Self], to: &Recipient) -> Vec<String> {
+        labels
+            .iter()
+            .filter(|label| to.0.fits_urls(&label.urls))
+            .flat_map(|label| {
+                [
+                    label.id.clone(),
+                    label.title.clone(),
+                    label.username.clone(),
+                ]
+            })
+            .collect()
+    }
+}
+
+/// A locked label needs only the same host rule or signed app facet, without URL paths,
+/// queries or user information.
+fn label_address(url: &str) -> Option<String> {
+    if let Some((package, signer)) = app_facet(url) {
+        return package
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+            .then(|| format!("{APP_ADDRESS}{}@{package}", certificate_hex(&signer)));
+    }
+    let host = host_of(url)?;
+    if host.contains('*') {
+        return wildcard_is_rule(url).then_some(host);
+    }
+    plain_host(&host)
+}
+
 /// One login of `vault` by its id, only if it still belongs to `to`.
 pub fn login_by_id(vault: &Vault, id: &str, to: &Recipient) -> Option<Login> {
     let id = ItemId::from_hex(id)?;
-    logins_for(vault, to)
-        .into_iter()
-        .find(|login| ItemId::from_hex(&login.id) == Some(id))
+    let item = vault.get_item(&id).ok()?;
+    (offerable_login(vault, &item) && to.0.fits(&item)).then(|| Login {
+        id: id.to_hex(),
+        title: item.title.clone(),
+        username: item.username.clone(),
+        password: Zeroizing::new(item.password.clone()),
+    })
 }
 
 // ---- one-time codes ----
@@ -852,6 +933,38 @@ pub fn open_with_secret(
 ) -> Option<Vec<Login>> {
     let vault = open_locked(home, secret, now)?;
     Some(logins_for(&vault, to))
+}
+
+/// Reads a single named login after device authentication, checking its recipient again.
+pub fn login_with_secret(
+    home: &Path,
+    secret: &[u8],
+    to: &Recipient,
+    id: &str,
+    now: i64,
+) -> Option<Login> {
+    login_by_id(&open_locked(home, secret, now)?, id, to)
+}
+
+/// Lists choices or reads the selected field from a vault opened for this fill only.
+pub fn personal_with_secret(
+    home: &Path,
+    secret: &[u8],
+    field: FormField,
+    item: Option<&str>,
+    now: i64,
+) -> Option<Vec<Zeroizing<String>>> {
+    let vault = open_locked(home, secret, now)?;
+    match item {
+        Some(id) => Some(vec![field.read(&vault, id)?.1]),
+        None => Some(
+            field
+                .choices(&vault)
+                .into_iter()
+                .map(Zeroizing::new)
+                .collect(),
+        ),
+    }
 }
 
 /// The vault the app opened last, opened with the device secret its fingerprint unlock

@@ -78,35 +78,20 @@ final class Fields {
     private String lastTextValue;
     private AutofillId beforePassword;
     private String beforePasswordValue;
-    /** Text fields whose names only say "code" (or "token"): one when the form signs in too. */
-    private final List<AutofillId> maybeCodes = new ArrayList<>();
-    private final List<String[]> maybeCodeNames = new ArrayList<>();
+    /** The focused text field's metadata, if it might be a code field by its name alone. */
+    private String[] focusedCodeNames;
 
-    /**
-     * The form to fill: the one with the focus; else (the focus is on no sign-in form) the first
-     * with a password, else with a username. Without any, one without fields.
-     */
-    static Fields find(AssistStructure structure) {
-        Finder finder = new Finder(structure);
-        if (finder.focused != null && finder.focused.signsIn()) {
-            return finder.focused;
-        }
-        Fields found = null;
-        for (Fields form : finder.forms) {
-            if (form.password != null) {
-                return form;
-            }
-            if (found == null && form.signsIn()) {
-                found = form;
-            }
-        }
-        return found == null ? new Fields() : found;
+    /** The partition containing the exact field that triggered the Android request. */
+    static Fields find(AssistStructure structure, AutofillId focus) {
+        if (focus == null) return null;
+        Fields found = new Finder(structure, focus).focused;
+        return found != null && found.supportsFocus() ? found : null;
     }
 
-    /** The form whose password field is {@code password}, or null when it isn't there any more. */
-    static Fields holding(AssistStructure structure, AutofillId password) {
-        for (Fields form : new Finder(structure).forms) {
-            if (password.equals(form.password)) {
+    /** The form that still holds the login fields specified in the original SaveInfo. */
+    static Fields holding(AssistStructure structure, AutofillId password, AutofillId username) {
+        for (Fields form : new Finder(structure, username).forms) {
+            if (password.equals(form.password) && Objects.equals(username, form.username)) {
                 return form;
             }
         }
@@ -116,12 +101,14 @@ final class Fields {
     /** Every form on a screen, one for each origin, and which has the focus. */
     private static final class Finder {
         final List<Fields> forms = new ArrayList<>();
+        final AutofillId focus;
         Fields focused;
 
-        Finder(AssistStructure structure) {
-            Fields own = new Fields();
-            forms.add(own);
+        Finder(AssistStructure structure, AutofillId focus) {
+            this.focus = focus;
             for (int i = 0; i < structure.getWindowNodeCount(); i++) {
+                Fields own = new Fields();
+                forms.add(own);
                 walk(structure.getWindowNodeAt(i).getRootViewNode(), own);
             }
             for (Fields form : forms) {
@@ -142,12 +129,12 @@ final class Fields {
                 here = page(around.web == null ? node : around.web, page, scheme,
                         around.web == null ? page : around.topDomain);
             }
-            if (node.isFocused()) {
-                // The innermost one: a web view has the focus along with the field in it.
+            boolean requested = focus != null && focus.equals(node.getAutofillId());
+            if (requested && node.isEnabled() && node.getVisibility() == View.VISIBLE) {
                 focused = here;
-                here.focusedField = node.getAutofillId();
+                here.focusedField = focus;
             }
-            here.take(node);
+            here.take(node, requested);
             for (int i = 0; i < node.getChildCount(); i++) {
                 walk(node.getChildAt(i), here);
             }
@@ -183,17 +170,16 @@ final class Fields {
                 && !topDomain.equals(webDomain) && !Autofill.sameSite(topDomain, webDomain);
     }
 
-    private boolean signsIn() {
-        return asksForPersonal() || password != null || username != null || code != null;
+    private boolean supportsFocus() {
+        return asksForPersonal() || asksForCode()
+                || focusedField.equals(username) || passwords.contains(focusedField);
     }
 
     /**
-     * The code field is what to fill: it has the focus, or the form has no password and its
-     * username (if any) hasn't the focus either.
+     * An offer for a code belongs to the focused code field.
      */
     boolean asksForCode() {
-        return code != null && (code.equals(focusedField)
-                || password == null && (username == null || !username.equals(focusedField)));
+        return code != null && code.equals(focusedField);
     }
 
     private void finish() {
@@ -202,15 +188,10 @@ final class Fields {
             usernameValue = beforePasswordValue;
         }
         // A field named only "code", in a form that signs in.
-        if (code == null && (password != null || username != null)) {
-            for (int i = 0; i < maybeCodes.size(); i++) {
-                AutofillId id = maybeCodes.get(i);
-                String[] said = maybeCodeNames.get(i);
-                if (!id.equals(username) && Autofill.isCodeField(said[0], said[1], said[2], true)) {
-                    code = id;
-                    break;
-                }
-            }
+        if (focusedCodeNames != null && !focusedField.equals(username)
+                && (password != null || username != null)
+                && Autofill.isCodeField(focusedCodeNames[0], focusedCodeNames[1], focusedCodeNames[2], true)) {
+            code = focusedField;
         }
     }
 
@@ -231,6 +212,12 @@ final class Fields {
             named.addAll(count <= 2 ? passwords : passwords.subList(count - 2, count));
         }
         return named.toArray(new AutofillId[0]);
+    }
+
+    /** A new-password suggestion belongs to a sign-up or change field. */
+    boolean offersNewPassword() {
+        return (newPassword.contains(true) || passwords.size() > 1)
+                && java.util.Arrays.asList(newPasswords()).contains(focusedField);
     }
 
     /** The other password fields, which Android should watch for the save as well. */
@@ -272,30 +259,30 @@ final class Fields {
         return ids.toArray(new AutofillId[0]);
     }
 
-    private static boolean empty(ViewNode node) {
+    private static boolean empty(ViewNode node, String field) {
         android.view.autofill.AutofillValue value = node.getAutofillValue();
         if (value == null) return node.getText() == null || node.getText().length() == 0;
         if (value.isText()) return value.getTextValue().length() == 0;
         if (value.isList()) {
             int at = value.getListValue();
             CharSequence[] options = node.getAutofillOptions();
-            return at < 0 || (options != null && at < options.length && options[at] != null
-                    && options[at].toString().trim().matches("[-—]?"));
+            return at < 0 || (options != null && at < options.length
+                    && PersonalFields.isEmptyOption(field, at, options[at]));
         }
         return false;
     }
 
     /** Takes the node's field into this form, if it is one that counts. */
-    private void take(ViewNode node) {
+    private void take(ViewNode node, boolean requested) {
         AutofillId id = node.getAutofillId();
-        if (id != null && node.isFocused() && node.isEnabled() && node.getVisibility() == View.VISIBLE
-                && !isPassword(node) && empty(node)) {
+        if (id == null || !node.isEnabled() || node.getVisibility() != View.VISIBLE) return;
+        boolean takesPassword = isPassword(node);
+        if (requested && !takesPassword) {
             boolean web = webDomain != null && !webDomain.isEmpty() && "https".equalsIgnoreCase(webScheme)
                     && node.getHtmlInfo() != null;
             String tag = web ? node.getHtmlInfo().getTag() : "";
             String type = htmlAttribute(node, "type");
-            if (webDomain == null || (web && ("input".equalsIgnoreCase(tag) || "select".equalsIgnoreCase(tag))
-                    && (type == null || type.toLowerCase(Locale.ROOT).matches("text|email|tel|number|date|month")))) {
+            if (webDomain == null || (web && PersonalFields.isWebControl(tag, type))) {
                 personalHtmlType = type;
                 personalType = node.getAutofillType();
                 personalOptions = node.getAutofillOptions();
@@ -303,17 +290,21 @@ final class Fields {
                         htmlAttribute(node, "autocomplete"), htmlAttribute(node, "name"),
                         htmlAttribute(node, "id"), htmlAttribute(node, "aria-label"),
                         node.getContentDescription() == null ? null : node.getContentDescription().toString());
-                if (personalType != View.AUTOFILL_TYPE_TEXT && personalType != View.AUTOFILL_TYPE_LIST
-                        && !(personalType == View.AUTOFILL_TYPE_DATE && ("card_expiry".equals(personalField)
-                            || "licence_expiry".equals(personalField) || "passport_expiry".equals(personalField)))) {
+                boolean expiryDate = personalType == View.AUTOFILL_TYPE_DATE
+                        && ("card_expiry".equals(personalField) || "licence_expiry".equals(personalField)
+                            || "passport_expiry".equals(personalField));
+                boolean supportedType = personalType == View.AUTOFILL_TYPE_TEXT
+                        || personalType == View.AUTOFILL_TYPE_LIST || expiryDate;
+                if (personalField == null || !supportedType || !empty(node, personalField)) {
                     personalField = null;
                 }
             }
         }
-        if (id != null && node.getAutofillType() == View.AUTOFILL_TYPE_TEXT
-                && node.getVisibility() == View.VISIBLE && isTextInput(node)) {
+        if (node.getAutofillType() == View.AUTOFILL_TYPE_TEXT && isTextInput(node)) {
+            // Numeric password fields can also be explicitly marked as authenticator codes.
+            if (takeCode(node, id, takesPassword)) return;
             String value = textOf(node);
-            if (isPassword(node)) {
+            if (takesPassword) {
                 passwords.add(id);
                 passwordValues.add(value);
                 newPassword.add(takesNewPassword(node));
@@ -323,10 +314,8 @@ final class Fields {
                     beforePassword = lastText;
                     beforePasswordValue = lastTextValue;
                 }
-            } else if (takeCode(node, id)) {
-                // A one-time code's field: never the username, nor the one before a password.
             } else if (isUsername(node)) {
-                if (username == null) {
+                if (username == null || requested) {
                     username = id;
                     usernameValue = value;
                 }
@@ -341,7 +330,7 @@ final class Fields {
      * Whether the node is a one-time code's field by what it says of itself; one whose names
      * only say "code" is kept for {@link #finish}, which knows whether the form signs in.
      */
-    private boolean takeCode(ViewNode node, AutofillId id) {
+    private boolean takeCode(ViewNode node, AutofillId id, boolean takesPassword) {
         String[] hints = node.getAutofillHints();
         String hinted = hints == null ? "" : String.join("\n", hints);
         String complete = htmlAttribute(node, "autocomplete");
@@ -349,14 +338,15 @@ final class Fields {
                 + htmlAttribute(node, "name") + " " + htmlAttribute(node, "id") + " "
                 + htmlAttribute(node, "placeholder") + " " + htmlAttribute(node, "aria-label");
         complete = complete == null ? "" : complete;
-        if (Autofill.isCodeField(hinted, complete, names, false)) {
-            if (code == null) {
+        if (Autofill.isCodeField(hinted, complete, takesPassword ? "" : names, false)) {
+            if (code == null || id.equals(focusedField)) {
                 code = id;
             }
             return true;
         }
-        maybeCodes.add(id);
-        maybeCodeNames.add(new String[] {hinted, complete, names});
+        if (!takesPassword && id.equals(focusedField)) {
+            focusedCodeNames = new String[] {hinted, complete, names};
+        }
         return false;
     }
 

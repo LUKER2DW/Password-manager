@@ -45,7 +45,7 @@ pub(super) fn leak_batch_default(
     crate::platform::leak_check::lookup(queries)
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     view::now_unix()
 }
 
@@ -138,6 +138,15 @@ impl Controller {
         self.refresh_each_use();
         if self.app().get_screen() == Screen::Unlock {
             self.offer_biometrics(ask_fingerprint);
+        } else if self.invalidate_installed_icons() {
+            let app = self.app();
+            self.refresh_list();
+            if app.get_page() == Page::Item && app.get_d_kind() == 0 {
+                self.show_item();
+            }
+            if app.get_page() == Page::Editor && app.get_ed_kind() == 0 {
+                app.set_ed_apps(self.linked_app_rows(&self.editor_app_addresses()));
+            }
         }
     }
 
@@ -743,6 +752,7 @@ impl Controller {
             state.path = path;
             state.incoming = None;
             state.file_hash = None;
+            state.autofill_locked = None;
         }
         let app = self.app();
         app.set_backup_confirmed(SharedString::new());
@@ -839,7 +849,7 @@ impl Controller {
 
     // ---- fingerprint unlock ----
 
-    fn read_bio(&self, vault_id: &str) -> Option<BioUnlock> {
+    pub(super) fn read_bio(&self, vault_id: &str) -> Option<BioUnlock> {
         bio::read(&self.folder(), vault_id)
     }
 

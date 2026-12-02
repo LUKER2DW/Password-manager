@@ -215,6 +215,52 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openLogins<'local>(
     strings(&mut env, &flat)
 }
 
+/// The locked vault's labels, scoped to this signed app or verified website.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_lockedLogins<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jobjectArray {
+    let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
+        return ptr::null_mut();
+    };
+    let Some(labels) = ask_app(move |c| c.autofill_locked_logins(&to)).map(Zeroizing::new) else {
+        return ptr::null_mut();
+    };
+    strings(
+        &mut env,
+        &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+}
+
+/// An already cached icon or the bundled site mark. The service supplies a verified host.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_websiteIcon<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    host: JString<'local>,
+) -> jbyteArray {
+    use vault_platform::website_icons;
+    let Some(host) = string(&mut env, &host) else {
+        return ptr::null_mut();
+    };
+    let requested = host.clone();
+    let cached = ask_app(move |c| c.autofill_website_icon(&requested));
+    let pixels = cached
+        .as_deref()
+        .or_else(|| website_icons::bundled_mark(&host));
+    pixels
+        .and_then(|pix| env.byte_array_from_slice(pix).ok())
+        .map_or(ptr::null_mut(), JByteArray::into_raw)
+}
+
 /// `Autofill.openLogin`: username and password of one login of the open vault, after the
 /// person confirmed (the activity asked).
 #[allow(unsafe_code)]
@@ -250,6 +296,8 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_personal<'local>(
     _class: JClass<'local>,
     field: JString<'local>,
     item: JString<'local>,
+    home: JString<'local>,
+    secret: JByteArray<'local>,
     app: JString<'local>,
     signers: JByteArray<'local>,
     browser: jboolean,
@@ -263,8 +311,30 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_personal<'local>(
     let https_web = asker.domain.is_some() && asker.scheme.as_deref() == Some("https");
     let name = string(&mut env, &field).unwrap_or_default();
     let Some(field) = autofill::FormField::parse(&name, https_web) else {
-        return ptr::null_mut();
+        return strings(&mut env, &[]);
     };
+    if !secret.is_null() {
+        let Some(secret) = bytes(&mut env, &secret).map(Zeroizing::new) else {
+            return ptr::null_mut();
+        };
+        let Some(home) = string(&mut env, &home).filter(|home| !home.is_empty()) else {
+            return ptr::null_mut();
+        };
+        let id = string(&mut env, &item);
+        let Some(found) = autofill::personal_with_secret(
+            &PathBuf::from(home),
+            &secret,
+            field,
+            id.as_deref(),
+            now(),
+        ) else {
+            return ptr::null_mut();
+        };
+        return strings(
+            &mut env,
+            &found.iter().map(|value| value.as_str()).collect::<Vec<_>>(),
+        );
+    }
     if item.is_null() {
         let Some(choices) = ask_app(move |c| c.autofill_choices(field)) else {
             return ptr::null_mut();
@@ -419,8 +489,8 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_lockedSealed<'local
     }
 }
 
-/// `Autofill.openWithSecret`: title, username, password of each login for the place, opening
-/// the vault with the device secret the fingerprint released.
+/// `Autofill.openWithSecret`: title, username, password for an authenticated request. A named
+/// offer reads that account; a generic offer supplies the matches for the picker.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_passwordvault_phone_Autofill_openWithSecret<'local>(
@@ -428,6 +498,7 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openWithSecret<'loc
     _class: JClass<'local>,
     home: JString<'local>,
     secret: JByteArray<'local>,
+    item: JString<'local>,
     app: JString<'local>,
     signers: JByteArray<'local>,
     browser: jboolean,
@@ -441,6 +512,15 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openWithSecret<'loc
     let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
         return ptr::null_mut();
     };
+    if let Some(id) = string(&mut env, &item) {
+        return match autofill::login_with_secret(&home, &secret, &to, &id, now()) {
+            Some(login) => strings(
+                &mut env,
+                &[&login.title, &login.username, login.password.as_str()],
+            ),
+            None => strings(&mut env, &[]),
+        };
+    }
     let Some(logins) = autofill::open_with_secret(&home, &secret, &to, now()) else {
         return ptr::null_mut();
     };

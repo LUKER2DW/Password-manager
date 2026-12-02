@@ -14,10 +14,14 @@
          grants it without asking. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
-    <!-- What this app may see of the others (Android 11 on): those that open https links, so
-         autofill can tell a browser from another app and check its certificate (Place.java);
-         and the system's installer, which shows the question before an update goes in. -->
+    <!-- Browser detection and signer checks for apps with a launcher, plus the installer
+         that asks before an update goes in. Other packages remain subject to Android's
+         visibility rules. -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />

@@ -85,6 +85,9 @@ fn personal_fields_are_limited_by_the_form_item_kind_and_item_lock() {
     vault_core::identity::set(&mut item, vault_core::identity::PASSPORT, "T1234567");
     let id = vault.add_item(&item).unwrap();
     let passport = FormField::parse("passport", true).unwrap();
+    let mut without_passport = vault_core::identity::new("Missing passport");
+    vault_core::identity::set(&mut without_passport, vault_core::identity::PASSPORT, " ");
+    vault.add_item(&without_passport).unwrap();
     assert_eq!(
         passport.choices(&vault),
         vec![id.to_hex(), "Test documents".to_owned()]
@@ -99,6 +102,93 @@ fn personal_fields_are_limited_by_the_form_item_kind_and_item_lock() {
     vault.update_item(&id, &item).unwrap();
     assert!(passport.choices(&vault).is_empty());
     assert!(passport.read(&vault, &id.to_hex()).is_none());
+}
+
+#[test]
+fn a_personal_fill_can_use_fresh_device_unlock_without_opening_the_main_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = 1_800_000_000;
+    let mut vault = test_vault();
+    let mut item = vault_core::identity::new("Synthetic identity");
+    vault_core::identity::set(&mut item, vault_core::identity::CITY, "Example City");
+    let id = vault.add_item(&item).unwrap().to_hex();
+    let vault_id = vault.id_hex();
+    let secret = Vault::new_device_secret().unwrap();
+    let unlock = bio::BioUnlock {
+        sealed_key: vault.seal_for_device(&secret[..]).unwrap(),
+        hardware: Vec::new(),
+        password_at: now,
+    };
+    bio::write(dir.path(), &vault_id, &unlock).unwrap();
+    std::fs::write(
+        dir.path().join(prefs::FIRST_VAULT),
+        vault.to_bytes().unwrap(),
+    )
+    .unwrap();
+
+    let city = FormField::parse("city", false).unwrap();
+    let choices = personal_with_secret(dir.path(), &secret[..], city, None, now).unwrap();
+    assert_eq!(choices[0].as_str(), id);
+    assert_eq!(choices[1].as_str(), "Synthetic identity");
+    let answer = personal_with_secret(dir.path(), &secret[..], city, Some(&id), now).unwrap();
+    assert_eq!(answer[0].as_str(), "Example City");
+    assert!(personal_with_secret(dir.path(), &[0; 32], city, Some(&id), now).is_none());
+    assert!(
+        personal_with_secret(
+            dir.path(),
+            &secret[..],
+            city,
+            Some(&id),
+            now + bio::PASSWORD_EVERY
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn locked_account_labels_offer_multiple_eligible_accounts_only_to_their_recipient() {
+    let mut vault = test_vault();
+    let app_package = "com.example.fixture";
+    let facet = app_address(app_package, [7; 32]);
+    for (title, username) in [
+        ("Personal", "ada@example.test"),
+        ("Work", "work@example.test"),
+    ] {
+        let mut login = ItemData::login(
+            title,
+            username,
+            "test-password",
+            "https://dummy@example.test/path?token=dummy",
+        );
+        login.urls.push(facet.clone());
+        vault.add_item(&login).unwrap();
+    }
+    let mut excluded = ItemData::login("Excluded", "hidden@example.test", "test-password", &facet);
+    excluded.no_browser = true;
+    vault.add_item(&excluded).unwrap();
+    let mut guarded = ItemData::login("Protected", "guarded@example.test", "test-password", &facet);
+    guarded.reprompt = true;
+    vault.add_item(&guarded).unwrap();
+
+    let labels = LoginLabel::snapshot(&vault);
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].urls, ["example.test", &facet]);
+    assert_eq!(label_address("https://*.example.test/path"), None);
+    let offered = LoginLabel::for_recipient(&labels, &app(app_package));
+    assert_eq!(offered.len(), 6);
+    assert_eq!(
+        (&offered[2][..], &offered[5][..]),
+        ("ada@example.test", "work@example.test")
+    );
+    assert_eq!(
+        LoginLabel::for_recipient(&labels, &site("example.test")),
+        offered
+    );
+    assert!(LoginLabel::for_recipient(&labels, &site("other.example.test")).is_empty());
+    assert!(
+        LoginLabel::for_recipient(&labels, &app_with_signers(app_package, vec![[3; 32]]))
+            .is_empty()
+    );
 }
 
 #[test]

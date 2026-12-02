@@ -68,10 +68,24 @@ final class PersonalFields {
         for (String alias : aliases.split("\\|")) into.put(normalize(alias), field);
     }
 
-    static String classify(boolean web, String[] nativeHints, String autocomplete, String... names) {
+    /** Chromium describes its virtual controls as input, including selects and textareas. */
+    static boolean isWebControl(String tag, String type) {
+        return tag != null && tag.toLowerCase(Locale.ROOT).matches("input|select|textarea")
+                && (type == null || type.toLowerCase(Locale.ROOT).matches("|text|email|tel|number|date|month|select-one|textarea"));
+    }
+
+    /** Common placeholders for an unselected month or year in a card form. */
+    static boolean isEmptyOption(String field, int index, CharSequence option) {
+        if (option == null) return false;
+        String label = option.toString().trim().toLowerCase(Locale.ROOT);
+        return label.matches("[-—]?") || (index == 0 && ("card_month".equals(field) && label.equals("mm")
+                || "card_year".equals(field) && label.matches("yy|yyyy|aa|aaaa")));
+    }
+
+    static String classify(boolean web, String[] offeredHints, String autocomplete, String... names) {
         Set<String> found = new HashSet<>();
-        if (nativeHints != null) {
-            for (String hint : nativeHints) {
+        if (!web && offeredHints != null) {
+            for (String hint : offeredHints) {
                 if (hint == null) continue;
                 String field = hints.get(normalize(hint));
                 if (field == null) return null;
@@ -79,6 +93,11 @@ final class PersonalFields {
             }
         }
         if (web) {
+            // Chromium passes the HTML autocomplete tokens as Android hints, without the
+            // HTML attribute. Shipping, billing and section names qualify the final field.
+            if (autocomplete == null && offeredHints != null) {
+                autocomplete = String.join(" ", offeredHints);
+            }
             String mark = null;
             if (autocomplete != null && !autocomplete.trim().isEmpty()) {
                 String[] parts = autocomplete.trim().toLowerCase(Locale.ROOT).split("\\s+");

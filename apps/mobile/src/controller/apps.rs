@@ -10,20 +10,25 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use super::{Controller, error, notice};
 use crate::{platform::clipboard, ui::LinkedApp, view};
 
-/// The apps among `urls`, as the rows show them.
-pub(super) fn rows(urls: &[String]) -> ModelRc<LinkedApp> {
-    let rows: Vec<LinkedApp> = view::linked_apps(urls)
-        .into_iter()
-        .map(|row| LinkedApp {
-            package: row.package.into(),
-            confirmed: row.confirmed,
-            address: row.address.into(),
-        })
-        .collect();
-    ModelRc::from(Rc::new(VecModel::from(rows)))
-}
-
 impl Controller {
+    /// The apps among `urls`, as the rows show them.
+    pub(super) fn linked_app_rows(&self, urls: &[String]) -> ModelRc<LinkedApp> {
+        let rows: Vec<LinkedApp> = view::linked_apps(urls)
+            .into_iter()
+            .map(|row| {
+                let icon = self.installed_icon(&row.address);
+                LinkedApp {
+                    package: row.package.into(),
+                    confirmed: row.confirmed,
+                    address: row.address.into(),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                }
+            })
+            .collect();
+        ModelRc::from(Rc::new(VecModel::from(rows)))
+    }
+
     /// Copies the package name of one of the item's apps (it isn't secret: shown while locked).
     pub(super) fn copy_app(&self, index: i32) {
         let package = {
@@ -66,6 +71,7 @@ impl Controller {
                 package: package.into(),
                 confirmed: false,
                 address: address.into(),
+                ..LinkedApp::default()
             });
         }
         app.set_ed_apps(ModelRc::from(Rc::new(VecModel::from(rows))));

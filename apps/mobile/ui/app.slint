@@ -12,7 +12,7 @@ import { Glyph, FolderLook, FieldColors, BrandMark, IconLook } from "../../deskt
 import { StrengthMeter } from "../../desktop/ui/strength.slint";
 import { CardFace, MiniCardFace } from "../../desktop/ui/card.slint";
 import { BankHeader } from "../../desktop/ui/bank.slint";
-import { BankBlock, BankSlip, EditField, ExportCounts, LinkedApp, MiniCard, Messages, SecurityLine } from "../../desktop/ui/model.slint";
+import { BankBlock, BankSlip, EditField, ExportCounts, MiniCard, Messages, SecurityLine } from "../../desktop/ui/model.slint";
 
 export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine, Messages }
 
@@ -23,7 +23,7 @@ export enum Page { none, item, editor }
 
 // One line of the list.
 export struct ItemRow {
-    icon: image,        // the website's icon, when website icons are on and one was found
+    icon: image,        // the selected picture, installed app icon or cached website icon
     has-icon: bool,
     title: string,
     detail: string,
@@ -38,6 +38,14 @@ export struct ItemRow {
     glyph-color: int,   // its colours (IconLook, 0 = its own)
     glyph-bg: int,
     http: bool,         // its website is plain http://: nothing on the way is encrypted
+}
+
+export struct LinkedApp {
+    package: string,
+    confirmed: bool,
+    address: string,
+    icon: image,
+    has-icon: bool,
 }
 
 // A file attached to an item: its name and size ("12 KB").
@@ -2063,6 +2071,8 @@ component RowsCard inherits VerticalLayout {
 component PageRow inherits Rectangle {
     in property <string> label;
     in property <string> icon;
+    in property <image> picture;
+    in property <bool> has-picture;
     in property <string> value;
     // Quieter, beside the label (an RG's issuer and date).
     in property <string> note;
@@ -2101,6 +2111,11 @@ component PageRow inherits Rectangle {
         HorizontalLayout {
             spacing: 2px;
             min-height: 44px;
+            if root.has-picture: VerticalLayout {
+                alignment: center;
+                padding-right: 8px;
+                Image { source: root.picture; width: 26px; height: 26px; image-fit: contain; }
+            }
             if !root.in-clear: Text {
                 text: root.hidden ? "••••••••••" : root.value;
                 font-size: root.large ? 28px : Theme.lead;
@@ -6926,7 +6941,9 @@ export component PhoneWindow inherits Window {
                             // An app is no website: its package name, never a link.
                             for linked[index] in root.d-apps: PageRow {
                                 label: linked.confirmed ? @tr("Android app") : @tr("Android app, filled once a login is saved from it");
-                                icon: "phone";
+                                icon: linked.has-icon ? "" : "phone";
+                                picture: linked.icon;
+                                has-picture: linked.has-icon;
                                 value: linked.package;
                                 mono: true;
                                 VerticalLayout {
@@ -7532,7 +7549,8 @@ export component PhoneWindow inherits Window {
                                 spacing: 4px;
                                 VerticalLayout {
                                     alignment: center;
-                                    Glyph { name: "phone"; width: 22px; height: 22px; }
+                                    if linked.has-icon: Image { source: linked.icon; width: 22px; height: 22px; image-fit: contain; }
+                                    if !linked.has-icon: Glyph { name: "phone"; width: 22px; height: 22px; }
                                 }
                                 Text {
                                     horizontal-stretch: 1;

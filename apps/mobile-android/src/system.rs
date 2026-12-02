@@ -65,6 +65,24 @@ impl AndroidSystem {
 }
 
 impl System for AndroidSystem {
+    fn installed_app_icon(&self, package: &str, signer: &[u8; 32]) -> Option<Vec<u8>> {
+        with_activity(|env, activity| {
+            let package = env.new_string(package)?;
+            let signer = env.byte_array_from_slice(signer)?;
+            let data = env
+                .call_method(
+                    activity,
+                    "installedAppIcon",
+                    "(Ljava/lang/String;[B)[B",
+                    &[JValue::Object(&package), JValue::Object(&signer)],
+                )?
+                .l()?;
+            Ok(bytes(env, &JByteArray::from(data)))
+        })
+        .ok()
+        .flatten()
+    }
+
     fn biometrics(&self) -> bool {
         with_activity(|env, activity| {
             env.call_method(activity, "biometricsAvailable", "()Z", &[])?

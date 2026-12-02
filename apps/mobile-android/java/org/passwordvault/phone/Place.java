@@ -113,7 +113,14 @@ final class Place {
 
     private static byte[] signersOf(PackageManager packages, String app) {
         try {
-            PackageInfo info = packages.getPackageInfo(app, PackageManager.GET_SIGNING_CERTIFICATES);
+            return signersOf(packages.getPackageInfo(app, PackageManager.GET_SIGNING_CERTIFICATES));
+        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            return new byte[0];
+        }
+    }
+
+    static byte[] signersOf(PackageInfo info) {
+        try {
             if (info.signingInfo == null || info.signingInfo.hasMultipleSigners()) {
                 return new byte[0];
             }

@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     asset_links::{Cached, Checked},
-    autofill::{self, Code, DropLink, Kept, LinkOffer, Linked, Login, Recipient},
+    autofill::{self, Code, DropLink, Kept, LinkOffer, Linked, Login, LoginLabel, Recipient},
     ui::LinkChoiceRow,
 };
 
@@ -36,7 +36,47 @@ fn now_seconds() -> u64 {
 
 use super::{Controller, notice};
 
+/// Labels for the quick-unlock offers of this exact sealed vault revision.
+pub(super) struct LockedLogins {
+    vault_id: String,
+    file_hash: [u8; 32],
+    labels: Vec<LoginLabel>,
+}
+
 impl Controller {
+    pub(super) fn capture_locked_logins(&self) -> Option<LockedLogins> {
+        let state = self.state.borrow();
+        let vault = state.vault.as_ref()?;
+        let vault_id = vault.id_hex();
+        let file_hash = state.file_hash?;
+        let bio = self.read_bio(&vault_id)?;
+        bio.fresh(super::settings::unix_now())
+            .then(|| LockedLogins {
+                vault_id,
+                file_hash,
+                labels: LoginLabel::snapshot(vault),
+            })
+    }
+
+    /// Labels are offered only while quick unlock and the sealed vault revision still match.
+    pub fn autofill_locked_logins(&self, to: &Recipient) -> Option<Vec<String>> {
+        let mut state = self.state.borrow_mut();
+        let kept = state.autofill_locked.as_ref()?;
+        let folder = state.path.parent()?;
+        let valid = state.vault.is_none()
+            && !state.lent
+            && state.incoming.is_none()
+            && crate::bio::read(folder, &kept.vault_id)
+                .is_some_and(|bio| bio.fresh(super::settings::unix_now()))
+            && super::files::read(&state.path)
+                .is_ok_and(|bytes| super::fingerprint(&bytes) == kept.file_hash);
+        if !valid {
+            state.autofill_locked = None;
+            return None;
+        }
+        Some(LoginLabel::for_recipient(&kept.labels, to))
+    }
+
     pub fn autofill_choices(&self, field: autofill::FormField) -> Option<Vec<String>> {
         Some(field.choices(self.state.borrow().vault.as_ref()?))
     }

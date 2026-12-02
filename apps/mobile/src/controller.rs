@@ -560,6 +560,8 @@ struct State {
     /// A vault file the person chose, waiting to prove itself before it replaces the copy.
     incoming: Option<Vec<u8>>,
     vault: Option<Vault>,
+    /// Account labels for the current vault's in-process Android quick-unlock offers.
+    autofill_locked: Option<filling::LockedLogins>,
     secret_key: Option<SecretKey>,
     /// +1 each time a vault opens or locks. A job that borrowed the open vault
     /// ([`Controller::lend_vault`]) gives it back only while this is still what it was when
@@ -792,6 +794,7 @@ impl Controller {
                 path,
                 incoming: None,
                 vault: None,
+                autofill_locked: None,
                 secret_key: None,
                 session: 0,
                 lent: false,
@@ -2200,6 +2203,7 @@ impl Controller {
         {
             let mut state = self.state.borrow_mut();
             state.vault = Some(vault);
+            state.autofill_locked = None;
             state.secret_key = Some(secret_key);
             state.file_hash = Some(hash);
         }
@@ -2431,13 +2435,15 @@ impl Controller {
         }
     }
 
-    /// Locks: the vault and everything read from it leave memory and the screen. A job that
+    /// Locks: the vault and its secrets leave memory and the screen. A job that
     /// holds the vault meanwhile ([`Controller::lend_vault`]) can't give it back any more.
     pub fn lock(&self) {
         self.stop_sync();
         self.new_session();
+        let autofill_locked = self.capture_locked_logins();
         {
             let mut state = self.state.borrow_mut();
+            state.autofill_locked = autofill_locked;
             state.vault = None;
             state.secret_key = None;
             state.lent = false;
@@ -2885,7 +2891,7 @@ impl Controller {
             .map(|url| (*url).clone())
             .unwrap_or_default();
         app.set_d_apps(if item.kind == ItemKind::Login {
-            apps::rows(&item.urls)
+            self.linked_app_rows(&item.urls)
         } else {
             ModelRc::default()
         });
@@ -2900,7 +2906,7 @@ impl Controller {
             },
         ));
         app.set_d_kind(kind_index(item.kind));
-        let (icon, has_icon) = self.picture(&website, &item.icon_url);
+        let (icon, has_icon) = self.picture_with_apps(&website, &item.icon_url, &item.urls);
         app.set_d_icon(icon);
         app.set_d_has_icon(has_icon);
         let (glyph, glyph_color, glyph_bg) = icons::look_of(&item.icon_url);
@@ -3383,7 +3389,8 @@ impl Controller {
                     Some(code) => (code.text, code.left, code.period, code.hidden),
                     None => (String::new(), 0, 30, false),
                 };
-                let (icon, has_icon) = self.picture(&summary.url, &summary.icon_url);
+                let (icon, has_icon) =
+                    self.picture_with_apps(&summary.url, &summary.icon_url, &summary.signed_apps);
                 let (glyph, glyph_color, glyph_bg) = icons::look_of(&summary.icon_url);
                 rows.push(CodeRow {
                     glyph,
@@ -3550,7 +3557,7 @@ impl Controller {
                     .unwrap_or_default()
                     .into(),
             );
-            app.set_ed_apps(apps::rows(&item.urls));
+            app.set_ed_apps(self.linked_app_rows(&item.urls));
             app.set_ed_notes(item.notes.as_str().into());
             app.set_ed_favorite(item.favorite);
             app.set_ed_reprompt(item.reprompt);

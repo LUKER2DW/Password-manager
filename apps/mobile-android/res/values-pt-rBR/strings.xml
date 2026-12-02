@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="autofill_label">Vault</string>
-    <string name="autofill_unlock">Desbloquear o Vault para preencher</string>
+    <string name="autofill_unlock">Preencher pelo Vault</string>
+    <string name="autofill_choose_account">Escolher conta</string>
+    <string name="autofill_unlock_contact">Desbloquear o Vault para preencher um contato</string>
     <string name="autofill_title">Preencher com o Vault</string>
     <string name="autofill_cancel">Cancelar</string>
     <string name="autofill_nothing">Nenhum login no Vault está salvo para este site ou app.</string>
+    <string name="autofill_no_personal">Nenhum item no Vault tem um valor para este campo.</string>
     <string name="autofill_open_app">Desbloqueie o Vault, volte e toque no campo de novo.</string>
-    <string name="autofill_suggest">Usar uma senha forte</string>
-    <string name="autofill_suggest_detail">Feita pelo Vault; salva quando você se cadastra</string>
+    <string name="autofill_suggest">Gerar senha</string>
+    <string name="autofill_suggest_detail">Senha forte gerada pelo Vault</string>
     <string name="autofill_signer">Ao salvar, você vincula este login ao app com este certificado de assinatura (SHA-256).</string>
     <string name="autofill_not_saved">O Vault não conseguiu salvar este login. Abra o Vault e tente de novo.</string>
     <string name="autofill_saved_beside">Salvo como um login novo: o que você tem está atrás da trava de itens e fica como está.</string>

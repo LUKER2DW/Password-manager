@@ -447,6 +447,11 @@ public class VaultActivity extends NativeActivity {
         return java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
     }
 
+    /** The installed icon for a verified saved app, in RGBA order. Never makes a request. */
+    public byte[] installedAppIcon(String name, byte[] signer) {
+        return AppIcons.rgba(AppIcons.load(this, name, signer));
+    }
+
     /** -1 no autofill on this phone, 0 another service (or none), 1 this app. */
     public int autofillState() {
         AutofillManager manager = getSystemService(AutofillManager.class);
