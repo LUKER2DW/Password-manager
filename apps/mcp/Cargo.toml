@@ -1,0 +1,29 @@
+[package]
+name = "vault-mcp"
+version = "0.6.1"
+description = "The MCP server add-on: AI agents ask the open desktop app to sign them in, never seeing a secret"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vault-mcp"
+path = "src/main.rs"
+
+# No `unsafe` and no vault code: it can't open a vault, read a Secret Key or reach the
+# credential store. It only speaks the app's sealed protocol on the AI agents' pipe.
+[lints]
+workspace = true
+
+[dependencies]
+# The AI agents' messages to the app and their sealing (`vault_browser::agents`, `pairing`).
+vault-browser = { path = "../../crates/browser" }
+# The pipe to the app, and the wiping allocator every program installs.
+vault-platform = { path = "../../crates/platform" }
+anyhow = "1"
+serde_json = "1.0"
+
+[build-dependencies]
+# The version information in the .exe (Windows resource, ../windows-version-info.rs).
+embed-resource = "3"
