@@ -13,3 +13,8 @@ crates/core/testdata/ssh/*.txt -text
 *.sh text eol=lf
 tools/test-site/serve.py text eol=lf
 tools/test-site/Dockerfile text eol=lf
+apps/server/update-release.py text eol=lf
+apps/server/vault-server-update.service text eol=lf
+apps/server/vault-server-update.timer text eol=lf
+# Compiled into vault-mcp and written out as an agent's skill: the same bytes on every checkout.
+apps/mcp/skill/SKILL.md text eol=lf
