@@ -428,6 +428,27 @@ pub enum Request {
         url: String,
         rule: crate::rules::RuleChange,
     },
+    /// Asked every second while the person says an AI agent uses this browser: a fill an
+    /// agent asked for and the person approved in the app, if one waits ([`crate::agents`]).
+    /// Answered by the app itself: the job's id, the origin, what to fill and the tab the
+    /// agent named; nothing secret.
+    AgentJob {
+        /// Observe whether the Vault has an agent session or an eligible job.
+        #[serde(default)]
+        peek: bool,
+        /// A worker that peeked asks for the same job once it finds a suitable tab.
+        #[serde(default)]
+        take: Option<String>,
+    },
+    /// The login or code of the approved job `job`, to fill the tab at `url`: refused unless
+    /// the tab is on the job's origin. Answered once per job, as [`Request::Fill`] or
+    /// [`Request::Code`] would be.
+    AgentFill { job: String, url: String },
+    /// An existing extension offer, encoded as a Save or Update request. The app checks the
+    /// job and the person's automatic-save consent before applying it.
+    AgentSave { job: String, change: Secret },
+    /// How the job `job` went (`crate::agents::Outcome`, by name).
+    AgentDone { job: String, outcome: String },
 }
 
 /// Which of the Signal API's calls a [`Request::PasskeySignal`] reports.
@@ -542,6 +563,9 @@ pub enum Response {
         locked: bool,
         /// The vault's name, when it has one and is open.
         name: String,
+        /// The vault reached by this authenticated connection. Never in a plain answer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        vault_id: Option<String>,
         /// The version of the extension the app carries (`apps/extension`, built into the desktop
         /// app): an extension older than it reloads itself to take the new files the app wrote
         /// into its folder (`apps/extension/update.js`). Left out by an app that doesn't say;
@@ -572,6 +596,9 @@ pub enum Response {
     },
     Fill(Credentials),
     Code(OneTimeCode),
+    /// An AI agent's change of password (`agents.rs`, rotation list): the current password and
+    /// the new one, for the site's change form.
+    Change(ChangeCredentials),
     /// The answer to [`Request::PasskeySignal`]: how many of the vault's passkeys it concerns
     /// (noted for the person, nothing changed).
     Signaled {
@@ -961,6 +988,25 @@ pub struct Credentials {
     pub password: String,
 }
 
+/// A change of password typed into a site's form. Wiped from memory when dropped.
+#[derive(Serialize, Zeroize, ZeroizeOnDrop)]
+pub struct ChangeCredentials {
+    /// The origin the page must still have when the fields are filled.
+    #[zeroize(skip)]
+    pub origin: String,
+    pub username: String,
+    pub current: String,
+    pub new: String,
+}
+
+impl std::fmt::Debug for ChangeCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChangeCredentials")
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for Credentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Credentials")
@@ -1037,6 +1083,7 @@ mod tests {
             serde_json::to_string(&Response::Status {
                 locked: false,
                 name: String::new(),
+                vault_id: None,
                 extension_version: extension_version.map(str::to_owned),
             })
             .unwrap()

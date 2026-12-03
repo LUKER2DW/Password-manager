@@ -105,9 +105,120 @@ pub fn password_rules_for(site: &str) -> Option<&'static str> {
     listed(password_rules(), &host)
 }
 
+/// Options for the app's generator that fit a site's `passwordrules` (as the extension's
+/// `generator.js` reads them): the kinds of characters required or allowed, the symbols
+/// listed, and the length (20 when nothing says otherwise, within `minlength` and
+/// `maxlength`). Unknown rules leave the defaults.
+pub fn generator_options(rules: Option<&str>) -> vault_core::generator::PasswordOptions {
+    let mut options = vault_core::generator::PasswordOptions {
+        length: 20,
+        ..Default::default()
+    };
+    let Some(rules) = rules else {
+        return options;
+    };
+    let (mut min, mut max) = (4usize, 128usize);
+    let mut kinds: Vec<String> = Vec::new();
+    let mut listed = String::new();
+    for part in rules.split(';') {
+        let Some((name, value)) = part.split_once(':') else {
+            continue;
+        };
+        let name = name.trim().to_ascii_lowercase();
+        let value = value.trim();
+        match name.as_str() {
+            "minlength" | "maxlength" => {
+                if let Ok(n) = value.parse::<usize>()
+                    && n > 0
+                {
+                    if name == "minlength" {
+                        min = min.max(n);
+                    } else {
+                        max = max.min(n);
+                    }
+                }
+            }
+            "required" | "allowed" => {
+                let mut rest = value;
+                while !rest.is_empty() {
+                    rest = rest.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+                    if let Some(inner) = rest.strip_prefix('[') {
+                        let end = inner.find(']').unwrap_or(inner.len());
+                        listed.push_str(&inner[..end]);
+                        kinds.push("special".into());
+                        rest = inner.get(end + 1..).unwrap_or("");
+                    } else {
+                        let end = rest
+                            .find(|c: char| c == ',' || c.is_whitespace() || c == '[')
+                            .unwrap_or(rest.len());
+                        if end == 0 {
+                            break;
+                        }
+                        kinds.push(rest[..end].to_ascii_lowercase());
+                        rest = &rest[end..];
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let any = |kind: &str| kinds.iter().any(|k| k == kind);
+    if !kinds.is_empty() && !any("ascii-printable") && !any("unicode") {
+        options.lowercase = any("lower");
+        options.uppercase = any("upper");
+        options.digits = any("digit");
+        options.symbols = false;
+        if any("special") {
+            let symbols: String = listed.chars().filter(char::is_ascii_punctuation).fold(
+                String::new(),
+                |mut kept, c| {
+                    if !kept.contains(c) {
+                        kept.push(c);
+                    }
+                    kept
+                },
+            );
+            if symbols.is_empty() {
+                options.symbols = true;
+            } else {
+                options.also_use = symbols;
+            }
+        }
+        if !(options.lowercase || options.uppercase || options.digits || options.symbols)
+            && options.also_use.is_empty()
+        {
+            // Nothing usable said: the defaults.
+            options.lowercase = true;
+            options.uppercase = true;
+            options.digits = true;
+        }
+    }
+    options.length = min.max(20).min(max).max(4);
+    options
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sites_rules_shape_the_generator() {
+        let plain = generator_options(None);
+        assert_eq!(plain.length, 20);
+        assert!(plain.lowercase && plain.uppercase && plain.digits && plain.symbols);
+        let short = generator_options(Some(
+            "minlength: 8; maxlength: 16; required: lower; required: upper; required: digit; allowed: [-_.]",
+        ));
+        assert_eq!(short.length, 16);
+        assert!(short.lowercase && short.uppercase && short.digits && !short.symbols);
+        assert_eq!(short.also_use, "-_.");
+        let printable = generator_options(Some("minlength: 24; allowed: ascii-printable;"));
+        assert_eq!(printable.length, 24);
+        assert!(printable.symbols);
+        let digits = generator_options(Some("maxlength: 6; required: digit;"));
+        assert_eq!(digits.length, 6);
+        assert!(digits.digits && !digits.lowercase && !digits.symbols);
+    }
 
     #[test]
     fn the_pinned_lists_read_whole() {

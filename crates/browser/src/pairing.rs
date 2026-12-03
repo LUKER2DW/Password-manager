@@ -509,13 +509,18 @@ pub struct Replay {
 }
 
 impl Replay {
+    pub fn fresh(&self, counter: u64, now_ms: u64) -> bool {
+        (counter / COUNTER_SCALE).abs_diff(now_ms) <= MAX_CLOCK_DRIFT_MS
+            && !self.seen.contains(&counter)
+    }
+
     pub fn accept(&mut self, counter: u64, now_ms: u64) -> bool {
         let near = |counter: u64| (counter / COUNTER_SCALE).abs_diff(now_ms) <= MAX_CLOCK_DRIFT_MS;
-        if !near(counter) {
+        if !self.fresh(counter, now_ms) {
             return false;
         }
         self.seen.retain(|&seen| near(seen));
-        if self.seen.contains(&counter) || self.seen.len() >= MAX_SEEN {
+        if self.seen.len() >= MAX_SEEN {
             return false;
         }
         self.seen.push_back(counter);
@@ -536,6 +541,7 @@ pub enum Envelope {
     /// The extension's public key, revealed (step 3).
     PairKey {
         key: String,
+        browser: Option<String>,
     },
     /// A sealed request (a [`crate::protocol::Request`] as JSON inside `data`).
     Sealed {
@@ -559,6 +565,7 @@ enum Outer {
     },
     PairKey {
         key: String,
+        browser: Option<String>,
     },
     Sealed {
         counter: u64,
@@ -584,7 +591,7 @@ impl Envelope {
                 version: Some(version),
             }) if crate::protocol::accepted_version(&version) => Self::PairCommit { commit },
             Ok(Outer::Pair { .. } | Outer::Signed { .. }) => Self::Outdated,
-            Ok(Outer::PairKey { key }) => Self::PairKey { key },
+            Ok(Outer::PairKey { key, browser }) => Self::PairKey { key, browser },
             Ok(Outer::Sealed { counter, data }) => Self::Sealed { counter, data },
             Err(_) => Self::Invalid,
         }
@@ -867,7 +874,10 @@ mod tests {
         assert_eq!(Envelope::parse(br#"{"type":"pair"}"#), Envelope::Outdated);
         assert_eq!(
             Envelope::parse(br#"{"type":"pair_key","key":"04ab"}"#),
-            Envelope::PairKey { key: "04ab".into() }
+            Envelope::PairKey {
+                key: "04ab".into(),
+                browser: None,
+            }
         );
         assert_eq!(
             Envelope::parse(br#"{"type":"signed","counter":5,"body":"{}","mac":"ab"}"#),

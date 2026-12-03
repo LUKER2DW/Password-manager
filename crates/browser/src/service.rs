@@ -735,6 +735,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         return Response::Status {
             locked: vault.is_none(),
             name: vault.map_or_else(String::new, |v| v.settings().name.clone()),
+            vault_id: None,
             extension_version: None,
         }
         .into();
@@ -3835,55 +3836,27 @@ mod tests {
     }
 
     #[test]
-    fn transfer_details_require_verification_and_only_release_the_selected_field() {
+    fn bank_transfer_details_never_reach_the_browser() {
         let (mut vault, _, _) = vault();
         let mut bank = vault_core::bank::new("Test account", false);
         vault_core::bank::set(&mut bank, vault_core::bank::IBAN, "DE89370400440532013000");
-        bank.password = "test-only-password".into();
         let id = vault.add_item(&bank).unwrap();
         let mut gate = TestGate::new(Check::Pin);
-        let url = "https://shop.example/pay";
-        let mut request = json!({"type": "personal_items", "field":"iban", "url":url});
-        let (listed, _) = ask_with(Some(&mut vault), &mut gate, request.clone());
-        assert_eq!(listed["items"][0]["title"], "Test account");
-        assert_eq!(listed["items"][0]["locked"], true);
-        assert!(!listed.to_string().contains("DE89"));
-        request["type"] = json!("personal_fill");
-        request["id"] = json!(id.to_hex());
-        assert_eq!(
-            ask_with(Some(&mut vault), &mut gate, request.clone()).0["code"],
-            "item_locked"
-        );
-        request["check"] = json!("4821");
-        let (filled, _) = ask_with(Some(&mut vault), &mut gate, request.clone());
-        assert_eq!(
-            filled,
-            json!({"type":"personal_fill", "origin":"https://shop.example", "value":"DE89370400440532013000"})
-        );
-        request.as_object_mut().unwrap().remove("check");
         gate.recent = true;
-        assert_eq!(
-            ask_with(Some(&mut vault), &mut gate, request.clone()).0["type"],
-            "personal_fill"
+        let url = "https://shop.example/pay";
+        let (listed, _) = ask_with(
+            Some(&mut vault),
+            &mut gate,
+            json!({"type":"personal_items","field":"iban","url":url}),
         );
-        bank.reprompt = true;
-        vault.update_item(&id, &bank).unwrap();
-        assert_eq!(
-            ask_with(Some(&mut vault), &mut gate, request.clone()).0["code"],
-            "item_locked"
+        assert_eq!(listed["items"], json!([]));
+        let (result, _) = ask_with(
+            Some(&mut vault),
+            &mut gate,
+            json!({"type":"personal_fill","field":"iban","url":url,"id":id.to_hex(),"check":"4821"}),
         );
-        request["field"] = json!("passport");
-        assert_eq!(
-            ask_with(Some(&mut vault), &mut gate, request.clone()).0["code"],
-            "no_match"
-        );
-        request["field"] = json!("iban");
-        bank.no_browser = true;
-        vault.update_item(&id, &bank).unwrap();
-        assert_eq!(
-            ask_with(Some(&mut vault), &mut gate, request).0["code"],
-            "no_match"
-        );
+        assert_eq!(result["type"], "error");
+        assert!(result.get("value").is_none());
     }
 
     #[test]

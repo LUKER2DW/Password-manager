@@ -1,12 +1,13 @@
 //! How the app answers the extension while its vault is locked.
 //!
-//! The locked app has no vault key. It knows only what it kept for this purpose
-//! (`vault_core::locked_fill`): each login's name, username and websites, and a blob of
-//! passwords that only the device's user verification (Windows Hello) opens. So:
+//! The locked app has no vault key. It knows only what it kept in its memory for this purpose,
+//! in this run (`vault_core::locked_fill`): each login's name, username and websites, and their
+//! passwords sealed under a key of that run. So:
 //! - logins are listed for the exact site, as with an open vault, all marked locked;
-//! - a password leaves only after Windows Hello, which the app asks for before answering,
-//!   for one login of the page's own origin (fill) or one picked in the extension's window
-//!   (show, copy). Nothing typed in the browser opens anything here: no PIN.
+//! - a password leaves only after Windows Hello, which the app asks for before answering
+//!   ([`wants_password`]: never for a request it would refuse), for one login of the page's
+//!   own origin (fill) or one picked in the extension's window (show, copy). Nothing typed in
+//!   the browser opens anything here: no PIN.
 //! - a login saved meanwhile is handed to the app to keep sealed until the next unlock
 //!   ([`answer_locked_save`], `vault_core::drop_box`): nothing is asked for that;
 //! - anything else that needs the vault itself (one-time codes) is refused as locked. The
@@ -128,6 +129,48 @@ pub fn answer_locked_save(
     ))
 }
 
+/// The login whose password `message` would be handed, if Windows Hello answered it: a fill
+/// of a login kept for the page's own origin, or a password shown or copied in the extension's
+/// window. `None` for anything else, so no Windows Hello prompt comes up for a request that
+/// would be refused anyway (another site's login, one with no password kept, a page whose
+/// certificate Windows refused before the person said "Fill anyway", a code, a username).
+pub fn wants_password(
+    message: &[u8],
+    logins: &[LockedLogin],
+    untrusted: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let kept = |id: &str| logins.iter().find(|login| login.id == id && login.fillable);
+    let login = match serde_json::from_slice::<Request>(message).ok()? {
+        Request::Fill {
+            url,
+            id,
+            hello: true,
+            anyway,
+            ..
+        } => {
+            let origin = page_origin(&url).ok()?;
+            if !anyway && untrusted(origin.as_str()) {
+                return None;
+            }
+            kept(&id).filter(|login| item_matches(&login.urls, &origin))?
+        }
+        Request::Reveal {
+            id,
+            hello: true,
+            what: Shown::Password,
+            ..
+        }
+        | Request::Copy {
+            id,
+            hello: true,
+            what: CopyWhat::Password,
+            ..
+        } => kept(&id)?,
+        _ => return None,
+    };
+    Some(login.id.clone())
+}
+
 /// What opens a kept password: the app, with what Windows Hello produced for this request.
 pub trait LockedGate {
     /// The password of login `id`, when Windows Hello was verified for this request.
@@ -184,6 +227,7 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
             Response::Status {
                 locked: true,
                 name: String::new(),
+                vault_id: None,
                 extension_version: None,
             },
             None,
@@ -373,8 +417,15 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
         | Request::Weigh { .. }
         | Request::Icons { .. }
         | Request::PasswordRules { .. } => finish(error(ErrorCode::Locked), None, None),
-        // The extension's window is opened by the app itself (`crate::window`), never here.
-        Request::OpenWindow { .. } | Request::CloseWindow {} | Request::ShowItem { .. } => {
+        // The extension's window is opened by the app itself (`crate::window`), never here;
+        // an agent's fills are answered by the app too (`crate::agents`).
+        Request::OpenWindow { .. }
+        | Request::CloseWindow {}
+        | Request::ShowItem { .. }
+        | Request::AgentJob { .. }
+        | Request::AgentFill { .. }
+        | Request::AgentSave { .. }
+        | Request::AgentDone { .. } => {
             finish(error(ErrorCode::BadRequest), None, None)
         }
     }
@@ -589,6 +640,87 @@ mod tests {
             json!({"type": "fill", "url": "https://github.com/", "id": "a1", "hello": true}),
         );
         assert_eq!(refused["code"], "item_locked");
+    }
+
+    /// Windows Hello is asked only for a request a password would be handed for: never for
+    /// another site's login, one with no password kept, a code or a username, nor before the
+    /// person said "Fill anyway" on a page whose certificate Windows refused.
+    #[test]
+    fn windows_hello_is_asked_only_for_a_password_that_would_be_given() {
+        let wants = |request: Value, untrusted: bool| {
+            wants_password(request.to_string().as_bytes(), &logins(), &|_| untrusted)
+        };
+        let fill =
+            |url: &str, id: &str| json!({"type": "fill", "url": url, "id": id, "hello": true});
+        assert_eq!(
+            wants(fill("https://github.com/x", "a1"), false).as_deref(),
+            Some("a1")
+        );
+        assert_eq!(
+            wants(fill("https://github.com.evil.example/", "a1"), false),
+            None
+        );
+        assert_eq!(wants(fill("http://github.com/", "a1"), false), None);
+        assert_eq!(
+            wants(fill("https://bank.example/", "b2"), false),
+            None,
+            "nothing kept"
+        );
+        assert_eq!(wants(fill("https://github.com/", "zz"), false), None);
+        assert_eq!(
+            wants(fill("https://github.com/", "a1"), true),
+            None,
+            "untrusted"
+        );
+        assert_eq!(
+            wants(
+                json!({"type": "fill", "url": "https://github.com/", "id": "a1", "hello": true, "anyway": true}),
+                true
+            )
+            .as_deref(),
+            Some("a1")
+        );
+        assert_eq!(
+            wants(
+                json!({"type": "fill", "url": "https://github.com/", "id": "a1"}),
+                false
+            ),
+            None,
+            "not asked with Windows Hello"
+        );
+        assert_eq!(
+            wants(json!({"type": "reveal", "id": "a1", "hello": true}), false).as_deref(),
+            Some("a1")
+        );
+        assert_eq!(
+            wants(
+                json!({"type": "reveal", "id": "a1", "hello": true, "what": "code"}),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            wants(
+                json!({"type": "copy", "id": "a1", "what": "password", "hello": true}),
+                false
+            )
+            .as_deref(),
+            Some("a1")
+        );
+        assert_eq!(
+            wants(
+                json!({"type": "copy", "id": "a1", "what": "username", "hello": true}),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            wants(
+                json!({"type": "logins", "url": "https://github.com/"}),
+                false
+            ),
+            None
+        );
     }
 
     #[test]

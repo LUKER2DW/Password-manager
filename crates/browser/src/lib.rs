@@ -6,6 +6,7 @@
 //! site, without passwords. A password leaves the app only for the one login the person then
 //! picks in the extension's own window, and only for a page of the same origin.
 //!
+//! - [`agents`]: AI agents signing in through the app (`vault-mcp`), never seeing a secret.
 //! - [`origin`]: which saved website belongs to which page (exact scheme, host and port).
 //! - [`lookalike`]: pages that look like a saved site without being it, and how a host is
 //!   shown (in punycode when it mixes scripts).
@@ -18,6 +19,7 @@
 //! - [`host`]: the relay the native host runs.
 //! - [`window`]: the extension's window opens only for the person verified there.
 
+pub mod agents;
 pub mod host;
 pub mod kit;
 pub mod locked;
