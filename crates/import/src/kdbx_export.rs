@@ -26,7 +26,7 @@ use crate::export::{RECOVERY_CODES_FIELD, codes_text, export_items};
 use crate::kdbx::{
     CODES_DATA, DISPLAY_NAME_DATA, FAVORITE_DATA, ITEM_DATA, KIND_DATA, PASSKEY_CREATED_DATA,
     PASSKEY_ID, PASSKEY_KEY, PASSKEY_RP, PASSKEY_USER, PASSKEY_USER_HANDLE, REPROMPT_DATA,
-    URL_PREFIX, kind_name,
+    TAGS_DATA, URL_PREFIX, fits_tag_field, kind_name,
 };
 
 /// The key derivation of an exported database: Argon2id (version 1.3) with the vault's own
@@ -134,6 +134,7 @@ type OwnData = Vec<(&'static str, String)>;
 struct EntryParts {
     fields: Fields,
     data: OwnData,
+    tags: Vec<String>,
     attachments: Vec<(String, Zeroizing<Vec<u8>>)>,
     history: Vec<(Zeroizing<String>, i64)>,
     created: i64,
@@ -181,10 +182,22 @@ fn entries_of(item: &ItemData) -> Vec<EntryParts> {
         put(&mut fields, RECOVERY_CODES_FIELD, &codes, true);
         data.push((CODES_DATA, "1".to_owned()));
     }
+    // A KDBX reader splits the native tags on any of these separators. Keep the exact
+    // list in the app's own data when the native field can't represent one of the tags.
+    let tags: Vec<String> = item
+        .tags
+        .iter()
+        .filter(|tag| fits_tag_field(tag))
+        .cloned()
+        .collect();
+    let exact_tags = (tags.len() != item.tags.len())
+        .then(|| (TAGS_DATA, serde_json::json!(item.tags).to_string()));
+    data.extend(exact_tags.clone());
     let fields = unique_names(fields, standard);
     let base = EntryParts {
         fields,
         data,
+        tags: tags.clone(),
         attachments: item
             .attachments
             .iter()
@@ -219,9 +232,12 @@ fn entries_of(item: &ItemData) -> Vec<EntryParts> {
                 Zeroizing::new(format!("{} (passkey {})", item.title, n + 1)),
                 false,
             ));
+            let mut data = vec![(KIND_DATA, "passkey".to_owned())];
+            data.extend(exact_tags.clone());
             entries.push(EntryParts {
                 fields,
-                data: vec![(KIND_DATA, "passkey".to_owned())],
+                data,
+                tags: tags.clone(),
                 attachments: Vec::new(),
                 history: Vec::new(),
                 created: item.created_at,
@@ -316,6 +332,7 @@ fn time(unix: i64) -> Option<chrono::NaiveDateTime> {
 
 /// Puts the parts in an entry the database made.
 fn fill(entry: &mut Entry, parts: &EntryParts) {
+    entry.tags.clone_from(&parts.tags);
     for (name, value, protected) in &parts.fields {
         let value = value.to_string();
         if *protected {
@@ -404,6 +421,7 @@ pub(crate) mod tests {
         mail.favorite = true;
         mail.reprompt = true;
         mail.notes = "two lines\nof notes".into();
+        mail.set_tags("Work, Project; Alpha, Road trip").unwrap();
         mail.totp = "JBSWY3DPEHPK3PXP".into();
         mail.custom_fields = vec![
             CustomField {
@@ -480,6 +498,17 @@ pub(crate) mod tests {
         let vault = full_vault();
         let bytes = write(&vault, "kdbx file password", None, TEST_KDF).unwrap();
         assert_eq!(crate::detect_format(&bytes), Format::Kdbx);
+        let mut database = Database::parse(
+            &bytes,
+            DatabaseKey::new().with_password("kdbx file password"),
+        )
+        .unwrap();
+        let mail_entry = database
+            .iter_all_entries()
+            .find(|entry| entry.get_title() == Some("Mail"))
+            .unwrap();
+        assert_eq!(mail_entry.tags, ["Work", "Road trip"]);
+        let mail_id = mail_entry.id();
         let report = import(&bytes, Format::Kdbx, "kdbx file password", None).unwrap();
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
         // One entry more: Shop's second passkey is an entry of its own.
@@ -499,6 +528,7 @@ pub(crate) mod tests {
             assert_eq!(back.password, original.password);
             assert_eq!(back.urls, original.urls);
             assert_eq!(back.notes, original.notes);
+            assert_eq!(back.tags, original.tags);
             assert_eq!(back.favorite, original.favorite);
             assert_eq!(back.reprompt, original.reprompt);
             assert_eq!(back.created_at, original.created_at);
@@ -535,6 +565,25 @@ pub(crate) mod tests {
         assert_eq!(shop.passkeys.as_slice(), &original[..1]);
         assert_eq!(second.passkeys.as_slice(), &original[1..]);
         assert_eq!(second.kind, ItemKind::Passkey);
+
+        database
+            .entry_mut(mail_id)
+            .unwrap()
+            .edit(|entry| entry.tags = vec!["Updated in KeePass".into()]);
+        let mut edited = Zeroizing::new(Vec::new());
+        database
+            .save(
+                &mut *edited,
+                DatabaseKey::new().with_password("kdbx file password"),
+            )
+            .unwrap();
+        let edited = import(&edited, Format::Kdbx, "kdbx file password", None).unwrap();
+        let mail = edited
+            .items
+            .iter()
+            .find(|item| item.title == "Mail")
+            .unwrap();
+        assert_eq!(mail.tags, ["Updated in KeePass", "Project; Alpha"]);
     }
 
     #[test]

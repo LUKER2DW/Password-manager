@@ -291,11 +291,12 @@ pub enum Source {
     ProtonPass,
     NordPass,
     OtherCsv,
+    ProtectedExport,
 }
 
 impl Source {
-    /// Browsers first, then password managers, then any CSV.
-    pub const ALL: [Source; 16] = [
+    /// Browsers first, followed by sources picked from a file.
+    pub const ALL: [Source; 17] = [
         Source::Chrome,
         Source::Edge,
         Source::Firefox,
@@ -312,6 +313,7 @@ impl Source {
         Source::ProtonPass,
         Source::NordPass,
         Source::OtherCsv,
+        Source::ProtectedExport,
     ];
 
     pub fn name(self) -> &'static str {
@@ -332,6 +334,7 @@ impl Source {
             Source::ProtonPass => "Proton Pass",
             Source::NordPass => "NordPass",
             Source::OtherCsv => "Other (CSV)",
+            Source::ProtectedExport => "Vault (.vaultx)",
         }
     }
 
@@ -354,6 +357,7 @@ impl Source {
         match self {
             Source::Bitwarden => &["json", "csv"],
             Source::KeePass => &["kdbx", "csv"],
+            Source::ProtectedExport => &["vaultx"],
             _ => &["csv"],
         }
     }
@@ -420,7 +424,8 @@ fn fingerprint(item: &ItemData) -> Fingerprint {
             + item.recovery_codes.len()
             + item.password_history.len()
             + item.attachments.len()
-            + item.passkeys.len(),
+            + item.passkeys.len()
+            + item.tags.len(),
     ));
     // A passkey item comes back from an export as a login.
     holds.push(kind(match item.kind {
@@ -435,6 +440,10 @@ fn fingerprint(item: &ItemData) -> Fingerprint {
     }
     for url in &item.urls {
         holds.push(digest(&[b"website", url.as_bytes()]));
+    }
+    for tag in &item.tags {
+        let tag = Zeroizing::new(tag.to_lowercase());
+        holds.push(digest(&[b"tag", tag.as_bytes()]));
     }
     for field in &item.custom_fields {
         if field.value.trim().is_empty() {
@@ -578,6 +587,27 @@ pub(crate) fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|v| !v.trim().is_empty())
 }
 
+/// Keeps the valid tags from an export in order and returns the number it couldn't keep.
+fn import_tags<'a>(item: &mut ItemData, tags: impl IntoIterator<Item = &'a str>) -> usize {
+    let mut unread = 0;
+    for tag in tags
+        .into_iter()
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+    {
+        if tag.chars().count() > ItemData::MAX_TAG_CHARS || tag.chars().any(char::is_control) {
+            unread += 1;
+        } else if !item.has_tag(tag) {
+            if item.tags.len() < ItemData::MAX_TAGS {
+                item.tags.push(tag.to_owned());
+            } else {
+                unread += 1;
+            }
+        }
+    }
+    unread
+}
+
 /// "1 passkey", "3 passkeys": a count for a warning.
 pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -668,6 +698,10 @@ mod tests {
         with_notes.notes = "the security answer is in the safe".into();
         let mut other_code = same.clone();
         other_code.totp = "GEZDGNBVGY3TQOJQ".into();
+        let mut with_tag = same.clone();
+        with_tag.set_tags("Work").unwrap();
+        let mut same_tag = same.clone();
+        same_tag.set_tags("work").unwrap();
         let mut known_in_file = Known::of(&vault).unwrap();
         assert!(
             !known_in_file.insert(&same),
@@ -678,6 +712,8 @@ mod tests {
             "notes the vault lacks: kept"
         );
         assert!(known_in_file.insert(&other_code), "another code: kept");
+        assert!(known_in_file.insert(&with_tag), "a new tag: kept");
+        assert!(!known_in_file.insert(&same_tag), "the same tag: duplicate");
         assert!(
             !known_in_file.insert(&with_notes),
             "twice in the file: once"

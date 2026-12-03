@@ -31,6 +31,8 @@ pub(crate) const KIND_DATA: &str = "kind";
 /// "1" when it is a favourite, or asks for the master password again.
 pub(crate) const FAVORITE_DATA: &str = "favorite";
 pub(crate) const REPROMPT_DATA: &str = "reprompt";
+/// The original tags when a tag contains one of KDBX's tag separators (as a JSON array).
+pub(crate) const TAGS_DATA: &str = "tags";
 /// "1": the field "Recovery codes" holds the item's codes, one per line.
 pub(crate) const CODES_DATA: &str = "recoveryCodes";
 /// The passkey's display name and when it was made (Unix seconds).
@@ -104,6 +106,30 @@ fn own_data(entry: &EntryRef<'_>, key: &str) -> Option<String> {
     data.get(key)?.as_str().map(str::to_owned)
 }
 
+/// Separators that the KDBX parser treats as tag boundaries.
+pub(crate) fn fits_tag_field(tag: &str) -> bool {
+    !tag.contains([';', ',', '\t'])
+}
+
+fn import_entry_tags(item: &mut ItemData, entry: &EntryRef<'_>) -> usize {
+    let native = entry.tags.iter().map(String::as_str);
+    let Some(mut exact_tags) =
+        own_data(entry, TAGS_DATA).and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+    else {
+        return crate::import_tags(item, native);
+    };
+    if exact_tags
+        .iter()
+        .filter(|tag| fits_tag_field(tag))
+        .eq(&entry.tags)
+    {
+        return crate::import_tags(item, exact_tags.iter().map(String::as_str));
+    }
+    // The native list was edited in another app. Keep its edits and the Vault-only tags.
+    exact_tags.retain(|tag| !fits_tag_field(tag));
+    crate::import_tags(item, native.chain(exact_tags.iter().map(String::as_str)))
+}
+
 /// One entry as an item, and what couldn't come with it.
 fn item_of(entry: &EntryRef<'_>) -> (ItemData, Vec<String>) {
     let mut warnings = Vec::new();
@@ -145,6 +171,12 @@ fn item_of(entry: &EntryRef<'_>) -> (ItemData, Vec<String>) {
         .unwrap_or_default();
     item.favorite = own_data(entry, FAVORITE_DATA).as_deref() == Some("1");
     item.reprompt = own_data(entry, REPROMPT_DATA).as_deref() == Some("1");
+    let unread_tags = import_entry_tags(&mut item, entry);
+    if let Some((what, verb)) = left_out_list(&[(unread_tags, "tag", "tags")]) {
+        warnings.push(format!(
+            "\"{title}\": {what} {verb} not imported (invalid, or more than an item keeps)"
+        ));
+    }
     if let Some(created) = entry.times.creation {
         item.created_at = created.and_utc().timestamp();
     }
@@ -445,6 +477,7 @@ mod tests {
             e.set_unprotected(fields::OTP, "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP");
             e.set_protected("PIN", "4321");
             e.set_unprotected("Plan", "family");
+            e.tags = vec!["Work".into(), "work".into(), "Road trip".into()];
         });
         root.add_group()
             .edit(|g| g.name = "Sub".into())
@@ -452,6 +485,7 @@ mod tests {
             .edit(|e| {
                 e.set_unprotected(fields::TITLE, "Nested note");
                 e.set_unprotected(fields::NOTES, "only notes");
+                e.tags = vec!["Travel".into(), "x".repeat(ItemData::MAX_TAG_CHARS + 1)];
             });
         let mut buffer = Vec::new();
         db.save(&mut buffer, DatabaseKey::new().with_password(password))
@@ -469,6 +503,7 @@ mod tests {
         let mail = report.items.iter().find(|i| i.title == "Mail").unwrap();
         assert_eq!(mail.password, "kp-secret");
         assert_eq!(mail.urls, ["https://mail.example.com"]);
+        assert_eq!(mail.tags, ["Work", "Road trip"]);
         assert!(mail.totp.starts_with("otpauth://"));
         assert_eq!(mail.custom_fields.len(), 2);
         assert!(
@@ -488,6 +523,9 @@ mod tests {
             .find(|i| i.title == "Nested note")
             .unwrap();
         assert_eq!(note.kind, ItemKind::SecureNote);
+        assert_eq!(note.tags, ["Travel"]);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains("1 tag"));
 
         // Groups become folders; entries in the root group have none.
         let folder_of = |title: &str| {
