@@ -796,3 +796,40 @@ fn a_site_that_refuses_a_browser_is_asked_plainly() {
         "no language sent"
     );
 }
+#[test]
+fn vault_icons_come_from_local_downloads_and_skip_a_second_fetch() {
+    use vault_core::{KdfParams, SecretKey, Vault};
+
+    let key = SecretKey::generate().unwrap();
+    let mut vault = Vault::create(
+        "icon test password",
+        &key,
+        None,
+        KdfParams::minimum().unwrap(),
+    )
+    .unwrap();
+    let site = "fixtures.example";
+    let source = || IconSource::Site(site.into());
+    let pixels: Vec<_> = [42, 120, 190, 255].repeat((ICON_SIZE * ICON_SIZE) as usize);
+    let mut local = IconCache::default();
+    assert!(local.insert(site.into(), Fetched::Icon(pixels.clone())));
+    let work = VaultIconBatch::new(&vault, &local, std::iter::once(source()));
+    assert!(!work.is_empty());
+    let added = work.run(|| true, |_, _| panic!("no network fetch needed"));
+    assert_eq!(added.len(), 1);
+    for (key, png) in added {
+        assert!(vault.remember_website_icon(&key, png));
+    }
+
+    let mut other_device = IconCache::default();
+    assert!(VaultIconBatch::new(&vault, &other_device, std::iter::once(source())).is_empty());
+    assert_eq!(
+        other_device.get_with_vault(site, Some(&vault)).as_deref(),
+        Some(pixels.as_slice())
+    );
+    assert!(other_device.insert(site.into(), Fetched::Untrusted));
+    assert_eq!(
+        other_device.get_with_vault(site, Some(&vault)).as_deref(),
+        other_device.get(site)
+    );
+}

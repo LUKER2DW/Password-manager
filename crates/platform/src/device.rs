@@ -299,8 +299,13 @@ pub struct Settings {
     /// focus. On by default.
     pub conceal_on_blur: bool,
     /// Windows Hello opens the vault for this many days before the master password is asked
-    /// once (1 to `quick_unlock::MAX_PASSWORD_INTERVAL_DAYS`).
+    /// once (1 to `quick_unlock::MAX_PASSWORD_INTERVAL_DAYS`). Replaced by
+    /// `master_session_hours` (0.7.0); kept so an older copy reads the file as it wrote it.
     pub hello_master_days: u32,
+    /// The master password session, in hours (1 to `quick_unlock::MAX_SESSION_HOURS`, 12 by
+    /// default): after that long since the master password opened the vault here, Windows
+    /// Hello, filling while locked and approvals ask for it again, and an open vault locks.
+    pub master_session_hours: u32,
     /// The settings Password health's review was told to stop suggesting (its codes).
     pub review_ignored: Vec<u8>,
     /// The shortcut from any program that opens the vault's search (0 off, then
@@ -311,6 +316,10 @@ pub struct Settings {
     /// The `vault` command may ask the open app for secrets (`vault run`, `vault inject`,
     /// `vault git-credential`), each use approved in the app. Off by default.
     pub cli_link: bool,
+    /// AI agents may ask this app, through `vault-mcp`, to sign in to sites in the browser
+    /// (`vault_browser::agents`): connected with the master password, each fill approved
+    /// here. Off by default.
+    pub ai_agents: bool,
 }
 
 /// What the browser extension may do on one site: the host and every host under it
@@ -376,10 +385,12 @@ impl Default for Settings {
             lock_on_tray: false,
             conceal_on_blur: true,
             hello_master_days: 14,
+            master_session_hours: crate::quick_unlock::DEFAULT_SESSION_HOURS,
             review_ignored: Vec::new(),
             quick_hotkey: 1,
             lock_hotkey: 0,
             cli_link: false,
+            ai_agents: false,
         }
     }
 }

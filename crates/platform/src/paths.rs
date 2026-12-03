@@ -43,12 +43,42 @@ pub fn wordlists_dir_in(app_dir: &Path) -> PathBuf {
     app_dir.join("wordlists")
 }
 
+/// Where a new vault starts. Only the installed app uses the per-user installer choice.
+pub fn new_vault_directory() -> Result<PathBuf> {
+    #[cfg(windows)]
+    if std::env::var_os("VAULT_HOME").is_none()
+        && crate::install_mode::mode() == crate::install_mode::Mode::Installed
+        && crate::registry::read_number(
+            windows_sys::Win32::System::Registry::HKEY_CURRENT_USER,
+            crate::install_mode::INSTALL_KEY,
+            "DocumentsVaults",
+        ) == Some(1)
+    {
+        let path = dirs::document_dir()
+            .context("Documents is unavailable")?
+            .join("Vaults");
+        let meta = std::fs::symlink_metadata(&path)
+            .context("the configured Vaults folder is unavailable")?;
+        anyhow::ensure!(
+            meta.is_dir() && !crate::files::is_link(&meta),
+            "the configured Vaults folder is not a directory"
+        );
+        return Ok(path);
+    }
+    app_dir()
+}
+
 /// Default vault file: `<app dir>/default.vault`. `VAULT_FILE` overrides it.
 pub fn default_vault_path() -> Result<PathBuf> {
     if let Some(file) = std::env::var_os("VAULT_FILE") {
         return Ok(PathBuf::from(file));
     }
-    Ok(default_vault_path_in(&app_dir()?))
+    let preferred = default_vault_path_in(&new_vault_directory()?);
+    let old = default_vault_path_in(&app_dir()?);
+    if preferred != old && !preferred.try_exists()? && old.try_exists()? {
+        return Ok(old);
+    }
+    Ok(preferred)
 }
 
 /// [`default_vault_path`] inside `app_dir`.

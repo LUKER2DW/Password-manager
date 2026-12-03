@@ -38,6 +38,105 @@ pub const PER_PC: &str = "pc";
 pub const INSTALL_KEY: &str = r"Software\Vault";
 pub const INSTALL_DIR_VALUE: &str = "InstallDir";
 
+/// Where the installer records the add-ons chosen (`HKEY_LOCAL_MACHINE`, written by
+/// `vault.iss`, only an administrator can change it), and the browser extension's value.
+pub const ADDONS_KEY: &str = r"Software\Vault\Addons";
+pub const BROWSER_EXTENSION_VALUE: &str = "BrowserExtension";
+/// The programs of the add-ons, next to the app.
+pub const COMMAND_PROGRAM: &str = "vault.exe";
+pub const MCP_PROGRAM: &str = "vault-mcp.exe";
+/// The desktop app's program.
+pub const DESKTOP_PROGRAM: &str = "vault-desktop.exe";
+
+/// The add-ons of this copy (the installer's "Add-ons" page; a portable or loose copy has
+/// what lies next to it). The app is always there; each add-on can be left out:
+/// - the browser extension's link (the app answers Chrome, Edge and Firefox): recorded by the
+///   installer, on unless it was left out (an install from before add-ons has it);
+/// - the `vault` command (`vault.exe`) and the MCP server for AI agents (`vault-mcp.exe`):
+///   there when their program lies next to the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Addons {
+    pub browser_extension: bool,
+    pub command: bool,
+    pub mcp: bool,
+}
+
+/// The add-ons of a program at `exe` run in `mode`, given the installer's record of the
+/// browser extension (`None`: no record) and which files lie next to it (`present`).
+pub fn addons_of(
+    exe: &Path,
+    mode: Mode,
+    browser_recorded: Option<u32>,
+    present: impl Fn(&Path) -> bool,
+) -> Addons {
+    let beside = |name: &str| {
+        exe.parent()
+            .is_some_and(|folder| present(&folder.join(name)))
+    };
+    Addons {
+        browser_extension: mode != Mode::Installed || browser_recorded != Some(0),
+        command: beside(COMMAND_PROGRAM),
+        mcp: beside(MCP_PROGRAM),
+    }
+}
+
+/// This copy's add-ons, read now (an install run while the app is open may change them).
+pub fn addons() -> Addons {
+    let Some(exe) = running_exe() else {
+        return Addons {
+            browser_extension: true,
+            command: false,
+            mcp: false,
+        };
+    };
+    let mode = mode();
+    let recorded = if mode == Mode::Installed {
+        imp::browser_extension_recorded()
+    } else {
+        None
+    };
+    addons_of(&exe, mode, recorded, |path| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+    })
+}
+
+/// The MCP server add-on's program as the app accepts it: `vault-mcp.exe` in the app's own
+/// folder (`C:\Program Files\Vault` when installed, where only an administrator writes).
+pub fn mcp_program() -> Option<PathBuf> {
+    running_exe()?
+        .parent()
+        .map(|folder| folder.join(MCP_PROGRAM))
+}
+
+/// Whether `program` (a pipe server's path, as Windows names it) is the desktop app of the
+/// running program's own folder, signed as this program is: what `vault-mcp.exe` talks to,
+/// and nothing else.
+pub fn is_desktop_beside_me(program: &Path) -> bool {
+    running_exe()
+        .and_then(|exe| exe.parent().map(|folder| folder.join(DESKTOP_PROGRAM)))
+        .is_some_and(|ours| is_program_in(program, &ours))
+        && crate::signature::same_signer_as_me(program)
+}
+
+/// Whether `program` (a client's path, as Windows names it) is the app's own `vault-mcp.exe`:
+/// in the app's folder, and signed as the app is (`signature::same_signer_as_me`).
+pub fn is_mcp_program(program: &Path) -> bool {
+    mcp_program().is_some_and(|ours| is_program_in(program, &ours))
+        && crate::signature::same_signer_as_me(program)
+}
+
+/// Whether `program` is `expected`: the same file name in the same folder, as Windows compares
+/// names.
+pub fn is_program_in(program: &Path, expected: &Path) -> bool {
+    let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    name(program).is_some()
+        && name(program) == name(expected)
+        && match (program.parent(), expected.parent()) {
+            (Some(a), Some(b)) => same_folder(a, b),
+            _ => false,
+        }
+}
+
 /// How this copy runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -185,6 +284,14 @@ mod imp {
             .map(PathBuf::from)
     }
 
+    pub(super) fn browser_extension_recorded() -> Option<u32> {
+        crate::registry::read_number(
+            HKEY_LOCAL_MACHINE,
+            super::ADDONS_KEY,
+            super::BROWSER_EXTENSION_VALUE,
+        )
+    }
+
     pub(super) fn machine_guid() -> Option<String> {
         crate::registry::read_text(
             HKEY_LOCAL_MACHINE,
@@ -201,6 +308,11 @@ mod imp {
 
     /// Only Windows has an installer for now.
     pub(super) fn install_dir() -> Option<PathBuf> {
+        None
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn browser_extension_recorded() -> Option<u32> {
         None
     }
 
@@ -226,6 +338,48 @@ mod tests {
         // A folder whose name only starts like the installed one.
         let longer = Path::new(r"C:\Program Files\Vault2\vault-desktop.exe");
         assert_eq!(mode_of(longer, false, Some(installed)), Mode::Loose);
+    }
+
+    #[test]
+    fn the_add_ons_are_what_the_installer_chose_and_what_lies_next_to_the_app() {
+        let exe = Path::new(r"C:\Program Files\Vault\vault-desktop.exe");
+        let only_mcp = |path: &Path| path == Path::new(r"C:\Program Files\Vault\vault-mcp.exe");
+        let installed = addons_of(exe, Mode::Installed, Some(0), only_mcp);
+        assert_eq!(
+            installed,
+            Addons {
+                browser_extension: false,
+                command: false,
+                mcp: true,
+            }
+        );
+        // An install from before add-ons recorded nothing: the browser extension stays.
+        assert!(addons_of(exe, Mode::Installed, None, only_mcp).browser_extension);
+        assert!(addons_of(exe, Mode::Installed, Some(1), only_mcp).browser_extension);
+        // A portable copy has every add-on whose program it carries; no record counts there.
+        assert!(addons_of(exe, Mode::Portable, Some(0), |_| true).browser_extension);
+        assert!(addons_of(exe, Mode::Portable, None, |_| true).command);
+    }
+
+    #[test]
+    fn only_the_mcp_server_next_to_the_app_is_ours() {
+        let ours = Path::new(r"C:\Program Files\Vault\vault-mcp.exe");
+        assert!(is_program_in(
+            Path::new(r"c:\program files\vault\VAULT-MCP.EXE"),
+            ours
+        ));
+        assert!(!is_program_in(
+            Path::new(r"C:\Users\someone\Downloads\vault-mcp.exe"),
+            ours
+        ));
+        assert!(!is_program_in(
+            Path::new(r"C:\Program Files\Vault\vault.exe"),
+            ours
+        ));
+        assert!(!is_program_in(
+            Path::new(r"C:\Program Files\Vault2\vault-mcp.exe"),
+            ours
+        ));
     }
 
     #[test]

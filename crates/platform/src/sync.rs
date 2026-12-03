@@ -26,13 +26,13 @@ use vault_core::{
 };
 
 pub use http::{check_address, check_webdav_address, pin_text, split_pin, with_pin};
-pub use server::ServerTarget;
+pub use server::{BackupInvite, ServerTarget};
 pub use webdav::WebDavTarget;
 
 use crate::{SyncPlace, SyncTo, secret_store};
 
-/// Copies bigger than this are not read: a vault is kilobytes to a few MB (pictures stay in
-/// each device's cache), and a target is not trusted to hand over something sane.
+/// Copies bigger than this are not read. Synced website icons have their own 2 MiB payload
+/// limit (format v15), and a sync target isn't trusted to hand over something sane.
 pub const MAX_COPY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How long a temporary file in a sync folder must have been left alone to be taken for what an

@@ -19,9 +19,9 @@
 //! - When a site gives no icon (it turns the request away, or builds its page with scripts) and
 //!   it is one of the well-known sites with a bundled brand mark (Simple Icons, CC0), that
 //!   mark is shown instead, offline ([`marks`]).
-//! - Results (and "this site has no icon") are cached in a file encrypted with the vault key
-//!   (`Vault::seal_local`), so each site is contacted once (again after a day when it couldn't
-//!   be reached, after a week when it had no icon), and the cache reveals nothing.
+//! - Downloaded icons go into the sealed vault and travel with its sync copies. A sealed
+//!   per-device cache (`Vault::seal_local`) keeps downloads and fetch outcomes. Missing
+//!   icons are retried after a week, unreachable sites after a day.
 //! - Even so, someone watching the network can see which sites were contacted. That is why the
 //!   feature is off until the user turns it on.
 //! - A site on the internet can't send the fetcher into this computer or the local network:
@@ -41,6 +41,7 @@ mod picture;
 mod tests;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, VecDeque},
     io::Cursor,
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
@@ -142,10 +143,38 @@ impl IconCache {
     /// a well-known site that gave nothing.
     pub fn get(&self, host: &str) -> Option<&[u8]> {
         match self.entries.get(host)? {
-            Entry::Rgba(pixels) if !picture::is_banner(pixels) => Some(pixels),
+            Entry::Rgba(pixels) if valid_pixels(pixels) => Some(pixels),
             Entry::Rgba(_) => None,
             Entry::Untrusted { .. } => Some(untrusted_icon()),
             Entry::Missing { .. } | Entry::Unreachable { .. } => marks::pixels(host),
+        }
+    }
+
+    /// Draws a synced bitmap before local fallback, while preserving this device's
+    /// certificate warning if it learned that the site is untrusted here.
+    pub fn get_with_vault(
+        &self,
+        key: &str,
+        vault: Option<&vault_core::Vault>,
+    ) -> Option<Cow<'_, [u8]>> {
+        if self.untrusted(key) {
+            return self.get(key).map(Cow::Borrowed);
+        }
+        vault
+            .and_then(|vault| vault.website_icon(key))
+            .and_then(synced_pixels)
+            .map(Cow::Owned)
+            .or_else(|| self.get(key).map(Cow::Borrowed))
+    }
+
+    fn untrusted(&self, key: &str) -> bool {
+        matches!(self.entries.get(key), Some(Entry::Untrusted { .. }))
+    }
+
+    fn downloaded(&self, key: &str) -> Option<&[u8]> {
+        match self.entries.get(key) {
+            Some(Entry::Rgba(pixels)) if valid_pixels(pixels) => Some(pixels),
+            _ => None,
         }
     }
 
@@ -161,7 +190,7 @@ impl IconCache {
             }
             // Kept by an older version, which took a site's wide logo (its name written out)
             // for its icon: looked for again.
-            Some(Entry::Rgba(pixels)) => picture::is_banner(pixels),
+            Some(Entry::Rgba(pixels)) => !valid_pixels(pixels),
         }
     }
 
@@ -197,21 +226,151 @@ impl IconCache {
     }
 }
 
+/// Work for saved icon sources: re-use an existing vault image or a local download before
+/// asking the site. Only successful downloads are kept in the synced vault body.
+#[derive(Debug, Default)]
+pub struct VaultIconBatch {
+    cached: Vec<(String, Vec<u8>)>,
+    fetch: Vec<(String, IconSource)>,
+}
+
+impl VaultIconBatch {
+    pub fn new(
+        vault: &vault_core::Vault,
+        cache: &IconCache,
+        sources: impl Iterator<Item = IconSource>,
+    ) -> Self {
+        let mut work = Self::default();
+        let sources: BTreeMap<_, _> = sources.map(|source| (source.key(), source)).collect();
+        for (key, source) in sources {
+            if vault.website_icon(&key).is_some() && !cache.untrusted(&key) {
+                continue;
+            }
+            if let Some(pixels) = cache.downloaded(&key) {
+                if work.cached.len() < vault_core::MAX_WEBSITE_ICONS
+                    && vault.can_remember_website_icon(&key)
+                {
+                    work.cached.push((key, pixels.to_vec()));
+                }
+            } else if cache.needs_fetch(&key) {
+                work.fetch.push((key, source));
+            }
+        }
+        work
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cached.is_empty() && self.fetch.is_empty()
+    }
+
+    /// Compress the local downloads and fetch missing ones off the UI thread.
+    pub fn run(
+        self,
+        keep_going: impl Fn() -> bool + Sync,
+        each: impl Fn(String, Fetched) + Sync,
+    ) -> Vec<(String, Vec<u8>)> {
+        let encoded = Mutex::new(
+            self.cached
+                .into_iter()
+                .take_while(|_| keep_going())
+                .filter_map(|(key, pixels)| synced_png(&pixels).map(|bytes| (key, bytes)))
+                .collect::<Vec<_>>(),
+        );
+        if self.fetch.is_empty() {
+            return encoded
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        fetch_many(self.fetch, &keep_going, |key, result| {
+            if keep_going() {
+                if let Fetched::Icon(pixels) = &result
+                    && valid_pixels(pixels)
+                    && let Some(bytes) = synced_png(&picture::on_plate_if_needed(pixels.clone()))
+                {
+                    let mut encoded = encoded
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if encoded.len() < vault_core::MAX_WEBSITE_ICONS {
+                        encoded.push((key.clone(), bytes));
+                    }
+                }
+                each(key, result);
+            }
+        });
+        encoded
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+fn valid_pixels(pixels: &[u8]) -> bool {
+    pixels.len() == (ICON_SIZE * ICON_SIZE * 4) as usize && !picture::is_banner(pixels)
+}
+
+fn synced_png(pixels: &[u8]) -> Option<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let picture = image::RgbaImage::from_raw(ICON_SIZE, ICON_SIZE, pixels.to_vec())?;
+    let encode = |picture: &image::RgbaImage| {
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        let mut bytes = Vec::new();
+        PngEncoder::new_with_quality(&mut bytes, CompressionType::Best, FilterType::Adaptive)
+            .write_image(
+                picture,
+                picture.width(),
+                picture.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .ok()?;
+        (bytes.len() <= vault_core::MAX_WEBSITE_ICON_BYTES).then_some(bytes)
+    };
+    encode(&picture).or_else(|| {
+        encode(&image::imageops::resize(
+            &picture,
+            32,
+            32,
+            image::imageops::FilterType::Triangle,
+        ))
+    })
+}
+
+fn synced_pixels(bytes: &[u8]) -> Option<Vec<u8>> {
+    use image::imageops::{FilterType, resize};
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(ICON_SIZE);
+    limits.max_image_height = Some(ICON_SIZE);
+    limits.max_alloc = Some(64 * 1024);
+    reader.limits(limits);
+    let rgba = reader.decode().ok()?.into_rgba8();
+    let pixels = match rgba.dimensions() {
+        (ICON_SIZE, ICON_SIZE) => rgba.into_raw(),
+        (32, 32) => resize(&rgba, ICON_SIZE, ICON_SIZE, FilterType::Triangle).into_raw(),
+        _ => return None,
+    };
+    valid_pixels(&pixels).then_some(pixels)
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
 
-/// An icon of the cache (64 × 64 RGBA) as a `data:` address of a PNG, for the browser
-/// extension's window: it shows the app's icons without fetching anything itself.
-pub fn data_url(pixels: &[u8]) -> Option<String> {
-    use base64::Engine as _;
+/// Encodes a normalized site icon for a local consumer.
+pub fn png(pixels: &[u8]) -> Option<Vec<u8>> {
     let picture = image::RgbaImage::from_raw(ICON_SIZE, ICON_SIZE, pixels.to_vec())?;
     let mut png = Vec::new();
     picture
         .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
         .ok()?;
+    Some(png)
+}
+
+/// An icon of the cache (64 × 64 RGBA) as a `data:` address of a PNG, for the browser
+/// extension's window: it shows the app's icons without fetching anything itself.
+pub fn data_url(pixels: &[u8]) -> Option<String> {
+    use base64::Engine as _;
+    let png = png(pixels)?;
     Some(format!(
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(png)

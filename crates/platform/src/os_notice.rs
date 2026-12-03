@@ -1,8 +1,16 @@
 //! A notification from Windows itself (a balloon, which Windows 10 and 11 show as a toast and
 //! keep in the notification centre): for what can't wait for the person to look at the app,
-//! such as passwords the leak watch just found in a breach. It carries only counts and where
-//! to look, never an item's name or a secret: the notification centre keeps it after the vault
-//! locks.
+//! such as new leaks. Browser verification banners also name the site and account; Windows
+//! may keep this display metadata in its notification history.
+
+#[cfg(windows)]
+mod browser;
+#[cfg(windows)]
+pub use browser::browser_use;
+
+/// The native browser notification is available on Windows.
+#[cfg(not(windows))]
+pub fn browser_use(_title: String, _text: String, _png: Vec<u8>) {}
 
 use raw_window_handle::RawWindowHandle;
 
@@ -26,8 +34,14 @@ pub fn show_news(handle: RawWindowHandle, title: &str, text: &str) -> bool {
 /// `text` as a NUL-terminated UTF-16 buffer of `N`, cut to fit.
 pub fn wide<const N: usize>(text: &str) -> [u16; N] {
     let mut out = [0u16; N];
-    for (slot, unit) in out.iter_mut().zip(text.encode_utf16().take(N - 1)) {
-        *slot = unit;
+    let mut used = 0;
+    for ch in text.chars() {
+        let end = used + ch.len_utf16();
+        if end >= N || ch == '\0' {
+            break;
+        }
+        ch.encode_utf16(&mut out[used..end]);
+        used = end;
     }
     out
 }
@@ -115,5 +129,7 @@ mod tests {
         assert_eq!(&short[..4], &[97, 98, 99, 0]);
         let long: [u16; 4] = wide("abcdef");
         assert_eq!(long, [97, 98, 99, 0]);
+        assert_eq!(wide::<4>("ab🔒"), [97, 98, 0, 0]);
+        assert_eq!(wide::<3>("🔒"), [0xd83d, 0xdd12, 0]);
     }
 }

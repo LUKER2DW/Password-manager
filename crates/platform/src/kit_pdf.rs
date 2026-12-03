@@ -11,7 +11,7 @@
 //!
 //! A kit saved as a file is encrypted with the PDF's own AES-256 password protection
 //! (`protect.rs`, CRYPTO.md §3.10), so a copy of the file alone gives nothing away; the
-//! printed kit's temporary file is not, so printing asks for nothing.
+//! Windows print path renders an in-memory PDF and sends pixels to the spooler.
 
 use std::fmt::Write as _;
 
@@ -506,8 +506,8 @@ impl Page {
 
 /// Renders the kit to print: a page with the Secret Key and room for the master password (and
 /// the saved files' password), then a page for each recovery part. With `filled` off, the
-/// boxes are empty, to be written in by hand. Not protected: it is for the printer, from a
-/// temporary file. The bytes contain the keys: they are wiped from memory when dropped.
+/// boxes are empty, to be written in by hand. The unencrypted bytes are for in-memory
+/// printing or blank forms. The buffer is wiped when dropped.
 pub fn render(kit: &KitContents<'_>) -> Zeroizing<Vec<u8>> {
     let mut pages = kit_pages(kit, false);
     let streams: Vec<Zeroizing<Vec<u8>>> = pages

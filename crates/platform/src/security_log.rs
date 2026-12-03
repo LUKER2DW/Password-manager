@@ -92,6 +92,38 @@ pub mod kind {
     /// An app was linked to a site's login on the phone, after the person said yes (site: the
     /// app's package; title: the site).
     pub const APP_LINKED: u16 = 22;
+    /// A person approved an MCP connection (title: the agent's name).
+    pub const AI_CONNECTED: u16 = 23;
+    /// An MCP connection ended (title: the agent's name; detail: expired or disconnected).
+    pub const AI_ENDED: u16 = 24;
+    /// The extension received a credential for an MCP request (site and agent's name).
+    pub const AI_GAVE: u16 = 25;
+    /// An MCP request was refused or could not finish (site and agent's name, when known).
+    pub const AI_FAILED: u16 = 26;
+    /// The person enabled automatic MCP fills for the connected session.
+    pub const AI_AUTO: u16 = 27;
+    /// An existing extension offer was saved with explicit MCP-session consent.
+    pub const AI_SAVED: u16 = 28;
+    /// The person let the connected agent change the passwords of a list of logins (title:
+    /// the agent's name; detail: how many), or the list ended (detail: "ended").
+    pub const AI_ROTATION: u16 = 29;
+    /// A change of password asked by an agent (site and agent's name; detail: "sent",
+    /// "changed", "failed" or "unsure").
+    pub const AI_CHANGE: u16 = 30;
+    /// The unlock found the drop box (logins saved while locked) written by someone other than
+    /// the app (detail: how many entries without the app's tag, or [`super::foreign::FILE`]
+    /// when the file's keys were not the app's).
+    pub const DROP_FOREIGN: u16 = 31;
+    /// The person said the fills made while the vault was locked weren't theirs (detail: how
+    /// many; the browser connections were removed then).
+    pub const LOCKED_FILLS_DISOWNED: u16 = 32;
+}
+
+/// What the unlock found in a drop box someone else wrote (a [`kind::DROP_FOREIGN`] detail,
+/// besides a count).
+pub mod foreign {
+    /// The file's public key or sealed key wasn't the app's: the file was replaced or changed.
+    pub const FILE: &str = "file";
 }
 
 /// How the item lock was answered or tried (an entry's detail).

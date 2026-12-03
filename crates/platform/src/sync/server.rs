@@ -8,8 +8,55 @@ use sha2::Digest as _;
 use ureq::http::{Method, Request, Response, StatusCode};
 use vault_core::sync::DeviceId;
 use vault_sync_wire::{self as wire, Changes, Copies, DeviceKey, EnrolledDevice, Invite, Refusal};
+use zeroize::Zeroizing;
 
 use super::{Listed, Target, http};
+
+/// A backup server address (which may contain its pin) and the one-time invitation for it.
+pub struct BackupInvite {
+    pub address: String,
+    pub invite: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for BackupInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupInvite").finish_non_exhaustive()
+    }
+}
+
+impl BackupInvite {
+    /// Reads a pasted or scanned link locally. Joining is a separate action.
+    pub fn from_link(text: &str, vault_id: &str) -> Result<Self> {
+        let link = wire::InviteLink::parse(text).context("that isn't a vaultsync: invite")?;
+        let fits = link.fits(vault_id);
+        let invite = Zeroizing::new(link.invite);
+        if !fits {
+            bail!("that invite is for another vault");
+        }
+        Ok(Self {
+            address: http::check_address(&link.server)?,
+            invite,
+        })
+    }
+
+    /// Accepts a link in either field, or the parts typed separately.
+    pub fn from_fields(address: &str, pin: &str, invite: &str, vault_id: &str) -> Result<Self> {
+        if let Some(link) = [invite, address]
+            .into_iter()
+            .find(|text| text.trim_start().starts_with("vaultsync:"))
+        {
+            return Self::from_link(link, vault_id);
+        }
+        let invite = Zeroizing::new(invite.trim().to_ascii_lowercase());
+        if !wire::is_id(&invite) {
+            bail!("that isn't an invite: it is 32 letters and digits");
+        }
+        Ok(Self {
+            address: http::check_address(&http::with_pin(address, pin)?)?,
+            invite,
+        })
+    }
+}
 
 /// A vault on a sync server, as this device.
 #[derive(Debug)]
@@ -299,4 +346,37 @@ fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_invite_accepts_links_in_both_fields_and_separate_details() {
+        let vault = "ab".repeat(16);
+        let pin = "cd".repeat(32);
+        let invite = "ef".repeat(16);
+        let base = "https://backup.example";
+        let address = format!("{base}#pin={pin}");
+        let link = wire::InviteLink {
+            server: address.clone(),
+            vault: vault.clone(),
+            invite: invite.clone(),
+            backup: None,
+        }
+        .to_text();
+        for fields in [
+            (link.as_str(), "", ""),
+            ("", "", link.as_str()),
+            (base, &pin, &invite),
+        ] {
+            let got = BackupInvite::from_fields(fields.0, fields.1, fields.2, &vault).unwrap();
+            assert_eq!(got.address, address);
+            assert_eq!(got.invite.as_str(), invite);
+        }
+        assert!(BackupInvite::from_link(&link, &"ff".repeat(16)).is_err());
+        assert!(BackupInvite::from_fields("vaultsync:bad", "", &invite, &vault).is_err());
+        assert!(BackupInvite::from_fields(base, "invalid", &invite, &vault).is_err());
+    }
 }

@@ -206,6 +206,9 @@ pub struct Client {
     pub parent: Option<PathBuf>,
 }
 
+#[cfg(windows)]
+pub(crate) use imp::client_of_pid;
+
 /// The agent's pipe: listens, and hands each connection over with its client.
 #[derive(Debug)]
 pub struct Listener {
@@ -423,6 +426,11 @@ mod imp {
         if !known {
             return Client::default();
         }
+        client_of_pid(pid)
+    }
+
+    /// The program running as process `pid`, and the one that started it.
+    pub(crate) fn client_of_pid(pid: u32) -> Client {
         let parent = parent_of(pid).filter(|&parent| {
             started_at(parent).is_some_and(|p| started_at(pid).is_some_and(|c| p <= c))
         });

@@ -26,6 +26,8 @@ pub mod hotkeys;
 pub mod install_mode;
 pub mod keyfile;
 pub mod kit_pdf;
+#[cfg(windows)]
+pub mod kit_print;
 pub mod leak_check;
 #[cfg(unix)]
 pub mod local_socket;
@@ -46,6 +48,7 @@ pub mod secure_memory;
 pub mod security_log;
 pub mod self_update;
 pub mod session_watch;
+pub mod signature;
 pub mod single_instance;
 #[cfg(windows)]
 pub mod site_check;

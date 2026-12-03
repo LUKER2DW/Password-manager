@@ -188,7 +188,7 @@ const SITES: &[&str] = &[
 ];
 
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
-/// The User-Agent of the app before 0.6.2, to compare with.
+/// The User-Agent of the app before 0.7.0, to compare with.
 const APP_UA: &str = "Mozilla/5.0 (compatible; vault icon fetcher)";
 
 #[derive(Debug, Clone)]

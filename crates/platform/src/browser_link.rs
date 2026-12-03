@@ -181,6 +181,12 @@ pub fn cli_pipe_name() -> Result<String> {
     imp::cli_pipe_name()
 }
 
+/// The AI agents' pipe of the signed-in user: `vault-mcp` asking the open app to sign in to
+/// sites for an agent (`vault_browser::agents`).
+pub fn ai_pipe_name() -> Result<String> {
+    imp::ai_pipe_name()
+}
+
 /// The pipe of the `vault unlock` agent holding the vault `vault_id` open for the signed-in
 /// user (Windows; the `vault` command's `agent.rs`). Made with [`Server::bind`], so only that
 /// user may open it, remote clients are refused, and only the agent's own program gets answers.
@@ -224,12 +230,35 @@ impl Server {
     /// Waits for one caller, reads its message and writes back what `answer` returns. A caller
     /// that is not the allowed program is hung up on without being read (`Ok(false)`).
     pub fn serve_one(&mut self, answer: impl FnOnce(&[u8]) -> Vec<u8>) -> Result<bool> {
-        self.inner.serve_one(|_, message| answer(message))
+        self.inner.serve_one(|_, _, message| answer(message))
     }
 
     /// [`Server::serve_one`], with `answer` told the caller's program (its full path).
     pub fn serve_one_from(&mut self, answer: impl FnOnce(&Path, &[u8]) -> Vec<u8>) -> Result<bool> {
-        self.inner.serve_one(answer)
+        self.inner
+            .serve_one(|program, _, message| answer(program, message))
+    }
+
+    /// [`Server::serve_one`], with `answer` told the caller's program and the program that
+    /// started it, as Windows tells them (the AI agents' pipe shows both).
+    pub fn serve_one_from_client(
+        &mut self,
+        answer: impl FnOnce(&crate::ssh_agent::Client, &[u8]) -> Vec<u8>,
+    ) -> Result<bool> {
+        self.inner.serve_one(|program, pid, message| {
+            #[cfg(windows)]
+            let parent = crate::ssh_agent::client_of_pid(pid).parent;
+            #[cfg(not(windows))]
+            let parent = {
+                let _ = pid;
+                None
+            };
+            let client = crate::ssh_agent::Client {
+                program: Some(program.to_owned()),
+                parent,
+            };
+            answer(&client, message)
+        })
     }
 }
 
@@ -240,11 +269,15 @@ pub fn wake(name: &str) {
 
 /// The host's end: sends one message to the app and returns its answer. Fails when the app is
 /// not running (or the extension link is off), or when the pipe belongs to another program
-/// than `expected_server`.
+/// than `expected_server`, or to one not signed as this program is
+/// (`signature::same_signer_as_me`).
 pub fn request(name: &str, expected_server: &Path, message: &[u8]) -> Result<Vec<u8>> {
     imp::request(
         name,
-        &|server: &Path| imp::same_program(server, expected_server),
+        &|server: &Path| {
+            imp::same_program(server, expected_server)
+                && crate::signature::same_signer_as_me(server)
+        },
         message,
     )
 }
@@ -474,6 +507,10 @@ mod imp {
         Ok(format!(r"\\.\pipe\vault-desktop-cli-{}", user_sid()?))
     }
 
+    pub(super) fn ai_pipe_name() -> Result<String> {
+        Ok(format!(r"\\.\pipe\vault-desktop-ai-{}", user_sid()?))
+    }
+
     pub(super) fn cli_agent_pipe_name(vault_id: &str) -> Result<String> {
         if vault_id.is_empty() || !vault_id.chars().all(|c| c.is_ascii_hexdigit()) {
             bail!("not a vault id");
@@ -590,7 +627,7 @@ mod imp {
 
         pub(super) fn serve_one(
             &mut self,
-            answer: impl FnOnce(&Path, &[u8]) -> Vec<u8>,
+            answer: impl FnOnce(&Path, u32, &[u8]) -> Vec<u8>,
         ) -> Result<bool> {
             let handle: HANDLE = self.pipe.as_raw_handle().cast();
             // SAFETY: `handle` is this server's pipe; a null OVERLAPPED means a blocking wait.
@@ -615,16 +652,18 @@ mod imp {
         fn talk(
             &mut self,
             handle: HANDLE,
-            answer: impl FnOnce(&Path, &[u8]) -> Vec<u8>,
+            answer: impl FnOnce(&Path, u32, &[u8]) -> Vec<u8>,
         ) -> Result<bool> {
             let mut pid = 0u32;
             // SAFETY: `handle` is this server's connected pipe; `pid` is a valid output.
             #[allow(unsafe_code)]
             let known = unsafe { GetNamedPipeClientProcessId(handle, &mut pid) != 0 };
+            // The allowed program only, and signed as this one is (a no-op until the programs
+            // are signed; then a copy changed afterwards is refused).
             let caller = known.then(|| process_image(pid)).flatten().filter(|image| {
-                self.allowed_client
-                    .as_deref()
-                    .is_none_or(|allowed| same_program(image, allowed))
+                self.allowed_client.as_deref().is_none_or(|allowed| {
+                    same_program(image, allowed) && crate::signature::same_signer_as_me(image)
+                })
             });
             let Some(caller) = caller else {
                 return Ok(false);
@@ -638,7 +677,7 @@ mod imp {
             let Some(message) = read_frame(waiting)? else {
                 return Ok(false);
             };
-            let mut reply = answer(&caller, &message);
+            let mut reply = answer(&caller, pid, &message);
             let written = write_frame(&self.pipe, &reply);
             // The answer may hold a password.
             zeroize::Zeroize::zeroize(&mut reply);
@@ -801,6 +840,10 @@ mod imp {
         bail!("the vault command's link to the app is available on Windows only for now")
     }
 
+    pub(super) fn ai_pipe_name() -> Result<String> {
+        bail!("the AI agents' link to the app is available on Windows only for now")
+    }
+
     pub(super) fn cli_agent_pipe_name(_vault_id: &str) -> Result<String> {
         bail!("the agent's pipe is Windows' (Unix systems use a socket, `local_socket`)")
     }
@@ -827,7 +870,7 @@ mod imp {
 
         pub(super) fn serve_one(
             &mut self,
-            _answer: impl FnOnce(&Path, &[u8]) -> Vec<u8>,
+            _answer: impl FnOnce(&Path, u32, &[u8]) -> Vec<u8>,
         ) -> Result<bool> {
             bail!("the browser extension link is available on Windows only for now")
         }

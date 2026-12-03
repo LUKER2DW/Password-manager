@@ -7,12 +7,22 @@
 //!   or Windows PIN).
 //! - The chip signs a fixed, vault-specific challenge. The signature (RSA PKCS#1 v1.5, so the same
 //!   every time) is the *device secret*; `vault-core` turns it into a key that wraps the vault key.
-//! - Only the wrapped vault key is stored on disk (`quick-unlock-<vault id>.bin`). Copied to another
-//!   computer it is useless; on this computer it needs the user to pass Windows Hello.
+//! - That wrapped vault key is kept on disk (`quick-unlock-<vault id>.bin`) sealed once more with
+//!   the vault key itself, so the file opens only for an app that opened the vault already: the
+//!   app reads it when the master password opens the vault, and keeps the wrapped key in its own
+//!   memory for the rest of that run ([`load`]). Windows Hello therefore opens the vault only
+//!   after the master password did in this run of the app: a device secret caught once (a
+//!   Windows Hello prompt approved for another program, which can open the credential by its
+//!   name) plus the files on disk opens nothing.
 //! - It is bound to the current master password: changing the password revokes it.
 //! - Every [`PASSWORD_INTERVAL_DAYS`] days (the person may choose 1 to
 //!   [`MAX_PASSWORD_INTERVAL_DAYS`]) the master password is asked once, so it isn't forgotten.
 //!   That date is sealed with the vault key, so it cannot be pushed forward.
+//!
+//! The item lock's own Windows Hello key (`item-lock-<vault id>.bin`) is kept the same way.
+//! Where Windows Hello only says the person is there (the extension's window, every use asking,
+//! a fill while the vault is locked), [`DeviceVerifier::verify`] signs a fresh random challenge
+//! instead: the answer opens nothing, and the fixed device secret is not made for it.
 
 use std::{
     path::PathBuf,
@@ -32,7 +42,18 @@ pub const PASSWORD_INTERVAL_DAYS: u64 = 14;
 /// The longest interval that may be chosen: a month.
 pub const MAX_PASSWORD_INTERVAL_DAYS: u64 = 30;
 
+/// The master password session (Settings → Security): for this many hours after the master
+/// password opened a vault on this computer, Windows Hello may open it again, fill from the
+/// browser while it is locked and approve requests; after that every path asks for the master
+/// password, and an open vault locks. The person may choose 1 to [`MAX_SESSION_HOURS`].
+pub const DEFAULT_SESSION_HOURS: u32 = 12;
+pub const MAX_SESSION_HOURS: u32 = 24;
+
 const LAST_PASSWORD_PURPOSE: &str = "last-password-unlock";
+/// What the wrapped vault key is sealed under at rest (a subkey of the vault key, §6).
+const QUICK_UNLOCK_PURPOSE: &str = "quick-unlock";
+/// What the wrapped item guard key is sealed under at rest.
+const ITEM_LOCK_PURPOSE: &str = "item-lock-hello";
 
 /// Why quick unlock did not produce a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +89,12 @@ pub trait DeviceVerifier: Send + Sync + std::fmt::Debug {
     fn enroll(&self, vault_id: &str) -> Result<Zeroizing<Vec<u8>>, QuickUnlockError>;
     /// Verifies the user and returns the same secret `enroll` returned.
     fn secret(&self, vault_id: &str) -> Result<Zeroizing<Vec<u8>>, QuickUnlockError>;
+    /// Verifies the user only: the person is there and passed. Opens nothing, and makes no
+    /// secret that could open anything (Windows Hello signs a fresh random challenge). For
+    /// what asks for the person's presence, never for what decrypts.
+    fn verify(&self, vault_id: &str) -> Result<(), QuickUnlockError> {
+        self.secret(vault_id).map(drop)
+    }
     /// Deletes this vault's device key. Best effort.
     fn remove(&self, vault_id: &str);
 }
@@ -99,20 +126,50 @@ pub fn is_enrolled(vault_id: &str) -> bool {
     blob_path(vault_id).is_ok_and(|path| path.exists())
 }
 
-/// The wrapped vault key for this device, if quick unlock is set up.
-pub fn load(vault_id: &str) -> Option<Vec<u8>> {
-    std::fs::read(blob_path(vault_id).ok()?).ok()
-}
-
-/// Turns quick unlock on: wraps the vault key with the device secret and stores it.
-pub fn enroll(vault: &Vault, device_secret: &[u8]) -> Result<()> {
-    let sealed = vault.seal_for_device(device_secret)?;
-    let path = blob_path(&vault.id_hex())?;
+/// Writes `bytes` to `path` whole, and leaves no backup of what was there before (an earlier
+/// version's file, not sealed with the vault key).
+fn write_alone(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    storage::write_atomic(&path, &sealed)?;
+    storage::write_atomic(path, bytes)?;
+    let _ = std::fs::remove_file(storage::backup_path(path));
     Ok(())
+}
+
+/// Reads a wrapped key kept for `vault` at `path`, sealed at rest with the vault's key under
+/// `purpose`. A file of an earlier version (the wrapped key alone) is sealed now, in place.
+/// `None` when there is none, or it can't be kept sealed.
+fn load_sealed(vault: &Vault, path: &std::path::Path, purpose: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    if let Ok(wrapped) = vault.open_local(purpose, &bytes) {
+        return Some(wrapped.to_vec());
+    }
+    // Written by an earlier version: what Windows Hello's fixed signature alone opened. The
+    // vault is open, so it is sealed now; one that isn't this vault's simply fails at its use
+    // (and is forgotten then).
+    write_alone(path, &vault.seal_local(purpose, &bytes).ok()?).ok()?;
+    Some(bytes)
+}
+
+/// The wrapped vault key kept for this device, opened with the open vault's own key: what the
+/// app keeps in memory for the rest of its run, so that Windows Hello can open the vault again
+/// after a lock (`Vault::open_with_device`). `None` when quick unlock isn't set up.
+pub fn load(vault: &Vault) -> Option<Vec<u8>> {
+    load_sealed(
+        vault,
+        &blob_path(&vault.id_hex()).ok()?,
+        QUICK_UNLOCK_PURPOSE,
+    )
+}
+
+/// Turns quick unlock on: wraps the vault key with the device secret, stores that sealed with
+/// the vault key, and returns the wrapped key for the app to keep in memory ([`load`]).
+pub fn enroll(vault: &Vault, device_secret: &[u8]) -> Result<Vec<u8>> {
+    let wrapped = vault.seal_for_device(device_secret)?;
+    let at_rest = vault.seal_local(QUICK_UNLOCK_PURPOSE, &wrapped)?;
+    write_alone(&blob_path(&vault.id_hex())?, &at_rest)?;
+    Ok(wrapped)
 }
 
 /// Turns quick unlock off on this device (the wrapped key file; the OS key is removed by the
@@ -122,6 +179,21 @@ pub fn forget(vault_id: &str) {
         let _ = std::fs::remove_file(storage::backup_path(&path));
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// After the vault key was renewed (`Vault::renew_key`): the master password just opened the
+/// vault, quick unlock is turned off (its wrapped key holds the former vault key: Windows Hello
+/// is asked again to turn it on), and the item lock's file is sealed again under the new key
+/// (the guard key it wraps doesn't change). `true` when quick unlock was on.
+pub fn renewed(vault: &Vault, former: &vault_core::FormerKey) -> bool {
+    let id = vault.id_hex();
+    let _ = record_password_unlock(vault);
+    if let Ok(path) = item_lock_path(&id) {
+        crate::files::reseal(&path, vault, former, ITEM_LOCK_PURPOSE);
+    }
+    let hello = is_enrolled(&id);
+    forget(&id);
+    hello
 }
 
 // ---- the item lock: Windows Hello in place of its PIN or password ----
@@ -141,20 +213,22 @@ pub fn item_lock_enrolled(vault_id: &str) -> bool {
     item_lock_path(vault_id).is_ok_and(|path| path.exists())
 }
 
-/// The wrapped item guard key for this device.
-pub fn item_lock_load(vault_id: &str) -> Option<Vec<u8>> {
-    std::fs::read(item_lock_path(vault_id).ok()?).ok()
+/// The wrapped item guard key for this device, opened with the open vault's key (the item
+/// lock is opened only in an open vault).
+pub fn item_lock_load(vault: &Vault) -> Option<Vec<u8>> {
+    load_sealed(
+        vault,
+        &item_lock_path(&vault.id_hex()).ok()?,
+        ITEM_LOCK_PURPOSE,
+    )
 }
 
-/// Wraps the item guard key (which must be open) with the device secret and stores it.
+/// Wraps the item guard key (which must be open) with the device secret and stores it, sealed
+/// with the vault key.
 pub fn item_lock_enroll(vault: &Vault, device_secret: &[u8]) -> Result<()> {
-    let sealed = vault.seal_guard_for_device(device_secret)?;
-    let path = item_lock_path(&vault.id_hex())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    storage::write_atomic(&path, &sealed)?;
-    Ok(())
+    let wrapped = vault.seal_guard_for_device(device_secret)?;
+    let at_rest = vault.seal_local(ITEM_LOCK_PURPOSE, &wrapped)?;
+    write_alone(&item_lock_path(&vault.id_hex())?, &at_rest)
 }
 
 /// Forgets the wrapped item guard key on this device.
@@ -198,21 +272,43 @@ pub fn interval_days(days: u64) -> u64 {
     days.clamp(1, MAX_PASSWORD_INTERVAL_DAYS)
 }
 
+/// `hours` kept between 1 and [`MAX_SESSION_HOURS`].
+pub fn session_hours(hours: u32) -> u64 {
+    u64::from(hours.clamp(1, MAX_SESSION_HOURS))
+}
+
+/// When (Unix seconds) the master password last opened this vault on this computer, as sealed
+/// with the vault key: `None` when never, unreadable, or sealed by another vault.
+pub fn password_unlocked_at(vault: &Vault) -> Option<u64> {
+    let sealed = std::fs::read(last_password_path(&vault.id_hex()).ok()?).ok()?;
+    let plain = vault.open_local(LAST_PASSWORD_PURPOSE, &sealed).ok()?;
+    Some(u64::from_le_bytes(
+        <[u8; 8]>::try_from(plain.as_slice()).ok()?,
+    ))
+}
+
+/// When the master password session of `vault` ends (Unix seconds): `hours` after the master
+/// password last opened it here. `None` when there is no session (no date, or one from the
+/// future).
+pub fn session_ends(vault: &Vault, hours: u32) -> Option<u64> {
+    session_ends_at(vault, now_unix(), hours)
+}
+
+fn session_ends_at(vault: &Vault, now: u64, hours: u32) -> Option<u64> {
+    let then = password_unlocked_at(vault).filter(|&then| then <= now)?;
+    Some(then + session_hours(hours) * 60 * 60)
+}
+
+/// Whether the master password opened this vault here within the session (`hours`): what
+/// Windows Hello's unlock asks.
+pub fn session_is_open(vault: &Vault, hours: u32) -> bool {
+    let now = now_unix();
+    session_ends_at(vault, now, hours).is_some_and(|end| now < end)
+}
+
 fn password_is_recent_at(vault: &Vault, now: u64, days: u64) -> bool {
-    let Some(sealed) = last_password_path(&vault.id_hex())
-        .ok()
-        .and_then(|path| std::fs::read(path).ok())
-    else {
-        return false;
-    };
-    let Ok(plain) = vault.open_local(LAST_PASSWORD_PURPOSE, &sealed) else {
-        return false;
-    };
-    let Ok(bytes) = <[u8; 8]>::try_from(plain.as_slice()) else {
-        return false;
-    };
-    let then = u64::from_le_bytes(bytes);
-    then <= now && now - then < interval_days(days) * 24 * 60 * 60
+    password_unlocked_at(vault)
+        .is_some_and(|then| then <= now && now - then < interval_days(days) * 24 * 60 * 60)
 }
 
 #[cfg(windows)]
@@ -325,12 +421,12 @@ mod windows_hello {
         }
     }
 
+    /// Asks the chip to sign `challenge` with `credential`, which brings up Windows Hello.
     fn sign(
         credential: &KeyCredential,
-        vault_id: &str,
+        challenge: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, QuickUnlockError> {
-        let data =
-            CryptographicBuffer::CreateFromByteArray(&challenge(vault_id)).map_err(failed)?;
+        let data = CryptographicBuffer::CreateFromByteArray(challenge).map_err(failed)?;
         let _focus = PromptFocus::start();
         let result = credential
             .RequestSignAsync(&data)
@@ -349,6 +445,19 @@ mod windows_hello {
             *byte = 0;
         }
         Ok(secret)
+    }
+
+    /// This vault's credential (`name` as [`credential_name`] makes it), opened by its name.
+    fn open(vault_id: &str) -> Result<KeyCredential, QuickUnlockError> {
+        // No IsSupported round trip first: OpenAsync reports the same problems itself.
+        let result = KeyCredentialManager::OpenAsync(&credential_name(vault_id))
+            .and_then(|op| op.join())
+            .map_err(failed)?;
+        let status = result.Status().map_err(failed)?;
+        if status != KeyCredentialStatus::Success {
+            return Err(status_error(status));
+        }
+        result.Credential().map_err(failed)
     }
 
     impl DeviceVerifier for WindowsHello {
@@ -380,20 +489,28 @@ mod windows_hello {
                 return Err(status_error(status));
             }
             let credential = result.Credential().map_err(failed)?;
-            sign(&credential, vault_id)
+            sign(&credential, &challenge(vault_id))
         }
 
         fn secret(&self, vault_id: &str) -> Result<Zeroizing<Vec<u8>>, QuickUnlockError> {
-            // No IsSupported round trip first: OpenAsync reports the same problems itself.
-            let result = KeyCredentialManager::OpenAsync(&credential_name(vault_id))
-                .and_then(|op| op.join())
-                .map_err(failed)?;
-            let status = result.Status().map_err(failed)?;
-            if status != KeyCredentialStatus::Success {
-                return Err(status_error(status));
-            }
-            let credential = result.Credential().map_err(failed)?;
-            sign(&credential, vault_id)
+            sign(&open(vault_id)?, &challenge(vault_id))
+        }
+
+        /// A fresh random challenge, signed and dropped: the person passed Windows Hello, and
+        /// nothing that opens anything was made. (The signature isn't checked against the
+        /// key's public half: it comes from Windows inside this process, which other programs
+        /// of the person can't reach into, `process::protect_memory`.)
+        fn verify(&self, vault_id: &str) -> Result<(), QuickUnlockError> {
+            let credential = open(vault_id)?;
+            let mut nonce = Zeroizing::new([0u8; 32]);
+            getrandom::fill(nonce.as_mut())
+                .map_err(|_| QuickUnlockError::Failed("no randomness".into()))?;
+            let fresh = [
+                b"vault-v0/windows-hello/presence/".as_slice(),
+                nonce.as_ref(),
+            ]
+            .concat();
+            sign(&credential, &fresh).map(drop)
         }
 
         fn remove(&self, vault_id: &str) {
@@ -408,14 +525,14 @@ mod tests {
     use super::*;
     use vault_core::{KdfParams, SecretKey};
 
+    const PASSPHRASE: &str = "quick unlock test passphrase";
+
     fn new_vault() -> Vault {
-        Vault::create(
-            "quick unlock test passphrase",
-            &SecretKey::generate().unwrap(),
-            None,
-            KdfParams::minimum().unwrap(),
-        )
-        .unwrap()
+        new_vault_with(&SecretKey::generate().unwrap())
+    }
+
+    fn new_vault_with(secret_key: &SecretKey) -> Vault {
+        Vault::create(PASSPHRASE, secret_key, None, KdfParams::minimum().unwrap()).unwrap()
     }
 
     /// Asks Windows whether Hello is set up (no prompt). `cargo test -- --ignored hello`
@@ -462,18 +579,162 @@ mod tests {
             "at most a month"
         );
 
+        // The master password session: hours, not days, kept between 1 and 24.
+        let hour = 60 * 60;
+        assert_eq!(
+            session_ends_at(&vault, now + hour, 12),
+            Some(now + 12 * hour)
+        );
+        assert_eq!(
+            session_ends_at(&vault, now + hour, 0),
+            Some(now + hour),
+            "an hour at least"
+        );
+        assert_eq!(
+            session_ends_at(&vault, now + hour, 99),
+            Some(now + 24 * hour),
+            "a day at most"
+        );
+        assert_eq!(
+            session_ends_at(&vault, now - hour, 12),
+            None,
+            "a date from the future"
+        );
+        assert_eq!(password_unlocked_at(&vault), Some(now));
+
         // Another vault cannot read (or forge) this vault's date.
         let other = new_vault();
         let path = last_password_path(&vault.id_hex()).unwrap();
         std::fs::copy(&path, last_password_path(&other.id_hex()).unwrap()).unwrap();
         assert!(!password_is_recent_at(&other, now + day, every));
+        assert_eq!(session_ends_at(&other, now + day, 12), None);
 
         // Enrollment file round trip.
         let secret = [3u8; 256];
-        enroll(&vault, &secret).unwrap();
+        let wrapped = enroll(&vault, &secret).unwrap();
         assert!(is_enrolled(&vault.id_hex()));
-        assert!(load(&vault.id_hex()).is_some());
+        assert_eq!(load(&vault).as_deref(), Some(wrapped.as_slice()));
         forget(&vault.id_hex());
         assert!(!is_enrolled(&vault.id_hex()));
+        assert!(load(&vault).is_none());
+
+        // Under the same VAULT_HOME, one after the other.
+        the_device_secret_and_the_files_alone_never_open_the_vault();
+        an_earlier_versions_file_is_sealed_at_the_next_unlock();
+        a_renewed_key_reseals_the_item_lock_and_turns_quick_unlock_off();
+    }
+
+    /// The wrapped vault key on disk is sealed with the vault key: Windows Hello's (fixed)
+    /// device secret and the files together open nothing. Only an app that opened the vault
+    /// already reads it, and keeps it in memory for its run.
+    fn the_device_secret_and_the_files_alone_never_open_the_vault() {
+        let mut vault = new_vault();
+        let id = vault.id_hex();
+        let secret = [4u8; 256];
+        let wrapped = enroll(&vault, &secret).unwrap();
+        let path = blob_path(&id).unwrap();
+        let on_disk = std::fs::read(&path).unwrap();
+        assert_ne!(on_disk, wrapped, "never the wrapped key as it is");
+        assert!(!storage::backup_path(&path).exists());
+        let file = vault.to_bytes().unwrap();
+        // What a program that caught the device secret could try with the files: nothing.
+        assert!(Vault::open_with_device(&file, &secret, &on_disk).is_err());
+        // The app, with the vault open in this run, reads it and opens the vault with it.
+        let kept = load(&vault).unwrap();
+        assert!(Vault::open_with_device(&file, &secret, &kept).is_ok());
+        // Another vault's key reads nothing of it.
+        assert!(
+            load_sealed(&new_vault(), &path, QUICK_UNLOCK_PURPOSE)
+                .is_some_and(|bytes| { Vault::open_with_device(&file, &secret, &bytes).is_err() })
+        );
+        enroll(&vault, &secret).unwrap();
+
+        // The item lock's file, the same way.
+        vault
+            .set_item_guard(
+                true,
+                vault_core::GuardCheck::Pin,
+                Some("4821"),
+                Some(PASSPHRASE),
+            )
+            .unwrap();
+        assert!(vault.secrets_open());
+        item_lock_enroll(&vault, &secret).unwrap();
+        let item_path = item_lock_path(&id).unwrap();
+        let on_disk = std::fs::read(&item_path).unwrap();
+        vault.lock_secrets();
+        assert!(
+            !vault
+                .unlock_secrets_with_device(&secret, &on_disk)
+                .unwrap_or(false)
+        );
+        let kept = item_lock_load(&vault).unwrap();
+        assert!(vault.unlock_secrets_with_device(&secret, &kept).unwrap());
+        item_lock_forget(&id);
+        assert!(item_lock_load(&vault).is_none());
+    }
+
+    /// A file of an earlier version (the wrapped key alone) still works once, from an open
+    /// vault, and is sealed there and then; its backup goes too.
+    fn an_earlier_versions_file_is_sealed_at_the_next_unlock() {
+        let mut vault = new_vault();
+        let id = vault.id_hex();
+        let secret = [5u8; 256];
+        let legacy = vault.seal_for_device(&secret).unwrap();
+        let path = blob_path(&id).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &legacy).unwrap();
+        std::fs::write(storage::backup_path(&path), &legacy).unwrap();
+        assert_eq!(load(&vault).as_deref(), Some(legacy.as_slice()));
+        let now = std::fs::read(&path).unwrap();
+        assert_ne!(now, legacy);
+        assert!(
+            !storage::backup_path(&path).exists(),
+            "the plain backup goes too"
+        );
+        assert_eq!(
+            load(&vault).as_deref(),
+            Some(legacy.as_slice()),
+            "read sealed now"
+        );
+
+        vault
+            .set_item_guard(
+                true,
+                vault_core::GuardCheck::Pin,
+                Some("4821"),
+                Some(PASSPHRASE),
+            )
+            .unwrap();
+        let legacy = vault.seal_guard_for_device(&secret).unwrap();
+        let item_path = item_lock_path(&id).unwrap();
+        std::fs::write(&item_path, &legacy).unwrap();
+        assert_eq!(item_lock_load(&vault).as_deref(), Some(legacy.as_slice()));
+        assert_ne!(std::fs::read(&item_path).unwrap(), legacy);
+    }
+
+    /// After the vault key is renewed: quick unlock is off, and the item lock's Windows Hello
+    /// file opens with the new key (sealed again), still unwrapping the same guard key.
+    fn a_renewed_key_reseals_the_item_lock_and_turns_quick_unlock_off() {
+        let secret_key = SecretKey::generate().unwrap();
+        let mut vault = new_vault_with(&secret_key);
+        let id = vault.id_hex();
+        let secret = [6u8; 256];
+        enroll(&vault, &secret).unwrap();
+        vault
+            .set_item_guard(
+                true,
+                vault_core::GuardCheck::Pin,
+                Some("4821"),
+                Some(PASSPHRASE),
+            )
+            .unwrap();
+        item_lock_enroll(&vault, &secret).unwrap();
+        let renewed_key = vault.renew_key(PASSPHRASE, &secret_key, None).unwrap();
+        assert!(renewed(&vault, &renewed_key.former));
+        assert!(!is_enrolled(&id));
+        vault.lock_secrets();
+        let kept = item_lock_load(&vault).unwrap();
+        assert!(vault.unlock_secrets_with_device(&secret, &kept).unwrap());
     }
 }

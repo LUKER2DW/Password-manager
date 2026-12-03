@@ -103,7 +103,12 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
+    # Authenticode (signature.rs): the signer read from the verified state needs both.
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
@@ -122,6 +127,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_UI_HiDpi",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_Ime",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
@@ -129,10 +135,13 @@ windows-sys = { version = "0.61", features = [
 ] }
 # Windows Hello (WinRT KeyCredentialManager: TPM-backed key, user verification by the OS).
 windows = { version = "0.62", features = [
+    "Data_Pdf",
     "Foundation",
+    "Graphics_Imaging",
     "Security_Credentials",
     "Security_Cryptography",
     "Storage_Streams",
+    "Win32_System_WinRT",
 ] }
 
 [dev-dependencies]

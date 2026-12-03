@@ -18,6 +18,15 @@ const BREACH_API: &str = "https://api.pwnedpasswords.com/range/";
 /// How many times each password appears in the breaches, in the order of `queries`. Blocks:
 /// call it off the UI thread. One request per distinct prefix.
 pub fn lookup<K: Copy>(queries: &[(K, BreachQuery)]) -> Result<Vec<(K, u64)>, String> {
+    lookup_with_progress(queries, |_, _| {})
+}
+
+/// [`lookup`], telling `progress(done, total)` after each password is checked (the passwords,
+/// not the requests: two passwords may share a prefix).
+pub fn lookup_with_progress<K: Copy>(
+    queries: &[(K, BreachQuery)],
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Vec<(K, u64)>, String> {
     let agent = agent();
     let mut answers: HashMap<String, String> = HashMap::new();
     let mut out = Vec::with_capacity(queries.len());
@@ -27,6 +36,7 @@ pub fn lookup<K: Copy>(queries: &[(K, BreachQuery)]) -> Result<Vec<(K, u64)>, St
             answers.insert(prefix.clone(), range_with(&agent, &prefix)?);
         }
         out.push((*key, query.count_in(&answers[&prefix])));
+        progress(out.len(), queries.len());
     }
     Ok(out)
 }
