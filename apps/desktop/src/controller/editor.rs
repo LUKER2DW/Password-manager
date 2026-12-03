@@ -155,6 +155,155 @@ impl Controller {
 
     // ---- the setup key ----------------------------------------------------------------
 
+    pub(super) fn can_change_editor_setup(&self) -> bool {
+        let app = self.app();
+        app.get_panel() == super::Panel::Editor
+            && (!app.get_ed_setup_protected() || app.get_ed_setup_open())
+    }
+
+    pub(super) fn hide_editor_setup(&self) {
+        self.app().set_ed_setup_open(false);
+        self.showing.set_row_data(field::SETUP_KEY, false);
+        self.refresh_shown(field::SETUP_KEY);
+        self.refresh_capture();
+    }
+
+    pub(super) fn ask_editor_setup(&self) {
+        let app = self.app();
+        let id = self.state.borrow().editing.flatten();
+        if app.get_panel() == super::Panel::Editor
+            && app.get_ed_setup_protected()
+            && !app.get_ed_setup_open()
+            && let Some(id) = id
+        {
+            self.ask_setup_key(id, super::SetupAction::Editor, &app.get_ed_title());
+        }
+    }
+
+    pub(super) fn ask_setup_key(&self, id: ItemId, action: super::SetupAction, title: &str) {
+        let visit = self.state.borrow().detail_visit;
+        self.state.borrow_mut().setup_request = Some(super::SetupRequest { id, visit, action });
+        self.clear_secret(field::REPROMPT);
+        let kind = if action == super::SetupAction::ReplaceLinked {
+            confirm::kind::REPLACE_CODE
+        } else {
+            confirm::kind::SETUP_KEY
+        };
+        self.ask_confirm(kind, 0, title);
+    }
+
+    pub(super) fn cancel_setup_request(&self) {
+        let pending = self.state.borrow_mut().setup_request.take().is_some();
+        if pending {
+            self.state.borrow_mut().confirm_pending = None;
+            self.app().set_confirm_kind(super::confirm::kind::NONE);
+            self.clear_secret(field::REPROMPT);
+        }
+    }
+
+    pub(super) fn setup_key_check(&self) {
+        let Some(request) = self.state.borrow().setup_request else {
+            return;
+        };
+        let app = self.app();
+        if app.get_guard_hello_on() {
+            self.unlock_secrets_hello(super::AfterUnlock::SetupKey(request));
+        } else if app.get_detail_check() == 0 && app.get_quick_unlock_on() {
+            self.verify_master_guard_hello(super::AfterUnlock::SetupKey(request));
+        } else if self.state.borrow().secrets[field::REPROMPT].is_empty() {
+            self.set_error(error::SECRETS_LOCKED, "");
+        } else {
+            self.unlock_secrets(super::AfterUnlock::SetupKey(request));
+        }
+    }
+
+    pub(super) fn history_value_is_setup_key(
+        &self,
+        item: &ItemData,
+        version: i32,
+        value: i32,
+    ) -> bool {
+        usize::try_from(version)
+            .ok()
+            .and_then(|index| item.versions.get(index))
+            .and_then(|version| {
+                usize::try_from(value).ok().and_then(|index| {
+                    view::version_values(&version.item, item)
+                        .into_iter()
+                        .nth(index)
+                })
+            })
+            .is_some_and(|value| value.code == 6)
+    }
+
+    pub(super) fn setup_key_unlocked(
+        &self,
+        mut session: super::Session,
+        request: super::SetupRequest,
+        upgraded: bool,
+        how: &str,
+    ) {
+        self.clear_secret(field::REPROMPT);
+        let app = self.app();
+        let valid = {
+            let mut state = self.state.borrow_mut();
+            if !state.secrets_open && !state.detail_guard_only {
+                session.vault.lock_secrets();
+            }
+            state.session = Some(session);
+            state.guard_attempts = 0;
+            state.setup_request.take() == Some(request) && state.detail_visit == request.visit
+        };
+        if upgraded && !self.save_vault() {
+            return;
+        }
+        let kind = if request.action == super::SetupAction::ReplaceLinked {
+            confirm::kind::REPLACE_CODE
+        } else {
+            confirm::kind::SETUP_KEY
+        };
+        if !valid || app.get_confirm_kind() != kind {
+            return;
+        }
+        self.state.borrow_mut().confirm_pending = None;
+        app.set_confirm_kind(super::confirm::kind::NONE);
+        self.set_error(error::NONE, "");
+        self.item_lock_opened(how);
+        match request.action {
+            super::SetupAction::ReplaceLinked
+                if app.get_panel() == super::Panel::Editor
+                    && self.state.borrow().link_to == Some(request.id) =>
+            {
+                self.state.borrow_mut().confirm_yes = Some(confirm::kind::REPLACE_CODE);
+                self.save_item();
+                self.state.borrow_mut().confirm_yes = None;
+            }
+            super::SetupAction::Editor
+                if app.get_panel() == super::Panel::Editor
+                    && self.state.borrow().editing.flatten() == Some(request.id)
+                    && app.get_ed_setup_protected() =>
+            {
+                let length = self.state.borrow().secrets[field::SETUP_KEY].char_count() as i32;
+                self.lengths.set_row_data(field::SETUP_KEY, length);
+                self.carets.set_row_data(field::SETUP_KEY, length);
+                self.showing.set_row_data(field::SETUP_KEY, true);
+                self.refresh_shown(field::SETUP_KEY);
+                app.set_ed_setup_open(true);
+            }
+            super::SetupAction::History { version, value }
+                if app.get_panel() == super::Panel::Detail =>
+            {
+                if let Some((id, item)) = self.selected_item()
+                    && id == request.id
+                    && self.history_value_is_setup_key(&item, version, value)
+                {
+                    self.show_version_value(&item, version, value);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The setup key as typed in the editor (secret field 22).
     pub(super) fn setup_key(&self) -> Zeroizing<String> {
         Zeroizing::new(
@@ -196,6 +345,9 @@ impl Controller {
     /// The QR button beside the setup key: the clipboard's picture (a screenshot of the
     /// site's QR code) when it holds one, else a picture file.
     pub(super) fn editor_qr_read(&self) {
+        if !self.can_change_editor_setup() {
+            return;
+        }
         match vault_platform::clipboard::paste_picture(8000) {
             Some((width, height, pixels)) => {
                 self.use_code_found(crate::qr::key_in_pixels(width, height, &pixels), None);
@@ -207,6 +359,9 @@ impl Controller {
     /// A key read from a QR code while the editor is open goes into its setup key (and names
     /// an untitled item after its service).
     pub(super) fn code_into_editor(&self, text: &str) {
+        if !self.can_change_editor_setup() {
+            return;
+        }
         let app = self.app();
         self.set_setup_key(text);
         let names = vault_core::totp::names(text);
@@ -453,6 +608,38 @@ impl Controller {
         }
     }
 
+    /// The item page's Connect: `ssh` started in a console window of its own, with the item's
+    /// user, host and port as separate arguments (`ssh::connect_args`, never a shell's line).
+    /// The key itself is not handed over: `ssh` signs with the app's SSH agent where it is set
+    /// up (Settings → Security), else with the keys `ssh` finds on its own.
+    pub(super) fn connect_ssh(&self) {
+        let Some((_, item)) = self.selected_item_raw() else {
+            return;
+        };
+        if item.kind != ItemKind::SshKey {
+            return;
+        }
+        let field_of = |name: &str| {
+            item.custom_fields
+                .iter()
+                .find(|f| f.name == name)
+                .map(|f| f.value.clone())
+                .unwrap_or_default()
+        };
+        let Some(args) = ssh::connect_args(
+            &item.username,
+            &field_of(ssh::HOST_FIELD),
+            &field_of(ssh::PORT_FIELD),
+        ) else {
+            self.set_error(error::SSH_CONNECT, "");
+            return;
+        };
+        match start_ssh(&args) {
+            Ok(()) => self.set_error(error::NONE, ""),
+            Err(why) => self.set_error(error::SSH_CONNECT, &why),
+        }
+    }
+
     // ---- an authenticator linked to a login -----------------------------------------------
 
     /// The logins that match what is typed (its name, site or username), to link the code to.
@@ -603,7 +790,7 @@ impl Controller {
             && login.totp.trim() != totp
             && !self.take_confirmed(confirm::kind::REPLACE_CODE)
         {
-            self.ask_confirm(confirm::kind::REPLACE_CODE, 0, &login.title);
+            self.ask_setup_key(login_id, super::SetupAction::ReplaceLinked, &login.title);
             return;
         }
         login.totp = totp.to_owned();
@@ -633,4 +820,28 @@ impl Controller {
             self.notify(notice::CODE_LINKED, &login.title);
         }
     }
+}
+
+/// `ssh` in a console window of its own: Windows' OpenSSH client by its full path (System32,
+/// never one found on `PATH` or in the working folder), the arguments passed as they are.
+#[cfg(windows)]
+fn start_ssh(args: &[String]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let program = std::path::Path::new(&root).join(r"System32\OpenSSH\ssh.exe");
+    if !program.is_file() {
+        return Err("OpenSSH".into());
+    }
+    std::process::Command::new(&program)
+        .args(args)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map(drop)
+        .map_err(|err| err.to_string())
+}
+
+#[cfg(not(windows))]
+fn start_ssh(_args: &[String]) -> Result<(), String> {
+    Err(String::new())
 }

@@ -18,6 +18,7 @@ use vault_core::{
 use vault_platform::{
     quick_unlock::{DeviceVerifier, QuickUnlockError},
     secret_store::{self, MemoryChip},
+    session_watch::SessionEvent,
 };
 use zeroize::Zeroizing;
 
@@ -242,6 +243,16 @@ fn whole_app_flow_headless() {
     for (part, prefix) in parts.iter().zip(["A0-", "B0-", "C0-"]) {
         assert!(part.starts_with(prefix));
     }
+    app.set_kit_part_c_pictured(true);
+    let printed = controller.kit_pdf_for_test(true).unwrap();
+    let text = String::from_utf8_lossy(&printed);
+    assert!(text.contains(&parts[0]) && text.contains(&parts[1]));
+    assert!(!text.contains(&parts[2]));
+    app.set_kit_leave_c_out(false);
+    let printed = controller.kit_pdf_for_test(true).unwrap();
+    assert!(String::from_utf8_lossy(&printed).contains(&parts[2]));
+    app.set_kit_part_c_pictured(false);
+    app.set_kit_leave_c_out(true);
     assert_eq!(length(&app, 0), 0, "typed password wiped after use");
     assert!(path.exists());
 
@@ -254,6 +265,36 @@ fn whole_app_flow_headless() {
         "kit hidden once the vault opens"
     );
     assert_eq!(app.get_total_items(), 0);
+
+    // A pasted backup invite and a QR picture only fill the form. The pin stays separate.
+    let backup = vault_sync_wire::InviteLink {
+        server: format!("https://backup.example#pin={}", "ab".repeat(32)),
+        vault: app.get_vault_id().to_string(),
+        invite: "12".repeat(16),
+        backup: None,
+    };
+    app.set_sync_backup_form(true);
+    app.invoke_sync_backup_link_edited(backup.to_text().as_str().into());
+    assert_eq!(app.get_sync_backup_address(), "https://backup.example");
+    assert_eq!(app.get_sync_backup_pin().as_str(), "ab".repeat(32));
+    assert_eq!(app.get_sync_backup_invite().as_str(), backup.invite);
+    assert_eq!(app.get_sync_backup(), "");
+    let unpinned = vault_sync_wire::InviteLink {
+        server: "https://backup-other.example".into(),
+        ..backup
+    };
+    let qr_path = dir.path().join("backup-invite.png");
+    std::fs::write(&qr_path, crate::qr::tests::picture_of(&unpinned.to_text())).unwrap();
+    controller.read_sync_backup_picture(&qr_path);
+    assert_eq!(
+        app.get_sync_backup_address(),
+        "https://backup-other.example"
+    );
+    assert_eq!(app.get_sync_backup_pin(), "");
+    assert_eq!(app.get_sync_backup(), "");
+    app.invoke_sync_close_backup_form();
+    assert!(!app.get_sync_backup_form());
+    assert_eq!(app.get_sync_backup_invite(), "");
 
     // ---- add a login ----
     app.invoke_new_item();
@@ -345,14 +386,18 @@ fn whole_app_flow_headless() {
         )
         .unwrap();
         other.set_device(other_device);
-        other
-            .add_item(&vault_core::ItemData::login(
-                "From the laptop",
-                "l",
-                "laptop-pw",
-                "https://laptop.example",
-            ))
-            .unwrap();
+        let mut login = ItemData::login(
+            "From the laptop",
+            "l",
+            "laptop-pw",
+            "https://laptop.example",
+        );
+        login.icon_url = "laptop.example".into();
+        other.add_item(&login).unwrap();
+        let tile = image::RgbaImage::from_pixel(64, 64, image::Rgba([42, 120, 190, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        tile.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        assert!(other.remember_website_icon("laptop.example", png.into_inner()));
         let devices = sync_dir.join(&vault_id).join("devices");
         std::fs::create_dir_all(&devices).unwrap();
         std::fs::write(
@@ -365,6 +410,11 @@ fn whole_app_flow_headless() {
     assert_eq!(app.get_sync_folder(), "", "off until a folder is chosen");
     controller.sync_start(sync_dir.clone());
     assert_eq!(app.get_total_items(), 3, "the laptop's item arrived");
+    assert!(
+        app.get_items()
+            .iter()
+            .any(|row| row.title == "From the laptop" && row.has_icon)
+    );
     assert_eq!(app.get_notice_code(), 52);
     assert_eq!(app.get_sync_state(), 1, "synced: {}", app.get_sync_detail());
     assert_eq!(app.get_sync_minutes(), 0);
@@ -778,12 +828,19 @@ fn whole_app_flow_headless() {
     app.invoke_save_item();
     yes_if_asked(&app);
     assert_eq!(app.get_detail_kind(), 5);
+    assert!(
+        !app.get_detail_locked(),
+        "an unmarked identity opens its public details"
+    );
     assert!(app.get_detail_documents_br());
     let fields: Vec<_> = app.get_detail_fields().iter().collect();
     let cpf = fields.iter().find(|f| f.code == 7).expect("the CPF");
     assert!(
-        cpf.sensitive && cpf.heading == 2,
-        "hidden, and heads Documents"
+        cpf.sensitive
+            && cpf.heading == 2
+            && cpf.value.chars().count() == 14
+            && cpf.value.chars().all(|ch| ch == '•'),
+        "masked until requested, and heads Documents"
     );
     assert!(
         fields
@@ -798,6 +855,7 @@ fn whole_app_flow_headless() {
     assert!(app.get_ed_documents_br());
     assert_eq!(app.get_ed_id_fields().row_data(6).unwrap().length, 14);
     assert_eq!(app.get_ed_fields().row_count(), 1);
+    app.invoke_ed_id_conceal(6, true);
     // A CEP no address has, and a service that doesn't answer, say so.
     controller.set_postal_lookup(|_| Err(vault_platform::postal_code::LookupError::Unknown));
     app.invoke_ed_cep_fill();
@@ -812,7 +870,9 @@ fn whole_app_flow_headless() {
     app.invoke_field_edited(24, false, "123".into());
     app.invoke_ed_cep_fill();
     assert_eq!(app.get_error_code(), 200, "not a CEP: nothing asked");
-    app.invoke_cancel_edit();
+    app.invoke_save_item();
+    assert!(!app.get_detail_locked());
+    assert!(app.get_detail_id_documents().row_data(0).unwrap().sensitive);
     app.invoke_delete_item();
     // Out of the trash too, so the export further on holds what it held before.
     app.invoke_select_category(10);
@@ -820,6 +880,9 @@ fn whole_app_flow_headless() {
         .find(|&i| app.get_items().row_data(i).unwrap().title == "Me")
         .unwrap();
     app.invoke_select(i32::try_from(trashed).unwrap());
+    if app.get_detail_fresh_check() {
+        unlock_detail_with_master(&app);
+    }
     app.invoke_delete_for_good();
     app.invoke_select_category(0);
 
@@ -853,9 +916,40 @@ fn whole_app_flow_headless() {
     app.invoke_ed_link_pick(0);
     app.invoke_save_item();
     assert_eq!(app.get_confirm_kind(), 10);
+    type_into(&app, 11, PASSWORD);
     app.invoke_confirm_answered(true);
     assert_eq!(app.get_notice_code(), 201);
     assert_eq!(app.get_total_items(), before);
+    app.invoke_edit_item();
+    assert!(app.get_ed_setup_protected() && !app.get_ed_setup_open());
+    app.global::<Secrets>().invoke_toggle_shown(22);
+    assert!(
+        app.global::<Secrets>()
+            .get_shown()
+            .row_data(22)
+            .unwrap()
+            .is_empty()
+    );
+    app.invoke_ed_setup_show();
+    assert_eq!(app.get_confirm_kind(), 12);
+    app.invoke_confirm_answered(false);
+    assert!(!app.get_ed_setup_open());
+    app.invoke_ed_setup_show();
+    type_into(&app, 11, PASSWORD);
+    app.invoke_confirm_answered(true);
+    assert!(app.get_ed_setup_open());
+    assert_eq!(
+        app.global::<Secrets>().get_shown().row_data(22).unwrap(),
+        "GEZDGNBVGY3TQOJQ"
+    );
+    app.invoke_cancel_edit();
+    assert!(
+        app.global::<Secrets>()
+            .get_shown()
+            .row_data(22)
+            .unwrap()
+            .is_empty()
+    );
     app.invoke_delete_item();
     // Out of the trash too, so the export further on holds what it held before.
     app.invoke_select_category(10);
@@ -863,6 +957,9 @@ fn whole_app_flow_headless() {
         .find(|&i| app.get_items().row_data(i).unwrap().title == "Linked site")
         .unwrap();
     app.invoke_select(i32::try_from(trashed).unwrap());
+    if app.get_detail_fresh_check() {
+        unlock_detail_with_master(&app);
+    }
     app.invoke_delete_for_good();
     app.invoke_select_category(0);
 
@@ -1076,7 +1173,9 @@ fn whole_app_flow_headless() {
     let raw = |message: &str| {
         String::from_utf8(controller.browser_request(message.as_bytes()).to_vec()).unwrap()
     };
-    assert!(raw(r#"{"type":"status"}"#).contains(r#""locked":false"#));
+    let status = raw(r#"{"type":"status"}"#);
+    assert!(status.contains(r#""locked":false"#));
+    assert!(!status.contains("vault_id"));
     // Unconnected, nothing is answered: not plain requests, not ones signed with any key.
     let counter = std::cell::Cell::new(
         std::time::SystemTime::now()
@@ -1110,7 +1209,10 @@ fn whole_app_flow_headless() {
     let window_auto = std::cell::Cell::new(false);
     let sealed = |key: &[u8], message: &str| {
         let window = if window_auto.get() {
-            format!(r#","window":"{}""#, controller.browser_window_for_tests())
+            let pairing = vault_browser::pairing::PairingKey::from_bytes(key)
+                .unwrap()
+                .id();
+            format!(r#","window":"{}""#, controller.browser_window_for(pairing))
         } else {
             String::new()
         };
@@ -1295,6 +1397,426 @@ fn whole_app_flow_headless() {
     // The flows below ask only for what the item lock covers.
     app.set_browser_always_asks(false);
     app.invoke_settings_changed();
+    // ---- AI agents (U92): connected with the code and the master password, each fill asked
+    // here, the extension filling; the agent hears how it went and nothing else ----
+    {
+        use vault_browser::{
+            agents::{Answer, Outcome, Refusal, Reply, Request as AiRequest, What},
+            pairing::Joiner,
+        };
+        let program = std::path::PathBuf::from(r"C:\tools\vault.exe");
+        let client = vault_platform::ssh_agent::Client {
+            program: Some(program.clone()),
+            parent: Some(r"C:\tools\claude.exe".into()),
+        };
+        let reply_of = |bytes: Vec<u8>| serde_json::from_slice::<Reply>(&bytes).unwrap();
+        // Off by default: nobody connects.
+        let joiner = Joiner::new().unwrap();
+        assert_eq!(
+            reply_of(controller.ai_connect("Claude Code", &joiner.commit_hex(), client.clone())),
+            Reply::Refused {
+                code: Refusal::NotConnected
+            }
+        );
+        // This fixture calls the pipe handler directly. Enable the extension before handing
+        // credentials to it, as a real installation must.
+        let browser_was_on = app.get_browser_extension();
+        app.set_browser_extension(true);
+        app.set_ai_agents(true);
+        app.invoke_settings_changed();
+        assert!(!app.get_ai_agents(), "general settings cannot enable MCP");
+        app.invoke_ai_setting_toggled(true);
+        assert!(app.get_ai_enable_confirm());
+        assert!(!app.get_ai_agents());
+        assert!(
+            !vault_platform::DeviceState::load()
+                .unwrap()
+                .settings
+                .ai_agents
+        );
+        assert_eq!(
+            reply_of(controller.ai_connect("Claude Code", &joiner.commit_hex(), client.clone())),
+            Reply::Refused {
+                code: Refusal::NotConnected
+            }
+        );
+        app.invoke_ai_enable_decided(false);
+        assert!(!app.get_ai_enable_confirm());
+        app.invoke_ai_setting_toggled(true);
+        type_into(&app, 23, "incorrect fixture password");
+        app.invoke_ai_enable_decided(true);
+        assert_eq!(app.get_error_code(), 11);
+        assert!(app.get_ai_enable_confirm());
+        assert!(!app.get_ai_agents());
+        assert_eq!(length(&app, 23), 0);
+        type_into(&app, 23, PASSWORD);
+        app.invoke_ai_enable_decided(true);
+        assert!(app.get_ai_agents());
+        assert!(!app.get_ai_enable_confirm());
+        assert!(
+            vault_platform::DeviceState::load()
+                .unwrap()
+                .settings
+                .ai_agents
+        );
+        let connect = || {
+            let joiner = Joiner::new().unwrap();
+            let Reply::Offer { key } = reply_of(controller.ai_connect(
+                "Claude Code",
+                &joiner.commit_hex(),
+                client.clone(),
+            )) else {
+                panic!("an offer");
+            };
+            assert_eq!(
+                reply_of(controller.ai_reveal(&joiner.public_hex(), &program)),
+                Reply::Waiting {}
+            );
+            joiner.finish(&key).unwrap()
+        };
+        let ai = |request: AiRequest| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            controller.ai_request(request, reply);
+            answer.try_recv().unwrap()
+        };
+        let agent = connect();
+        #[cfg(windows)]
+        controller.set_test_site_certificate(
+            "https://github.com",
+            Some(vault_platform::site_check::Trust::Trusted),
+        );
+        assert_eq!(app.get_ai_connect_code(), agent.code.as_str());
+        assert_eq!(app.get_ai_connect_name(), "Claude Code");
+        assert_eq!(app.get_ai_connect_parent(), r"C:\tools\claude.exe");
+        // Before the person approves: only whether it is approved.
+        assert_eq!(
+            ai(AiRequest::Status {}),
+            Answer::Status {
+                approved: false,
+                vault_open: true,
+                minutes_left: 0
+            }
+        );
+        assert_eq!(
+            ai(AiRequest::HasLogin {
+                site: "github.com".into()
+            }),
+            Answer::Denied {}
+        );
+        // The key opens requests from the program that connected only, each counter once.
+        let counter = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            * vault_browser::pairing::COUNTER_SCALE;
+        let (sealed_status, _) = agent
+            .key
+            .seal_request(counter, br#"{"type":"status"}"#)
+            .unwrap();
+        let data = serde_json::from_str::<serde_json::Value>(&sealed_status).unwrap()["data"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(matches!(
+            controller.ai_open(counter, &data, std::path::Path::new(r"C:\other\vault.exe")),
+            Err(Refusal::NotConnected)
+        ));
+        assert!(controller.ai_open(counter, &data, &program).is_ok());
+        assert!(
+            controller.ai_open(counter, &data, &program).is_err(),
+            "replayed"
+        );
+        // The master password connects it; a wrong one doesn't.
+        type_into(&app, 23, "not the master password");
+        app.invoke_ai_connect_decided(true);
+        assert_eq!(app.get_error_code(), 11);
+        assert_ne!(app.get_ai_connect_code(), "");
+        type_into(&app, 23, PASSWORD);
+        app.invoke_ai_connect_decided(true);
+        assert_eq!(app.get_ai_connect_code(), "");
+        assert_eq!(length(&app, 23), 0);
+        assert_eq!(app.get_notice_code(), 310);
+        assert_eq!(app.get_ai_connected(), "Claude Code");
+        assert_eq!(
+            ai(AiRequest::Status {}),
+            Answer::Status {
+                approved: true,
+                vault_open: true,
+                minutes_left: 15
+            }
+        );
+        assert_eq!(
+            ai(AiRequest::HasLogin {
+                site: "github.com".into()
+            }),
+            Answer::HasLogin {
+                found: true,
+                count: 1
+            }
+        );
+        assert_eq!(
+            ai(AiRequest::HasLogin {
+                site: "https://example.org/sign-in".into()
+            }),
+            Answer::HasLogin {
+                found: false,
+                count: 0
+            }
+        );
+        assert_eq!(
+            ai(AiRequest::HasLogin {
+                site: "http://github.com".into()
+            }),
+            Answer::NotAWebsite {}
+        );
+        let fill = |what: What| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            controller.ai_request(
+                AiRequest::Fill {
+                    url: "https://github.com/login".into(),
+                    tab: Some(7),
+                    what,
+                    reason: "Check the open pull requests".into(),
+                    id: None,
+                },
+                reply,
+            );
+            answer
+        };
+        // Nothing for a site with no login, nothing shown.
+        let (reply, answer) = std::sync::mpsc::channel();
+        controller.ai_request(
+            AiRequest::Fill {
+                url: "https://example.org/login".into(),
+                tab: None,
+                what: What::Login,
+                reason: String::new(),
+                id: None,
+            },
+            reply,
+        );
+        assert_eq!(answer.try_recv().unwrap(), Answer::NoLogin {});
+        assert!(!app.get_ai_asking());
+        // Shown with the site, the reason and the site's logins; refused.
+        let answer = fill(What::Login);
+        assert!(app.get_ai_asking());
+        assert_eq!(app.get_ai_ask_site(), "github.com");
+        assert_eq!(app.get_ai_ask_reason(), "Check the open pull requests");
+        let login = app.get_ai_ask_logins().row_data(0).unwrap();
+        assert_eq!(login.title, "GitHub");
+        assert_eq!(login.subtitle, "hubot");
+        assert_eq!(login.initial, "G");
+        assert_eq!(
+            fill(What::Login).try_recv().unwrap(),
+            Answer::Busy {},
+            "one question at a time"
+        );
+        app.invoke_ai_decide(false);
+        assert!(!app.get_ai_asking());
+        assert_eq!(answer.try_recv().unwrap(), Answer::Denied {});
+        // Allowed after the check: a job for the extension, the agent still waiting.
+        let answer = fill(What::Login);
+        app.invoke_ai_decide(true);
+        assert!(app.get_ai_asking(), "not before the check");
+        type_into(&app, 11, PASSWORD);
+        app.invoke_ai_decide(true);
+        assert!(!app.get_ai_asking());
+        assert!(answer.try_recv().is_err(), "waits for the extension");
+        let job = json(ask(r#"{"type":"agent_job"}"#));
+        assert_eq!(job["agents"], true);
+        assert_eq!(job["job"]["origin"], "https://github.com");
+        assert_eq!(job["job"]["what"], "login");
+        assert_eq!(job["job"]["tab"], 7);
+        let id = job["job"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(id.len(), 32);
+        assert!(
+            json(ask(r#"{"type":"agent_job"}"#))["job"].is_null(),
+            "handed out once"
+        );
+        // The login only for a tab on that origin, and only once.
+        let fill_for = |url: &str| {
+            json(ask(&format!(
+                r#"{{"type":"agent_fill","job":"{id}","url":"{url}"}}"#
+            )))
+        };
+        assert_eq!(
+            fill_for("https://github.com.evil.example/login")["code"],
+            "no_match"
+        );
+        assert_eq!(
+            json(ask(
+                r#"{"type":"agent_fill","job":"0000","url":"https://github.com/"}"#
+            ))["code"],
+            "no_match"
+        );
+        let filled = fill_for("https://github.com/login");
+        assert_eq!(filled["type"], "fill");
+        assert_eq!(filled["username"], "hubot");
+        assert_eq!(filled["password"], "gh-item-pass");
+        assert_eq!(fill_for("https://github.com/login")["code"], "no_match");
+        ask(&format!(
+            r#"{{"type":"agent_done","job":"{id}","outcome":"submitted"}}"#
+        ));
+        assert_eq!(
+            answer.try_recv().unwrap(),
+            Answer::Filled {
+                outcome: Outcome::Submitted
+            }
+        );
+        assert_eq!(app.get_notice_code(), 312);
+        // A one-time code, the same way; an outcome the app doesn't know is a failure.
+        let answer = fill(What::Code);
+        assert_eq!(app.get_ai_ask_what(), 1);
+        type_into(&app, 11, PASSWORD);
+        app.invoke_ai_decide(true);
+        let job = json(ask(r#"{"type":"agent_job"}"#));
+        let id = job["job"]["id"].as_str().unwrap().to_owned();
+        let code = json(ask(&format!(
+            r#"{{"type":"agent_fill","job":"{id}","url":"https://github.com/sessions/two-factor"}}"#
+        )));
+        assert_eq!(code["type"], "code");
+        assert_eq!(code["code"].as_str().unwrap().len(), 6);
+        ask(&format!(
+            r#"{{"type":"agent_done","job":"{id}","outcome":"hunter2"}}"#
+        ));
+        assert_eq!(
+            answer.try_recv().unwrap(),
+            Answer::Filled {
+                outcome: Outcome::Failed
+            }
+        );
+        // A site rule that changes after approval covers both kinds of credential delivery.
+        for what in [What::Login, What::Code] {
+            let answer = fill(what);
+            type_into(&app, 11, PASSWORD);
+            app.invoke_ai_decide(true);
+            let job = json(ask(r#"{"type":"agent_job"}"#));
+            let id = job["job"]["id"].as_str().unwrap();
+            app.invoke_site_rule_added("github.com".into());
+            app.invoke_site_rule_toggled("github.com".into(), 2, true);
+            let refused = json(ask(&format!(
+                r#"{{"type":"agent_fill","job":"{id}","url":"https://github.com/login"}}"#
+            )));
+            assert_eq!(refused["code"], "no_match");
+            ask(&format!(
+                r#"{{"type":"agent_done","job":"{id}","outcome":"refused"}}"#
+            ));
+            assert_eq!(
+                answer.try_recv().unwrap(),
+                Answer::Filled {
+                    outcome: Outcome::Refused
+                }
+            );
+            app.invoke_site_rule_removed("github.com".into());
+        }
+        // Windows Hello enrolled for the vault confirms each request without an item key.
+        app.invoke_quick_unlock_toggled(true);
+        assert!(app.get_quick_unlock_on());
+        let before = hello.prompts.load(Ordering::SeqCst);
+        let approval = fill(What::Login);
+        assert!(
+            app.get_ai_ask_hello(),
+            "the vault's Hello key can verify presence"
+        );
+        hello.cancel.store(true, Ordering::SeqCst);
+        app.invoke_ai_decide(true);
+        assert!(approval.try_recv().is_err());
+        assert!(json(ask(r#"{"type":"agent_job"}"#))["job"].is_null());
+        hello.cancel.store(false, Ordering::SeqCst);
+        app.invoke_ai_decide(true);
+        assert!(!app.get_ai_asking());
+        let job = json(ask(r#"{"type":"agent_job"}"#));
+        let id = job["job"]["id"].as_str().unwrap();
+        ask(&format!(
+            r#"{{"type":"agent_done","job":"{id}","outcome":"refused"}}"#
+        ));
+        assert_eq!(hello.prompts.load(Ordering::SeqCst), before + 2);
+        let next = fill(What::Code);
+        assert!(
+            app.get_ai_asking(),
+            "a completed check cannot approve the next request"
+        );
+        app.invoke_ai_decide(false);
+        assert_eq!(next.try_recv().unwrap(), Answer::Denied {});
+        app.invoke_quick_unlock_toggled(false);
+        controller.expire_ai_for_test();
+        assert_eq!(ai(AiRequest::Status {}), Answer::Disconnected {});
+
+        // Reconnect to check that three consecutive denials revoke a fresh session.
+        connect();
+        type_into(&app, 23, PASSWORD);
+        app.invoke_ai_connect_decided(true);
+        for _ in 0..3 {
+            let answer = fill(What::Login);
+            app.invoke_ai_decide(false);
+            assert_eq!(answer.try_recv().unwrap(), Answer::Denied {});
+        }
+        assert_eq!(app.get_notice_code(), 311);
+        assert_eq!(app.get_ai_connected(), "");
+        assert_eq!(ai(AiRequest::Status {}), Answer::Disconnected {});
+        assert!(json(ask(r#"{"type":"agent_job"}"#))["agents"] == false);
+        // Connected again and disconnected in Settings.
+        connect();
+        type_into(&app, 23, PASSWORD);
+        app.invoke_ai_connect_decided(true);
+        assert_eq!(app.get_ai_connected(), "Claude Code");
+        app.invoke_ai_disconnect();
+        assert_eq!(app.get_ai_connected(), "");
+        // Locking preserves this vault's connection. Choosing another vault revokes it,
+        // including when the first vault is already locked.
+        connect();
+        type_into(&app, 23, PASSWORD);
+        app.invoke_ai_connect_decided(true);
+        app.invoke_lock();
+        assert!(matches!(
+            ai(AiRequest::Status {}),
+            Answer::Status {
+                approved: true,
+                vault_open: false,
+                ..
+            }
+        ));
+        controller.switch_vault(dir.path().join("mcp-other.vault"));
+        assert_eq!(ai(AiRequest::Status {}), Answer::Disconnected {});
+        assert_eq!(app.get_ai_connected(), "");
+        controller.switch_vault(path.clone());
+        type_into(&app, 0, PASSWORD);
+        app.invoke_unlock();
+        assert_eq!(app.get_screen(), Screen::Vault);
+
+        // Turning the switch off revokes already approved work and stops new connections.
+        connect();
+        type_into(&app, 23, PASSWORD);
+        app.invoke_ai_connect_decided(true);
+        let approval = fill(What::Login);
+        type_into(&app, 11, PASSWORD);
+        app.invoke_ai_decide(true);
+        let job = json(ask(r#"{"type":"agent_job"}"#));
+        let id = job["job"]["id"].as_str().unwrap();
+        app.invoke_ai_setting_toggled(false);
+        assert!(
+            !vault_platform::DeviceState::load()
+                .unwrap()
+                .settings
+                .ai_agents
+        );
+        assert_eq!(approval.try_recv().unwrap(), Answer::Disconnected {});
+        assert_eq!(ai(AiRequest::Status {}), Answer::Disconnected {});
+        assert_eq!(
+            ai(AiRequest::HasLogin {
+                site: "github.com".into()
+            }),
+            Answer::Disconnected {}
+        );
+        assert_eq!(
+            json(ask(&format!(
+                r#"{{"type":"agent_fill","job":"{id}","url":"https://github.com/login"}}"#
+            )))["code"],
+            "no_match"
+        );
+        app.set_browser_extension(browser_was_on);
+        app.invoke_settings_changed();
+    }
     // The connected extension hears which version of it this app carries (an older one
     // reloads itself from the app's folder: apps/extension/update.js).
     let version = format!(r#""extension_version":"{}""#, env!("CARGO_PKG_VERSION"));
@@ -1514,8 +2036,8 @@ fn whole_app_flow_headless() {
     assert!(fields.row_data(0).unwrap().sensitive);
     assert_eq!(
         fields.row_data(0).unwrap().value,
-        "",
-        "hidden values stay in Rust"
+        "••••",
+        "only the mask enters the UI"
     );
     app.invoke_reveal_field(0);
     assert_eq!(app.get_revealed_field_value(), "C-42");
@@ -1659,7 +2181,7 @@ fn whole_app_flow_headless() {
     // ---- password history: the old password is kept when it changes ----
     assert_eq!(app.get_detail_title(), "GitHub");
     assert_eq!(app.get_detail_history_count(), 0);
-    assert!(app.get_detail_strength_score() >= 1);
+    assert!(app.get_detail_strength_bits() >= 1);
     app.invoke_edit_item();
     type_into(&app, 4, "password123");
     assert!(
@@ -1670,7 +2192,8 @@ fn whole_app_flow_headless() {
     app.invoke_save_item();
     yes_if_asked(&app);
     assert_eq!(app.get_detail_history_count(), 1);
-    assert_eq!(app.get_detail_strength_score(), 0);
+    assert!(app.get_detail_strength_bits() < 50);
+    assert_eq!(app.get_detail_weakness(), 3);
     assert_eq!(app.get_detail_age_unit(), 0, "changed today");
     app.invoke_show_history();
     assert!(app.get_detail_history_shown());
@@ -1699,6 +2222,9 @@ fn whole_app_flow_headless() {
         .find(|&i| weak.row_data(i).unwrap().title == "GitHub")
         .expect("GitHub listed as weak");
     assert_eq!(weak.row_data(github_row).unwrap().problem, 2);
+    // U91: no "Change on the site" where the bundled list doesn't name the change page
+    // (github.com isn't in it): a guess at /.well-known/change-password leads nowhere.
+    assert!(!weak.row_data(github_row).unwrap().has_site);
     // F25: a warning ignored leaves the counts and the list, and comes back with Don't ignore.
     let weak_count = app.get_health_counts().row_data(1).unwrap();
     app.invoke_health_ignore(i32::try_from(github_row).unwrap());
@@ -1749,7 +2275,7 @@ fn whole_app_flow_headless() {
     assert!(app.get_lock_with_windows());
     app.set_lock_with_windows(false);
     app.invoke_settings_changed();
-    Controller::windows_session_ended();
+    Controller::windows_session_ended(SessionEvent::Locked);
     assert_eq!(
         app.get_screen(),
         Screen::Vault,
@@ -1981,7 +2507,7 @@ fn whole_app_flow_headless() {
     assert_eq!(app.get_kit_secret_key(), secret_key.as_str());
     app.invoke_hide_kit();
 
-    // ---- emergency kit page: printable PDF, wiped on lock ----
+    // ---- emergency kit page: printing from memory on Windows ----
     app.invoke_open_kit();
     assert_eq!(app.get_panel(), Panel::Kit);
     assert_eq!(
@@ -2005,22 +2531,21 @@ fn whole_app_flow_headless() {
     assert!(!app.get_kit_keys_locked());
     app.invoke_copy_kit_pdf_password();
     assert_eq!(app.get_notice_code(), 123);
-    // Printing goes through a protected PDF: the viewer asks for the password.
     app.invoke_print_kit();
-    let printed: Vec<_> = std::fs::read_dir(&print_dir).unwrap().flatten().collect();
-    assert_eq!(printed.len(), 1);
-    let pdf = std::fs::read(printed[0].path()).unwrap();
-    assert!(pdf.starts_with(b"%PDF-1.7"), "the printed kit is protected");
-    for clear in [&secret_key, &pdf_password] {
-        assert!(!pdf.windows(clear.len()).any(|w| w == clear.as_bytes()));
-    }
-    let opened = vault_platform::kit_pdf::open_protected(&pdf, &pdf_password).unwrap();
+    #[cfg(windows)]
+    assert!(
+        !print_dir.exists(),
+        "native printing creates no temporary PDF"
+    );
+    let opened = controller.kit_pdf_for_test(true).unwrap();
     assert!(
         opened
             .windows(secret_key.len())
             .any(|w| w == secret_key.as_bytes())
     );
     assert_eq!(app.get_notice_code(), 16);
+    std::fs::create_dir_all(&print_dir).unwrap();
+    std::fs::write(print_dir.join("legacy-kit.pdf"), b"an old print file").unwrap();
 
     // ---- a new kit: new recovery parts, and the old ones stop working ----
     assert_eq!(app.get_vault_recovery(), 2);
@@ -2057,13 +2582,13 @@ fn whole_app_flow_headless() {
     app.invoke_hide_kit();
 
     // ---- lock (here: Windows locked the session) and unlock ----
-    Controller::windows_session_ended();
+    Controller::windows_session_ended(SessionEvent::Locked);
     assert_eq!(app.get_screen(), Screen::Unlock);
     assert_eq!(app.get_items().row_count(), 0);
     assert_eq!(
         std::fs::read_dir(&print_dir).unwrap().count(),
         0,
-        "printed kit wiped on lock"
+        "legacy print copies still cleared on lock"
     );
     type_into(&app, 0, PASSWORD);
     app.invoke_unlock();
@@ -2122,7 +2647,7 @@ fn whole_app_flow_headless() {
         .collect();
     assert_eq!(kinds, [13], "one line says it was cleared");
 
-    // ---- connecting the extension again replaces the earlier key, locked or not ----
+    // ---- browsers connect independently, and a selected browser can be revoked ----
     let earlier = key;
     let pairing = connect();
     let key = pairing.key.as_bytes().to_vec();
@@ -2131,26 +2656,7 @@ fn whole_app_flow_headless() {
     app.invoke_pairing_decided(true);
     assert_eq!(app.get_error_code(), 0);
     let ask = |message: &str| sealed(&key, message);
-    assert!(sealed(&earlier, logins_request).contains("not_paired"));
-    assert!(!ask(logins_request).contains("not_paired"));
-    app.invoke_lock();
-    assert!(
-        sealed(&earlier, logins_request).contains("not_paired"),
-        "the earlier key is refused while the vault is locked too"
-    );
-    assert!(!ask(logins_request).contains("not_paired"));
-    // Locked, the status says so, with the extension's version and no name.
-    let status = ask(r#"{"type":"status"}"#);
-    let version = format!(r#""extension_version":"{}""#, env!("CARGO_PKG_VERSION"));
-    assert!(
-        status.contains(r#""locked":true"#)
-            && status.contains(r#""name":"","#)
-            && status.contains(&version),
-        "{status}"
-    );
-    type_into(&app, 0, NEW_PASSWORD);
-    app.invoke_unlock();
-    assert_eq!(app.get_screen(), Screen::Vault);
+    check_browser_revocation(&app, &controller, &earlier, &key, &sealed, &sealed_as);
 
     // ---- item lock: secrets wait for a second check, the rest stays visible ----
     let relock = |app: &AppWindow| {
@@ -2173,17 +2679,18 @@ fn whole_app_flow_headless() {
     );
     assert_eq!(app.get_detail_check(), 0, "the master password by default");
     assert_eq!(app.get_detail_title(), "GitHub");
-    assert_ne!(
+    assert_eq!(
         app.get_detail_username(),
         "",
-        "who the account is stays visible"
+        "a whole-item lock keeps only the title"
     );
-    assert!(app.get_detail_urls().row_count() > 0);
+    assert_eq!(app.get_detail_urls().row_count(), 0);
     assert!(!app.get_detail_has_password());
     assert_eq!(app.get_totp_code(), "");
     assert_eq!(app.get_detail_codes_total(), 0);
+    let previous_notice = app.get_notice_code();
     app.invoke_copy_username();
-    assert_eq!(app.get_notice_code(), 2, "what is visible can be copied");
+    assert_eq!(app.get_notice_code(), previous_notice);
     // No route reaches the secrets: reveal, copy, edit and delete do nothing.
     app.invoke_reveal();
     assert_eq!(app.get_revealed_password(), "");
@@ -2204,6 +2711,8 @@ fn whole_app_flow_headless() {
     assert!(row.locked && row.code.is_empty());
     app.invoke_auth_copy(0);
     assert_ne!(app.get_notice_code(), 3);
+    assert!(app.get_secret_prompt());
+    app.invoke_secret_prompt_answer(false);
     // The kit page's keys and PDF password wait for the item lock too, and its check opens
     // them there.
     app.invoke_open_kit();
@@ -2211,6 +2720,8 @@ fn whole_app_flow_headless() {
     app.invoke_show_kit();
     assert_ne!(app.get_kit_pdf_password(), "");
     assert!(app.get_kit_keys_locked());
+    assert!(controller.kit_pdf_for_test(false).is_none());
+    assert!(controller.kit_pdf_for_test(true).is_none());
     app.invoke_copy_kit_pdf_password();
     assert_ne!(app.get_notice_code(), 123);
     type_into(&app, 11, NEW_PASSWORD);
@@ -2309,6 +2820,19 @@ fn whole_app_flow_headless() {
     app.invoke_select(0);
     assert!(app.get_detail_locked(), "every item is locked now");
     assert_eq!(app.get_detail_check(), 1);
+    assert!(
+        !app.get_detail_fresh_check(),
+        "a secret-only lock leaves public details visible"
+    );
+    assert!(!app.get_detail_username().is_empty());
+    app.invoke_reveal();
+    assert!(app.get_secret_prompt());
+    assert_eq!(app.get_revealed_password(), "");
+    type_into(&app, 11, "4821");
+    app.invoke_secret_prompt_answer(true);
+    assert!(!app.get_secret_prompt());
+    assert!(!app.get_revealed_password().is_empty());
+    app.invoke_lock_secrets();
     // The extension: the PIN typed in its window opens the one login asked for, on the same
     // count of wrong tries.
     let listed = ask(r#"{"type":"logins","url":"https://github.com/"}"#);
@@ -2384,7 +2908,11 @@ fn whole_app_flow_headless() {
     app.invoke_lock_secrets();
     app.invoke_select(0);
     assert!(app.get_detail_locked(), "locked again in the app");
-    assert!(!app.get_detail_has_password());
+    assert!(
+        app.get_detail_has_password(),
+        "the masked password row remains visible"
+    );
+    assert_eq!(app.get_revealed_password(), "");
     // Windows Hello as the easy way in: turned on with the item lock, it opens locked items
     // in the app and for the extension, with nothing typed.
     assert!(!app.get_guard_hello_on());
@@ -2490,7 +3018,11 @@ fn whole_app_flow_headless() {
     app.set_browser_always_asks(false);
     app.invoke_settings_changed();
     assert_eq!(app.get_detail_title(), "GitHub");
-    assert!(!app.get_detail_has_password());
+    assert!(
+        app.get_detail_has_password(),
+        "the masked password row remains visible"
+    );
+    assert_eq!(app.get_revealed_password(), "");
     assert_eq!(app.get_totp_count(), 1);
     // A new item is saved without the PIN, shows as locked, and is sealed under the item
     // lock when it next opens.
@@ -2570,6 +3102,9 @@ fn whole_app_flow_headless() {
         controller.generated_result().as_deref(),
         Some(made.as_str())
     );
+    // The generator shows what it made, item lock or not: it belongs to no item yet.
+    assert!(!app.get_secret_prompt());
+    assert!(!app.get_gen_result().contains('•'));
     // Typed into an item by hand and saved: the same.
     let typed = app.get_gen_result().to_string();
     app.invoke_select_category(0);
@@ -2823,25 +3358,55 @@ fn whole_app_flow_headless() {
         "works again after the password"
     );
 
-    // F1: Settings → Security can ask for the master password the first time after each start
-    // of the app; Windows Hello opens the vault only after that.
+    // The master password session: filling while locked at most 10 times an hour, and when the
+    // session ends the vault locks (and says why) and nothing more is filled while locked.
+    assert!(controller.locked_fill_allowed(), "within the session");
+    for _ in 0..10 {
+        controller.locked_fill_used();
+    }
+    assert!(!controller.locked_fill_allowed(), "the hourly limit");
+    controller.end_master_session_for_test();
+    assert_eq!(app.get_screen(), Screen::Unlock, "the session ended");
+    assert_eq!(app.get_notice_code(), 313);
+    assert!(
+        !controller.locked_fill_allowed(),
+        "nothing filled after the end"
+    );
+    type_into(&app, 0, NEW_PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
     app.invoke_open_settings();
-    assert!(!app.get_master_at_start(), "off by default");
-    assert_eq!(app.get_hello_master_days(), 14);
-    app.set_master_at_start(true);
-    app.invoke_settings_changed();
+    assert_eq!(app.get_master_session_hours(), 12, "12 hours by default");
+
+    // After the app starts again, the master password comes first: Windows Hello's copy of
+    // the key on disk is sealed with the vault key, so only an app that opened the vault in
+    // this run can use it (U99). Nothing is filled while locked meanwhile either.
     controller.start_again();
+    assert!(
+        !controller.locked_fill_allowed(),
+        "nothing filled while locked after a restart, until the vault opens"
+    );
     app.invoke_lock();
     assert!(
         app.get_password_at_start(),
         "the lock screen asks for the password first"
     );
+    let prompts = hello.prompts.load(Ordering::SeqCst);
     app.invoke_quick_unlock();
     assert_eq!(app.get_error_code(), 142);
     assert_eq!(app.get_screen(), Screen::Unlock);
+    assert_eq!(
+        hello.prompts.load(Ordering::SeqCst),
+        prompts,
+        "Windows Hello isn't even asked"
+    );
     type_into(&app, 0, NEW_PASSWORD);
     app.invoke_unlock();
     assert_eq!(app.get_screen(), Screen::Vault);
+    assert!(
+        controller.locked_fill_allowed(),
+        "a new session from the master password"
+    );
     app.invoke_lock();
     assert!(!app.get_password_at_start());
     app.invoke_quick_unlock();
@@ -2850,9 +3415,11 @@ fn whole_app_flow_headless() {
         Screen::Vault,
         "Windows Hello after the password"
     );
-    app.invoke_open_settings();
-    app.set_master_at_start(false);
-    app.invoke_settings_changed();
+    // The file on disk alone, with Windows Hello's answer, opens nothing.
+    let on_disk = std::fs::read(home.join(format!("quick-unlock-{id}.bin"))).unwrap();
+    let file = std::fs::read(&path).unwrap();
+    let answer = hello.secret(&id).unwrap();
+    assert!(Vault::open_with_device(&file, &answer, &on_disk).is_err());
 
     // A different device secret (another PC, a reset TPM) cannot open it, and it is dropped.
     app.invoke_lock();
@@ -2984,17 +3551,13 @@ fn whole_app_flow_headless() {
     .map(ToString::to_string)
     .collect();
     assert!(parts[0].starts_with("A0-") && parts[0] != used_parts[0]);
-    // On paper: the keys (behind the PDF password), or empty boxes to fill in by hand (no
-    // key, so no password).
+    // On paper: the keys, or empty boxes to fill in by hand.
     app.set_kit_filled(false);
     let blank = controller.kit_pdf_for_test(true).unwrap();
     assert!(String::from_utf8_lossy(&blank).starts_with("%PDF-1.4"));
     assert!(!String::from_utf8_lossy(&blank).contains(&parts[0]));
     app.set_kit_filled(true);
     let printed = controller.kit_pdf_for_test(true).unwrap();
-    assert!(!String::from_utf8_lossy(&printed).contains(&parts[0]));
-    let printed =
-        vault_platform::kit_pdf::open_protected(&printed, &app.get_kit_pdf_password()).unwrap();
     assert!(String::from_utf8_lossy(&printed).contains(&parts[0]));
     // On screen, the kit's keys and its files' password stay out of the accessibility tree.
     let exposed = accessible_texts(&app);
@@ -3088,11 +3651,14 @@ fn whole_app_flow_headless() {
     assert_eq!(app.get_screen(), Screen::Vault);
     assert_eq!(app.get_total_items(), 1);
 
-    // ---- import & export ----
-    app.invoke_open_transfer();
-    assert_eq!(app.get_panel(), Panel::Transfer);
-    let export_file = dir.path().join("export.json");
-    std::fs::write(
+    // In a block of its own: its names end here, and rustfmt overflows its stack on a body
+    // this long with every statement at one level.
+    {
+        // ---- import & export ----
+        app.invoke_open_transfer();
+        assert_eq!(app.get_panel(), Panel::Transfer);
+        let export_file = dir.path().join("export.json");
+        std::fs::write(
         &export_file,
         r#"{"encrypted": false,
             "folders": [{"id": "f1", "name": "Shopping"}],
@@ -3104,228 +3670,262 @@ fn whole_app_flow_headless() {
             ]}"#,
     )
     .unwrap();
-    controller.start_import(export_file.clone());
-    assert_eq!(
-        app.get_import_stage(),
-        2,
-        "detail: {}",
-        app.get_error_detail()
-    );
-    // Review: every entry listed, passwords never shown, duplicates unticked.
-    let rows = app.get_import_rows();
-    assert_eq!(rows.row_count(), 2);
-    let shop = rows.row_data(0).unwrap();
-    assert_eq!(
-        (shop.title.as_str(), shop.folder.as_str()),
-        ("Shop", "Shopping")
-    );
-    assert!(shop.include && shop.has_password && !shop.duplicate);
-    assert!(rows.row_data(1).unwrap().duplicate);
-    assert_eq!(
-        app.get_import_selected(),
-        1,
-        "GitHub is already in the vault"
-    );
-    assert_eq!(app.get_import_duplicates(), 1);
-    app.invoke_import_select_all(false);
-    assert_eq!(app.get_import_selected(), 0);
-    app.invoke_import_toggle(0, true);
-    assert_eq!(app.get_import_selected(), 1);
-    app.invoke_import_confirm();
-    assert_eq!(app.get_import_stage(), 3);
-    assert_eq!(app.get_import_added(), 1);
-    assert_eq!(app.get_notice_code(), 19);
-    assert!(app.get_import_plaintext());
-    assert_eq!(app.get_folders().row_count(), 1);
-    app.invoke_import_wipe();
-    assert!(!export_file.exists(), "plain-text export wiped");
-    assert_eq!(app.get_import_stage(), 0);
+        controller.start_import(export_file.clone());
+        assert_eq!(
+            app.get_import_stage(),
+            2,
+            "detail: {}",
+            app.get_error_detail()
+        );
+        // Review: every entry listed, passwords never shown, duplicates unticked.
+        let rows = app.get_import_rows();
+        assert_eq!(rows.row_count(), 2);
+        let shop = rows.row_data(0).unwrap();
+        assert_eq!(
+            (shop.title.as_str(), shop.folder.as_str()),
+            ("Shop", "Shopping")
+        );
+        assert!(shop.include && shop.has_password && !shop.duplicate);
+        assert!(rows.row_data(1).unwrap().duplicate);
+        assert_eq!(
+            app.get_import_selected(),
+            1,
+            "GitHub is already in the vault"
+        );
+        assert_eq!(app.get_import_duplicates(), 1);
+        app.invoke_import_select_all(false);
+        assert_eq!(app.get_import_selected(), 0);
+        app.invoke_import_toggle(0, true);
+        assert_eq!(app.get_import_selected(), 1);
+        app.invoke_import_confirm();
+        assert_eq!(app.get_import_stage(), 3);
+        assert_eq!(app.get_import_added(), 1);
+        assert_eq!(app.get_notice_code(), 19);
+        assert!(app.get_import_plaintext());
+        assert_eq!(app.get_folders().row_count(), 1);
+        app.invoke_import_wipe();
+        assert!(!export_file.exists(), "plain-text export wiped");
+        assert_eq!(app.get_import_stage(), 0);
 
-    // A file that isn't an export is refused with a message.
-    let junk = dir.path().join("junk.csv");
-    std::fs::write(&junk, "a,b\n1,2\n").unwrap();
-    controller.start_import(junk);
-    assert_eq!(app.get_error_code(), 19);
-    app.invoke_import_cancel();
+        // A file that isn't an export is refused with a message.
+        let junk = dir.path().join("junk.csv");
+        std::fs::write(&junk, "a,b\n1,2\n").unwrap();
+        controller.start_import(junk);
+        assert_eq!(app.get_error_code(), 19);
+        app.invoke_import_cancel();
 
-    // Unencrypted export needs the master password, and its dialog (what the file leaves out
-    // and who reads it is said there): without it nothing is made.
-    app.set_export_format(1);
-    type_into(&app, 5, PASSWORD);
-    app.invoke_export_plain();
-    assert!(!path.with_extension("export.json").exists());
-    assert_eq!((app.get_error_code(), length(&app, 5)), (0, 0));
-    app.invoke_export_ask();
-    app.invoke_export_plain();
-    assert_eq!(app.get_error_code(), 11);
-    type_into(&app, 5, PASSWORD);
-    app.invoke_export_plain();
-    let exported = path.with_extension("export.json");
-    let text = std::fs::read_to_string(&exported).unwrap();
-    assert!(text.contains("\"Shop\"") && text.contains("Shopping"));
-    assert_eq!(app.get_notice_code(), 21);
-    std::fs::remove_file(exported).unwrap();
+        // Unencrypted export needs the master password, and its dialog (what the file leaves out
+        // and who reads it is said there): without it nothing is made.
+        app.set_export_format(1);
+        type_into(&app, 5, PASSWORD);
+        app.invoke_export_plain();
+        assert!(!path.with_extension("export.json").exists());
+        assert_eq!((app.get_error_code(), length(&app, 5)), (0, 0));
+        app.invoke_export_ask();
+        app.invoke_export_plain();
+        assert_eq!(app.get_error_code(), 11);
+        type_into(&app, 5, PASSWORD);
+        app.invoke_export_plain();
+        let exported = path.with_extension("export.json");
+        let text = std::fs::read_to_string(&exported).unwrap();
+        assert!(text.contains("\"Shop\"") && text.contains("Shopping"));
+        assert_eq!(app.get_notice_code(), 21);
+        std::fs::remove_file(exported).unwrap();
 
-    // An export protected by a password of its own: unreadable as a file, and Import reads
-    // it back with that password.
-    app.set_export_format(3);
-    app.invoke_export_ask();
-    type_into(&app, 5, PASSWORD);
-    type_into(&app, 6, "short");
-    type_into(&app, 7, "short");
-    app.invoke_export_plain();
-    assert_eq!(
-        app.get_error_code(),
-        5,
-        "too short for a file with one password"
-    );
-    type_into(&app, 5, PASSWORD);
-    type_into(&app, 6, "a long password for the file");
-    type_into(&app, 7, "another one entirely");
-    app.invoke_export_plain();
-    assert_eq!(app.get_error_code(), 4);
-    type_into(&app, 5, PASSWORD);
-    type_into(&app, 6, "a long password for the file");
-    type_into(&app, 7, "a long password for the file");
-    app.invoke_export_plain();
-    assert_eq!(
-        app.get_error_code(),
-        0,
-        "detail: {}",
-        app.get_error_detail()
-    );
-    assert_eq!((length(&app, 6), length(&app, 7)), (0, 0));
-    let protected = path.with_extension("export.vaultx");
-    let bytes = std::fs::read(&protected).unwrap();
-    assert!(!bytes.windows(4).any(|w| w == b"Shop"), "nothing readable");
-    controller.start_import(protected.clone());
-    assert_eq!(app.get_import_stage(), 1, "asks for the file's password");
-    type_into(&app, 8, "not the password");
-    app.invoke_import_open();
-    assert_eq!(app.get_error_code(), 19);
-    type_into(&app, 8, "a long password for the file");
-    app.invoke_import_open();
-    assert_eq!(
-        app.get_import_stage(),
-        2,
-        "detail: {}",
-        app.get_error_detail()
-    );
-    assert!(app.get_import_rows().row_count() >= 2);
-    assert_eq!(app.get_import_selected(), 0, "everything is already here");
-    app.invoke_import_cancel();
-    app.set_export_format(1);
-    std::fs::remove_file(protected).unwrap();
+        // An export protected by a password of its own: unreadable as a file, and Import reads
+        // it back with that password.
+        app.set_export_format(3);
+        app.invoke_export_ask();
+        type_into(&app, 5, PASSWORD);
+        type_into(&app, 6, "short");
+        type_into(&app, 7, "short");
+        app.invoke_export_plain();
+        assert_eq!(
+            app.get_error_code(),
+            5,
+            "too short for a file with one password"
+        );
+        type_into(&app, 5, PASSWORD);
+        type_into(&app, 6, "a long password for the file");
+        type_into(&app, 7, "another one entirely");
+        app.invoke_export_plain();
+        assert_eq!(app.get_error_code(), 4);
+        type_into(&app, 5, PASSWORD);
+        type_into(&app, 6, "a long password for the file");
+        type_into(&app, 7, "a long password for the file");
+        app.invoke_export_plain();
+        assert_eq!(
+            app.get_error_code(),
+            0,
+            "detail: {}",
+            app.get_error_detail()
+        );
+        assert_eq!((length(&app, 6), length(&app, 7)), (0, 0));
+        let protected = path.with_extension("export.vaultx");
+        let bytes = std::fs::read(&protected).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == b"Shop"), "nothing readable");
+        let source = vault_import::Source::ALL
+            .iter()
+            .position(|source| *source == vault_import::Source::ProtectedExport)
+            .unwrap();
+        assert_eq!(
+            app.get_import_sources().row_data(source).unwrap().name,
+            "Vault (.vaultx)"
+        );
+        app.invoke_pick_source(i32::try_from(source).unwrap());
+        let mislabeled = path.with_extension("plain.vaultx");
+        std::fs::write(
+            &mislabeled,
+            b"name,url,username,password\nDemo,https://example.com,user,test\n",
+        )
+        .unwrap();
+        controller.start_import(mislabeled);
+        assert_eq!(app.get_error_code(), 256);
+        assert_eq!(app.get_import_stage(), 0);
+        controller.start_import(protected.clone());
+        assert_eq!(app.get_import_stage(), 1, "asks for the file's password");
+        type_into(&app, 8, "not the password");
+        app.invoke_import_open();
+        assert_eq!(app.get_error_code(), 19);
+        type_into(&app, 8, "a long password for the file");
+        app.invoke_import_open();
+        assert_eq!(
+            app.get_import_stage(),
+            2,
+            "detail: {}",
+            app.get_error_detail()
+        );
+        assert!(app.get_import_rows().row_count() >= 2);
+        assert_eq!(app.get_import_selected(), 0, "everything is already here");
+        app.invoke_import_cancel();
+        app.invoke_pick_source(-1);
+        app.set_export_format(1);
+        std::fs::remove_file(protected).unwrap();
 
-    // A KeePass database: a password of its own and a keyfile; Import reads it back with both.
-    app.set_export_format(4);
-    app.invoke_export_ask();
-    let keyfile = dir.path().join("test.keyfile");
-    std::fs::write(&keyfile, b"a keyfile made for this test").unwrap();
-    controller.use_export_keyfile(Some(keyfile.clone()));
-    assert_eq!(app.get_export_keyfile_name(), "test.keyfile");
-    type_into(&app, 5, PASSWORD);
-    type_into(&app, 6, "a long password for the database");
-    type_into(&app, 7, "a long password for the database");
-    app.invoke_export_plain();
-    assert_eq!(
-        app.get_error_code(),
-        0,
-        "detail: {}",
-        app.get_error_detail()
-    );
-    assert_eq!(app.get_export_keyfile_name(), "", "forgotten once used");
-    let kdbx = path.with_extension("export.kdbx");
-    let bytes = std::fs::read(&kdbx).unwrap();
-    assert_eq!(
-        vault_import::detect_format(&bytes),
-        vault_import::Format::Kdbx
-    );
-    let keyfile_bytes = std::fs::read(&keyfile).unwrap();
-    let report = vault_import::import(
-        &bytes,
-        vault_import::Format::Kdbx,
-        "a long password for the database",
-        Some(&keyfile_bytes),
-    )
-    .unwrap();
-    assert!(report.items.iter().any(|i| i.title == "Shop"));
-    assert!(
-        vault_import::import(
+        // A KeePass database: a password of its own and a keyfile; Import reads it back with both.
+        app.set_export_format(4);
+        app.invoke_export_ask();
+        let keyfile = dir.path().join("test.keyfile");
+        std::fs::write(&keyfile, b"a keyfile made for this test").unwrap();
+        controller.use_export_keyfile(Some(keyfile.clone()));
+        assert_eq!(app.get_export_keyfile_name(), "test.keyfile");
+        type_into(&app, 5, PASSWORD);
+        type_into(&app, 6, "a long password for the database");
+        type_into(&app, 7, "a long password for the database");
+        app.invoke_export_plain();
+        assert_eq!(
+            app.get_error_code(),
+            0,
+            "detail: {}",
+            app.get_error_detail()
+        );
+        assert_eq!(app.get_export_keyfile_name(), "", "forgotten once used");
+        let kdbx = path.with_extension("export.kdbx");
+        let bytes = std::fs::read(&kdbx).unwrap();
+        assert_eq!(
+            vault_import::detect_format(&bytes),
+            vault_import::Format::Kdbx
+        );
+        let keyfile_bytes = std::fs::read(&keyfile).unwrap();
+        let report = vault_import::import(
             &bytes,
             vault_import::Format::Kdbx,
             "a long password for the database",
-            None
+            Some(&keyfile_bytes),
         )
-        .is_err()
-    );
-    std::fs::remove_file(kdbx).unwrap();
+        .unwrap();
+        assert!(report.items.iter().any(|i| i.title == "Shop"));
+        assert!(
+            vault_import::import(
+                &bytes,
+                vault_import::Format::Kdbx,
+                "a long password for the database",
+                None
+            )
+            .is_err()
+        );
+        std::fs::remove_file(kdbx).unwrap();
 
-    // Credential Exchange: unencrypted, and the dialog says the passkeys go in clear.
-    app.set_export_format(5);
-    app.invoke_export_ask();
-    assert!(app.get_export_counts().passwords > 0);
-    type_into(&app, 5, PASSWORD);
-    app.invoke_export_plain();
-    assert_eq!(
-        app.get_error_code(),
-        0,
-        "detail: {}",
-        app.get_error_detail()
-    );
-    let cxf = path.with_extension("export-cxf.json");
-    let text = std::fs::read_to_string(&cxf).unwrap();
-    assert!(text.contains("\"exporterRpId\"") && text.contains("\"Shop\""));
-    controller.start_import(cxf.clone());
-    assert_eq!(
-        app.get_import_stage(),
-        2,
-        "detail: {}",
-        app.get_error_detail()
-    );
-    assert!(app.get_import_rows().row_count() >= 2);
-    app.invoke_import_cancel();
-    std::fs::remove_file(cxf).unwrap();
-    app.set_export_format(1);
+        // Credential Exchange: unencrypted, and the dialog says the passkeys go in clear.
+        app.set_export_format(5);
+        app.invoke_export_ask();
+        assert!(app.get_export_counts().passwords > 0);
+        type_into(&app, 5, PASSWORD);
+        app.invoke_export_plain();
+        assert_eq!(
+            app.get_error_code(),
+            0,
+            "detail: {}",
+            app.get_error_detail()
+        );
+        let cxf = path.with_extension("export-cxf.json");
+        let text = std::fs::read_to_string(&cxf).unwrap();
+        assert!(text.contains("\"exporterRpId\"") && text.contains("\"Shop\""));
+        controller.start_import(cxf.clone());
+        assert_eq!(
+            app.get_import_stage(),
+            2,
+            "detail: {}",
+            app.get_error_detail()
+        );
+        assert!(app.get_import_rows().row_count() >= 2);
+        app.invoke_import_cancel();
+        std::fs::remove_file(cxf).unwrap();
+        app.set_export_format(1);
 
-    // A QR code read from a picture: a site's key opens a new code item with it; a picture
-    // without one says so.
-    app.set_panel(Panel::Authenticator);
-    let picture = dir.path().join("code.png");
-    std::fs::write(
-        &picture,
-        crate::qr::tests::picture_of(
-            "otpauth://totp/Example:me?secret=JBSWY3DPEHPK3PXP&issuer=Example",
-        ),
-    )
-    .unwrap();
-    controller.read_code_picture(picture.clone());
-    assert_eq!(
-        app.get_error_code(),
-        0,
-        "detail: {}",
-        app.get_error_detail()
-    );
-    assert_eq!(app.get_ed_title(), "Example");
-    assert_eq!(app.get_ed_username(), "me");
-    assert_eq!(length(&app, 22), 64, "the link went into the setup key");
-    app.invoke_cancel_edit();
-    std::fs::write(
-        &picture,
-        crate::qr::tests::picture_of("https://example.com"),
-    )
-    .unwrap();
-    app.set_panel(Panel::Authenticator);
-    controller.read_code_picture(picture.clone());
-    assert_eq!(app.get_error_code(), 140);
-    std::fs::remove_file(picture).unwrap();
-    // Paste a QR picture with text in the clipboard, not a picture: it says so.
-    vault_platform::clipboard::copy_plain("not a picture").unwrap();
-    controller.code_from_clipboard();
-    assert_eq!(app.get_error_code(), 180);
-
+        // A QR code read from a picture: a site's key opens a new code item with it; a picture
+        // without one says so.
+        app.set_panel(Panel::Authenticator);
+        let picture = dir.path().join("code.png");
+        std::fs::write(
+            &picture,
+            crate::qr::tests::picture_of(
+                "otpauth://totp/Example:me?secret=JBSWY3DPEHPK3PXP&issuer=Example",
+            ),
+        )
+        .unwrap();
+        controller.read_code_picture(picture.clone());
+        assert_eq!(
+            app.get_error_code(),
+            0,
+            "detail: {}",
+            app.get_error_detail()
+        );
+        assert_eq!(app.get_ed_title(), "Example");
+        assert_eq!(app.get_ed_username(), "me");
+        assert_eq!(length(&app, 22), 64, "the link went into the setup key");
+        app.invoke_cancel_edit();
+        std::fs::write(
+            &picture,
+            crate::qr::tests::picture_of("https://example.com"),
+        )
+        .unwrap();
+        app.set_panel(Panel::Authenticator);
+        controller.read_code_picture(picture.clone());
+        assert_eq!(app.get_error_code(), 140);
+        std::fs::remove_file(picture).unwrap();
+        // Paste a QR picture with text in the clipboard, not a picture: it says so.
+        vault_platform::clipboard::copy_plain("not a picture").unwrap();
+        controller.code_from_clipboard();
+        assert_eq!(app.get_error_code(), 180);
+    }
     // ---- a second vault, and back to the first ----
+    let first_id = app.get_vault_id().to_string();
+    assert_eq!(field(&ask(r#"{"type":"status"}"#), "vault_id"), first_id);
+    app.invoke_lock();
+    let pending = connect();
     let second = dir.path().join("second.vault");
+    controller.switch_vault(second.clone());
+    controller.switch_vault(path.clone());
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    assert_eq!(
+        app.get_pairing_code(),
+        "",
+        "switching away and back while locked cancelled the pending pairing"
+    );
+    assert!(sealed(pending.key.as_bytes(), r#"{"type":"status"}"#).contains("not_paired"));
     controller.switch_vault(second.clone());
     assert_eq!(app.get_screen(), Screen::Onboarding, "no vault there yet");
     assert_eq!(app.get_items().row_count(), 0, "the first vault was locked");
@@ -3354,9 +3954,21 @@ fn whole_app_flow_headless() {
     assert!(app.get_guard_all());
     assert_eq!(app.get_total_items(), 0);
     assert!(second.exists());
+    assert!(ask(r#"{"type":"status"}"#).contains("not_paired"));
+    let second_browser = connect();
+    type_into(&app, 14, NEW_PASSWORD);
+    app.invoke_pairing_decided(true);
+    assert_eq!(app.get_error_code(), 0);
+    let second_status = || sealed(second_browser.key.as_bytes(), r#"{"type":"status"}"#);
+    assert_eq!(
+        field(&second_status(), "vault_id"),
+        app.get_vault_id().as_str()
+    );
     app.invoke_switch_vault();
     assert_eq!(app.get_screen(), Screen::Unlock);
     assert!(app.get_choosing_vault());
+    assert!(second_status().contains(r#""locked":true"#));
+    assert!(ask(r#"{"type":"status"}"#).contains("not_paired"));
     let recent = app.get_recent_vaults();
     assert!(recent.row_data(0).unwrap().current, "most recent first");
     let first = (0..recent.row_count())
@@ -3365,6 +3977,8 @@ fn whole_app_flow_headless() {
     app.invoke_pick_vault(first as i32);
     assert!(!app.get_choosing_vault());
     assert_eq!(app.get_vault_path(), path.display().to_string().as_str());
+    assert_eq!(field(&ask(r#"{"type":"status"}"#), "vault_id"), first_id);
+    assert!(second_status().contains("not_paired"));
     type_into(&app, 0, NEW_PASSWORD);
     app.invoke_unlock();
     assert_eq!(app.get_error_code(), 1, "each vault has its own password");
@@ -3372,6 +3986,8 @@ fn whole_app_flow_headless() {
     app.invoke_unlock();
     assert_eq!(app.get_screen(), Screen::Vault);
     assert!(app.get_total_items() >= 1);
+    assert_eq!(field(&ask(r#"{"type":"status"}"#), "vault_id"), first_id);
+    assert!(second_status().contains("not_paired"));
 
     // ---- nothing readable on disk ----
     let bytes = std::fs::read(&path).unwrap();
@@ -3387,6 +4003,83 @@ fn whole_app_flow_headless() {
             "{needle} leaked"
         );
     }
+}
+
+/// Two browsers have separate window permissions, and disconnecting one leaves the other.
+fn check_browser_revocation(
+    app: &AppWindow,
+    controller: &Controller,
+    earlier: &[u8],
+    current: &[u8],
+    sealed: &impl Fn(&[u8], &str) -> String,
+    sealed_as: &impl Fn(&[u8], &str) -> String,
+) {
+    let request = r#"{"type":"logins","url":"https://github.com/login"}"#;
+    let paired = |key| !sealed(key, request).contains("not_paired");
+    assert!(paired(earlier));
+    assert!(paired(current));
+    let earlier_id = vault_browser::pairing::PairingKey::from_bytes(earlier)
+        .unwrap()
+        .id();
+    let token = controller.browser_window_for(earlier_id);
+    let version = env!("CARGO_PKG_VERSION");
+    let list_from_window = format!(
+        r#"{{"version":"{version}","window":"{token}","request":{{"type":"vault","url":"https://github.com/"}}}}"#
+    );
+    assert!(sealed_as(current, &list_from_window).contains("unverified"));
+    assert!(sealed_as(earlier, &list_from_window).contains(r#""type":"vault""#));
+    let earlier_id: String = earlier_id
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let earlier_row = app
+        .get_browser_connections()
+        .iter()
+        .find(|row| row.id == earlier_id.as_str())
+        .unwrap();
+    let disconnect_earlier = || {
+        app.invoke_open_settings();
+        app.invoke_disconnect_browser(earlier_row.id.clone());
+        type_into(app, 20, NEW_PASSWORD);
+        app.invoke_confirm_settings(9);
+    };
+    let unlock = || {
+        type_into(app, 0, NEW_PASSWORD);
+        app.invoke_unlock();
+        assert_eq!(app.get_screen(), Screen::Vault);
+    };
+    let pairing_file = vault_platform::paths::app_dir()
+        .unwrap()
+        .join(format!("browser-pairing-{}.bin", app.get_vault_id()));
+    let blocked_backup = vault_core::storage::backup_path(&pairing_file);
+    std::fs::create_dir(&blocked_backup).unwrap();
+    disconnect_earlier();
+    assert_ne!(app.get_error_code(), 0, "the new list could not be written");
+    assert!(paired(earlier));
+    app.invoke_lock();
+    assert!(!paired(earlier));
+    assert!(!paired(current), "the locked copy stays absent");
+    std::fs::remove_dir(&blocked_backup).unwrap();
+    unlock();
+
+    disconnect_earlier();
+    assert_eq!(app.get_error_code(), 0);
+    assert!(!paired(earlier));
+    assert!(paired(current));
+    app.invoke_lock();
+    assert!(
+        !paired(earlier),
+        "the earlier key is refused while locked too"
+    );
+    assert!(paired(current));
+    let status = sealed(current, r#"{"type":"status"}"#);
+    assert!(
+        status.contains(r#""locked":true"#)
+            && status.contains(r#""name":"","#)
+            && status.contains(&format!(r#""extension_version":"{version}""#)),
+        "{status}"
+    );
+    unlock();
 }
 
 /// A login with two websites, a hidden field, a one-time code, recovery codes, an attached
@@ -3421,6 +4114,808 @@ fn add_what_exports_lose(vault: &mut Vault) {
     let mut note = ItemData::new(ItemKind::SecureNote, "Wifi");
     note.notes = "router".into();
     vault.add_item(&note).unwrap();
+}
+
+#[test]
+fn an_unsaved_password_check_is_masked_and_cleared_on_leaving_health() {
+    use crate::ui::PasswordLeak;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let path = dir.path().join("health.vault");
+    let key = SecretKey::generate().unwrap();
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let bytes = vault.to_bytes().unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let _cleanup = ForgetOnDrop(vault.id_hex());
+    secret_store::store(&vault.id_hex(), &key).unwrap();
+    let app = AppWindow::new().unwrap();
+    let _controller = Controller::install(&app, path.clone(), Runner::Inline, None).unwrap();
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    let bytes = std::fs::read(&path).unwrap();
+
+    const FIELD: i32 = 24;
+    app.invoke_open_health();
+    slint::platform::update_timers_and_animations();
+    assert!(!app.get_password_check_open());
+    type_into(&app, FIELD, "ignored while collapsed");
+    assert_eq!(length(&app, FIELD as usize), 0);
+    app.set_password_check_open(true);
+    type_into(&app, FIELD, "qwerty");
+    let state = app.get_password_check_result();
+    assert!(state.bits < 50 && state.weakness != 0);
+    assert_eq!(state.leak, PasswordLeak::Unchecked);
+    let secrets = app.global::<Secrets>();
+    assert_eq!(
+        state.crack_unit,
+        crate::view::crack_time(vault_core::health::strength("qwerty", &[]).bits).0
+    );
+    assert!(
+        secrets
+            .get_shown()
+            .row_data(FIELD as usize)
+            .unwrap()
+            .is_empty()
+    );
+    secrets.invoke_toggle_shown(FIELD);
+    assert_eq!(
+        secrets.get_shown().row_data(FIELD as usize).unwrap(),
+        "qwerty"
+    );
+    secrets.invoke_toggle_shown(FIELD);
+    assert!(
+        secrets
+            .get_shown()
+            .row_data(FIELD as usize)
+            .unwrap()
+            .is_empty()
+    );
+    for (bits, bars) in [(0, 1), (34, 1), (35, 2), (49, 2), (50, 3), (69, 3), (70, 4)] {
+        assert_eq!(
+            app.global::<crate::ui::StrengthScale>().invoke_bars(bits),
+            bars
+        );
+    }
+    app.invoke_password_check_leaks();
+    assert_eq!(app.get_password_check_result().leak, PasswordLeak::Checking);
+    secrets.invoke_move_caret(FIELD, 0);
+    assert_eq!(app.get_password_check_result().leak, PasswordLeak::Checking);
+    secrets.invoke_insert(FIELD, "x".into());
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+
+    secrets.invoke_insert(FIELD, "one\ntwo".into());
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::InvalidInput
+    );
+    assert_eq!(length(&app, FIELD as usize), 0);
+    secrets.invoke_insert(FIELD, "x".repeat(1025).into());
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::InvalidInput
+    );
+    assert_eq!(length(&app, FIELD as usize), 0);
+    type_into(&app, FIELD, "valid test password");
+    app.invoke_hide_password_check();
+    slint::platform::update_timers_and_animations();
+    assert_eq!(length(&app, FIELD as usize), 0);
+    assert_eq!(app.get_password_check_result().bits, 0);
+    app.set_password_check_open(true);
+    type_into(&app, FIELD, "valid test password");
+    app.invoke_open_settings();
+    slint::platform::update_timers_and_animations();
+    assert_eq!(length(&app, FIELD as usize), 0);
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+    type_into(&app, FIELD, "stale input");
+    assert_eq!(length(&app, FIELD as usize), 0);
+
+    app.invoke_open_health();
+    assert!(!app.get_password_check_open());
+    app.set_password_check_open(true);
+    type_into(&app, FIELD, "lock test password");
+    app.invoke_lock();
+    assert_eq!(length(&app, FIELD as usize), 0);
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn mcp_automatic_saving_requires_consent_and_keeps_password_history() {
+    use serde_json::{Value, json};
+    use vault_browser::{
+        agents::{Answer, Reply, Request, What},
+        pairing::{COUNTER_SCALE, Joiner},
+    };
+
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let path = dir.path().join("mcp-update.vault");
+    let key = SecretKey::generate().unwrap();
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let url = "https://login.example/";
+    let item = vault
+        .add_item(&ItemData::login(
+            "Fixture",
+            "mcp-user",
+            "test-old-password",
+            url,
+        ))
+        .unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let _cleanup = ForgetOnDrop(vault.id_hex());
+    secret_store::store(&vault.id_hex(), &key).unwrap();
+    let app = AppWindow::new().unwrap();
+    let controller = Controller::install(&app, path.clone(), Runner::Inline, None).unwrap();
+    #[cfg(windows)]
+    controller.set_test_site_certificate(
+        "https://login.example",
+        Some(vault_platform::site_check::Trust::Trusted),
+    );
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    app.set_browser_extension(true);
+    app.invoke_settings_changed();
+    app.invoke_ai_setting_toggled(true);
+    type_into(&app, 23, PASSWORD);
+    app.invoke_ai_enable_decided(true);
+
+    let raw = |request: &Value| controller.browser_request(request.to_string().as_bytes());
+    let joiner = Joiner::new().unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let offer: Value = serde_json::from_slice(&raw(
+        &json!({"type":"pair", "commit":joiner.commit_hex(), "version":version}),
+    ))
+    .unwrap();
+    let extension = joiner.finish(offer["key"].as_str().unwrap()).unwrap();
+    raw(&json!({"type":"pair_key", "key":joiner.public_hex()}));
+    type_into(&app, 14, PASSWORD);
+    app.invoke_pairing_decided(true);
+    assert!(app.get_browser_paired());
+    let counter = std::cell::Cell::new(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            * COUNTER_SCALE,
+    );
+    let ask = |request: Value| -> Value {
+        counter.set(counter.get() + 1);
+        let message = Zeroizing::new(json!({"version":version,"request":request}).to_string());
+        let (packet, nonce) = extension
+            .key
+            .seal_request(counter.get(), message.as_bytes())
+            .unwrap();
+        let reply = controller.browser_request(packet.as_bytes());
+        let plain = extension
+            .key
+            .open_answer(counter.get(), &nonce, &reply)
+            .unwrap();
+        serde_json::from_str(&plain).unwrap()
+    };
+
+    let program = std::path::PathBuf::from(r"C:\tools\vault.exe");
+    let client = vault_platform::ssh_agent::Client {
+        program: Some(program.clone()),
+        parent: None,
+    };
+    let joiner = Joiner::new().unwrap();
+    let response = controller.ai_connect("MCP test", &joiner.commit_hex(), client);
+    assert!(matches!(
+        serde_json::from_slice::<Reply>(&response).unwrap(),
+        Reply::Offer { .. }
+    ));
+    controller.ai_reveal(&joiner.public_hex(), &program);
+    type_into(&app, 23, PASSWORD);
+    app.invoke_ai_connect_decided(true);
+
+    let start = |what| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        controller.ai_request(
+            Request::Fill {
+                url: url.into(),
+                tab: None,
+                what,
+                reason: String::new(),
+                id: None,
+            },
+            tx,
+        );
+        (ask(json!({"type":"agent_job"}))["job"].clone(), rx)
+    };
+    let done = |job: &Value, outcome: &str| {
+        ask(json!({"type":"agent_done","job":job["id"],"outcome":outcome}))
+    };
+    let (job, denied) = start(What::Generate);
+    assert!(job.is_null());
+    assert!(app.get_agent_password_open());
+    app.invoke_decide_agent_password(false);
+    assert_eq!(denied.try_recv().unwrap(), Answer::Denied {});
+    let (job, generated) = start(What::Generate);
+    assert!(job.is_null());
+    let original_mode = app.get_gen_mode();
+    app.set_agent_password_mode(1);
+    app.set_agent_password_words(5);
+    app.invoke_regenerate_agent_password();
+    assert!(app.get_agent_password_strength().bits >= 60);
+    assert_eq!(
+        app.get_gen_mode(),
+        original_mode,
+        "review options stay local to the request"
+    );
+    type_into(&app, 25, "Edited-generator-fixture-7!");
+    assert!(app.get_agent_password_strength().bits > 0);
+    #[cfg(windows)]
+    controller.set_test_site_certificate("https://login.example", None);
+    app.invoke_decide_agent_password(true);
+    #[cfg(windows)]
+    {
+        assert!(ask(json!({"type":"agent_job"}))["job"].is_null());
+        assert!(
+            generated.try_recv().is_err(),
+            "the pending certificate check keeps the job queued"
+        );
+        controller.set_test_site_certificate(
+            "https://login.example",
+            Some(vault_platform::site_check::Trust::Trusted),
+        );
+    }
+    let announced = ask(json!({"type":"agent_job","peek":true}));
+    let announced_id = announced["job"]["id"].as_str().unwrap();
+    assert!(announced["session"].is_string());
+    let premature = ask(json!({"type":"agent_fill","job":announced_id,"url":url}));
+    assert_eq!(
+        premature["code"], "no_match",
+        "observing does not claim a fill"
+    );
+    assert!(ask(json!({"type":"agent_job","take":"old-job"}))["job"].is_null());
+    let job = ask(json!({"type":"agent_job","take":announced_id}))["job"].clone();
+    assert_eq!(job["what"], "generate");
+    let fill = |site| ask(json!({"type":"agent_fill","job":job["id"],"url":site}));
+    assert_eq!(fill("https://other.example")["code"], "no_match");
+    let approved = fill(url);
+    assert_eq!(approved["current"], "");
+    assert_eq!(approved["new"], "Edited-generator-fixture-7!");
+    assert_eq!(
+        fill(url)["code"],
+        "no_match",
+        "the approved password is single-use"
+    );
+    done(&job, "filled");
+    let answered = serde_json::to_string(&generated.try_recv().unwrap()).unwrap();
+    assert!(!answered.contains("Edited-generator-fixture-7!"));
+    #[cfg(windows)]
+    {
+        let (_, blocked) = start(What::Generate);
+        controller.set_test_site_certificate(
+            "https://login.example",
+            Some(vault_platform::site_check::Trust::Unknown),
+        );
+        app.invoke_decide_agent_password(true);
+        assert!(ask(json!({"type":"agent_job"}))["job"].is_null());
+        assert_eq!(
+            blocked.try_recv().unwrap(),
+            Answer::Filled {
+                outcome: vault_browser::agents::Outcome::CertificateUnverified,
+            }
+        );
+        controller.set_test_site_certificate(
+            "https://login.example",
+            Some(vault_platform::site_check::Trust::Trusted),
+        );
+    }
+
+    let compared = ask(
+        json!({"type":"changed","url":url,"username":"mcp-user","password":"test-new-password"}),
+    );
+    let change = Zeroizing::new(json!({"type":"update","url":url,"id":item.to_hex(),"username":"mcp-user","password":"test-new-password","stamp":compared["stamp"]}).to_string());
+    let update =
+        |job: &Value| ask(json!({"type":"agent_save","job":job["id"],"change":change.as_str()}));
+    let (job, result) = start(What::ReviewSave);
+    assert_eq!(job["automatic"], false);
+    assert_eq!(update(&job)["code"], "no_match");
+    done(&job, "review_opened");
+    assert!(matches!(result.try_recv().unwrap(), Answer::Filled { .. }));
+
+    let stage = |id: &str, tab: u32, user: &str, password: &str| {
+        ask(
+            json!({"type":"stage_agent_save", "offer":id, "tab":tab, "url":url,
+            "username":user, "password":password}),
+        )
+    };
+    let queued_id = "0123456789abcdef0123456789abcdef";
+    let second_id = "fedcba9876543210fedcba9876543210";
+    assert_eq!(
+        stage(queued_id, 3, "queued-test-user", "queued-fixture-secret")["type"],
+        "staged"
+    );
+    assert_eq!(app.get_pending_save_count(), 1);
+    assert_eq!(
+        stage(second_id, 3, "second-queued-user", "second-queued-fixture")["type"],
+        "staged"
+    );
+    assert_eq!(
+        app.get_pending_save_count(),
+        2,
+        "one tab can submit two different accounts"
+    );
+    app.invoke_lock();
+    assert_eq!(
+        app.get_pending_save_count(),
+        0,
+        "the locked screen gets no queue metadata"
+    );
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(
+        app.get_pending_save_count(),
+        2,
+        "offers are restored from the sealed file"
+    );
+    app.invoke_ai_auto_open(true);
+    type_into(&app, 23, PASSWORD);
+    app.invoke_ai_auto_decided(true);
+    assert!(app.get_ai_auto_save());
+    let sealed = std::fs::read(
+        dir.path()
+            .join("home")
+            .join(format!("pending-saves-{}.bin", vault.id_hex())),
+    )
+    .unwrap();
+    assert!(
+        !sealed
+            .windows(b"queued-fixture-secret".len())
+            .any(|window| window == b"queued-fixture-secret")
+    );
+    let (_, review) = start(What::ReviewSave);
+    assert_eq!(
+        review.try_recv().unwrap(),
+        Answer::Filled {
+            outcome: vault_browser::agents::Outcome::ReviewPending,
+        }
+    );
+    assert!(app.get_pending_saves_open());
+    app.invoke_select_pending_save(queued_id.into());
+    assert!(app.get_pending_save_password().is_empty());
+    app.invoke_toggle_pending_save_password(queued_id.into());
+    assert_eq!(app.get_pending_save_password(), "queued-fixture-secret");
+    app.invoke_toggle_pending_save_password(second_id.into());
+    assert_eq!(app.get_pending_save_selected(), second_id);
+    assert_eq!(app.get_pending_save_password(), "second-queued-fixture");
+    app.invoke_toggle_pending_save_password(second_id.into());
+    assert!(app.get_pending_save_password().is_empty());
+    app.invoke_toggle_pending_save_password(queued_id.into());
+    app.invoke_close_pending_saves();
+    assert!(app.get_pending_save_password().is_empty());
+    let (_, review) = start(What::ReviewSave);
+    assert!(review.try_recv().is_ok());
+    app.invoke_select_pending_save(queued_id.into());
+    app.invoke_apply_pending_save(false);
+    assert_eq!(app.get_pending_save_count(), 1);
+    app.invoke_select_pending_save(second_id.into());
+    app.invoke_apply_pending_save(false);
+    assert_eq!(app.get_pending_save_count(), 0);
+
+    app.invoke_ai_auto_open(true);
+    assert!(!app.get_ai_auto_save());
+    app.invoke_ai_auto_open(true);
+    assert_eq!(app.get_ai_auto_confirm(), 2);
+    type_into(&app, 23, "incorrect test password");
+    app.invoke_ai_auto_decided(true);
+    assert!(!app.get_ai_auto_save());
+    type_into(&app, 23, PASSWORD);
+    app.invoke_ai_auto_decided(true);
+    assert!(app.get_ai_auto_save());
+    assert!(!app.get_ai_auto_on(), "separate consent");
+    let (job, _) = start(What::ReviewSave);
+    assert_eq!(
+        job["automatic"], false,
+        "legacy offers cannot write automatically"
+    );
+    assert_eq!(update(&job)["code"], "no_match");
+    done(&job, "review_opened");
+    assert_eq!(
+        stage(queued_id, 3, "mcp-user", "test-new-password")["type"],
+        "staged"
+    );
+    let (_, updated) = start(What::ReviewSave);
+    assert_eq!(
+        updated.try_recv().unwrap(),
+        Answer::Filled {
+            outcome: vault_browser::agents::Outcome::Updated
+        }
+    );
+
+    let reopened = Vault::open(
+        &std::fs::read(&path).unwrap(),
+        vault_core::Unlock::Password {
+            password: PASSWORD,
+            secret_key: &key,
+        },
+    )
+    .unwrap();
+    let saved = reopened.get_item(&item).unwrap();
+    assert_eq!(saved.password, "test-new-password");
+    assert_eq!(saved.password_history[0].password, "test-old-password");
+    app.invoke_ai_auto_open(false);
+    assert_eq!(app.get_ai_auto_confirm(), 1);
+    type_into(&app, 23, PASSWORD);
+    app.invoke_ai_auto_decided(true);
+    assert!(app.get_ai_auto_on());
+    let (fill, _) = start(What::Login);
+    assert!(!app.get_ai_asking());
+    assert_eq!(fill["what"], "login");
+    done(&fill, "refused");
+    assert_eq!(
+        stage(second_id, 3, "new-test-user", "new-test-login-password")["type"],
+        "staged"
+    );
+    let (_, saved) = start(What::ReviewSave);
+    assert_eq!(
+        saved.try_recv().unwrap(),
+        Answer::Filled {
+            outcome: vault_browser::agents::Outcome::Saved
+        }
+    );
+    let persisted = Vault::open(
+        &std::fs::read(path).unwrap(),
+        vault_core::Unlock::Password {
+            password: PASSWORD,
+            secret_key: &key,
+        },
+    )
+    .unwrap();
+    assert!(
+        persisted
+            .summaries()
+            .unwrap()
+            .iter()
+            .any(|item| item.username == "new-test-user")
+    );
+    assert_eq!(
+        stage(queued_id, 3, "mcp-user", "staged-update-test")["type"],
+        "staged"
+    );
+    let (_, applied) = start(What::ReviewSave);
+    assert_eq!(
+        applied.try_recv().unwrap(),
+        Answer::Filled {
+            outcome: vault_browser::agents::Outcome::Updated,
+        }
+    );
+    assert_eq!(app.get_pending_save_count(), 0);
+    let audit = vault_platform::security_log::SecurityLog::for_vault(&persisted.id_hex()).unwrap();
+    let entries = audit.read(&persisted).unwrap();
+    assert!(entries.iter().any(|entry| matches!(entry,
+        vault_platform::security_log::Line::Event(event)
+            if event.kind == vault_platform::security_log::kind::AI_SAVED
+                && event.detail == "updated" && event.site == "https://login.example")));
+    app.invoke_lock();
+    assert!(!app.get_ai_auto_save());
+    assert!(!app.get_ai_auto_on());
+}
+
+/// The rotation list (U92): picked on Password health, allowed with the master password; the
+/// new password saved as pending in the vault before the extension types it, a retry typing the
+/// same one, the login changed only when the agent confirms, never a login behind the item lock.
+#[test]
+fn an_agents_password_changes_are_saved_before_they_are_typed() {
+    use serde_json::{Value, json};
+    use vault_browser::{
+        agents::{Answer, ChangeResult, Request, RotationStatus, What},
+        pairing::{COUNTER_SCALE, Joiner},
+    };
+
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let path = dir.path().join("mcp-rotation.vault");
+    let key = SecretKey::generate().unwrap();
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let url = "https://login.example/";
+    let item = vault
+        .add_item(&ItemData::login("Fixture", "mcp-user", "password1", url))
+        .unwrap();
+    let mut guarded = ItemData::login("Bank", "mcp-user", "abc12345", "https://bank.example/");
+    guarded.reprompt = true;
+    let guarded = vault.add_item(&guarded).unwrap();
+    vault
+        .set_item_guard(false, GuardCheck::Pin, Some("4821"), Some(PASSWORD))
+        .unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let _cleanup = ForgetOnDrop(vault.id_hex());
+    secret_store::store(&vault.id_hex(), &key).unwrap();
+    let app = AppWindow::new().unwrap();
+    let controller = Controller::install(&app, path.clone(), Runner::Inline, None).unwrap();
+    #[cfg(windows)]
+    controller.set_test_site_certificate(
+        "https://login.example",
+        Some(vault_platform::site_check::Trust::Trusted),
+    );
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    app.set_browser_extension(true);
+    app.invoke_settings_changed();
+    app.invoke_ai_setting_toggled(true);
+    type_into(&app, 23, PASSWORD);
+    app.invoke_ai_enable_decided(true);
+
+    let raw = |request: &Value| controller.browser_request(request.to_string().as_bytes());
+    let joiner = Joiner::new().unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let offer: Value = serde_json::from_slice(&raw(
+        &json!({"type":"pair", "commit":joiner.commit_hex(), "version":version}),
+    ))
+    .unwrap();
+    let extension = joiner.finish(offer["key"].as_str().unwrap()).unwrap();
+    raw(&json!({"type":"pair_key", "key":joiner.public_hex()}));
+    type_into(&app, 14, PASSWORD);
+    app.invoke_pairing_decided(true);
+    assert!(app.get_browser_paired());
+    let counter = std::cell::Cell::new(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            * COUNTER_SCALE,
+    );
+    let ask = |request: Value| -> Value {
+        counter.set(counter.get() + 1);
+        let message = Zeroizing::new(json!({"version":version,"request":request}).to_string());
+        let (packet, nonce) = extension
+            .key
+            .seal_request(counter.get(), message.as_bytes())
+            .unwrap();
+        let reply = controller.browser_request(packet.as_bytes());
+        let plain = extension
+            .key
+            .open_answer(counter.get(), &nonce, &reply)
+            .unwrap();
+        serde_json::from_str(&plain).unwrap()
+    };
+    let read_vault = || {
+        Vault::open(
+            &std::fs::read(&path).unwrap(),
+            vault_core::Unlock::Password {
+                password: PASSWORD,
+                secret_key: &key,
+            },
+        )
+        .unwrap()
+    };
+    let pending_in_file = || {
+        read_vault()
+            .get_item(&item)
+            .unwrap()
+            .custom_fields
+            .iter()
+            .find(|field| field.name == "Pending password" && field.sensitive)
+            .map(|field| field.value.clone())
+    };
+
+    let program = std::path::PathBuf::from(r"C:\tools\vault.exe");
+    let client = vault_platform::ssh_agent::Client {
+        program: Some(program.clone()),
+        parent: None,
+    };
+    let joiner = Joiner::new().unwrap();
+    controller.ai_connect("MCP test", &joiner.commit_hex(), client);
+    controller.ai_reveal(&joiner.public_hex(), &program);
+    type_into(&app, 23, PASSWORD);
+    app.invoke_ai_connect_decided(true);
+    let agent = |request: Request| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        controller.ai_request(request, tx);
+        rx
+    };
+    let job = || ask(json!({"type":"agent_job"}))["job"].clone();
+    let done = |job: &Value, outcome: &str| {
+        ask(json!({"type":"agent_done","job":job["id"],"outcome":outcome}))
+    };
+
+    // No list yet: nothing to change.
+    assert_eq!(
+        agent(Request::RotationList {}).try_recv().unwrap(),
+        Answer::NotInScope {}
+    );
+    // Password health offers the list; the login behind the item lock can't be on it.
+    app.invoke_open_health();
+    assert_eq!(app.get_health_rotatable(), 1, "not the locked login");
+    app.invoke_health_pick_start();
+    assert!(app.get_health_picking());
+    assert_eq!(app.get_health_picked(), 1);
+    app.invoke_health_pick_done();
+    assert!(app.get_ai_scope_confirm());
+    type_into(&app, 23, "incorrect test password");
+    app.invoke_ai_scope_decided(true);
+    assert_eq!(
+        app.get_ai_scope_total(),
+        0,
+        "a wrong master password allows nothing"
+    );
+    type_into(&app, 23, PASSWORD);
+    app.set_ai_scope_hours(0);
+    app.invoke_ai_scope_decided(true);
+    assert!(!app.get_ai_scope_confirm());
+    assert!(!app.get_health_picking());
+    assert_eq!(app.get_ai_scope_total(), 1);
+    let Answer::Rotation {
+        minutes_left,
+        logins,
+    } = agent(Request::RotationList {}).try_recv().unwrap()
+    else {
+        panic!("the list");
+    };
+    assert!((59..=60).contains(&minutes_left), "{minutes_left}");
+    assert_eq!(logins.len(), 1);
+    assert_eq!(logins[0].id, item.to_hex());
+    assert_eq!(logins[0].site, "https://login.example");
+    assert_eq!(logins[0].status, RotationStatus::Todo);
+
+    // Its sign-ins need no question; a login outside the list still asks.
+    let signed = agent(Request::Fill {
+        url: url.into(),
+        tab: None,
+        what: What::Login,
+        reason: String::new(),
+        id: None,
+    });
+    assert!(!app.get_ai_asking());
+    let fill = job();
+    assert_eq!(fill["what"], "login");
+    done(&fill, "submitted");
+    assert!(matches!(signed.try_recv().unwrap(), Answer::Filled { .. }));
+    let _bank = agent(Request::Fill {
+        url: "https://bank.example/".into(),
+        tab: None,
+        what: What::Login,
+        reason: String::new(),
+        id: None,
+    });
+    assert!(app.get_ai_asking(), "outside the list: asked");
+    app.invoke_ai_decide(false);
+    assert_eq!(
+        agent(Request::ChangePassword {
+            id: guarded.to_hex(),
+            url: "https://bank.example/account".into(),
+            tab: None,
+        })
+        .try_recv()
+        .unwrap(),
+        Answer::NotInScope {}
+    );
+
+    // The change: saved as pending in the vault file before the extension gets it.
+    let change = || {
+        agent(Request::ChangePassword {
+            id: item.to_hex(),
+            url: "https://login.example/account".into(),
+            tab: None,
+        })
+    };
+    let changing = change();
+    assert!(app.get_agent_password_open());
+    assert!(pending_in_file().is_none(), "a draft is not yet written");
+    type_into(&app, 25, "Edited-fixture-rotation-7!");
+    app.invoke_decide_agent_password(true);
+    let pending = pending_in_file().expect("saved before it is typed");
+    assert_eq!(read_vault().get_item(&item).unwrap().password, "password1");
+    let typed = job();
+    assert_eq!(typed["what"], "change");
+    let handed =
+        ask(json!({"type":"agent_fill","job":typed["id"],"url":"https://login.example/account"}));
+    assert_eq!(handed["type"], "change", "{handed}");
+    assert_eq!(handed["current"], "password1");
+    assert_eq!(handed["new"], pending.as_str());
+    done(&typed, "submitted");
+    assert!(matches!(
+        changing.try_recv().unwrap(),
+        Answer::Filled { .. }
+    ));
+    // A retry types the same pending password.
+    let retry = change();
+    let typed = job();
+    let handed =
+        ask(json!({"type":"agent_fill","job":typed["id"],"url":"https://login.example/account"}));
+    assert_eq!(handed["new"], pending.as_str(), "never a second password");
+    done(&typed, "no_change_form");
+    assert!(matches!(retry.try_recv().unwrap(), Answer::Filled { .. }));
+    let Answer::Rotation { logins, .. } = agent(Request::RotationList {}).try_recv().unwrap()
+    else {
+        panic!("the list");
+    };
+    assert_eq!(logins[0].status, RotationStatus::Pending);
+
+    // Confirmed: the pending password becomes the login's, the old one goes into its history.
+    assert_eq!(
+        agent(Request::ConfirmChange {
+            id: item.to_hex(),
+            result: ChangeResult::Changed,
+        })
+        .try_recv()
+        .unwrap(),
+        Answer::ChangeNoted {
+            status: RotationStatus::Changed
+        }
+    );
+    let saved = read_vault().get_item(&item).unwrap();
+    assert_eq!(saved.password, pending);
+    assert_eq!(saved.password_history.last().unwrap().password, "password1");
+    assert!(pending_in_file().is_none());
+    assert_eq!(app.get_ai_scope_done(), 1);
+
+    // Another try the agent isn't sure of: both passwords stay, and the person settles it on
+    // the item page ("Keep the current one" drops the pending one).
+    let current = read_vault().get_item(&item).unwrap().password.clone();
+    let unsure = change();
+    assert!(app.get_agent_password_open());
+    app.invoke_decide_agent_password(true);
+    let typed = job();
+    done(&typed, "submitted");
+    assert!(matches!(unsure.try_recv().unwrap(), Answer::Filled { .. }));
+    assert_eq!(
+        agent(Request::ConfirmChange {
+            id: item.to_hex(),
+            result: ChangeResult::Changed,
+        })
+        .try_recv()
+        .unwrap(),
+        Answer::ChangeUnverified {}
+    );
+    assert!(pending_in_file().is_some());
+    assert_eq!(
+        agent(Request::ConfirmChange {
+            id: item.to_hex(),
+            result: ChangeResult::Unsure,
+        })
+        .try_recv()
+        .unwrap(),
+        Answer::ChangeNoted {
+            status: RotationStatus::Unsure
+        }
+    );
+    assert!(pending_in_file().is_some(), "both kept for the person");
+    app.invoke_select_category(0);
+    let row = app
+        .get_items()
+        .iter()
+        .position(|row| row.title == "Fixture")
+        .unwrap();
+    app.invoke_select(i32::try_from(row).unwrap());
+    assert!(app.get_detail_pending_change(), "the item page asks");
+    app.invoke_settle_pending(false);
+    assert!(!app.get_detail_pending_change());
+    assert!(pending_in_file().is_none());
+    assert_eq!(read_vault().get_item(&item).unwrap().password, current);
+
+    // Stop: the list ends, and its logins ask again.
+    app.invoke_ai_scope_stop();
+    assert_eq!(app.get_ai_scope_total(), 0);
+    assert_eq!(
+        agent(Request::RotationList {}).try_recv().unwrap(),
+        Answer::NotInScope {}
+    );
+    let _asked = agent(Request::Fill {
+        url: url.into(),
+        tab: None,
+        what: What::Login,
+        reason: String::new(),
+        id: None,
+    });
+    assert!(app.get_ai_asking(), "asked again after Stop");
+    app.invoke_ai_decide(false);
 }
 
 #[test]
@@ -3560,7 +5055,9 @@ fn an_export_says_first_what_it_leaves_out_and_what_anyone_could_read() {
     assert_eq!(length(&app, 5), 0, "wiped after use");
     std::fs::remove_file(exported).unwrap();
 
-    // Locked with the dialog open: it is not there at the next unlock.
+    // Locked with the dialog open: it is not there at the next unlock. (The new item's save
+    // left Import & export: the button is there only.)
+    app.invoke_open_transfer();
     app.invoke_export_ask();
     assert!(app.get_export_asking());
     app.invoke_lock();
@@ -3672,49 +5169,31 @@ fn an_export_of_locked_items_is_counted_before_it_is_made() {
         );
         app.invoke_open_transfer();
 
-        // Nothing to count yet, and it says why.
+        // The click asks the item lock first (whatever opens it), then the dialog counts.
         app.set_export_format(3);
         app.invoke_export_ask();
-        assert!(app.get_export_asking());
-        assert_eq!(app.get_error_code(), 37, "the item lock is in the way");
+        assert!(app.get_secret_prompt() && !app.get_export_asking());
+        type_into(&app, 11, "2468");
+        app.invoke_secret_prompt_answer(true);
+        assert!(app.get_export_asking(), "{}", app.get_error_detail());
+        assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+        // A protected export keeps every item whole: nothing left out, nothing readable.
         assert_eq!(app.get_export_counts(), ExportCounts::default());
         type_into(&app, 5, PASSWORD);
         type_into(&app, 6, "a long password for the file");
         type_into(&app, 7, "a long password for the file");
         app.invoke_export_plain();
         let exported = path.with_extension("export.vaultx");
-        if !master_opens {
-            // No copy of the lock's key under the master password: it stays in the way.
-            assert!(!exported.exists());
-            assert!(app.get_export_asking());
-            assert_eq!(app.get_error_code(), 37);
-            assert!(!app.get_export_recounted());
-            app.invoke_export_cancel();
-            continue;
-        }
-        // The master password opened the items for the export. The file keeps every item
-        // whole, so it holds nothing the dialog didn't say: it is made at once, and the item
-        // lock closes again.
         assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
         assert!(exported.exists() && !app.get_export_asking());
-        assert!(!app.get_export_recounted());
-        assert!(!app.get_secrets_open());
-        app.invoke_select_category(0);
-        app.invoke_select(0);
-        assert!(app.get_detail_locked(), "for the export only");
+        std::fs::remove_file(&exported).unwrap();
 
-        // A protected export refused for its password closes the item lock again too.
-        app.invoke_open_transfer();
+        // Cancelled at the item lock: no dialog, nothing made.
+        app.invoke_lock_secrets();
         app.invoke_export_ask();
-        type_into(&app, 5, PASSWORD);
-        app.invoke_export_plain();
-        assert_eq!(app.get_error_code(), 5, "no password for the file");
-        app.invoke_export_cancel();
-        app.invoke_select_category(0);
-        app.invoke_select(0);
-        assert!(app.get_detail_locked());
-        app.invoke_reveal();
-        assert_eq!(app.get_revealed_password(), "");
+        assert!(app.get_secret_prompt());
+        app.invoke_secret_prompt_answer(false);
+        assert!(!app.get_export_asking() && !exported.exists());
     }
 }
 
@@ -4307,6 +5786,10 @@ fn a_bank_account_shows_its_details_and_links_its_cards() {
     yes_if_asked(&app);
     assert_eq!(app.get_panel(), Panel::Detail, "{}", app.get_error_code());
     assert_eq!(app.get_detail_kind(), 6);
+    app.invoke_item_lock_open_for(2);
+    assert!(app.get_detail_locked());
+    assert!(app.get_detail_bank_slip().first.is_empty());
+    unlock_detail_with_master(&app);
     assert_eq!(app.get_detail_username(), "Test Holder");
     assert!(app.get_detail_has_password());
     let blocks: Vec<_> = app.get_detail_bank_blocks().iter().collect();
@@ -4332,7 +5815,7 @@ fn a_bank_account_shows_its_details_and_links_its_cards() {
         .find(|row| row.title == "Main account")
         .unwrap();
     assert_eq!(row.initial, "IU");
-    assert_eq!(row.subtitle, "Itaú Unibanco · 0001-9 / 12345-6");
+    assert!(row.subtitle.is_empty());
     // A card linked from the account's page, then opened, then unlinked from its own page.
     app.invoke_bank_link_search("debit".into());
     assert!(app.get_detail_bank_linking());
@@ -4344,6 +5827,9 @@ fn a_bank_account_shows_its_details_and_links_its_cards() {
     assert_eq!(app.get_detail_card_account(), "Main account");
     app.invoke_open_card_account();
     assert_eq!(app.get_detail_title(), "Main account");
+    assert!(app.get_detail_locked());
+    assert_eq!(app.get_detail_bank_cards().row_count(), 0);
+    unlock_detail_with_master(&app);
     app.invoke_bank_card_open(0);
     app.invoke_card_account_unlink();
     assert_eq!(app.get_detail_card_account(), "");
@@ -4371,6 +5857,8 @@ fn a_bank_account_shows_its_details_and_links_its_cards() {
         .find(|&i| app.get_items().row_data(i).unwrap().title == "Main account")
         .unwrap();
     app.invoke_select(i32::try_from(account).unwrap());
+    assert!(app.get_detail_locked());
+    unlock_detail_with_master(&app);
     assert_eq!(
         app.get_detail_bank_cards().row_count(),
         0,
@@ -4590,6 +6078,12 @@ fn the_toolbar_shows_the_vault_and_keeps_its_choices_here() {
 }
 
 /// Answers yes to the question a step may now ask (controller/confirm.rs), as the person would.
+fn unlock_detail_with_master(app: &AppWindow) {
+    type_into(app, 11, PASSWORD);
+    app.invoke_unlock_item();
+    assert!(!app.get_detail_locked(), "{}", app.get_error_code());
+}
+
 fn yes_if_asked(app: &AppWindow) {
     if app.get_confirm_kind() != 0 {
         app.invoke_confirm_answered(true);

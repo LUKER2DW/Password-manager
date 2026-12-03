@@ -156,6 +156,11 @@ fn easy_passwords_are_warned_about_and_a_weak_export_refused() {
     app.invoke_open_transfer();
     app.set_export_format(3);
     app.invoke_export_ask();
+    // The click asks the item lock (the item password just kept) before the dialog.
+    assert!(app.get_secret_prompt());
+    type_into(&app, 11, "another one");
+    app.invoke_secret_prompt_answer(true);
+    assert!(app.get_export_asking(), "{}", app.get_error_detail());
     type_into(&app, CURRENT, EASY);
     type_into(&app, NEW, "a file password");
     type_into(&app, NEW_AGAIN, "a file password");

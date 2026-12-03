@@ -430,6 +430,7 @@ impl Controller {
     /// while it is open, and the version of the extension in use, which an older extension
     /// reloads itself to take.
     pub(crate) fn browser_status(&self) -> Zeroizing<Vec<u8>> {
+        let vault_id = self.window_vault_id();
         let state = self.state.borrow();
         let response = Response::Status {
             locked: state.session.is_none(),
@@ -437,6 +438,7 @@ impl Controller {
                 .session
                 .as_ref()
                 .map_or_else(String::new, |session| session.vault.settings().name.clone()),
+            vault_id,
             extension_version: Some(state.extension_version.clone()),
         };
         Zeroizing::new(

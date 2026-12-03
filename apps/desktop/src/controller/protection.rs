@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use slint::SharedString;
 use vault_core::{
-    Error as CoreError, GuardCheck, GuardOpened, ItemData, ItemGuard, Keyfile, Unlock, Vault,
-    storage,
+    Error as CoreError, GuardCheck, GuardOpened, ItemData, ItemGuard, ItemId, Keyfile, Unlock,
+    Vault, storage,
 };
 use vault_platform::{keyfile, quick_unlock};
 use zeroize::Zeroizing;
@@ -175,6 +175,153 @@ impl Controller {
         !state.secrets_open && state.session.as_ref().is_some_and(|s| s.vault.guards(item))
     }
 
+    pub(super) fn whole_item(&self, item: &ItemData) -> bool {
+        item.reprompt
+            || vault_core::bank::is_bank_item(item)
+            || self
+                .state
+                .borrow()
+                .session
+                .as_ref()
+                .is_some_and(|s| s.vault.settings().lock_every_item)
+    }
+
+    pub(super) fn detail_locked(&self, id: ItemId, item: &ItemData) -> bool {
+        if vault_core::bank::is_bank_item(item) {
+            item.is_locked() || self.state.borrow().detail_verified != Some(id)
+        } else {
+            self.item_locked(item)
+        }
+    }
+
+    pub(super) fn begin_detail_visit(&self) {
+        self.cancel_setup_request();
+        self.cancel_secret_action();
+        let mut state = self.state.borrow_mut();
+        state.detail_visit = state.detail_visit.wrapping_add(1);
+        state.detail_verified = None;
+        let close_guard = std::mem::take(&mut state.detail_guard_only);
+        if close_guard {
+            if let Some(session) = state.session.as_mut() {
+                session.vault.lock_secrets();
+            }
+            state.summaries_stale = true;
+        }
+        drop(state);
+        if close_guard {
+            self.timers.relock.stop();
+        }
+        self.clear_secret(field::REPROMPT);
+    }
+
+    pub(super) fn unlock_detail(&self, hello: bool) {
+        if self.app().get_busy() {
+            return;
+        }
+        let then = (self.app().get_panel() == super::Panel::Detail)
+            .then(|| self.selected_item_raw())
+            .flatten()
+            .filter(|(_, item)| vault_core::bank::is_bank_item(item))
+            .map_or(AfterUnlock::Show, |(id, _)| AfterUnlock::Detail {
+                id,
+                visit: self.state.borrow().detail_visit,
+            });
+        if hello {
+            if self.app().get_detail_check() == 0 && !self.app().get_guard_hello_on() {
+                self.verify_master_guard_hello(then);
+            } else {
+                self.unlock_secrets_hello(then);
+            }
+        } else {
+            self.unlock_secrets(then);
+        }
+    }
+
+    /// A master-password item lock can also use this vault's enrolled Windows Hello key.
+    pub(super) fn verify_master_guard_hello(&self, then: AfterUnlock) {
+        let verifier = self.state.borrow().verifier.clone();
+        let Some(verifier) = verifier else {
+            return;
+        };
+        let Some(session) = self.state.borrow_mut().session.take() else {
+            return;
+        };
+        if session.vault.item_guard().check != GuardCheck::Master {
+            self.state.borrow_mut().session = Some(session);
+            return;
+        }
+        self.run_job(move || {
+            let id = session.vault.id_hex();
+            // The quick unlock key of this vault, asked as the person's presence (a fresh
+            // challenge): the secret that opens the vault isn't made for it.
+            let verified = quick_unlock::is_enrolled(&id) && verifier.verify(&id).is_ok();
+            if verified {
+                JobResult::ItemUnlocked {
+                    session,
+                    then,
+                    upgraded: false,
+                    hello: true,
+                }
+            } else {
+                JobResult::Failed {
+                    session: Some(session),
+                    code: error::NONE,
+                    detail: String::new(),
+                }
+            }
+        });
+    }
+
+    pub(super) fn detail_unlocked(
+        &self,
+        mut session: super::Session,
+        id: vault_core::ItemId,
+        visit: u64,
+        upgraded: bool,
+        how: &str,
+    ) {
+        self.clear_secret(field::REPROMPT);
+        let valid = {
+            let state = self.state.borrow();
+            self.app().get_panel() == super::Panel::Detail
+                && state.selected == Some(id)
+                && state.detail_visit == visit
+        };
+        let guarded = valid
+            && session.vault.item_guard().encrypts()
+            && session
+                .vault
+                .get_item(&id)
+                .is_ok_and(|item| !item.is_locked() && session.vault.guards(&item));
+        let sealed = if valid {
+            session.vault.seal_pending().unwrap_or(0)
+        } else {
+            0
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            if !state.secrets_open && !guarded {
+                session.vault.lock_secrets();
+            }
+            state.detail_guard_only = !state.secrets_open && guarded;
+            state.session = Some(session);
+            state.guard_attempts = 0;
+            state.summaries_stale = true;
+        }
+        if (upgraded || sealed > 0) && !self.save_vault() {
+            return;
+        }
+        self.item_lock_opened(how);
+        if valid {
+            self.state.borrow_mut().detail_verified = Some(id);
+            if self.state.borrow().detail_guard_only {
+                self.start_relock();
+            }
+            self.set_error(error::NONE, "");
+            self.show_detail();
+        }
+    }
+
     /// Checks what was typed and opens the locked items: a PIN or the other password unwraps
     /// the key their secrets are encrypted under; the master password is checked against the
     /// file.
@@ -272,15 +419,6 @@ impl Controller {
         let Some(verifier) = self.state.borrow().verifier.clone() else {
             return;
         };
-        // Filling while locked that was wanted but has no file (removed with the file of an
-        // earlier version, say) is made again with this same answer of Windows Hello.
-        let rebuild = self
-            .state
-            .borrow()
-            .session
-            .as_ref()
-            .map(|s| s.vault.id_hex())
-            .is_some_and(|id| self.locked_fill_missing(&id));
         let Some(session) = self.state.borrow_mut().session.take() else {
             return;
         };
@@ -293,7 +431,7 @@ impl Controller {
                 detail: String::new(),
                 session: Some(session),
             };
-            let Some(sealed) = quick_unlock::item_lock_load(&id) else {
+            let Some(sealed) = quick_unlock::item_lock_load(&session.vault) else {
                 return quiet(session);
             };
             // Closed or cancelled: nothing happened, the PIN field is still there.
@@ -301,17 +439,12 @@ impl Controller {
                 return quiet(session);
             };
             match session.vault.unlock_secrets_with_device(&secret, &sealed) {
-                Ok(true) => {
-                    if rebuild {
-                        let _ = super::locked_fill::create(&session.vault, &secret);
-                    }
-                    JobResult::ItemUnlocked {
-                        session,
-                        upgraded: false,
-                        then,
-                        hello: true,
-                    }
-                }
+                Ok(true) => JobResult::ItemUnlocked {
+                    session,
+                    upgraded: false,
+                    then,
+                    hello: true,
+                },
                 _ => {
                     // The PIN was changed elsewhere, or the device key is another one.
                     quick_unlock::item_lock_forget(&id);
@@ -390,6 +523,7 @@ impl Controller {
             return;
         }
         let all = app.get_guard_all();
+        let whole = app.get_guard_whole();
         let want_hello = app.get_guard_hello();
         let verifier = self.state.borrow().verifier.clone();
         let Some(session) = self.state.borrow_mut().session.take() else {
@@ -408,6 +542,11 @@ impl Controller {
                 return failed(code, detail, session);
             }
             let before = Box::new(session.vault.snapshot());
+            let mut settings = session.vault.settings().clone();
+            settings.lock_every_item = whole;
+            if let Err(err) = session.vault.set_settings(settings) {
+                return failed(super::error::OTHER, err.to_string(), session);
+            }
             let changed = session.vault.set_item_guard(
                 all,
                 check,
@@ -432,6 +571,7 @@ impl Controller {
                     }
                 }
                 Err(err) => {
+                    session.vault.roll_back(*before);
                     session.vault.lock_secrets();
                     match err {
                         CoreError::InvalidGuardSecret => {
@@ -503,7 +643,6 @@ impl Controller {
             if hello.is_some() {
                 // Windows Hello's key was made anew: what it wrapped before opens no more.
                 quick_unlock::item_lock_forget(&id);
-                super::locked_fill::remove_index(&id);
             }
             self.state.borrow_mut().summaries_stale = true;
             self.sync_guard_state();
@@ -536,15 +675,11 @@ impl Controller {
     /// After a saved item lock: Windows Hello wraps its key (open still) with `secret`, what
     /// its new key in the security chip gave; without one it is turned off for the item lock.
     /// A new PIN makes earlier copies useless, so this runs on every save. Filling while
-    /// locked follows: made again with the new key from every password, or removed.
+    /// locked follows the item lock as it is now (`refresh_locked_fill`).
     fn enroll_item_lock_hello(&self, id: &str, secret: Option<&[u8]>) {
-        let (locked_fill, verifier, runner) = {
+        let (verifier, runner) = {
             let state = self.state.borrow();
-            (
-                state.settings.browser_extension && state.settings.browser_locked_fill,
-                state.verifier.clone(),
-                state.runner,
-            )
+            (state.verifier.clone(), state.runner)
         };
         let was_on = quick_unlock::item_lock_enrolled(id);
         let mut on = false;
@@ -552,12 +687,6 @@ impl Controller {
             && let Some(session) = self.state.borrow().session.as_ref()
         {
             on = quick_unlock::item_lock_enroll(&session.vault, secret).is_ok();
-            if on && locked_fill {
-                let _ = super::locked_fill::create(&session.vault, secret);
-            }
-        }
-        if !on {
-            super::locked_fill::remove_index(id);
         }
         if !on && was_on {
             quick_unlock::item_lock_forget(id);
@@ -571,6 +700,7 @@ impl Controller {
                 }
             }
         }
+        self.refresh_locked_fill();
     }
 }
 

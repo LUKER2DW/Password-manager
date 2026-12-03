@@ -1,13 +1,18 @@
 import { Theme, Sketch, Secrets, Clip, ShownChar } from "theme.slint";
+import { PasswordCheckResult, PasswordLeak } from "model.slint";
+import { StrengthScale } from "strength.slint";
+export { StrengthScale }
+import { PendingSaveRow, StrengthEstimate } from "model.slint";
+import { AgentPasswordDialog, PendingSavesDialog } from "dialogs.slint";
 // The monospace font, built in (see Theme.mono-font).
 import "fonts/JetBrainsMono-Regular.ttf";
 import "fonts/JetBrainsMono-SemiBold.ttf";
-import { BankBlock, BankSlip, MiniCard, FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, LinkedApp, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
+import { BankBlock, BankSlip, MiniCard, FileRow, PasskeyRow, Screen, Panel, ItemRow, DetailField, LinkedApp, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, BrowserConnection, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { OnboardingScreen, UnlockScreen, RecoverScreen } from "welcome.slint";
 import { VaultIndex, ItemList, VaultMark } from "vault.slint";
 import { DetailPage, EditorPage, GeneratorPage, SettingsPage, KitPage, TransferPage, AuthenticatorPage, HealthPage, UpdateCard } from "pages.slint";
-import { FolderDialog, PairingDialog, SshAskDialog, AutoTypeDialog, PartsUsedDialog, ConfirmDialog, MasterPasswordDialog, TakeKeyDialog, ItemLockDialog, ServerJoinDialog, ServerAddressDialog, ExportDialog, WebDavDialog, BackupServerDialog, InviteDialog, ExtensionStepsDialog, CliAskDialog } from "dialogs.slint";
-import { MenuCard, MenuEntry, MenuRule, Backdrop } from "widgets.slint";
+import { FolderDialog, PairingDialog, SshAskDialog, AutoTypeDialog, PartsUsedDialog, ConfirmDialog, MasterPasswordDialog, TakeKeyDialog, ItemLockDialog, ServerJoinDialog, ServerAddressDialog, ExportDialog, WebDavDialog, BackupServerDialog, InviteDialog, ExtensionStepsDialog, CliAskDialog, AiConnectDialog, AiAskDialog, AiScopeDialog } from "dialogs.slint";
+import { MenuCard, MenuEntry, MenuRule, Backdrop, Button, QuietButton } from "widgets.slint";
 import { Glyph, FieldColors } from "icons.slint";
 import { NewPassword } from "review.slint";
 import { WhatsNew, DesktopNotes, WhatsNewDialog, HowItRunsDialog } from "whats_new.slint";
@@ -15,7 +20,7 @@ import { WhatsNew, DesktopNotes, WhatsNewDialog, HowItRunsDialog } from "whats_n
 export { TrayMenu } from "tray.slint";
 export { WhatsNew, DesktopNotes }
 
-export { Theme, Sketch, Secrets, Clip, ShownChar, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, Messages, ItemLock, NewPassword, SecurityLine }
+export { Theme, Sketch, Secrets, Clip, ShownChar, Screen, Panel, ItemRow, DetailField, FolderRow, CodeRow, AuthRow, RecentVault, EditField, HistoryRow, HealthRow, ImportRow, ExportCounts, SourceRow, DeviceLine, ExtensionBrowser, Messages, ItemLock, NewPassword, SecurityLine, PasswordCheckResult, PasswordLeak }
 
 // Confirmation messages ("Copied", "Saved"): bottom-right, out of the way of page content.
 component Notice inherits Rectangle {
@@ -552,6 +557,113 @@ component LockWarning inherits Rectangle {
     }
 }
 
+// At an unlock: what the browser was given while the vault was locked since the unlock before
+// (the first few by name), with "That was me" and "Wasn't me". After "Wasn't me" (state 2) it
+// says the browser connections are gone and which passwords to change.
+component LockedFillsCard inherits Rectangle {
+    in property <[SecurityLine]> fills;
+    in property <int> total;
+    in property <string> logins;
+    in property <int> state;
+    callback mine();
+    callback not-mine();
+    width: 420px;
+    height: body.preferred-height;
+    border-radius: Theme.radius + 2px;
+    border-width: 1px;
+    border-color: Theme.rule;
+    background: Theme.sheet;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000060;
+    TouchArea { }
+    body := VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Glyph {
+                    width: 18px;
+                    height: 18px;
+                    name: "lock";
+                    tint: Theme.ink;
+                }
+            }
+            Text {
+                text: root.state == 2 ? @tr("Browser connections removed") : @tr("While the vault was locked");
+                font-size: Theme.body;
+                font-weight: 600;
+                color: Theme.ink;
+                vertical-alignment: center;
+            }
+        }
+        if root.state == 1: Text {
+            text: @tr("Your browser was given {n} password or code:" | "Your browser was given {n} passwords or codes:" % root.total);
+            font-size: Theme.body;
+            color: Theme.ink;
+            wrap: word-wrap;
+        }
+        if root.state == 1: VerticalLayout {
+            spacing: 6px;
+            for fill in root.fills: VerticalLayout {
+                Text {
+                    text: fill.title == "" ? fill.site : fill.title;
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    overflow: elide;
+                }
+                Text {
+                    text: fill.title == "" ? fill.at : fill.site + " · " + fill.at;
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.state == 1 && root.total > root.fills.length: Text {
+            text: @tr("And {} more: Settings → Security → Security log.", root.total - root.fills.length);
+            font-size: Theme.small;
+            color: Theme.graphite;
+            wrap: word-wrap;
+        }
+        if root.state == 1: Text {
+            text: @tr("If you didn't fill these, another program on this computer may have your browser's connection to Vault.");
+            font-size: Theme.small;
+            color: Theme.graphite;
+            wrap: word-wrap;
+        }
+        if root.state == 1: HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            QuietButton {
+                text: @tr("Wasn't me");
+                outlined: true;
+                clicked => { root.not-mine(); }
+            }
+            Button {
+                text: @tr("That was me");
+                clicked => { root.mine(); }
+            }
+        }
+        if root.state == 2: Text {
+            text: @tr("A copied connection key gets nothing from Vault now. Connect the extension again from its window, comparing the code. Then change these passwords on their sites: {}.", root.logins);
+            font-size: Theme.body;
+            color: Theme.ink;
+            wrap: word-wrap;
+        }
+        if root.state == 2: HorizontalLayout {
+            alignment: end;
+            Button {
+                text: @tr("Close");
+                clicked => { root.mine(); }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: @tr("Vault");
     icon: @image-url("brand/icon-64.png");
@@ -621,6 +733,7 @@ export component AppWindow inherits Window {
     in-out property <bool> kit-saved;
     // The kit on paper: the keys printed, or empty boxes to write them in by hand.
     in-out property <bool> kit-filled: true;
+    in property <bool> kit-printing;
     // Recovery in two steps (the parts, checked; then the new password), and new parts made
     // right after a recovery used the old ones.
     in-out property <int> recover-step: 1;
@@ -662,8 +775,10 @@ export component AppWindow inherits Window {
     callback keyfile-action(int);
     // The selected item's secrets wait for a check (0 master password, 1 PIN, 2 password).
     in property <bool> detail-locked;
+    in property <bool> detail-fresh-check;
     in property <int> detail-check;
     in-out property <bool> guard-all;
+    in-out property <bool> guard-whole;
     in-out property <int> guard-check;
     in property <int> guard-current-check;
     in property <bool> guard-failed;
@@ -689,12 +804,24 @@ export component AppWindow inherits Window {
     // whether one is connected.
     // Not shown: non-empty while a connection waits (see PairingDialog).
     in property <string> pairing-code;
+    in property <string> pairing-browser;
     // The code's characters, shown one per box.
     in property <[string]> pairing-code-chars;
     in property <bool> pairing-needs-password: true;
+    // At an unlock, the fills made while the vault was locked since the unlock before (the
+    // first few; `locked-fills-total` all of them) and the logins they were for:
+    // `locked-fills-state` 0 no card, 1 the list, 2 after "Wasn't me".
+    in property <[SecurityLine]> locked-fills;
+    in property <int> locked-fills-total;
+    in property <string> locked-fills-logins;
+    in property <int> locked-fills-state;
+    callback locked-fills-mine();
+    callback locked-fills-not-mine();
     in-out property <bool> browser-paired;
+    in property <[BrowserConnection]> browser-connections;
+    in property <BrowserConnection> browser-removing;
     callback pairing-decided(bool);
-    callback forget-pairing();
+    callback disconnect-browser(string);
     // The SSH agent (Settings → Security): on; where it listens (controller/ssh_agent.rs
     // `listening`) and its pipe. A program waiting for a signature (SshAskDialog): the key,
     // the program Windows names and the one that started it, what the request says it is for
@@ -772,8 +899,12 @@ export component AppWindow inherits Window {
     in property <int> sync-key-behind;
     callback sync-take-key();
     in-out property <string> sync-backup-address;
+    in-out property <string> sync-backup-pin;
     in-out property <string> sync-backup-invite;
     callback sync-join-backup();
+    callback sync-backup-link-edited(string);
+    callback sync-choose-backup-qr();
+    callback sync-close-backup-form();
     callback sync-remove-backup();
     // Change the address (Settings dialogs 12, the server, and 13, the backup): the fields,
     // filled with the address in use and its pin.
@@ -811,7 +942,7 @@ export component AppWindow inherits Window {
     in property <string> vault-name;
     // ---- password health ----
     in property <[HealthRow]> health-rows;
-    in property <[int]> health-counts: [0, 0, 0, 0, 0, 0, 0, 0];
+    in property <[int]> health-counts: [0, 0, 0, 0, 0, 0, 0, 0, 0];
     in property <[ReviewRow]> health-review;
     in property <int> health-ignored;
     callback health-ignore(int);
@@ -826,11 +957,28 @@ export component AppWindow inherits Window {
     in property <int> health-fine;
     in property <bool> leaks-checked;
     in property <bool> leaks-checking;
+    // The leak check under way: passwords checked of how many.
+    in property <int> leaks-done;
+    in property <int> leaks-total;
     in-out property <int> health-filter: -1;
     callback open-health();
     callback health-filter-changed(int);
     callback check-leaks();
     callback health-open(int);
+    in property <PasswordCheckResult> password-check-result;
+    in-out property <bool> password-check-open;
+    out property <bool> password-check-active: root.password-check-open && root.password-check-page;
+    property <bool> password-check-page: root.screen == Screen.vault && root.panel == Panel.health;
+    callback password-check-leaks();
+    callback password-check-clear();
+    public function hide-password-check() {
+        root.password-check-open = false;
+        if (Secrets.focused == 24) { Secrets.focused = -1; }
+        root.password-check-clear();
+    }
+    changed password-check-page => {
+        if (!root.password-check-page) { root.hide-password-check(); }
+    }
     // ---- authenticator ----
     in property <[AuthRow]> auth-rows;
     in-out property <string> auth-search;
@@ -855,7 +1003,9 @@ export component AppWindow inherits Window {
     in property <int> fd-preview-state;
     in property <int> fd-items;
     in-out property <int> fd-browser;
-    in property <bool> fd-paired;
+    in property <[string]> fd-browsers;
+    in-out property <int> fd-browser-choice: -1;
+    in property <bool> fd-browser-kept;
     callback new-folder();
     callback edit-folder(int);
     callback ask-delete-folder(int);
@@ -885,6 +1035,7 @@ export component AppWindow inherits Window {
     // ---- detail ----
     in property <bool> has-selection;
     in property <string> detail-title;
+    in property <string> detail-item-key;
     in property <int> detail-kind;
     in property <image> detail-icon;
     in property <bool> detail-has-icon;
@@ -896,6 +1047,10 @@ export component AppWindow inherits Window {
     in property <bool> detail-favorite;
     in property <string> detail-username;
     in property <bool> detail-has-password;
+    // The login holds a pending password from an AI agent's change, not settled yet; the
+    // person uses it or keeps the current one.
+    in property <bool> detail-pending-change;
+    callback settle-pending(bool);
     in property <string> revealed-password;
     in property <int> reveal-left;
     in property <string> totp-code;
@@ -915,6 +1070,7 @@ export component AppWindow inherits Window {
     // An SSH key's `ssh` command; an identity's Brazilian documents; when the item changed.
     in property <string> detail-ssh-command;
     callback copy-ssh-command();
+    callback connect-ssh();
     in property <bool> detail-documents-br;
     // A bank account's page (controller/bank.rs): its slip, its blocks, its cards and "Link a
     // card"'s search; a card's page: the account it is linked to.
@@ -949,6 +1105,9 @@ export component AppWindow inherits Window {
     in property <string> detail-card-masked;
     in property <string> detail-card-expiry;
     in property <bool> detail-card-expired;
+    in property <bool> detail-card-expiring;
+    in property <string> detail-code-mask;
+    in property <string> detail-password-mask;
     in property <int> detail-codes-total;
     in property <[FileRow]> detail-files;
     callback file-save(int);
@@ -987,6 +1146,7 @@ export component AppWindow inherits Window {
     in property <bool> detail-archived;
     in property <bool> detail-template;
     in property <bool> detail-no-browser;
+    in property <bool> detail-critical;
     in property <string> detail-tags;
     // The tags as chips: at most six, then "+n".
     in property <[string]> detail-tag-list;
@@ -1036,7 +1196,6 @@ export component AppWindow inherits Window {
     in property <int> detail-brand;
     in property <bool> detail-username-is-email;
     in property <int> detail-strength-bits;
-    in property <int> detail-strength-score;
     in property <int> detail-weakness;
     in property <int> detail-reused-by;
     in property <int> detail-age-unit;
@@ -1078,6 +1237,9 @@ export component AppWindow inherits Window {
     in property <int> ed-code-period: 30;
     in property <int> ed-code-digits: 6;
     in property <string> ed-code-algorithm;
+    in property <bool> ed-setup-protected;
+    in property <bool> ed-setup-open;
+    callback ed-setup-show();
     callback ed-qr-read();
     callback ed-qr-paste();
     callback ed-qr-picture();
@@ -1088,6 +1250,8 @@ export component AppWindow inherits Window {
     changed ed-kind => { root.ed-kind-changed(); }
     // An identity's own details (vault_core::identity::FIELDS) and whose documents they are.
     in property <[EditField]> ed-id-fields;
+    in property <[bool]> ed-id-concealed;
+    callback ed-id-conceal(int, bool);
     in-out property <bool> ed-documents-br;
     // A bank account's Pix keys, one per line; a card's bank account and its search.
     in-out property <string> ed-pix-keys;
@@ -1122,6 +1286,8 @@ export component AppWindow inherits Window {
     in-out property <string> ed-tags;
     in-out property <string> ed-expires;
     in-out property <bool> ed-no-browser;
+    in-out property <bool> ed-critical;
+    in property <bool> ed-critical-bank;
     in-out property <bool> ed-template;
     in property <[string]> ed-folder-options: [""];
     // Each folder's look beside its name in the editor's list.
@@ -1156,6 +1322,16 @@ export component AppWindow inherits Window {
 
     // ---- generator ----
     in property <string> gen-result;
+    in property <bool> secret-prompt;
+    callback secret-prompt-answer(bool);
+    callback request-kit();
+    callback show-kit-keys();
+    callback toggle-kit-pdf-password();
+    callback toggle-generated-history();
+    in-out property <bool> kit-keys-shown;
+    in-out property <bool> kit-pdf-password-shown;
+    in-out property <bool> gen-history-shown;
+    callback copy-bank-header(int);
     in property <int> gen-bits;
     in property <int> gen-crack-unit;
     in property <int> gen-crack-amount;
@@ -1306,6 +1482,37 @@ export component AppWindow inherits Window {
     // leaked, weak and reused passwords and expired cards; sync failing, waiting for the item
     // lock, or a vault key renewed elsewhere). The bell shows only while there is one.
     in-out property <bool> alerts-panel;
+    in property <int> pending-save-count;
+    in property <[PendingSaveRow]> pending-save-rows;
+    in property <bool> pending-saves-open;
+    in property <string> pending-save-selected;
+    in property <bool> pending-save-locked;
+    in property <bool> pending-save-rotation;
+    in property <bool> pending-save-eye;
+    in property <string> pending-save-password;
+    callback select-pending-save(string);
+    callback close-pending-saves();
+    callback unlock-pending-save(bool);
+    callback apply-pending-save(bool);
+    callback toggle-pending-save-password(string);
+    in property <bool> agent-password-open;
+    in property <string> agent-password-site;
+    in property <string> agent-password-login;
+    in property <bool> agent-password-change;
+    in-out property <int> agent-password-mode;
+    in-out property <int> agent-password-length;
+    in-out property <int> agent-password-words;
+    in-out property <bool> agent-password-lowercase;
+    in-out property <bool> agent-password-uppercase;
+    in-out property <bool> agent-password-digits;
+    in-out property <bool> agent-password-symbols;
+    in-out property <bool> agent-password-avoid-ambiguous;
+    in-out property <int> agent-password-word-case;
+    in-out property <bool> agent-password-number;
+    in-out property <string> agent-password-separator;
+    in property <StrengthEstimate> agent-password-strength;
+    callback regenerate-agent-password();
+    callback decide-agent-password(bool);
     // 0–4 a Password health group (as its filter), 10 Settings → Sync.
     callback open-alert(int);
     // Marked as read (controller/toolbar.rs, kept on this computer): by kind (0 leaked, 1 weak,
@@ -1332,14 +1539,35 @@ export component AppWindow inherits Window {
     property <int> alert-count: (root.alert-shows(0) ? root.alert-now[0] : 0) + (root.alert-shows(1) ? root.alert-now[1] : 0)
         + (root.alert-shows(2) ? root.alert-now[2] : 0) + (root.alert-shows(3) ? root.alert-now[3] : 0)
         + (root.alert-shows(4) ? 1 : 0) + (root.alert-shows(5) ? 1 : 0) + (root.alert-shows(6) ? 1 : 0)
-        + (root.whats-new-shows ? 1 : 0);
+        + (root.whats-new-shows ? 1 : 0) + (root.screen == Screen.vault ? root.pending-save-count : 0);
     property <bool> alert-urgent: root.alert-shows(0) || root.alert-shows(4) || root.alert-shows(5);
     // The words of Windows' own notification when the leak watch finds new leaked passwords.
+    public pure function browser-notice-title(what: int) -> string {
+        return what == 0 ? @tr("Login fill approved")
+            : what == 1 ? @tr("Password access approved")
+            : what == 2 ? @tr("One-time code access approved")
+            : what == 3 ? @tr("Passkey sign-in approved")
+            : what == 4 ? @tr("Passkey created")
+            : what == 5 ? @tr("Card fill approved")
+            : what == 6 ? @tr("Personal details fill approved")
+            : what == 7 ? @tr("Password update approved")
+            : what == 8 ? @tr("Browser extension access approved")
+            : @tr("Username access approved");
+    }
+    public pure function browser-notice-verified() -> string {
+        return @tr("Verified with Windows Hello");
+    }
     public pure function leak-notice-title() -> string {
         @tr("Passwords found in a data breach")
     }
     public pure function leak-notice-text(n: int) -> string {
         @tr("One of your passwords turned up in a data breach. Open Vault: the bell in the title bar shows which, so you can change it." | "{n} of your passwords turned up in a data breach. Open Vault: the bell in the title bar shows which, so you can change them." % n)
+    }
+    public pure function pending-notice-title() -> string {
+        @tr("Pending saves in Vault")
+    }
+    public pure function pending-notice-text(n: int) -> string {
+        @tr("Review {n} browser login from the bell in Vault." | "Review {n} browser logins from the bell in Vault." % n)
     }
     in-out property <int> auto-lock-minutes: 5;
     in-out property <int> clipboard-seconds: 20;
@@ -1357,8 +1585,7 @@ export component AppWindow inherits Window {
     // A plain page over the whole window while it is away (the secure desktop): the frame
     // Windows shows when it comes back holds nothing (capture.rs).
     in property <bool> covered;
-    in-out property <bool> master-at-start;
-    in-out property <int> hello-master-days: 14;
+    in-out property <int> master-session-hours: 12;
     // Settings → Appearance: the shortcuts from any program (0 off, then the offered keys), and
     // whether another program holds the one chosen.
     in-out property <int> quick-hotkey: 1;
@@ -1377,6 +1604,64 @@ export component AppWindow inherits Window {
     in property <bool> cli-hello;
     in property <int> cli-check;
     callback cli-decide(int);
+    // Settings → Security → AI agents (`ai_agents.rs`): allowed, the agent connected (name,
+    // minutes left), and Disconnect.
+    // The add-ons installed (`install_mode::addons`).
+    in property <bool> ai-addon: true;
+    in property <bool> browser-addon: true;
+    in property <bool> command-addon: true;
+    in-out property <bool> ai-agents;
+    in property <bool> ai-enable-confirm;
+    callback ai-setting-toggled(bool);
+    callback ai-enable-decided(bool);
+    in property <string> ai-connected;
+    in property <int> ai-connected-minutes;
+    callback ai-disconnect();
+    in property <bool> ai-auto-on;
+    in property <bool> ai-auto-save;
+    in property <int> ai-auto-confirm;
+    callback ai-auto-open(bool);
+    callback ai-auto-decided(bool);
+    // Password health: picking the logins the connected agent may change (`health-picking`,
+    // how many picked, how many rows could be), the question that allows the list (its
+    // count, how long: 1, 2, 4 or 8 hours by index; the master password is secret field 23),
+    // and the list allowed (its logins, how many are settled, the minutes left).
+    in-out property <bool> health-picking;
+    in property <int> health-picked;
+    in property <int> health-rotatable;
+    callback health-pick-start();
+    callback health-pick(int, bool);
+    callback health-pick-cancel();
+    callback health-pick-done();
+    in property <bool> ai-scope-confirm;
+    in property <int> ai-scope-count;
+    in-out property <int> ai-scope-hours: 1;
+    callback ai-scope-decided(bool);
+    in property <int> ai-scope-total;
+    in property <int> ai-scope-done;
+    in property <int> ai-scope-minutes;
+    callback ai-scope-stop();
+    // An agent asks to connect: its name, the program asking and the one that started it,
+    // and the code to compare (empty: no dialog). The master password is secret field 23.
+    in property <string> ai-connect-code;
+    in property <[string]> ai-connect-code-chars;
+    in property <string> ai-connect-name;
+    in property <string> ai-connect-program;
+    in property <string> ai-connect-parent;
+    callback ai-connect-decided(bool);
+    // An agent asks to sign in: the site, a login (0) or a code (1), what it says it is for,
+    // the logins saved for the site and the one chosen; Allow asks Windows Hello
+    // (`ai-ask-hello`), else what the item lock takes (`ai-ask-check`, as `cli-check`).
+    in property <bool> ai-asking;
+    in property <string> ai-ask-name;
+    in property <string> ai-ask-site;
+    in property <int> ai-ask-what;
+    in property <string> ai-ask-reason;
+    in property <[ItemRow]> ai-ask-logins;
+    in-out property <int> ai-ask-choice;
+    in property <bool> ai-ask-hello;
+    in property <int> ai-ask-check;
+    callback ai-decide(bool);
     // This start of the app waits for the master password before Windows Hello.
     in property <bool> password-at-start;
     // How this computer keeps the open vault's Secret Key (CRYPTO.md §2.2.1): 1 under the
@@ -1489,9 +1774,12 @@ export component AppWindow inherits Window {
         kit-part-a: root.kit-part-a;
         kit-part-b: root.kit-part-b;
         kit-part-c: root.kit-part-c;
+        kit-part-c-pictured: root.kit-part-c-pictured;
+        kit-leave-c-out <=> root.kit-leave-c-out;
         kit-path: root.vault-path;
         kit-saved <=> root.kit-saved;
         kit-filled <=> root.kit-filled;
+        kit-printing: root.kit-printing;
         new-parts-now => { root.new-parts-now(); }
         guard <=> root.onboarding-guard;
         guard-all <=> root.guard-all;
@@ -1531,6 +1819,7 @@ export component AppWindow inherits Window {
         print-kit => { root.print-kit(); }
         save-kit => { root.save-kit(); }
         save-parts-apart => { root.save-parts-apart(); }
+        save-part-picture => { root.save-part-picture(); }
     }
 
     if root.screen == Screen.unlock: UnlockScreen {
@@ -1670,9 +1959,10 @@ export component AppWindow inherits Window {
             if root.panel == Panel.detail: DetailPage {
                 has-item: root.has-selection;
                 locked: root.detail-locked;
+                fresh-check: root.detail-fresh-check;
                 check: root.detail-check;
                 guarded-open: root.detail-guarded-open;
-                hello: root.guard-hello-on;
+                hello: root.guard-hello-on || (root.detail-fresh-check && root.detail-check == 0 && root.quick-unlock-on);
                 unlock-item-hello => { root.unlock-item-hello(); }
                 busy: root.busy;
                 error-code: root.error-code;
@@ -1680,6 +1970,7 @@ export component AppWindow inherits Window {
                 unlock-item => { root.unlock-item(); }
                 lock-secrets => { root.lock-secrets(); }
                 title: root.detail-title;
+                item-key: root.detail-item-key;
                 kind: root.detail-kind;
                 favorite: root.detail-favorite;
                 icon: root.detail-icon;
@@ -1691,6 +1982,8 @@ export component AppWindow inherits Window {
                 glyph-bg: root.detail-glyph-bg;
                 username: root.detail-username;
                 has-password: root.detail-has-password;
+                pending-change: root.detail-pending-change;
+                settle-pending(use-new) => { root.settle-pending(use-new); }
                 revealed-password: root.revealed-password;
                 reveal-left: root.reveal-left;
                 totp-code: root.totp-code;
@@ -1704,6 +1997,7 @@ export component AppWindow inherits Window {
                 folder: root.detail-folder;
                 ssh-command: root.detail-ssh-command;
                 copy-ssh-command => { root.copy-ssh-command(); }
+                connect-ssh => { root.connect-ssh(); }
                 documents-br: root.detail-documents-br;
                 bank-blocks: root.detail-bank-blocks;
                 bank-slip: root.detail-bank-slip;
@@ -1733,7 +2027,11 @@ export component AppWindow inherits Window {
                 card-code-index: root.detail-card-code-index;
                 card-masked: root.detail-card-masked;
                 card-expiry: root.detail-card-expiry;
+                copy-bank-header(n) => { root.copy-bank-header(n); }
                 card-expired: root.detail-card-expired;
+                card-expiring: root.detail-card-expiring;
+                code-mask: root.detail-code-mask;
+                password-mask: root.detail-password-mask;
                 codes-total: root.detail-codes-total;
                 files: root.detail-files;
                 file-save(i) => { root.file-save(i); }
@@ -1753,6 +2051,7 @@ export component AppWindow inherits Window {
                 archived: root.detail-archived;
                 template: root.detail-template;
                 no-browser: root.detail-no-browser;
+                critical: root.detail-critical;
                 tags: root.detail-tags;
                 tag-list: root.detail-tag-list;
                 code-shown: root.detail-code-shown;
@@ -1789,7 +2088,6 @@ export component AppWindow inherits Window {
                 brand: root.detail-brand;
                 username-is-email: root.detail-username-is-email;
                 strength-bits: root.detail-strength-bits;
-                strength-score: root.detail-strength-score;
                 weakness: root.detail-weakness;
                 reused-by: root.detail-reused-by;
                 age-unit: root.detail-age-unit;
@@ -1847,12 +2145,17 @@ export component AppWindow inherits Window {
                 code-period: root.ed-code-period;
                 code-digits: root.ed-code-digits;
                 code-algorithm: root.ed-code-algorithm;
+                setup-protected: root.ed-setup-protected;
+                setup-open: root.ed-setup-open;
+                setup-show => { root.ed-setup-show(); }
                 qr-read => { root.ed-qr-read(); }
                 qr-paste => { root.ed-qr-paste(); }
                 qr-picture => { root.ed-qr-picture(); }
                 tile-initial: root.ed-tile-initial;
                 tile-tint: root.ed-tile-tint;
                 id-fields: root.ed-id-fields;
+                id-concealed: root.ed-id-concealed;
+                id-conceal(i, on) => { root.ed-id-conceal(i, on); }
                 documents-br <=> root.ed-documents-br;
                 cep-busy: root.ed-cep-busy;
                 cep-fill => { root.ed-cep-fill(); }
@@ -1884,6 +2187,8 @@ export component AppWindow inherits Window {
                 tags <=> root.ed-tags;
                 expires <=> root.ed-expires;
                 no-browser <=> root.ed-no-browser;
+                critical <=> root.ed-critical;
+                critical-bank: root.ed-critical-bank;
                 template <=> root.ed-template;
                 folder-options: root.ed-folder-options;
                 folder-looks: root.ed-folder-looks;
@@ -1927,6 +2232,8 @@ export component AppWindow inherits Window {
             }
             if root.panel == Panel.generator: GeneratorPage {
                 result: root.gen-result;
+                history-shown: root.gen-history-shown;
+                toggle-history => { root.toggle-generated-history(); }
                 bits: root.gen-bits;
                 crack-unit: root.gen-crack-unit;
                 crack-amount: root.gen-crack-amount;
@@ -2026,13 +2333,24 @@ export component AppWindow inherits Window {
                 lock-on-tray <=> root.lock-on-tray;
                 conceal-on-blur <=> root.conceal-on-blur;
                 allow-capture <=> root.allow-capture;
-                master-at-start <=> root.master-at-start;
-                hello-master-days <=> root.hello-master-days;
+                master-session-hours <=> root.master-session-hours;
                 quick-hotkey <=> root.quick-hotkey;
                 lock-hotkey <=> root.lock-hotkey;
                 quick-hotkey-taken: root.quick-hotkey-taken;
                 lock-hotkey-taken: root.lock-hotkey-taken;
                 cli-link <=> root.cli-link;
+                ai-addon: root.ai-addon;
+                browser-addon: root.browser-addon;
+                command-addon: root.command-addon;
+                get-installer => { root.get-installer(); }
+                ai-agents <=> root.ai-agents;
+                ai-setting-toggled(enabled) => { root.ai-setting-toggled(enabled); }
+                ai-connected: root.ai-connected;
+                ai-connected-minutes: root.ai-connected-minutes;
+                ai-disconnect => { root.ai-disconnect(); }
+                ai-auto-on: root.ai-auto-on;
+                ai-auto-save: root.ai-auto-save;
+                ai-auto-open(saving) => { root.ai-auto-open(saving); }
                 secret-key-kept: root.secret-key-kept;
                 clipboard-seconds <=> root.clipboard-seconds;
                 website-icons <=> root.website-icons;
@@ -2059,6 +2377,8 @@ export component AppWindow inherits Window {
                 set-up-openssh => { root.set-up-openssh(); }
                 undo-openssh => { root.undo-openssh(); }
                 browser-paired <=> root.browser-paired;
+                browser-connections: root.browser-connections;
+                disconnect-browser(id) => { root.disconnect-browser(id); }
                 sync-folder: root.sync-folder;
                 sync-state: root.sync-state;
                 sync-minutes: root.sync-minutes;
@@ -2114,6 +2434,7 @@ export component AppWindow inherits Window {
                 keyfile-on: root.keyfile-on;
                 keyfile-path: root.keyfile-path;
                 guard-all <=> root.guard-all;
+                guard-whole <=> root.guard-whole;
                 guard-check <=> root.guard-check;
                 guard-current-check: root.guard-current-check;
                 guard-open-waiting => { root.unlock-item(); }
@@ -2186,11 +2507,18 @@ export component AppWindow inherits Window {
                 fine: root.health-fine;
                 leaks-checked: root.leaks-checked;
                 checking: root.leaks-checking;
+                checking-done: root.leaks-done;
+                checking-total: root.leaks-total;
                 error-code: root.error-code;
                 error-detail: root.error-detail;
                 filter <=> root.health-filter;
                 filter-changed(f) => { root.health-filter-changed(f); }
                 check-leaks => { root.check-leaks(); }
+                password-check-result: root.password-check-result;
+                password-check-open <=> root.password-check-open;
+                password-check-hide => { root.hide-password-check(); }
+                password-check-leaks => { root.password-check-leaks(); }
+                password-check-clear => { root.password-check-clear(); }
                 open-row(i) => { root.health-open(i); }
                 change-row(i) => { root.health-change(i); }
                 review: root.health-review;
@@ -2200,6 +2528,18 @@ export component AppWindow inherits Window {
                 open-link(i) => { root.health-open-link(i); }
                 review-change(i) => { root.review-change(i); }
                 review-ignore(i) => { root.review-ignore(i); }
+                agent: root.ai-connected;
+                picking: root.health-picking;
+                picked: root.health-picked;
+                rotatable: root.health-rotatable;
+                pick-start => { root.health-pick-start(); }
+                pick-row(i, on) => { root.health-pick(i, on); }
+                pick-cancel => { root.health-pick-cancel(); }
+                pick-done => { root.health-pick-done(); }
+                scope-total: root.ai-scope-total;
+                scope-done: root.ai-scope-done;
+                scope-minutes: root.ai-scope-minutes;
+                scope-stop => { root.ai-scope-stop(); }
             }
             if root.panel == Panel.kit: KitPage {
                 error-code: root.error-code;
@@ -2210,6 +2550,11 @@ export component AppWindow inherits Window {
                 kit-secret-key: root.kit-secret-key;
                 kit-pdf-password: root.kit-pdf-password;
                 keys-locked: root.kit-keys-locked;
+                keys-shown <=> root.kit-keys-shown;
+                pdf-password-shown <=> root.kit-pdf-password-shown;
+                request-kit => { root.request-kit(); }
+                toggle-keys => { root.show-kit-keys(); }
+                toggle-pdf-password => { root.toggle-kit-pdf-password(); }
                 check: root.detail-check;
                 hello: root.guard-hello-on;
                 unlock => { root.unlock-item(); }
@@ -2220,6 +2565,7 @@ export component AppWindow inherits Window {
                 kit-part-c: root.kit-part-c;
                 vault-recovery: root.vault-recovery;
                 kit-filled <=> root.kit-filled;
+                kit-printing: root.kit-printing;
                 confirming-new-key <=> root.kit-confirming-new-parts;
                 confirming-renew <=> root.kit-confirming-renew;
                 asking-kit <=> root.kit-asking;
@@ -2234,9 +2580,21 @@ export component AppWindow inherits Window {
                 save-parts-apart => { root.save-parts-apart(); }
             }
 
-            if root.notice-code != 0: Notice {
+            fills-card := LockedFillsCard {
+                visible: root.locked-fills-state > 0;
                 x: parent.width - self.width - 28px;
                 y: parent.height - self.height - 24px - (root.lock-warning-seconds > 0 ? 64px : 0px);
+                fills: root.locked-fills;
+                total: root.locked-fills-total;
+                logins: root.locked-fills-logins;
+                state: root.locked-fills-state;
+                mine => { root.locked-fills-mine(); }
+                not-mine => { root.locked-fills-not-mine(); }
+            }
+            if root.notice-code != 0: Notice {
+                x: parent.width - self.width - 28px;
+                y: parent.height - self.height - 24px - (root.lock-warning-seconds > 0 ? 64px : 0px)
+                    - (fills-card.visible ? fills-card.height + 12px : 0px);
                 text: root.notice-code == 124 ? Messages.failed-unlocks(root.notice-count, root.notice-arg)
                     : Messages.notice(root.notice-code, root.notice-arg);
             }
@@ -2262,6 +2620,7 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         code: root.pairing-code;
+        browser: root.pairing-browser;
         code-chars: root.pairing-code-chars;
         needs-password: root.pairing-needs-password;
         busy: root.busy;
@@ -2306,7 +2665,9 @@ export component AppWindow inherits Window {
         preview-state: root.fd-preview-state;
         item-count: root.fd-items;
         browser <=> root.fd-browser;
-        paired: root.fd-paired;
+        browsers: root.fd-browsers;
+        browser-choice <=> root.fd-browser-choice;
+        browser-kept: root.fd-browser-kept;
         error-code: root.error-code;
         error-detail: root.error-detail;
         save => { root.folder-dialog-save(); }
@@ -2324,6 +2685,117 @@ export component AppWindow inherits Window {
     property <string> removing-name: root.sync-removing >= 0 && root.sync-removing < root.sync-others.length
         ? root.sync-others[root.sync-removing].name : "";
 
+    if root.screen == Screen.vault && root.ai-connect-code != "": AiConnectDialog {
+        width: root.width;
+        height: root.height;
+        name: root.ai-connect-name;
+        program: root.ai-connect-program;
+        parent: root.ai-connect-parent;
+        code: root.ai-connect-code;
+        code-chars: root.ai-connect-code-chars;
+        busy: root.busy;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        decided(allow) => { root.ai-connect-decided(allow); }
+    }
+    if root.screen == Screen.vault && root.ai-asking: AiAskDialog {
+        width: root.width;
+        height: root.height;
+        name: root.ai-ask-name;
+        site: root.ai-ask-site;
+        what: root.ai-ask-what;
+        reason: root.ai-ask-reason;
+        logins: root.ai-ask-logins;
+        choice <=> root.ai-ask-choice;
+        hello: root.ai-ask-hello;
+        check: root.ai-ask-check;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        decide(allow) => { root.ai-decide(allow); }
+    }
+
+    if root.screen == Screen.vault && root.ai-enable-confirm: ConfirmDialog {
+        title: @tr("Enable AI agents?");
+        text: @tr("This lets local agents ask Vault to sign in through vault-mcp. Each new connection needs your approval and master password, and lasts at most 15 minutes.");
+        action: @tr("Enable AI agents");
+        asks-master: true;
+        field: 23;
+        busy: root.busy;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        confirmed => { root.ai-enable-decided(true); }
+        cancelled => { root.ai-enable-decided(false); }
+    }
+
+    if root.screen == Screen.vault && root.ai-agents && root.ai-auto-confirm != 0: ConfirmDialog {
+        title: root.ai-auto-confirm == 2 ? @tr("Allow automatic saves for {}?", root.ai-connected) : @tr("Allow automatic fills for {}?", root.ai-connected);
+        text: root.ai-auto-confirm == 2
+            ? @tr("Until this connection ends or you lock this vault, the agent can apply existing save or update offers for logins outside the item lock. Updates keep the previous password in the item's history.")
+            : @tr("Until this connection ends or you lock this vault, the agent can fill a login or one-time code without asking each time when the site has one eligible login outside the item lock.");
+        action: @tr("Allow for this session");
+        asks-master: true;
+        field: 23;
+        busy: root.busy;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        confirmed => { root.ai-auto-decided(true); }
+        cancelled => { root.ai-auto-decided(false); }
+    }
+    if root.screen == Screen.vault && root.ai-agents && root.ai-scope-confirm: AiScopeDialog {
+        width: root.width;
+        height: root.height;
+        name: root.ai-connected;
+        count: root.ai-scope-count;
+        hours <=> root.ai-scope-hours;
+        busy: root.busy;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        decided(allow) => { root.ai-scope-decided(allow); }
+    }
+    if root.screen == Screen.vault && root.agent-password-open: AgentPasswordDialog {
+        width: root.width;
+        height: root.height;
+        agent: root.ai-connected;
+        site: root.agent-password-site;
+        login: root.agent-password-login;
+        change: root.agent-password-change;
+        mode <=> root.agent-password-mode;
+        length <=> root.agent-password-length;
+        words <=> root.agent-password-words;
+        lowercase <=> root.agent-password-lowercase;
+        uppercase <=> root.agent-password-uppercase;
+        digits <=> root.agent-password-digits;
+        symbols <=> root.agent-password-symbols;
+        avoid-ambiguous <=> root.agent-password-avoid-ambiguous;
+        word-case <=> root.agent-password-word-case;
+        number <=> root.agent-password-number;
+        separator <=> root.agent-password-separator;
+        strength: root.agent-password-strength;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        regenerate => { root.regenerate-agent-password(); }
+        decided(allow) => { root.decide-agent-password(allow); }
+    }
+    if root.screen == Screen.vault && root.pending-saves-open && !root.agent-password-open: PendingSavesDialog {
+        width: root.width;
+        height: root.height;
+        rows: root.pending-save-rows;
+        selected: root.pending-save-selected;
+        locked: root.pending-save-locked;
+        rotation: root.pending-save-rotation;
+        eye-open: root.pending-save-eye;
+        password: root.pending-save-password;
+        check: root.detail-check;
+        hello: root.guard-hello-on;
+        busy: root.busy;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        select(id) => { root.select-pending-save(id); }
+        unlock(hello) => { root.unlock-pending-save(hello); }
+        reveal(id) => { root.toggle-pending-save-password(id); }
+        decide(allow) => { root.apply-pending-save(allow); }
+        close => { root.close-pending-saves(); }
+    }
     if root.screen == Screen.vault && root.cli-asking: CliAskDialog {
         width: root.width;
         height: root.height;
@@ -2377,6 +2849,7 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 9 ? @tr("Restore the version replaced on {}?", root.confirm-arg)
             : root.confirm-kind == 10 ? @tr("Replace the setup key of “{}”?", root.confirm-arg)
             : root.confirm-kind == 11 ? @tr("The private key of “{}”", root.confirm-arg)
+            : root.confirm-kind == 12 ? @tr("Show the setup key of “{}”?", root.confirm-arg)
             : @tr("Clear the history of generated passwords?");
         text: root.confirm-kind == 1 ? @tr("The new password is saved in its place. The old one stays in the item's password history, in case the site didn't take the change.")
             : root.confirm-kind == 2 ? @tr("The passkey for {} is gone once you save the item. The site still expects it until you remove it in the site's security settings too.", root.confirm-arg)
@@ -2387,24 +2860,43 @@ export component AppWindow inherits Window {
             : root.confirm-kind == 8 ? (root.guard-hello-on ? @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Windows Hello confirms it's you first.")
                 : @tr("Its value will show in the editor and on the item page for anyone who sees the screen, and it can be copied like any text. Confirm it's you first."))
             : root.confirm-kind == 9 ? @tr("The item takes that version's title, username, password, websites, notes, codes and fields. What it holds now is kept as an earlier version, so you can go back.")
-            : root.confirm-kind == 10 ? @tr("The login makes its one-time codes from this key from now on. Its old key is kept in its earlier versions.")
+            : root.confirm-kind == 10 ? @tr("The login will use the new key to generate one-time codes. Verify it’s you to replace it.")
             : root.confirm-kind == 11 ? (root.guard-hello-on ? @tr("Anyone with this key can sign in to its servers. Windows Hello confirms it's you each time before it is shown or copied.")
                 : @tr("Anyone with this key can sign in to its servers. It is shown or copied only after you confirm it's you, each time."))
+            : root.confirm-kind == 12 ? @tr("Anyone with this key can generate the same one-time codes. Verify it’s you to show it.")
             : @tr("Every password the generator made and you used is deleted from this list. The logins keep theirs.");
         action: root.confirm-kind == 1 || root.confirm-kind == 10 ? @tr("Replace") : root.confirm-kind == 3 || root.confirm-kind == 7 ? @tr("Clear")
             : root.confirm-kind == 8 ? @tr("Show as plain text") : root.confirm-kind == 9 ? @tr("Restore")
-            : root.confirm-kind == 11 ? @tr("Continue") : @tr("Remove");
-        danger: root.confirm-kind != 9 && root.confirm-kind != 11;
+            : (root.confirm-kind == 11 || root.confirm-kind == 12) ? @tr("Continue") : @tr("Remove");
+        danger: root.confirm-kind != 9 && root.confirm-kind != 11 && root.confirm-kind != 12;
         // Showing a hidden field asks the item lock's check here (Windows Hello, or what it
         // takes typed: field 11).
-        asks-master: (root.confirm-kind == 8 || root.confirm-kind == 11) && !root.guard-hello-on;
+        property <bool> setup-hello: (root.confirm-kind == 10 || root.confirm-kind == 12)
+            && root.detail-check == 0 && root.quick-unlock-on;
+        asks-master: (root.confirm-kind == 8 || root.confirm-kind == 10 || root.confirm-kind == 11 || root.confirm-kind == 12)
+            && !root.guard-hello-on && !self.setup-hello;
         field: 11;
         master-label: root.detail-check == 1 ? @tr("PIN") : root.detail-check == 2 ? @tr("Item password") : @tr("Master password");
-        busy: (root.confirm-kind == 8 || root.confirm-kind == 11) && root.busy;
-        error-code: root.confirm-kind == 8 || root.confirm-kind == 11 ? root.error-code : 0;
-        error-detail: root.confirm-kind == 8 || root.confirm-kind == 11 ? root.error-detail : "";
+        busy: (root.confirm-kind == 8 || root.confirm-kind == 10 || root.confirm-kind == 11 || root.confirm-kind == 12) && root.busy;
+        error-code: root.confirm-kind == 8 || root.confirm-kind == 10 || root.confirm-kind == 11 || root.confirm-kind == 12 ? root.error-code : 0;
+        error-detail: root.confirm-kind == 8 || root.confirm-kind == 10 || root.confirm-kind == 11 || root.confirm-kind == 12 ? root.error-detail : "";
         confirmed => { root.confirm-answered(true); }
         cancelled => { root.confirm-answered(false); }
+    }
+    if root.secret-prompt && root.screen == Screen.vault: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("Verify to use this secret");
+        text: Messages.lock-lasts(ItemLock.open-for);
+        asks-master: true;
+        field: 11;
+        master-label: root.detail-check == 1 ? @tr("PIN") : root.detail-check == 2 ? @tr("Item password") : @tr("Master password");
+        busy: root.busy;
+        error-code: root.error-code;
+        error-detail: root.error-detail;
+        action: @tr("Unlock");
+        confirmed => { root.secret-prompt-answer(true); }
+        cancelled => { root.secret-prompt-answer(false); }
     }
     if root.screen == Screen.vault && root.panel == Panel.kit && root.kit-confirming-new-parts: ConfirmDialog {
         width: root.width;
@@ -2499,12 +2991,12 @@ export component AppWindow inherits Window {
             : root.settings-dialog == 6 ? @tr("Remove {}?", root.removing-name)
             : root.settings-dialog == 7 ? @tr("Add a device?")
             : root.settings-dialog == 8 ? @tr("Remove the backup server?")
-            : @tr("Disconnect the browser extension?");
+            : @tr("Disconnect {} ({})?", root.browser-removing.name == "" ? @tr("Browser extension") : root.browser-removing.name, root.browser-removing.suffix);
         text: root.settings-dialog == 5 ? @tr("This computer stops syncing and forgets its key for the server (or the WebDAV password). The copies already there stay, and your other devices keep syncing. You can join again later.")
             : root.settings-dialog == 6 ? @tr("It leaves the vault's list of devices: every device refuses its copies from its next sync, and its copy and key leave the server. It keeps only what it already had, which opens only with your master password and Secret Key. It can join again later as a new device, with a new invite.")
             : root.settings-dialog == 7 ? @tr("The server makes an invite that works once, for an hour: a QR code to scan on the phone, or a line to paste on another computer. Whoever has it can put a sealed copy of the vault on that device; it opens only with your master password and Secret Key.")
             : root.settings-dialog == 8 ? @tr("This computer stops syncing through it and forgets its key there. Its copy there is left, and the main place goes on as before.")
-            : @tr("It can't ask for logins any more until it is connected again, which asks for the master password and the code its window shows.");
+            : @tr("This browser will lose access to this vault. Reconnecting requires your master password and a new code.");
         action: root.settings-dialog == 5 ? @tr("Stop syncing")
             : root.settings-dialog == 6 ? @tr("Remove")
             : root.settings-dialog == 7 ? @tr("Make an invite")
@@ -2564,11 +3056,14 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         address <=> root.sync-backup-address;
+        pin <=> root.sync-backup-pin;
         invite <=> root.sync-backup-invite;
         busy: root.sync-busy;
         problem: root.sync-setup-error;
         confirmed => { root.sync-join-backup(); }
-        cancelled => { root.sync-backup-form = false; }
+        link-edited(text) => { root.sync-backup-link-edited(text); }
+        read-qr => { root.sync-choose-backup-qr(); }
+        cancelled => { root.sync-close-backup-form(); }
     }
     if root.in-settings && root.extension-steps: ExtensionStepsDialog {
         width: root.width;
@@ -2959,6 +3454,12 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+            }
+            if root.pending-save-count > 0: AlertRow {
+                icon: "key";
+                text: @tr("{n} pending save" | "{n} pending saves" % root.pending-save-count);
+                hint: @tr("Review browser logins before saving.");
+                clicked => { root.alerts-panel = false; root.open-alert(11); }
             }
             if root.alert-shows(0): AlertRow {
                 icon: "leaked";

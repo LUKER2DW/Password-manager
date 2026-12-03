@@ -109,10 +109,22 @@ impl Controller {
         }
     }
 
-    /// The one-time notice's Get the installer: the newest release's page.
+    /// Get the installer, also used by Add-ons in Settings: the newest release's page.
     pub(super) fn get_installer(&self) {
         if self.state.borrow().runner == Runner::Inline {
             return;
+        }
+        if vault_platform::install_mode::mode() == Mode::Installed
+            && let Some(dir) = vault_platform::install_mode::install_dir()
+        {
+            let setup = dir.join("maintenance").join("Vault-Setup.exe");
+            if setup.is_file() {
+                // ShellExecute handles the installer's requested elevation.
+                if let Err(err) = vault_platform::files::open_with_default_app(&setup) {
+                    self.notify_long(notice::LINK_FAILED, &err.to_string());
+                }
+                return;
+            }
         }
         let page = releases_page();
         if let Err(err) = files::open_web_link(&page) {

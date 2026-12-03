@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use super::{
     Controller, JobResult, Session, browser, dialog, drop_box, error, field, file_hash,
-    file_unchanged, generated, locked_fill, notice, show_kit_parts, watch,
+    file_unchanged, generated, notice, show_kit_parts, watch,
 };
 
 /// What [`write_new_key`] couldn't do.
@@ -205,7 +205,7 @@ pub(super) fn reseal_side_files(vault: &Vault, former: &FormerKey) -> bool {
     browser::reseal_pairing(vault, former);
     watch::reseal(vault, former);
     drop_box::reseal(vault, former);
-    locked_fill::reseal(vault, former);
+    super::pending_saves::reseal(vault, former);
     super::security::reseal(vault, former);
     if let Ok(dir) = paths::app_dir() {
         files::reseal(
@@ -215,10 +215,7 @@ pub(super) fn reseal_side_files(vault: &Vault, former: &FormerKey) -> bool {
             "icons",
         );
     }
-    let _ = quick_unlock::record_password_unlock(vault);
-    let hello = quick_unlock::is_enrolled(&id);
-    quick_unlock::forget(&id);
-    hello
+    quick_unlock::renewed(vault, former)
 }
 
 impl Controller {

@@ -446,10 +446,13 @@ export component OnboardingScreen inherits Rectangle {
     in property <string> kit-part-a;
     in property <string> kit-part-b;
     in property <string> kit-part-c;
+    in property <bool> kit-part-c-pictured;
+    in-out property <bool> kit-leave-c-out;
     in property <string> kit-path;
     in-out property <bool> kit-saved;
     // On paper: the keys printed (true) or empty boxes to write them in by hand.
     in-out property <bool> kit-filled: true;
+    in property <bool> kit-printing;
     callback new-parts-now();
     // Item lock, chosen before the vault is created: 0 PIN, 1 another password, 2 master
     // password, 3 none for now.
@@ -489,6 +492,7 @@ export component OnboardingScreen inherits Rectangle {
     callback print-kit();
     callback save-kit();
     callback save-parts-apart();
+    callback save-part-picture();
     callback copy-pdf-password();
     // Vault chooser
     in property <[RecentVault]> vaults;
@@ -743,7 +747,7 @@ export component OnboardingScreen inherits Rectangle {
                 }
                 PasswordReview { place: 4; field: 12; }
                 Check {
-                    text: @tr("Lock every item (otherwise only items you mark)");
+                    text: @tr("Lock every secret");
                     checked <=> root.guard-all;
                 }
                 if root.guard < 2 && root.quick-available: HorizontalLayout {
@@ -861,8 +865,9 @@ export component OnboardingScreen inherits Rectangle {
                     alignment: start;
                     spacing: 8px;
                     QuietButton {
-                        text: @tr("Print");
+                        text: root.kit-printing ? @tr("Printing…") : @tr("Print");
                         outlined: true;
+                        enabled: !root.kit-printing;
                         clicked => { root.print-kit(); }
                     }
                     QuietButton {
@@ -870,9 +875,30 @@ export component OnboardingScreen inherits Rectangle {
                         clicked => { root.save-kit(); }
                     }
                     if root.kit-part-a != "": QuietButton {
-                        text: @tr("Save each part apart…");
+                        text: root.kit-part-c-pictured && root.kit-leave-c-out
+                            ? @tr("Save parts A and B as PDFs…") : @tr("Save A, B and C as separate PDFs…");
                         clicked => { root.save-parts-apart(); }
                     }
+                }
+                Prose {
+                    font-size: Theme.small;
+                    text: @tr("The printer or print queue may keep a copy of the kit.");
+                }
+                if root.error-code == 257: ErrorLine {
+                    code: root.error-code;
+                    detail: root.error-detail;
+                }
+                if root.kit-part-c != "": HorizontalLayout {
+                    alignment: start;
+                    QuietButton {
+                        text: @tr("Save part C in a picture…");
+                        icon: "image";
+                        clicked => { root.save-part-picture(); }
+                    }
+                }
+                if root.kit-part-c != "" && root.kit-part-c-pictured: Check {
+                    text: @tr("Exclude part C from prints and separate PDFs");
+                    checked <=> root.kit-leave-c-out;
                 }
                 PdfPassword {
                     password: root.kit-pdf-password;

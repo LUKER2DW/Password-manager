@@ -37,6 +37,7 @@ pub(super) mod kind {
     /// what is done with it, `KeyUse`); the item lock's check follows the yes, in the same
     /// question, every time.
     pub const PRIVATE_KEY: i32 = 11;
+    pub const SETUP_KEY: i32 = 12;
 }
 
 impl Controller {
@@ -64,17 +65,28 @@ impl Controller {
         // A hidden field shown in clear needs the item lock's check too: the question stays
         // open until it passes (`Controller::unhide_field`).
         let checked = match self.state.borrow().confirm_pending {
-            Some((kind @ (kind::UNHIDE_FIELD | kind::PRIVATE_KEY), index)) => Some((kind, index)),
+            Some((
+                kind @ (kind::UNHIDE_FIELD
+                | kind::PRIVATE_KEY
+                | kind::SETUP_KEY
+                | kind::REPLACE_CODE),
+                index,
+            )) => Some((kind, index)),
             _ => None,
         };
         if let Some((what, index)) = checked {
             if yes {
                 if what == kind::UNHIDE_FIELD {
                     self.unhide_check(index);
+                } else if matches!(what, kind::SETUP_KEY | kind::REPLACE_CODE) {
+                    self.setup_key_check();
                 } else {
                     self.private_key_check(index);
                 }
                 return;
+            }
+            if matches!(what, kind::SETUP_KEY | kind::REPLACE_CODE) {
+                self.state.borrow_mut().setup_request = None;
             }
             self.clear_secret(super::field::REPROMPT);
             self.set_error(super::error::NONE, "");
@@ -86,7 +98,7 @@ impl Controller {
         };
         self.state.borrow_mut().confirm_yes = Some(what);
         match what {
-            kind::SAVE_PASSWORD | kind::REPLACE_CODE => self.save_item(),
+            kind::SAVE_PASSWORD => self.save_item(),
             kind::REMOVE_PASSKEY => self.passkey_remove(index),
             kind::CLEAR_HISTORY => self.clear_history(),
             kind::REMOVE_FILE => self.file_remove(index),

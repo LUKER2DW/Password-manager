@@ -1,7 +1,7 @@
 //! Folders: the dialog that creates and edits them (name, icon, colour, a picture from a
 //! website or image link), deleting, and reordering by drag or from the right-click menu.
 
-use slint::{Image, SharedString};
+use slint::{Image, ModelRc, SharedString, VecModel};
 use vault_core::{FolderBrowser, FolderId};
 
 use super::{CURRENT, Controller, FOLDER_CATEGORY, Runner, error, notice};
@@ -51,7 +51,7 @@ impl Controller {
         app.set_fd_color(0);
         app.set_fd_link(SharedString::new());
         app.set_fd_browser(0);
-        app.set_fd_paired(self.browser_pairing_id().is_some());
+        self.folder_browser_choices(None);
         self.state.borrow_mut().dialog_folder_browser = None;
         self.show_folder_preview(None, PREVIEW_NONE);
         self.set_error(error::NONE, "");
@@ -93,7 +93,10 @@ impl Controller {
             FolderBrowser::Never => 1,
             FolderBrowser::Only(_) => 2,
         });
-        app.set_fd_paired(self.browser_pairing_id().is_some());
+        self.folder_browser_choices(match folder.browser {
+            FolderBrowser::Only(id) => Some(id),
+            _ => None,
+        });
         // Kept to a pairing: kept as it is unless the person picks another choice.
         self.state.borrow_mut().dialog_folder_browser = Some(folder.browser);
         let picture = self.folder_picture(&folder.icon_url);
@@ -142,6 +145,7 @@ impl Controller {
         }
         self.show_folder_preview(None, PREVIEW_LOOKING);
         let runner = self.state.borrow().runner;
+        let ticket = self.job_ticket();
         match runner {
             Runner::Inline => {
                 let icon = source.fetch();
@@ -151,7 +155,9 @@ impl Controller {
                 std::thread::spawn(move || {
                     let icon = source.fetch();
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
+                        if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade())
+                            && controller.is_current_job(&ticket)
+                        {
                             controller.folder_preview_fetched(key, icon);
                         }
                     });
@@ -181,6 +187,38 @@ impl Controller {
         }
     }
 
+    fn folder_browser_choices(&self, kept: Option<[u8; 8]>) {
+        let connections = self.open_browser_connections().unwrap_or_default();
+        let ids: Vec<_> = connections
+            .iter()
+            .map(super::browser::Connection::id)
+            .collect();
+        let selected = match kept {
+            Some(id) => ids.iter().position(|choice| *choice == id),
+            None => (ids.len() == 1).then_some(0),
+        };
+        let labels: Vec<SharedString> = connections
+            .iter()
+            .map(|connection| {
+                let row = super::browser::connection_row(connection);
+                if row.name.is_empty() {
+                    SharedString::from(format!("#{}", row.suffix))
+                } else {
+                    SharedString::from(format!("{} · {}", row.name, row.suffix))
+                }
+            })
+            .collect();
+        self.state.borrow_mut().dialog_browser_choices = ids;
+        let app = self.app();
+        app.set_fd_browsers(ModelRc::new(VecModel::from(labels)));
+        app.set_fd_browser_choice(
+            selected
+                .and_then(|index| i32::try_from(index).ok())
+                .unwrap_or(-1),
+        );
+        app.set_fd_browser_kept(kept.is_some());
+    }
+
     pub(super) fn save_folder_dialog(&self) {
         let app = self.app();
         let name = app.get_fd_name().trim().to_owned();
@@ -195,15 +233,31 @@ impl Controller {
         }
         let icon = app.get_fd_icon().to_string();
         let color = u8::try_from(app.get_fd_color().clamp(0, 15)).unwrap_or(0);
-        let kept = self.state.borrow().dialog_folder_browser;
         let browser = match app.get_fd_browser() {
             1 => FolderBrowser::Never,
-            2 => match (kept, self.browser_pairing_id()) {
-                (Some(FolderBrowser::Only(id)), _) => FolderBrowser::Only(id),
-                (_, Some(id)) => FolderBrowser::Only(id),
-                // No extension connected: kept out rather than open to any.
-                (_, None) => FolderBrowser::Never,
-            },
+            2 => {
+                let state = self.state.borrow();
+                let selected = usize::try_from(app.get_fd_browser_choice())
+                    .ok()
+                    .and_then(|index| state.dialog_browser_choices.get(index).copied());
+                let previously = state.dialog_folder_browser;
+                drop(state);
+                if let Some(id) = selected.filter(|id| {
+                    previously == Some(FolderBrowser::Only(*id))
+                        || self.open_browser_connections().is_some_and(|connections| {
+                            connections.iter().any(|connection| connection.id() == *id)
+                        })
+                }) {
+                    FolderBrowser::Only(id)
+                } else if selected.is_none()
+                    && let Some(FolderBrowser::Only(id)) = previously
+                {
+                    FolderBrowser::Only(id)
+                } else {
+                    self.set_error(error::BROWSER_CHOOSE, "");
+                    return;
+                }
+            }
             _ => FolderBrowser::Any,
         };
         let editing = self.state.borrow().dialog_folder;

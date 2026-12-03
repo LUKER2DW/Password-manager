@@ -1,10 +1,13 @@
 // Dialogs that open over the whole window.
 
 import { Theme, Secrets } from "theme.slint";
-import { ExportCounts, Messages } from "model.slint";
-import { Button, QuietButton, LineField, Hint, SecretField, Choice, Check } from "widgets.slint";
+import { ExportCounts, ItemRow, Messages, PendingSaveRow, StrengthEstimate } from "model.slint";
+import { Button, QuietButton, LineField, Hint, SecretField, Choice, Check, Dropdown, ItemIcon, ShownText, EyeButton, IconButton } from "widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Glyph, FolderLook, FieldColors } from "icons.slint";
 import { NewPassword, PasswordReview, LeakCheckBox } from "review.slint";
+import { QuickGenerator } from "pages.slint";
+import { StrengthMeter } from "strength.slint";
 
 // The dimmed backdrop and a centered card. Clicks outside the card do nothing (the dialog closes
 // with its own buttons or Escape), so a stray click can't throw away what was typed.
@@ -49,6 +52,51 @@ export component Modal inherits Rectangle {
     }
 }
 
+// A connection code, one box per character, a dash between the fourth and the fifth (the
+// extension's pairing, an AI agent's connection).
+component CodeBoxes inherits Rectangle {
+    in property <string> code;
+    in property <[string]> code-chars;
+    height: 64px;
+    accessible-role: text;
+    accessible-label: @tr("Code: {}", root.code);
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        for char[index] in root.code-chars: HorizontalLayout {
+            spacing: 6px;
+            if index == 4: VerticalLayout {
+                alignment: center;
+                padding-left: 4px;
+                padding-right: 4px;
+                Rectangle {
+                    width: 14px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.graphite;
+                }
+            }
+            Rectangle {
+                width: 40px;
+                height: 54px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.rule;
+                background: Theme.field;
+                Text {
+                    text: char;
+                    font-family: Theme.mono-font;
+                    font-size: 26px;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
 // Create a folder, change its name and look, or confirm deleting it.
 //   mode 0 = new folder, 1 = folder settings, 2 = delete?
 // A browser extension asks to be connected: the person checks the code and types the master
@@ -59,6 +107,7 @@ export component Modal inherits Rectangle {
 // the extension's window shows and the dialog never shows it.
 export component PairingDialog inherits Modal {
     in property <string> code;
+    in property <string> browser;
     // The code's characters, one per box (the dash goes between the fourth and the fifth).
     in property <[string]> code-chars;
     in property <bool> needs-password;
@@ -69,7 +118,7 @@ export component PairingDialog inherits Modal {
     focus-on-open: false;
     dismissed => { root.decided(false); }
     Text {
-        text: @tr("Connect the browser extension?");
+        text: root.browser == "" ? @tr("Connect the browser extension?") : @tr("Connect the extension in {}?", root.browser);
         font-size: Theme.title;
         color: Theme.ink;
     }
@@ -79,45 +128,9 @@ export component PairingDialog inherits Modal {
         color: Theme.graphite;
         wrap: word-wrap;
     }
-    Rectangle {
-        height: 64px;
-        accessible-role: text;
-        accessible-label: @tr("Code: {}", root.code);
-        HorizontalLayout {
-            alignment: center;
-            spacing: 6px;
-            for char[index] in root.code-chars: HorizontalLayout {
-                spacing: 6px;
-                if index == 4: VerticalLayout {
-                    alignment: center;
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    Rectangle {
-                        width: 14px;
-                        height: 3px;
-                        border-radius: 1.5px;
-                        background: Theme.graphite;
-                    }
-                }
-                Rectangle {
-                    width: 40px;
-                    height: 54px;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Theme.rule;
-                    background: Theme.field;
-                    Text {
-                        text: char;
-                        font-family: Theme.mono-font;
-                        font-size: 26px;
-                        font-weight: 600;
-                        color: Theme.ink;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-        }
+    CodeBoxes {
+        code: root.code;
+        code-chars: root.code-chars;
     }
     if root.needs-password: SecretField {
         field: 14;
@@ -310,10 +323,11 @@ export component FolderDialog inherits Modal {
     in property <int> error-code;
     in property <string> error-detail;
     in property <int> item-count;
-    // Which browsers reach its items (S18): 0 every paired one, 1 none, 2 only the one
-    // connected now (offered while one is).
+    // Which browsers reach its items (S18): 0 every paired one, 1 none, 2 a selected one.
     in-out property <int> browser;
-    in property <bool> paired;
+    in property <[string]> browsers;
+    in-out property <int> browser-choice: -1;
+    in property <bool> browser-kept;
     callback save();
     callback fetch-preview();
     callback delete();
@@ -505,14 +519,20 @@ export component FolderDialog inherits Modal {
                 vertical-alignment: center;
             }
             Hint {
-                text: @tr("Kept out, the extension never gets this folder's items: not listed, not filled, not compared. Only this browser: the extension connected now gets them, and no other, here or on another computer, even one connected again later.");
+                text: @tr("Keep this folder out of all browsers or give access to one connection. Reconnecting a browser creates a new connection and does not restore its access to the folder.");
             }
         }
         Choice {
-            options: root.paired || root.browser == 2
-                ? [@tr("Reaches its items"), @tr("Kept out"), @tr("Only this browser")]
+            options: root.browsers.length > 0 || root.browser-kept
+                ? [@tr("Reaches its items"), @tr("Kept out"), @tr("Only one browser")]
                 : [@tr("Reaches its items"), @tr("Kept out")];
             selected <=> root.browser;
+        }
+        if root.browser == 2: Dropdown {
+            label: @tr("Browser with access");
+            options: root.browsers;
+            selected <=> root.browser-choice;
+            empty-text: root.browser-kept ? @tr("Disconnected browser") : @tr("Choose a browser");
         }
     }
 
@@ -686,6 +706,215 @@ export component CliAskDialog inherits Modal {
     }
 }
 
+// An AI agent asks to connect (`vault-mcp`): its name, the program that asks and the one
+// that started it, the code its window shows, and the master password. Escape refuses.
+export component AiConnectDialog inherits Modal {
+    in property <string> name;
+    in property <string> program;
+    in property <string> parent;
+    in property <string> code;
+    in property <[string]> code-chars;
+    in property <bool> busy;
+    in property <int> error-code;
+    in property <string> error-detail;
+    callback decided(bool);
+    focus-on-open: false;
+    card-width: Math.min(root.width - 48px, 520px);
+    dismissed => { root.decided(false); }
+    Text {
+        text: @tr("Connect the AI agent “{}”?", root.name);
+        font-size: Theme.title;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    Text {
+        text: @tr("It asks to have you sign it in to sites in your browser. It never gets a password or a code, and each sign-in is asked here first. Connect it only if you just asked it to connect and it shows this same code:");
+        font-size: Theme.body;
+        color: Theme.graphite;
+        wrap: word-wrap;
+    }
+    CodeBoxes {
+        code: root.code;
+        code-chars: root.code-chars;
+    }
+    Text {
+        text: @tr("Program: {}", root.program);
+        font-size: Theme.small;
+        font-family: Theme.mono-font;
+        color: Theme.graphite;
+        wrap: char-wrap;
+    }
+    Text {
+        visible: root.parent != "";
+        height: self.visible ? self.preferred-height : 0px;
+        text: @tr("Started by: {}", root.parent);
+        font-size: Theme.small;
+        font-family: Theme.mono-font;
+        color: Theme.graphite;
+        wrap: char-wrap;
+    }
+    SecretField {
+        field: 23;
+        eye: true;
+        label: @tr("Master password");
+        icon: "key";
+        required: true;
+        error: root.error-code == 11 || root.error-code == 34;
+        accepted => { root.decided(true); }
+    }
+    if root.error-code != 0: Text {
+        text: Messages.error(root.error-code, root.error-detail);
+        font-size: Theme.small;
+        color: Theme.seal;
+        wrap: word-wrap;
+    }
+    Text {
+        text: @tr("The connection lasts 15 minutes at most, until you disconnect it in Settings → Security, or until this app closes.");
+        font-size: Theme.small;
+        color: Theme.graphite;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            QuietButton {
+                text: @tr("Refuse");
+                clicked => { root.decided(false); }
+            }
+        }
+        Button {
+            text: @tr("Connect");
+            busy-text: @tr("Checking…");
+            busy: root.busy;
+            clicked => { root.decided(true); }
+        }
+    }
+}
+
+// The connected AI agent asks to sign in on a site: which site, a login or a one-time code,
+// what it says it is for, and which of the site's logins (the person picks one). Allow asks
+// Windows Hello first (`hello`), else what the item lock takes, typed here (`check`: 0 master
+// password, 1 PIN, 2 its password). Escape denies.
+export component AiAskDialog inherits Modal {
+    in property <string> name;
+    in property <string> site;
+    in property <int> what;
+    in property <string> reason;
+    in property <[ItemRow]> logins;
+    in-out property <int> choice;
+    in property <bool> hello;
+    in property <int> check;
+    in property <int> error-code;
+    in property <string> error-detail;
+    callback decide(bool);
+    property <bool> typed: Secrets.lengths[11] > 0;
+    card-width: Math.min(root.width - 48px, 560px);
+    dismissed => { root.decide(false); }
+    Text {
+        text: root.what == 1
+            ? @tr("{} asks for the one-time code for {}", root.name, root.site)
+            : @tr("{} asks to sign in to {}", root.name, root.site);
+        font-size: Theme.title;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    if root.reason != "": Text {
+        text: @tr("It says: “{}”", root.reason);
+        font-size: Theme.body;
+        color: Theme.graphite;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.what == 1 ? @tr("The code of:") : @tr("With the login:");
+        font-size: Theme.small;
+        color: Theme.graphite;
+    }
+    VerticalLayout {
+        spacing: 4px;
+        for login[index] in root.logins: row := Rectangle {
+            property <string> label: login.subtitle == "" ? login.title : login.title + " · " + login.subtitle;
+            height: 40px;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: index == root.choice ? Theme.ink : Theme.rule;
+            background: index == root.choice ? Theme.field : touch.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: self.label;
+            touch := TouchArea {
+                clicked => { root.choice = index; }
+            }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    ItemIcon {
+                        size: 26px;
+                        icon: login.icon;
+                        has-icon: login.has-icon;
+                        initial: login.initial;
+                        tint: login.tint;
+                        glyph: login.glyph;
+                        glyph-color: login.glyph-color;
+                        glyph-bg: login.glyph-bg;
+                    }
+                }
+                Text {
+                    text: row.label;
+                    font-size: Theme.body;
+                    font-weight: index == root.choice ? 600 : 400;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+    Text {
+        text: @tr("The browser extension fills it into that site's tab and sends the form. The agent never sees it, but once signed in it can do what you can do on that site. Allow it only if you asked the agent for this.");
+        font-size: Theme.small;
+        color: Theme.graphite;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.hello ? @tr("Allowing asks for Windows Hello first.") : @tr("To allow it, confirm it's you:");
+        font-size: Theme.small;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    if !root.hello: SecretField {
+        field: 11;
+        label: root.check == 1 ? @tr("Item lock PIN") : root.check == 2 ? @tr("Item lock password") : @tr("Master password");
+        icon: root.check == 1 ? "pin" : "key";
+        error: root.error-code != 0;
+    }
+    Text {
+        text: Messages.error(root.error-code, root.error-detail);
+        visible: root.error-code != 0;
+        height: self.visible ? self.preferred-height : 0px;
+        font-size: Theme.small;
+        color: Theme.seal;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        QuietButton {
+            text: @tr("Deny");
+            outlined: true;
+            clicked => { root.decide(false); }
+        }
+        Button {
+            text: @tr("Allow once");
+            enabled: root.hello || root.typed;
+            clicked => { root.decide(true); }
+        }
+    }
+}
+
 export component ConfirmDialog inherits Modal {
     in property <string> title;
     in property <string> text;
@@ -735,6 +964,318 @@ export component ConfirmDialog inherits Modal {
         danger: root.danger;
         confirmed => { root.confirmed(); }
         cancelled => { root.cancelled(); }
+    }
+}
+
+// Password health → "Let … change these": how long the connected AI agent may change the
+// passwords picked, allowed with the master password (secret field 23).
+export component AiScopeDialog inherits Modal {
+    in property <string> name;
+    in property <int> count;
+    // 0: 1 hour, 1: 2 hours, 2: 4 hours, 3: 8 hours.
+    in-out property <int> hours;
+    in property <bool> busy;
+    in property <int> error-code;
+    in property <string> error-detail;
+    callback decided(bool);
+    card-width: 520px;
+    focus-on-open: false;
+    dismissed => { if (!root.busy) { root.decided(false); } }
+    Text {
+        text: @tr("Let {} change {n} password?" | "Let {} change {n} passwords?" % root.count, root.name);
+        font-size: Theme.title;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    Text {
+        text: @tr("For the time you choose, the agent can sign in to the selected sites. Review each new password in Vault before it is saved as pending and sent to the site. Once the site accepts it, the old password stays in the login's history. Logins behind the item lock stay out of the list. Stop it any time on Password health.");
+        font-size: Theme.body;
+        color: Theme.graphite;
+        wrap: word-wrap;
+    }
+    Choice {
+        options: [
+            @tr("{n} hour" | "{n} hours" % 1),
+            @tr("{n} hour" | "{n} hours" % 2),
+            @tr("{n} hour" | "{n} hours" % 4),
+            @tr("{n} hour" | "{n} hours" % 8),
+        ];
+        selected <=> root.hours;
+    }
+    SecretField {
+        field: 23;
+        eye: true;
+        label: @tr("Master password");
+        icon: "key";
+        required: true;
+        error: root.error-code == 11 || root.error-code == 34;
+        accepted => { root.decided(true); }
+        init => { self.focus(); }
+    }
+    DialogError { code: root.error-code; detail: root.error-detail; }
+    DialogButtons {
+        action: @tr("Allow");
+        busy: root.busy;
+        confirmed => { root.decided(true); }
+        cancelled => { root.decided(false); }
+    }
+}
+
+export component PendingSavesDialog inherits Modal {
+    in property <[PendingSaveRow]> rows;
+    in property <string> selected;
+    in property <string> password;
+    in property <bool> eye-open;
+    in property <bool> locked;
+    in property <bool> rotation;
+    in property <bool> hello;
+    in property <int> check;
+    in property <bool> busy;
+    in property <int> error-code;
+    in property <string> error-detail;
+    callback select(string);
+    callback unlock(bool);
+    callback reveal(string);
+    callback decide(bool);
+    callback close();
+    card-width: Math.min(800px, root.width - 32px);
+    dismissed => { if (!root.busy) { root.close(); } }
+    Text { text: @tr("Pending saves"); color: Theme.ink; font-size: Theme.title; }
+    Rectangle {
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.rule;
+        background: Theme.panel;
+        clip: true;
+        VerticalLayout {
+            Rectangle {
+                height: 34px;
+                background: Theme.sheet;
+                HorizontalLayout {
+                    padding-left: 12px; padding-right: 12px; spacing: 14px;
+                    for heading[i] in [@tr("Website"), @tr("Username"), @tr("Password")]: Text {
+                        text: heading;
+                        horizontal-stretch: i == 0 ? 4 : 3;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        overflow: elide;
+                        color: Theme.graphite;
+                        font-size: Theme.small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            ScrollView {
+                height: Math.min(300px, Math.max(56px, root.height - 355px), 56px * root.rows.length);
+                content-width: self.visible-width;
+                VerticalLayout {
+                    for row in root.rows: pending-row := Rectangle {
+                        height: 56px;
+                        property <bool> active: row.id == root.selected;
+                        property <bool> revealed: self.active && root.eye-open && !root.locked;
+                        background: self.active || touch.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: row.rotation ? @tr("Review password change for {} on {}", row.username, row.origin) : row.update
+                            ? @tr("Update {} on {}", row.username, row.origin)
+                            : @tr("Save {} on {}", row.username, row.origin);
+                        accessible-action-default => { if (!root.busy) { root.select(row.id); } }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.rule; }
+                        touch := TouchArea {
+                            enabled: !root.busy;
+                            mouse-cursor: pointer;
+                            clicked => { root.select(row.id); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 12px; padding-right: 12px; spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 9px;
+                                horizontal-stretch: 4; min-width: 0px; preferred-width: 0px;
+                                VerticalLayout {
+                                    alignment: center; horizontal-stretch: 0;
+                                    ItemIcon {
+                                        kind: 0;
+                                        size: 28px;
+                                        icon: row.site-icon;
+                                        has-icon: row.has-site-icon;
+                                        initial: row.site-initial;
+                                        tint: row.site-tint;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center; horizontal-stretch: 1;
+                                    Text { text: row.origin; color: Theme.ink; font-size: Theme.body; overflow: elide; }
+                                    Text {
+                                        text: row.rotation ? @tr("Change") : row.update ? @tr("Update") : @tr("Save");
+                                        color: Theme.graphite; font-size: Theme.small; overflow: elide;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: row.username; color: Theme.ink; font-size: Theme.body; overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 3; min-width: 0px; preferred-width: 0px;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                horizontal-stretch: 3; min-width: 0px; preferred-width: 0px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    clip: true;
+                                    accessible-role: text;
+                                    accessible-label: @tr("Pending password");
+                                    if !pending-row.revealed: Text {
+                                        text: "••••••••"; color: Theme.graphite; vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if pending-row.revealed: ScrollView {
+                                        content-width: Math.max(self.visible-width, plain.preferred-width);
+                                        content-height: self.visible-height;
+                                        plain := ShownText {
+                                            width: self.preferred-width;
+                                            height: self.min-height;
+                                            y: (parent.height - self.height) / 2;
+                                            wrap: false;
+                                            text: root.password;
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center; horizontal-stretch: 0;
+                                    EyeButton {
+                                        open: pending-row.revealed;
+                                        clicked => { if (!root.busy) { root.reveal(row.id); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.selected != "" && root.locked: VerticalLayout {
+        spacing: 6px;
+        SecretField {
+            field: 11;
+            label: root.check == 1 ? @tr("Item lock PIN") : root.check == 2 ? @tr("Item lock password") : @tr("Master password");
+            accepted => { root.unlock(false); }
+        }
+        HorizontalLayout {
+            alignment: start; spacing: 8px;
+            QuietButton { text: @tr("Unlock"); outlined: true; clicked => { root.unlock(false); } }
+            if root.hello: QuietButton { text: @tr("Use Windows Hello"); outlined: true; clicked => { root.unlock(true); } }
+        }
+    }
+    DialogError { code: root.error-code; detail: root.error-detail; }
+    HorizontalLayout {
+        spacing: 8px; alignment: end;
+        QuietButton { text: @tr("Close"); clicked => { if (!root.busy) { root.close(); } } }
+        if root.selected != "" && !root.rotation: QuietButton {
+            text: @tr("Discard");
+            clicked => { if (!root.busy) { root.decide(false); } }
+        }
+        if root.selected != "" && !root.locked: Button {
+            text: root.rotation ? @tr("Review in item") : @tr("Approve");
+            clicked => { if (!root.busy) { root.decide(true); } }
+        }
+    }
+}
+
+export component AgentPasswordDialog inherits Modal {
+    in property <string> agent;
+    in property <string> site;
+    in property <string> login;
+    in property <bool> change;
+    in-out property <int> mode;
+    in-out property <int> length;
+    in-out property <int> words;
+    in-out property <bool> lowercase;
+    in-out property <bool> uppercase;
+    in-out property <bool> digits;
+    in-out property <bool> symbols;
+    in-out property <bool> avoid-ambiguous;
+    in-out property <int> word-case;
+    in-out property <bool> number;
+    in-out property <string> separator;
+    in property <StrengthEstimate> strength;
+    in property <int> error-code;
+    in property <string> error-detail;
+    callback regenerate();
+    callback decided(bool);
+    property <bool> options-open: true;
+    card-width: Math.min(684px, root.width - 32px);
+    dismissed => { root.decided(false); }
+    Text {
+        text: root.change ? @tr("Review password change") : @tr("Generate a password");
+        color: Theme.ink; font-size: Theme.title;
+    }
+    Text {
+        text: @tr("{} requested a password for {}.", root.agent, root.site);
+        color: Theme.graphite; wrap: word-wrap;
+    }
+    if root.login != "": Text { text: root.login; color: Theme.ink; overflow: elide; }
+    HorizontalLayout {
+        spacing: 8px;
+        SecretField {
+            horizontal-stretch: 1;
+            field: 25;
+            label: @tr("New password");
+            eye: true;
+        }
+        VerticalLayout {
+            alignment: end;
+            IconButton {
+                icon: "refresh";
+                label: @tr("Generate another password");
+                tint: Theme.accent-stroke;
+                clicked => { root.regenerate(); }
+            }
+        }
+    }
+    if root.options-open: QuickGenerator {
+        mode <=> root.mode;
+        length <=> root.length;
+        words <=> root.words;
+        lowercase <=> root.lowercase;
+        uppercase <=> root.uppercase;
+        digits <=> root.digits;
+        symbols <=> root.symbols;
+        avoid-ambiguous <=> root.avoid-ambiguous;
+        word-case <=> root.word-case;
+        number <=> root.number;
+        separator <=> root.separator;
+        changed => { root.regenerate(); }
+        close => { root.options-open = false; }
+    }
+    if !root.options-open: HorizontalLayout {
+        alignment: start;
+        QuietButton {
+            text: @tr("Generator options");
+            icon: "gear";
+            clicked => { root.options-open = true; }
+        }
+    }
+    if root.strength.bits > 0: StrengthMeter {
+        compact: true;
+        bits: root.strength.bits;
+        crack-unit: root.strength.crack-unit;
+        crack-amount: root.strength.crack-amount;
+        weakness: root.strength.weakness;
+    }
+    Text {
+        text: root.change
+            ? @tr("Vault saves the approved password as pending before the extension submits it.")
+            : @tr("The extension fills the approved password. You submit the page.");
+        color: Theme.graphite; font-size: Theme.small; wrap: word-wrap;
+    }
+    DialogError { code: root.error-code; detail: root.error-detail; }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        QuietButton { text: @tr("Deny"); clicked => { root.decided(false); } }
+        Button {
+            text: root.change ? @tr("Approve change") : @tr("Approve fill");
+            clicked => { root.decided(true); }
+        }
     }
 }
 
@@ -870,7 +1411,7 @@ export component ItemLockDialog inherits Modal {
         text: (root.check == 0 ? @tr("The master password is asked before a locked item's secrets show. Nothing extra is encrypted.")
                 : root.check == 1 ? @tr("A PIN opens locked items, and their secrets are encrypted with a key only it opens. Forget both it and your master password, and they can't be recovered.")
                 : @tr("A password of its own opens locked items, and their secrets are encrypted with a key only it opens. Forget both it and your master password, and they can't be recovered."))
-            + " " + (root.all ? @tr("Every item is locked.") : @tr("Only items marked “Lock this item's secrets” are locked."));
+            + " " + (root.all ? @tr("Secrets in every item require verification.") : @tr("Items marked “Lock this item” require verification before their details open."));
         font-size: Theme.body;
         color: Theme.graphite;
         wrap: word-wrap;
@@ -1045,8 +1586,8 @@ export component ExportDialog inherits Modal {
     card-width: 520px;
     focus-on-open: false;
     dismissed => { if (!root.busy) { root.cancelled(); } }
+    // JSON and CSV alike hold every item's password (a note's, a card's PIN, an SSH key).
     Text {
-        // JSON and CSV alike hold every item's password (a note's, a card's PIN, an SSH key).
         text: root.format == 3 ? @tr("Save a protected export?")
             : root.format == 4 ? @tr("Save a KeePass database?")
             : @tr("Export every password unencrypted?");
@@ -1194,14 +1735,17 @@ export component WebDavDialog inherits Modal {
     }
 }
 
-// Settings → Sync → Add a backup server: its address and an invite from it.
+// Settings → Sync → Add a backup server: paste or scan its invitation, or type the fields.
 export component BackupServerDialog inherits Modal {
     in-out property <string> address;
+    in-out property <string> pin;
     in-out property <string> invite;
     in property <bool> busy;
     in property <string> problem;
     callback confirmed();
     callback cancelled();
+    callback link-edited(string);
+    callback read-qr();
     card-width: 560px;
     focus-on-open: false;
     dismissed => { if (!root.busy) { root.cancelled(); } }
@@ -1211,26 +1755,43 @@ export component BackupServerDialog inherits Modal {
         color: Theme.ink;
     }
     Text {
-        text: @tr("A second server keeps a copy too. While the main one is down the vault syncs through it, and the main one catches up as soon as it is back. On the backup server run vault-server invite, then give its address and the invite here.");
+        text: @tr("Paste the backup server's vaultsync: link, read its QR code, or type the details below.");
         font-size: Theme.body;
         color: Theme.graphite;
         wrap: word-wrap;
     }
     LineField {
-        label: @tr("Backup server address");
+        label: @tr("Backup server address or vaultsync: link");
         icon: "server";
         placeholder: "https://backup.your-network.ts.net";
         text <=> root.address;
-        hint: @tr("Where the second vault-server answers: https://, http:// with a Tailscale address (100.x.y.z), or the address vault-server serve --tls printed, with its #pin= part.");
+        edited(text) => { root.link-edited(text); }
         init => { self.focus(); }
     }
     LineField {
-        label: @tr("Invite");
+        label: @tr("Certificate pin (only for the server's own HTTPS)");
+        icon: "lock";
+        mono: true;
+        text <=> root.pin;
+    }
+    LineField {
+        label: @tr("Invite or vaultsync: link");
         icon: "qr";
         mono: true;
         text <=> root.invite;
+        edited(text) => { root.link-edited(text); }
         hint: @tr("The 32 letters and digits from vault-server invite on the backup server, or a vaultsync: line from it. It works once, and it doesn't open the vault.");
         accepted => { root.confirmed(); }
+    }
+    HorizontalLayout {
+        alignment: start;
+        QuietButton {
+            outlined: true;
+            icon: "qr";
+            text: @tr("From a QR picture…");
+            enabled: !root.busy;
+            clicked => { root.read-qr(); }
+        }
     }
     DialogError { words: root.problem; }
     DialogButtons {

@@ -122,10 +122,10 @@ fn main() -> anyhow::Result<()> {
     // Windows locking the session, switching user, signing out or going to sleep locks the
     // vault (Settings → Security). The watching thread waits for the lock, up to a second and
     // a half, before Windows hears back: a suspend is given about two seconds.
-    vault_platform::session_watch::watch(|_| {
+    vault_platform::session_watch::watch(|event| {
         let (done, locked) = std::sync::mpsc::channel();
         let asked = slint::invoke_from_event_loop(move || {
-            Controller::windows_session_ended();
+            Controller::windows_session_ended(event);
             let _ = done.send(());
         });
         if asked.is_ok() {
@@ -158,19 +158,10 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // The native window exists once the event loop runs.
+    // The native window exists once the event loop runs. Leave the undecorated shadow
+    // disabled because winit reserves a visible one-pixel strip above the title bar for it.
     let weak = app.as_weak();
     slint::Timer::single_shot(Duration::from_millis(120), move || {
-        // The window draws its own title bar (no frame of the system's): it keeps the
-        // system's shadow all the same.
-        #[cfg(windows)]
-        if let Some(app) = weak.upgrade() {
-            use slint::winit_030::{
-                WinitWindowAccessor, winit::platform::windows::WindowExtWindows,
-            };
-            app.window()
-                .with_winit_window(|window| window.set_undecorated_shadow(true));
-        }
         // Exactly "1": an empty or stray value left in the environment keeps the protection.
         if std::env::var_os("VAULT_ALLOW_CAPTURE").is_some_and(|value| value == "1") {
             return;

@@ -1,7 +1,7 @@
 //! Headless tests for what the review of the 2026-11-25 audit fixes found: results of
 //! background jobs bound to the vault and session they were started for, the tray's lock, an
 //! item lock changed on another device, what the browser is told about writes, and filling
-//! while locked after the upgrade.
+//! while locked (from memory only, U99).
 
 use std::{
     cell::Cell,
@@ -693,52 +693,423 @@ fn a_browser_change_that_also_seals_a_login_is_written_once() {
     assert_eq!(shop.password, "new-shop-pw");
 }
 
-// ---- PM-03: filling while locked after the upgrade ----
+// ---- U99: filling while locked, from memory only ----
 
+/// What earlier versions kept for filling while locked, on disk.
+fn old_fill_files(id: &str) -> [PathBuf; 2] {
+    let dir = paths::app_dir().unwrap();
+    [
+        dir.join(format!("browser-locked-v2-{id}.bin")),
+        dir.join(format!("browser-locked-{id}.bin")),
+    ]
+}
+
+/// Filling while the vault is locked comes from the app's memory: nothing on disk (the files
+/// of earlier versions are deleted when the vault opens), Windows Hello asked as the person's
+/// presence for each password, a login behind the item lock never with Windows Hello's
+/// quick unlock key alone (its PIN has no Windows Hello here), and nothing after Windows
+/// sleeps or the app starts again, until the vault is opened.
+#[cfg(windows)]
 #[test]
-fn filling_while_locked_is_made_again_after_the_upgrade() {
+fn filling_while_locked_lives_in_memory_and_ends_with_sleep_and_restarts() {
+    use serde_json::{Value, json};
+    use std::sync::atomic::Ordering;
+    use vault_platform::session_watch::SessionEvent;
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let _turn = app_home(&home);
-    let (path, _, _forget) = vault_file(dir.path(), "f.vault", &[("Shop", "shop-pw")], |_| {});
+    let (path, _, _forget) = vault_file(
+        dir.path(),
+        "f.vault",
+        &[("Shop", "shop-pw"), ("Bank", "bank-pw")],
+        |vault| {
+            // The bank behind the item lock (a PIN, no Windows Hello for it here).
+            let bank = vault
+                .item_ids()
+                .find(|id| vault.get_item(id).unwrap().title == "Bank")
+                .unwrap();
+            let mut item = vault.get_item(&bank).unwrap();
+            item.reprompt = true;
+            vault.update_item(&bank, &item).unwrap();
+            vault
+                .set_item_guard(false, GuardCheck::Pin, Some("4821"), Some(PASSWORD))
+                .unwrap();
+        },
+    );
+    let id = Vault::inspect(&std::fs::read(&path).unwrap())
+        .unwrap()
+        .id_hex;
+    // What an earlier version left: deleted when the vault opens.
+    std::fs::create_dir_all(paths::app_dir().unwrap()).unwrap();
+    for old in old_fill_files(&id) {
+        std::fs::write(&old, b"earlier version").unwrap();
+    }
     let hello = Arc::new(FakeHello::default());
-    let (app, _controller) = open_app(&path, Some(hello));
+    let (app, controller) = open_app(&path, Some(hello.clone()));
+    for old in old_fill_files(&id) {
+        assert!(!old.exists(), "{} removed", old.display());
+    }
     app.set_browser_extension(true);
+    app.set_browser_check_certificates(false);
     app.invoke_settings_changed();
-    // The item lock with Windows Hello: filling while locked is made with it.
-    app.invoke_open_settings();
-    app.set_guard_check(1);
-    app.set_guard_all(true);
-    app.set_guard_hello(true);
-    type_into(&app, GUARD_NEW, "4821");
-    type_into(&app, GUARD_CURRENT, PASSWORD);
-    app.invoke_save_guard();
-    assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
-    let id = app.get_vault_id().to_string();
-    let app_dir = paths::app_dir().unwrap();
-    let index = app_dir.join(format!("browser-locked-v2-{id}.bin"));
-    assert!(index.exists());
+    // Windows Hello to unlock the vault (no item lock key: the PIN has none here).
+    app.set_quick_unlock_on(true);
+    app.invoke_quick_unlock_toggled(true);
+    assert!(app.get_quick_unlock_on());
+    let extension = Extension::pair(&controller, &app);
+    let ask = |request: Value| -> Value {
+        serde_json::from_str(&extension.ask(&request.to_string())).unwrap()
+    };
+    let listed = ask(json!({"type": "logins", "url": "https://shop.example/login"}));
+    let shop = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let listed = ask(json!({"type": "logins", "url": "https://bank.example/login"}));
+    let bank = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let fill = |url: &str, login: &str| {
+        ask(json!({"type": "fill", "url": url, "id": login, "hello": true}))
+    };
 
-    // What the upgrade finds: only the file of the earlier version.
-    std::fs::remove_file(&index).unwrap();
-    let _ = std::fs::remove_file(index.with_extension("bin.bak"));
-    let legacy = app_dir.join(format!("browser-locked-{id}.bin"));
-    std::fs::write(&legacy, b"earlier version").unwrap();
+    app.invoke_lock();
+    assert_eq!(app.get_screen(), Screen::Unlock);
+    // Nothing for filling while locked is on disk.
+    let files: Vec<String> = std::fs::read_dir(paths::app_dir().unwrap())
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    assert!(
+        files.iter().all(|name| !name.starts_with("browser-locked")),
+        "{files:?}"
+    );
+    let listed = controller.locked_fill_listed().expect("kept in memory");
+    assert!(listed.contains(&("Shop".to_owned(), true)));
+    assert!(
+        listed.contains(&("Bank".to_owned(), false)),
+        "behind the item lock, which has no Windows Hello here"
+    );
+
+    // A login outside the item lock: one Windows Hello, one password.
+    let prompts = hello.prompts.load(Ordering::SeqCst);
+    let named = controller.hello_asked().len();
+    let filled = fill("https://shop.example/login", &shop);
+    assert_eq!(filled["password"], "shop-pw", "{filled}");
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), prompts + 1);
+    // U99 5 (F6): only a successful Windows Hello fill posts the notification.
+    let asked = controller.hello_asked();
+    assert_eq!(asked.len(), named + 1);
+    let (what, title, _, site) = asked.last().unwrap();
+    assert_eq!(
+        (*what, title.as_str(), site.as_str()),
+        (0, "Shop", "shop.example")
+    );
+    // Another site's page: refused, and Windows Hello isn't asked.
+    let other = fill("https://shop.example.evil.example/", &shop);
+    assert_eq!(other["code"], "no_match");
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), prompts + 1);
+    // Behind the item lock: never with the quick unlock key (before, it opened it), and no
+    // prompt comes up for it.
+    let refused = fill("https://bank.example/login", &bank);
+    assert_eq!(refused["code"], "item_locked", "{refused}");
+    assert_eq!(refused["check"], "app");
+    assert!(!refused.to_string().contains("bank-pw"));
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), prompts + 1);
+    // No prompt, nothing named either.
+    assert_eq!(controller.hello_asked().len(), named + 1);
+    // Windows Hello closed: nothing.
+    hello.cancel.store(true, Ordering::SeqCst);
+    assert_eq!(fill("https://shop.example/", &shop)["code"], "item_locked");
+    assert_eq!(
+        controller.hello_asked().len(),
+        named + 1,
+        "no notice on cancel"
+    );
+    hello.cancel.store(false, Ordering::SeqCst);
+
+    // Windows goes to sleep: what is filled from goes, like the vault's keys.
+    controller.session_event(SessionEvent::Suspending);
+    assert!(controller.locked_fill_listed().is_none());
+    let prompts = hello.prompts.load(Ordering::SeqCst);
+    assert_eq!(fill("https://shop.example/", &shop)["code"], "locked");
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), prompts, "no prompt");
+    // Opened again (Windows Hello works in this run), it is back once the vault locks.
+    app.invoke_quick_unlock();
+    assert_eq!(
+        app.get_screen(),
+        Screen::Vault,
+        "{}",
+        app.get_error_detail()
+    );
+    // U99 3: the unlock names what the browser was given while locked (the shop's password,
+    // the refusals not), until the person says it was them.
+    assert_eq!(app.get_locked_fills_state(), 1);
+    assert_eq!(app.get_locked_fills_total(), 1);
+    assert_eq!(app.get_locked_fills().row_data(0).unwrap().title, "Shop");
+    app.invoke_locked_fills_mine();
+    assert_eq!(app.get_locked_fills_state(), 0);
+    app.invoke_lock();
+    assert_eq!(fill("https://shop.example/", &shop)["password"], "shop-pw");
+
+    // The app starts again: nothing until the vault is opened, and Windows Hello waits for
+    // the master password first.
+    controller.start_again();
+    let prompts = hello.prompts.load(Ordering::SeqCst);
+    assert_eq!(fill("https://shop.example/", &shop)["code"], "locked");
+    app.invoke_quick_unlock();
+    assert_eq!(app.get_error_code(), 142);
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), prompts, "no prompt");
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    app.invoke_lock();
+    assert_eq!(fill("https://shop.example/", &shop)["password"], "shop-pw");
+
+    // The master password session ends with the vault open: dropped, and the lock that comes
+    // with it doesn't take it again.
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    controller.end_master_session_for_test();
+    assert_eq!(app.get_screen(), Screen::Unlock);
+    assert!(controller.locked_fill_listed().is_none());
+    assert_eq!(fill("https://shop.example/", &shop)["code"], "locked");
+
+    // Turned off in Settings (with the vault open): dropped at once.
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    app.invoke_open_settings();
+    app.set_browser_locked_fill(false);
+    app.invoke_settings_changed();
+    assert!(controller.locked_fill_listed().is_none());
+    app.invoke_lock();
+    assert_eq!(fill("https://shop.example/", &shop)["code"], "locked");
+}
+
+/// U99 3 (F6, security review 2026-12-02): a fill made while locked that the person didn't
+/// make (a program with the extension's copied connection key, whose Windows Hello prompt they
+/// passed) is named at the next unlock; "Wasn't me" removes every browser connection, so that
+/// key gets nothing more, and says so in the security log.
+#[cfg(windows)]
+#[test]
+fn fills_made_while_locked_are_named_at_the_unlock_and_can_be_disowned() {
+    use serde_json::{Value, json};
+    use vault_platform::security_log::{Line, SecurityLog, kind};
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let (path, key, _forget) = vault_file(dir.path(), "w.vault", &[("Shop", "shop-pw")], |_| {});
+    let hello = Arc::new(FakeHello::default());
+    let (app, controller) = open_app(&path, Some(hello));
+    app.set_browser_extension(true);
+    app.set_browser_check_certificates(false);
+    app.invoke_settings_changed();
+    app.set_quick_unlock_on(true);
+    app.invoke_quick_unlock_toggled(true);
+    let extension = Extension::pair(&controller, &app);
+    let ask = |request: Value| -> Value {
+        serde_json::from_str(&extension.ask(&request.to_string())).unwrap_or(Value::Null)
+    };
+    let listed = ask(json!({"type": "logins", "url": "https://shop.example/login"}));
+    let shop = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let fill = || {
+        ask(json!({"type": "fill", "url": "https://shop.example/login", "id": shop, "hello": true}))
+    };
+    // Nothing was filled while locked before this run's first unlock: no card.
+    assert_eq!(app.get_locked_fills_state(), 0);
+
+    app.invoke_lock();
+    assert_eq!(fill()["password"], "shop-pw");
+    assert_eq!(fill()["password"], "shop-pw");
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    assert_eq!(app.get_locked_fills_state(), 1);
+    assert_eq!(app.get_locked_fills_total(), 2);
+    assert_eq!(app.get_locked_fills_logins(), "Shop");
+    let line = app.get_locked_fills().row_data(0).unwrap();
+    assert_eq!(
+        (line.title.as_str(), line.site.as_str()),
+        ("Shop", "shop.example")
+    );
+
+    // "Wasn't me": every browser connection goes, and the copied key gets nothing more.
+    app.invoke_locked_fills_not_mine();
+    assert_eq!(app.get_locked_fills_state(), 2);
+    assert!(!app.get_browser_paired());
+    assert!(fill()["password"].is_null());
+    app.invoke_lock();
+    assert!(fill()["password"].is_null(), "nor while locked");
+    // Said in the security log, and the next unlock has nothing new to name.
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_locked_fills_state(), 0);
+    let vault = open_file(&path, &key);
+    let id = vault.id_hex();
+    let disowned = SecurityLog::for_vault(&id)
+        .unwrap()
+        .read(&vault)
+        .unwrap()
+        .into_iter()
+        .any(|line| {
+            matches!(line, Line::Event(event)
+                if event.kind == kind::LOCKED_FILLS_DISOWNED && event.detail == "2")
+        });
+    assert!(disowned);
+}
+
+/// F5 (security review 2026-12-02): any program of the person's can write the drop file of
+/// logins saved while locked. What it writes there changes no login (an entry without the
+/// app's tag is a login of its own at most), a public key it puts there is never sealed to,
+/// and after the app starts again nothing is kept until the vault is opened.
+#[cfg(windows)]
+#[test]
+fn what_another_program_writes_into_the_drop_box_changes_no_login() {
+    use serde::{Deserialize, Serialize};
+    use serde_json::{Value, json};
+    use vault_core::drop_box::{self, DropBoxKey};
+    /// The drop file as the app writes it (`controller/drop_box.rs`), to tamper with it.
+    #[derive(Serialize, Deserialize)]
+    struct File {
+        public_key: [u8; 32],
+        sealed_key: Vec<u8>,
+        sealed_tag: Vec<u8>,
+        entries: Vec<(Vec<u8>, Option<[u8; 32]>)>,
+    }
+    /// A login as an entry without a tag holds it.
+    #[derive(Serialize)]
+    struct Login<'a> {
+        url: &'a str,
+        title: &'a str,
+        username: &'a str,
+        password: &'a str,
+    }
+    const MAGIC: &[u8] = b"VDROP\x00\x02\x00";
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let (path, key, _forget) = vault_file(dir.path(), "d.vault", &[("Shop", "shop-pw")], |_| {});
+    let id = Vault::inspect(&std::fs::read(&path).unwrap())
+        .unwrap()
+        .id_hex;
+    let (app, controller) = open_app(&path, None);
+    app.set_browser_extension(true);
+    app.set_browser_check_certificates(false);
+    app.invoke_settings_changed();
+    let extension = Extension::pair(&controller, &app);
+    // The drop box is made at an unlock with the extension on.
     app.invoke_lock();
     type_into(&app, MASTER, PASSWORD);
     app.invoke_unlock();
     assert_eq!(app.get_screen(), Screen::Vault);
-    assert!(!legacy.exists(), "removed");
+    app.invoke_lock();
+    let drop_path = paths::app_dir()
+        .unwrap()
+        .join(format!("browser-drop-{id}.bin"));
+    let read = || -> File {
+        let bytes = std::fs::read(&drop_path).unwrap();
+        postcard::from_bytes(bytes.strip_prefix(MAGIC).expect("the tagged layout")).unwrap()
+    };
+    let write = |file: &File| {
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(postcard::to_allocvec(file).unwrap());
+        std::fs::write(&drop_path, bytes).unwrap();
+    };
+    let save = |url: &str, password: &str| -> Value {
+        serde_json::from_str(
+            &extension.ask(
+                &json!({"type": "save", "url": url, "username": "me", "password": password})
+                    .to_string(),
+            ),
+        )
+        .unwrap()
+    };
+
+    // Saved from the browser while locked: sealed and tagged.
+    let saved = save("https://new.example/signup", "new-pw");
+    assert_eq!(saved["queued"], true, "{saved}");
+    let file = read();
+    assert_eq!(file.entries.len(), 1);
+    assert!(file.entries[0].1.is_some(), "tagged");
+    let public_key = file.public_key;
+
+    // Another program writes the file: a new password for the shop's login (the drop box's
+    // public key is right there), and a public key of its own.
+    let forged = drop_box::seal_entry(
+        &public_key,
+        &id,
+        &postcard::to_allocvec(&Login {
+            url: "https://shop.example",
+            title: "Shop",
+            username: "me",
+            password: "forged-pw",
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let theirs = DropBoxKey::generate().unwrap();
+    let mut file = read();
+    file.entries.push((forged, None));
+    file.public_key = theirs.public_key();
+    write(&file);
+    // The next save is sealed to the vault's key, not theirs.
+    let saved = save("https://other.example/signup", "other-pw");
+    assert_eq!(saved["queued"], true, "{saved}");
+    let file = read();
     assert_eq!(
-        app.get_notice_code(),
-        83,
-        "the person is told it needs Windows Hello once"
+        file.public_key, public_key,
+        "the vault's own public key again"
     );
-    assert!(!index.exists());
-    // The next Windows Hello answer for the item lock makes it again.
-    select(&app, "Shop");
-    app.invoke_unlock_item_hello();
-    assert!(!app.get_detail_locked());
-    assert!(index.exists(), "made again");
+    assert_eq!(file.entries.len(), 3);
+    let vault = open_file(&path, &key);
+    assert!(theirs.open_entry(&vault, &file.entries[2].0).is_err());
+
+    // Opened: the browser's two logins are in, the shop's keeps its password, and what the
+    // other program wrote is a login of its own.
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    let vault = open_file(&path, &key);
+    let items: Vec<ItemData> = vault
+        .item_ids()
+        .map(|id| vault.get_item(&id).unwrap())
+        .collect();
+    let shop = items
+        .iter()
+        .find(|item| item.password == "shop-pw")
+        .expect("the shop's login, unchanged");
+    assert!(shop.password_history.is_empty());
+    for password in ["new-pw", "other-pw", "forged-pw"] {
+        assert!(
+            items.iter().any(|item| item.password == password),
+            "{password}"
+        );
+    }
+    assert_eq!(items.len(), 4);
+    assert!(read().entries.is_empty());
+    // Said to the person, and a line in the security log: one entry Vault didn't write.
+    assert_eq!(app.get_notice_code(), 315);
+    assert_eq!(app.get_notice_arg(), "1");
+    let log = vault_platform::security_log::SecurityLog::for_vault(&id).unwrap();
+    let foreign: Vec<String> = log
+        .read(&vault)
+        .unwrap()
+        .into_iter()
+        .filter_map(|line| match line {
+            vault_platform::security_log::Line::Event(event)
+                if event.kind == vault_platform::security_log::kind::DROP_FOREIGN =>
+            {
+                Some(event.detail)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        foreign,
+        ["1"],
+        "only the entry, the file holds the app's keys again"
+    );
+
+    // The app starts again: nothing is kept while locked until the vault is opened.
+    app.invoke_lock();
+    controller.start_again();
+    let refused = save("https://late.example/signup", "late-pw");
+    assert_eq!(refused["code"], "locked", "{refused}");
+    assert!(read().entries.is_empty());
 }

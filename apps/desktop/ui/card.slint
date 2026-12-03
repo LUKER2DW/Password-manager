@@ -10,6 +10,7 @@ export component MiniCardFace inherits Rectangle {
     in property <string> tail;
     in property <string> expiry;
     in property <bool> expired;
+    in property <bool> expiring;
     in property <string> title;
     width: 150px;
     height: 94px;
@@ -62,7 +63,7 @@ export component MiniCardFace inherits Rectangle {
         text: root.expiry;
         font-family: Theme.mono-font;
         font-size: 10px;
-        color: root.expired ? #FFB0A8 : #FFFFFFB0;
+        color: root.expired ? #FFB0A8 : root.expiring ? #F1D275 : #FFFFFFB0;
     }
 }
 
@@ -75,6 +76,7 @@ export component CardFace inherits Rectangle {
     in property <string> name;
     in property <string> expiry;
     in property <bool> expired;
+    in property <bool> expiring;
     in property <string> cvv;
     in property <bool> back;
     // 0 the front, 1 the back; the card turns about its upright axis.
@@ -193,7 +195,7 @@ export component CardFace inherits Rectangle {
                 text: root.expiry;
                 font-family: Theme.mono-font;
                 font-size: 13px;
-                color: root.expired ? #FFB0A8 : #FFFFFF;
+                color: root.expired ? #FFB0A8 : root.expiring ? #F1D275 : #FFFFFF;
             }
         }
 

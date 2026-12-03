@@ -10,7 +10,7 @@
 # each must carry a valid Authenticode signature whose signer is the SignPath Foundation
 # (docs/CODE_SIGNING.md): the release turns it on once its programs are signed there.
 #
-#   apps/desktop/check-exe.ps1 -Exe target/release/vault-desktop.exe, target/release/vault.exe
+#   apps/desktop/check-exe.ps1 -Exe target/release/vault-desktop.exe, target/release/vault.exe, target/release/vault-mcp.exe
 #   apps/desktop/check-exe.ps1 -Exe vault-desktop.exe -Version 0.5.0 -Authenticode
 param(
     [Parameter(Mandatory)][string[]]$Exe,

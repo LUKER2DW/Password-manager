@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch, Secrets, Gesture, Clip, ShownChar } from "theme.slint";
 import { Glyph, IconLook, FieldColors, FolderLook } from "icons.slint";
-import { FolderRow } from "model.slint";
+import { EditField, FolderRow, Messages } from "model.slint";
 
 // The app's logo: a safe with a dial (the SVGs in brand/). `small` is the version
 // redrawn for 16–48 px (thicker rim, bigger knob, no rivets); the full one reads from about 64 px.
@@ -913,6 +913,7 @@ export component KeyCells inherits Rectangle {
 // Kept out of the accessibility tree: the row around it says what it is.
 export component ShownText inherits Rectangle {
     in property <string> text;
+    in property <bool> mark-spaces: true;
     in property <length> font-size: Theme.body;
     in property <bool> wrap: true;
     in property <length> shift: 0px;
@@ -938,7 +939,7 @@ export component ShownText inherits Rectangle {
         height: root.line;
         background: self.picked ? Theme.marker : transparent;
         Text {
-            text: c.kind == 3 ? "␣" : c.text;
+            text: c.kind == 3 && root.mark-spaces ? "␣" : c.text;
             font-family: Theme.mono-font;
             font-size: root.font-size;
             color: parent.picked ? Theme.on-marker
@@ -1962,6 +1963,33 @@ export component IconButton inherits Rectangle {
                 return accept;
             }
             reject
+        }
+    }
+}
+
+// A compact part of both identity editors. Only fields with values need a choice.
+export component IdentityVisibility inherits VerticalLayout {
+    in property <[EditField]> fields;
+    in property <[bool]> concealed;
+    in property <bool> documents-br;
+    callback changed(int, bool);
+    property <bool> expanded: false;
+    spacing: 4px;
+    HorizontalLayout {
+        alignment: start;
+        QuietButton {
+            text: @tr("Fields to hide on the item page");
+            icon: root.expanded ? "chevron-down" : "chevron-right";
+            clicked => { root.expanded = !root.expanded; }
+        }
+    }
+    if root.expanded: VerticalLayout {
+        for field[i] in root.fields: VerticalLayout {
+            if field.length > 0 || field.value != "": Check {
+                text: Messages.identity-label(i, root.documents-br);
+                checked: root.concealed[i];
+                toggled(on) => { root.changed(i, on); }
+            }
         }
     }
 }

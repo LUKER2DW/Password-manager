@@ -31,6 +31,8 @@ impl Controller {
     /// Every secret shown in clear hidden, every field's eye closed (what was typed stays).
     pub(super) fn hide_shown_secrets(&self) {
         self.conceal();
+        self.hide_pending_save_password();
+        self.hide_editor_setup();
         for index in 0..field::COUNT {
             if self.showing.row_data(index).unwrap_or(false) {
                 self.showing.set_row_data(index, false);
@@ -80,6 +82,7 @@ impl Controller {
             || app.get_revealed_version() >= 0
             || !app.get_editor_password_shown().is_empty()
             || app.get_ed_ssh_private_open()
+            || app.get_pending_save_eye()
             || !app.get_kit_secret_key().is_empty()
             || self.state.borrow().codes_shown.is_some()
             || self.state.borrow().generated_shown.is_some();

@@ -1,10 +1,11 @@
 //! QR codes read from a picture file (Authenticator → From a QR picture…) or a picture pasted
 //! from the clipboard (Paste a QR picture, Ctrl+V): a screenshot of a site's two-step sign-in
-//! code, or another authenticator app's transfer code.
+//! code, another authenticator app's transfer code, or a backup sync server's invitation.
 //!
 //! The picture is decoded by the `image` crate within limits (a picture that claims to be
 //! huge is refused before its pixels are read) and its codes found by `rqrr`.
 
+use std::{io::Read as _, path::Path};
 use zeroize::Zeroizing;
 
 /// The largest picture file read, and the most pixels on a side.
@@ -23,6 +24,19 @@ pub enum Problem {
 /// The `otpauth://` or `otpauth-migration://` text of the first QR code in the picture that
 /// holds one.
 pub fn key_in_picture(bytes: &[u8]) -> Result<Zeroizing<String>, Problem> {
+    text_in_picture(bytes, is_otp)
+}
+
+/// The invite line in a picture file. Read at most the image size limit plus one byte.
+pub fn invite_in_file(path: &Path) -> Result<Zeroizing<String>, Problem> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|err| Problem::Unreadable(err.to_string()))?;
+    text_in_picture(&bytes, |text| text.starts_with("vaultsync:"))
+}
+
+fn text_in_picture(bytes: &[u8], accepts: fn(&str) -> bool) -> Result<Zeroizing<String>, Problem> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(Problem::Unreadable("the file is larger than 20 MB".into()));
     }
@@ -37,7 +51,7 @@ pub fn key_in_picture(bytes: &[u8]) -> Result<Zeroizing<String>, Problem> {
     let picture = reader
         .decode()
         .map_err(|err| Problem::Unreadable(err.to_string()))?;
-    key_in_grey(&picture.to_luma8())
+    text_in_grey(&picture.to_luma8(), accepts)
 }
 
 /// [`key_in_picture`] for a picture already in pixels: `rgba` holds 4 bytes per pixel, row by
@@ -66,7 +80,7 @@ pub fn key_in_pixels(
         let luma = (299 * r + 587 * g + 114 * b) / 1000;
         image::Luma([((luma * alpha + 255 * (255 - alpha)) / 255) as u8])
     });
-    key_in_grey(&grey)
+    text_in_grey(&grey, is_otp)
 }
 
 /// The largest side a picture is enlarged to for a second look.
@@ -76,7 +90,10 @@ const MAX_ENLARGED_SIDE: u32 = 6000;
 /// enlarged and smoothed (a screenshot often shrinks a code to three or four pixels a module,
 /// blended at the edges, which the finder misses at that size) and that in black and white,
 /// then the same in its negative (a light code on a page in a dark theme).
-fn key_in_grey(grey: &image::GrayImage) -> Result<Zeroizing<String>, Problem> {
+fn text_in_grey(
+    grey: &image::GrayImage,
+    accepts: fn(&str) -> bool,
+) -> Result<Zeroizing<String>, Problem> {
     let mut negative = grey.clone();
     image::imageops::invert(&mut negative);
     for picture in [grey, &negative] {
@@ -97,7 +114,9 @@ fn key_in_grey(grey: &image::GrayImage) -> Result<Zeroizing<String>, Problem> {
                 );
                 &enlarged
             };
-            if let Some(key) = key_in(seen).or_else(|| key_in(&black_and_white(seen))) {
+            if let Some(key) =
+                text_in(seen, accepts).or_else(|| text_in(&black_and_white(seen), accepts))
+            {
                 return Ok(key);
             }
         }
@@ -143,8 +162,13 @@ fn black_and_white(grey: &image::GrayImage) -> image::GrayImage {
     out
 }
 
-/// The first code in the picture that holds a key, read as the picture is.
-fn key_in(grey: &image::GrayImage) -> Option<Zeroizing<String>> {
+fn is_otp(text: &str) -> bool {
+    text.get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("otpauth:") || p.eq_ignore_ascii_case("otpauth-"))
+}
+
+/// The first QR text accepted by the caller, read as the picture is.
+fn text_in(grey: &image::GrayImage, accepts: fn(&str) -> bool) -> Option<Zeroizing<String>> {
     let (width, height) = grey.dimensions();
     let mut prepared =
         rqrr::PreparedImage::prepare_from_greyscale(width as usize, height as usize, |x, y| {
@@ -159,9 +183,7 @@ fn key_in(grey: &image::GrayImage) -> Option<Zeroizing<String>> {
             continue;
         };
         let text = text.trim();
-        if text.get(..8).is_some_and(|p| {
-            p.eq_ignore_ascii_case("otpauth:") || p.eq_ignore_ascii_case("otpauth-")
-        }) {
+        if accepts(text) {
             return Some(Zeroizing::new(text.to_owned()));
         }
     }
@@ -263,13 +285,21 @@ pub(crate) mod tests {
         let mut missed_alone = 0;
         for tenths in (20..=55).step_by(3) {
             let soft = soft_code(link, tenths);
-            if key_in(&soft).is_none() {
+            if text_in(&soft, is_otp).is_none() {
                 missed_alone += 1;
             }
-            assert_eq!(key_in_grey(&soft).unwrap().as_str(), link, "{tenths}");
+            assert_eq!(
+                text_in_grey(&soft, is_otp).unwrap().as_str(),
+                link,
+                "{tenths}"
+            );
             let mut negative = soft.clone();
             image::imageops::invert(&mut negative);
-            assert_eq!(key_in_grey(&negative).unwrap().as_str(), link, "{tenths}");
+            assert_eq!(
+                text_in_grey(&negative, is_otp).unwrap().as_str(),
+                link,
+                "{tenths}"
+            );
         }
         assert!(missed_alone > 0);
     }

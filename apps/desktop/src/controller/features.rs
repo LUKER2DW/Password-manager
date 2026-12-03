@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use vault_core::{
     GuardCheck, ItemData, ItemId, ItemKind, KdfMethod, KdfStrength, PasswordKdf, Unlock, Vault,
     VaultSettings,
@@ -16,7 +16,9 @@ use vault_platform::{browsers::Browser, device::GeneratorPrefs, paths};
 use zeroize::Zeroizing;
 
 use super::{Controller, JobResult, Panel, Runner, error, field, notice, view};
-use crate::ui::{HealthRow, HistoryRow, ImportRow, ReviewRow, SourceRow};
+use crate::ui::{
+    HealthRow, HistoryRow, ImportRow, PasswordCheckResult, PasswordLeak, ReviewRow, SourceRow,
+};
 
 /// A word list the user added, kept in the app's word list folder.
 pub(super) struct UserWordlist {
@@ -131,21 +133,12 @@ impl Controller {
         self.wordlist_changed();
         let prefs = self.current_generator_prefs();
         let result = if prefs.mode == 1 {
-            let wordlist = usize::try_from(app.get_gen_wordlist() - 1)
-                .ok()
-                .and_then(|i| self.state.borrow().wordlists.get(i).map(|w| w.list.clone()));
-            let options = PassphraseOptions {
-                words: prefs.words as usize,
-                separator: prefs.separator.clone(),
-                case: match prefs.word_case {
-                    1 => WordCase::Upper,
-                    2 => WordCase::Title,
-                    3 => WordCase::Mixed,
-                    _ => WordCase::Lower,
-                },
-                include_number: prefs.add_digit,
-                wordlist,
-            };
+            let options = self.passphrase_options(
+                prefs.words as usize,
+                prefs.separator,
+                i32::from(prefs.word_case),
+                prefs.add_digit,
+            );
             super::set_strength(&app, options.entropy_bits());
             generator::generate_passphrase(&options)
         } else {
@@ -182,6 +175,30 @@ impl Controller {
         };
         self.remember_generator_prefs(self.current_generator_prefs());
         result.ok()
+    }
+
+    pub(super) fn passphrase_options(
+        &self,
+        words: usize,
+        separator: String,
+        case: i32,
+        include_number: bool,
+    ) -> PassphraseOptions {
+        let wordlist = usize::try_from(self.app().get_gen_wordlist() - 1)
+            .ok()
+            .and_then(|i| self.state.borrow().wordlists.get(i).map(|w| w.list.clone()));
+        PassphraseOptions {
+            words,
+            separator,
+            case: match case {
+                1 => WordCase::Upper,
+                2 => WordCase::Title,
+                3 => WordCase::Mixed,
+                _ => WordCase::Lower,
+            },
+            include_number,
+            wordlist,
+        }
     }
 
     /// Reads the user's word lists from the app folder (unreadable or too short ones skipped).
@@ -329,14 +346,8 @@ impl Controller {
         let app = self.app();
         let is_login = item.kind == ItemKind::Login && !item.password.is_empty();
         if is_login {
-            let words: Vec<&str> = [item.title.as_str(), item.username.as_str()]
-                .into_iter()
-                .chain(item.urls.iter().map(String::as_str))
-                .filter(|w| !w.is_empty())
-                .collect();
-            let strength = health::strength(&item.password, &words);
+            let strength = view::item_password_strength(item);
             app.set_detail_strength_bits(strength.bits as i32);
-            app.set_detail_strength_score(i32::from(strength.score));
             app.set_detail_weakness(if strength.is_weak() {
                 view::weakness_code(&strength)
             } else {
@@ -349,7 +360,7 @@ impl Controller {
             app.set_detail_age_unit(unit);
             app.set_detail_age_amount(amount);
         } else {
-            app.set_detail_strength_score(0);
+            app.set_detail_strength_bits(0);
             app.set_detail_weakness(0);
             app.set_detail_reused_by(0);
             app.set_detail_age_unit(-1);
@@ -559,6 +570,87 @@ impl Controller {
         self.refresh_health();
     }
 
+    /// An edit invalidates any in-flight answer. The UI sees only the score and advice.
+    pub(super) fn password_check_edited(&self) {
+        let result = {
+            let mut state = self.state.borrow_mut();
+            state.password_check_generation = state.password_check_generation.wrapping_add(1);
+            let password = state.secrets[field::PASSWORD_TO_CHECK].as_str();
+            let strength = health::strength(password, &[]);
+            let (crack_unit, crack_amount) = view::crack_time(strength.bits);
+            PasswordCheckResult {
+                bits: strength.bits as i32,
+                crack_unit,
+                crack_amount,
+                crack_comparison: view::crack_comparison(strength.bits),
+                weakness: view::weakness_code(&strength),
+                ..Default::default()
+            }
+        };
+        self.app().set_password_check_result(result);
+    }
+
+    pub(super) fn password_check_invalid_input(&self) {
+        self.app().set_password_check_result(PasswordCheckResult {
+            leak: PasswordLeak::InvalidInput,
+            ..Default::default()
+        });
+    }
+
+    /// Takes only a breach query off-thread. Passwords and lookup errors stay out of UI
+    /// messages and nothing is added to the vault-wide check or its watch.
+    pub(super) fn check_one_password(&self) {
+        let app = self.app();
+        let mut row = app.get_password_check_result();
+        if !app.get_password_check_active() || row.leak == PasswordLeak::Checking {
+            return;
+        }
+        let (generation, query, runner) = {
+            let state = self.state.borrow();
+            let password = state.secrets[field::PASSWORD_TO_CHECK].as_str();
+            if password.is_empty() {
+                return;
+            }
+            (
+                state.password_check_generation,
+                BreachQuery::new(password),
+                state.runner,
+            )
+        };
+        row.leak = PasswordLeak::Checking;
+        app.set_password_check_result(row);
+        if runner == Runner::Inline {
+            return;
+        }
+        std::thread::spawn(move || {
+            let count = vault_platform::leak_check::lookup(&[((), query)])
+                .ok()
+                .and_then(|found| found.first().map(|(_, count)| *count));
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(controller) = super::CURRENT.with(|c| c.borrow().upgrade()) {
+                    controller.password_check_ready(generation, count);
+                }
+            });
+        });
+    }
+
+    fn password_check_ready(&self, generation: u64, count: Option<u64>) {
+        let app = self.app();
+        if generation != self.state.borrow().password_check_generation
+            || !app.get_password_check_active()
+        {
+            return;
+        }
+        let mut row = app.get_password_check_result();
+        row.leak = match count {
+            Some(0) => PasswordLeak::Absent,
+            Some(_) => PasswordLeak::Found,
+            None => PasswordLeak::Failed,
+        };
+        row.count = i32::try_from(count.unwrap_or(0)).unwrap_or(i32::MAX);
+        app.set_password_check_result(row);
+    }
+
     /// Recomputes the report (strength of every login, reuse, age, expired cards).
     /// Audits every password again. Reading the vault is quick and happens here; estimating
     /// the strength of every password is not, so it runs off the UI thread and the page (and
@@ -666,6 +758,8 @@ impl Controller {
                     health::Advice::NoHttps(url) => (5, url.clone()),
                     health::Advice::OneTimeCodes(page) => (6, (*page).to_owned()),
                     health::Advice::Passkeys(page) => (7, (*page).to_owned()),
+                    // An email or account login that could be critical (U100).
+                    health::Advice::Critical => (8, String::new()),
                 };
                 entries.push((group, *id, detail, 0, (-1, 0)));
             }
@@ -686,7 +780,7 @@ impl Controller {
                         .count(),
             )
         };
-        let mut counts = [0i32; 8];
+        let mut counts = [0i32; 9];
         let mut ignored_count = 0;
         for (group, id, ..) in &entries {
             if ignored.contains(&(*id, *group)) {
@@ -726,6 +820,7 @@ impl Controller {
                 continue;
             };
             let visual = self.icon_for(kind, &url, &icon_url, &title);
+            let (rotatable, picked) = self.rotation_row(&id, group);
             let link = if group >= 6 {
                 detail.clone()
             } else {
@@ -757,10 +852,14 @@ impl Controller {
                 weakness,
                 age_unit,
                 age_amount,
+                // Only where the bundled list names the site's change-password page: a guess at
+                // its `/.well-known/change-password` leads nowhere on most sites (U91).
                 has_site: kind == ItemKind::Login
-                    && vault_browser::resources::change_password_url(&url).is_some(),
+                    && vault_browser::resources::change_page_listed(&url),
                 link: SharedString::from(link),
                 ignored: is_ignored,
+                rotatable,
+                picked,
             });
         }
         {
@@ -769,6 +868,10 @@ impl Controller {
             state.health_groups = groups;
             state.health_links = links;
         }
+        app.set_health_rotatable(
+            i32::try_from(rows.iter().filter(|row| row.rotatable).count()).unwrap_or(0),
+        );
+        self.show_rotation();
         app.set_health_ignored(ignored_count);
         app.set_health_review(ModelRc::new(VecModel::from(self.settings_review())));
         let score = (healthy * 100).checked_div(logins).unwrap_or(100);
@@ -881,9 +984,9 @@ impl Controller {
             ),
             (browser && settings.browser_whole_vault, 7, String::new(), 3),
             (
-                hello && settings.hello_master_days > 14,
+                hello && settings.master_session_hours > 12,
                 8,
-                settings.hello_master_days.to_string(),
+                settings.master_session_hours.to_string(),
                 0,
             ),
         ];
@@ -993,8 +1096,11 @@ impl Controller {
                 .item_ids()
                 .filter_map(|id| {
                     let item = session.vault.get_item(&id).ok()?;
-                    (item.kind == ItemKind::Login && !item.password.is_empty())
-                        .then(|| (id, BreachQuery::new(&item.password)))
+                    (item.kind == ItemKind::Login
+                        && item.is_active()
+                        && !item.password.is_empty()
+                        && (state.secrets_open || !session.vault.guards(&item)))
+                    .then(|| (id, BreachQuery::new(&item.password)))
                 })
                 .collect()
         };
@@ -1007,16 +1113,26 @@ impl Controller {
             return;
         }
         if self.state.borrow().runner == Runner::Inline {
-            return; // no network in tests: they call finish_leak_check directly
+            return; // no network in tests: they call finish_leak_check_with_skips directly
         }
-        self.app().set_leaks_checking(true);
+        let app = self.app();
+        app.set_leaks_checking(true);
+        app.set_leaks_done(0);
+        app.set_leaks_total(i32::try_from(queries.len()).unwrap_or(i32::MAX));
+        let skipped = self.locked_logins();
+        // "Checking 25/200…": each answer counted on the UI thread as it comes.
+        let window = app.as_weak();
         self.run_job(move || JobResult::LeaksChecked {
-            result: vault_platform::leak_check::lookup(&queries),
+            skipped,
+            result: vault_platform::leak_check::lookup_with_progress(&queries, |done, _| {
+                let done = i32::try_from(done).unwrap_or(i32::MAX);
+                let _ = window.upgrade_in_event_loop(move |app| app.set_leaks_done(done));
+            }),
         });
     }
 
     /// Logins whose password the item lock keeps closed right now.
-    fn locked_logins(&self) -> usize {
+    pub(super) fn locked_logins(&self) -> usize {
         let state = self.state.borrow();
         let Some(session) = state.session.as_ref() else {
             return 0;
@@ -1025,17 +1141,24 @@ impl Controller {
             .vault
             .item_ids()
             .filter(|id| {
-                session
-                    .vault
-                    .get_item(id)
-                    .is_ok_and(|item| item.kind == ItemKind::Login && item.is_locked())
+                session.vault.get_item(id).is_ok_and(|item| {
+                    item.kind == ItemKind::Login
+                        && item.is_active()
+                        && (item.is_locked()
+                            || (!state.secrets_open && session.vault.guards(&item)))
+                })
             })
             .count()
     }
 
-    pub(super) fn finish_leak_check(&self, result: Result<Vec<(ItemId, u64)>, String>) {
+    pub(super) fn finish_leak_check_with_skips(
+        &self,
+        result: Result<Vec<(ItemId, u64)>, String>,
+        skipped: usize,
+    ) {
         let app = self.app();
         app.set_leaks_checking(false);
+        app.set_leaks_total(0);
         match result {
             Ok(counts) => {
                 let found = counts.iter().filter(|(_, c)| *c > 0).count();
@@ -1047,8 +1170,7 @@ impl Controller {
                 self.refresh_health();
                 // Locked logins keep their passwords out of reach, so they weren't asked
                 // about: never an all-clear that leaves them out without saying so.
-                let locked = self.locked_logins();
-                match (found, locked) {
+                match (found, skipped) {
                     (_, 0) => self.notify(notice::LEAKS_CHECKED, &found.to_string()),
                     (0, locked) => {
                         self.notify_long(notice::LEAKS_SKIPPED_LOCKED, &locked.to_string())
@@ -1185,7 +1307,7 @@ impl Controller {
         self.state
             .borrow()
             .import_source
-            .map_or(&["json", "csv", "kdbx"], Source::extensions)
+            .map_or(&["json", "csv", "kdbx", "vaultx"], Source::extensions)
     }
 
     /// Fills the review table for a parsed import.
@@ -1481,8 +1603,12 @@ impl Controller {
         let hello_on = vault_platform::quick_unlock::item_lock_enrolled(&session.vault.id_hex());
         // No item lock yet: the form starts on what is suggested (a PIN on every item, and
         // Windows Hello where this computer has it). Nothing changes until it is saved.
-        let unset = !guard.encrypts() && !guard.all_items && guard.check == GuardCheck::Master;
+        let unset = !session.vault.settings().lock_every_item
+            && !guard.encrypts()
+            && !guard.all_items
+            && guard.check == GuardCheck::Master;
         app.set_guard_all(guard.all_items || unset);
+        app.set_guard_whole(session.vault.settings().lock_every_item);
         app.set_guard_check(if unset { 1 } else { check });
         app.set_guard_hello(hello_on || (unset && state.quick_available));
         let keyfile_on = session.vault.needs_keyfile();

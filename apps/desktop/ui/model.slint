@@ -4,6 +4,32 @@
 export enum Screen { onboarding, unlock, recover, vault }
 export enum Panel { detail, editor, generator, settings, kit, transfer, authenticator, health }
 
+export struct PendingSaveRow {
+    id: string,
+    origin: string,
+    username: string,
+    update: bool,
+    rotation: bool,
+    site-icon: image,
+    has-site-icon: bool,
+    site-initial: string,
+    site-tint: color,
+}
+
+export struct StrengthEstimate { bits: int, crack-unit: int, crack-amount: int, weakness: int }
+
+export enum PasswordLeak { unchecked, checking, absent, found, failed, invalid-input }
+
+export struct PasswordCheckResult {
+    bits: int,
+    crack-unit: int,
+    crack-amount: int,
+    crack-comparison: int,
+    weakness: int,
+    leak: PasswordLeak,
+    count: int,
+}
+
 // A file attached to an item: its name and size ("12 KB").
 // Another device that syncs the vault, in Settings → Sync: its name, and whether it has no
 // copy where the vault syncs now (it synced through another place, or hasn't joined here).
@@ -24,6 +50,12 @@ export struct ExtensionBrowser {
     // Its brand's mark (SourceMark in icons.slint).
     mark: int,
     is-default: bool,
+}
+
+export struct BrowserConnection {
+    id: string,
+    name: string,
+    suffix: string,
 }
 
 // A site the browser extension has rules for (Settings → Browser extension → Site rules),
@@ -133,6 +165,8 @@ export struct HealthRow {
     has-site: bool,   // a login with a website: its page for changing the password is offered
     link: string,     // problems 7 and 8: the site's page that says how to turn it on
     ignored: bool,    // the person chose to ignore this warning
+    rotatable: bool,  // an AI agent may be let change it (leaked, weak or reused; no item lock)
+    picked: bool,     // picked for the agent's list of passwords to change
 }
 
 // A setting Password health suggests looking at: which one (`code`), its value now (`arg`) and
@@ -386,6 +420,26 @@ export global Messages {
         if (kind == 21 && detail == "extension") { return @tr("A wrong answer to the item lock was typed in the browser extension"); }
         if (kind == 21) { return @tr("A wrong answer to the item lock was typed"); }
         if (kind == 22) { return @tr("An app was linked to a login of its website"); }
+        if (kind == 23) { return @tr("An AI agent connected"); }
+        if (kind == 24 && detail == "expired") { return @tr("An AI agent's connection expired"); }
+        if (kind == 24) { return @tr("An AI agent disconnected"); }
+        if (kind == 25 && detail == "code") { return @tr("The extension received a one-time code for an AI agent"); }
+        if (kind == 25) { return @tr("The extension received a login for an AI agent"); }
+        if (kind == 26 && detail == "denied") { return @tr("An AI agent's request was denied"); }
+        if (kind == 26) { return @tr("An AI agent's request failed"); }
+        if (kind == 27 && detail == "save") { return @tr("Automatic saves were allowed for an AI agent"); }
+        if (kind == 27) { return @tr("Automatic fills were allowed for an AI agent"); }
+        if (kind == 28 && detail == "updated") { return @tr("An AI agent requested a saved password update"); }
+        if (kind == 28) { return @tr("An AI agent requested saving a login"); }
+        if (kind == 29 && detail == "ended") { return @tr("An AI agent's list of passwords to change ended"); }
+        if (kind == 29) { return @tr("An AI agent was allowed to change {} passwords", detail); }
+        if (kind == 30 && detail == "sent") { return @tr("A new password was sent to a site for an AI agent"); }
+        if (kind == 30 && detail == "changed") { return @tr("An AI agent said a site took the new password"); }
+        if (kind == 30 && detail == "failed") { return @tr("An AI agent said a site refused the new password"); }
+        if (kind == 30) { return @tr("An AI agent wasn't sure a site took the new password"); }
+        if (kind == 31 && detail == "file") { return @tr("Another program changed the file of logins saved while the vault was locked"); }
+        if (kind == 31) { return @tr("Another program added logins saved while the vault was locked ({}): none changed a login", detail); }
+        if (kind == 32) { return @tr("Fills made while the vault was locked were marked as not yours ({}): the browser connections were removed", detail); }
         return @tr("Something this version of the app doesn't know");
     }
 
@@ -409,6 +463,7 @@ export global Messages {
         if (source == 3) { return @tr("Sync"); }
         if (source == 4) { return @tr("SSH agent"); }
         if (source == 5) { return @tr("Auto-type"); }
+        if (source == 6) { return @tr("AI agent"); }
         return @tr("This app");
     }
     public pure function security-source-icon(source: int) -> string {
@@ -417,6 +472,7 @@ export global Messages {
         if (source == 3) { return "cloud"; }
         if (source == 4) { return "terminal"; }
         if (source == 5) { return "keyboard"; }
+        if (source == 6) { return "sparkle"; }
         return "vault";
     }
 
@@ -618,6 +674,8 @@ export global Messages {
         if (code == 65) { return @tr("That folder is copied to the cloud by {}: the kit's keys would leave this computer. Choose a folder on this computer or a USB drive, or print the kit. Nothing was saved.", detail); }
         if (code == 66) { return @tr("That folder already holds part {}. Keep each recovery part in a different place: two of them bring back the Secret Key, three open the vault. Nothing was saved.", detail); }
         if (code == 67) { return @tr("Another request to connect came while this one waited, so this is a new code. Connect only if the extension shows this same code; if it doesn't, refuse."); }
+        if (code == 68) { return @tr("This connection request has expired. Open the extension and connect again."); }
+        if (code == 69) { return @tr("The browser connections could not be saved. Try again."); }
         if (code == 9) { return @tr("Give the item a title."); }
         if (code == 152) { return @tr("That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."); }
         if (code == 10) { return @tr("The one-time code secret isn't valid. Paste the otpauth:// link or the key shown by the website."); }
@@ -631,6 +689,8 @@ export global Messages {
         if (code == 202) { return @tr("The address service couldn't be reached: {}", detail); }
         if (code == 12) { return @tr("The clipboard isn't available right now. Try again."); }
         if (code == 19) { return @tr("That file couldn't be imported: {}", detail); }
+        if (code == 256) { return @tr("Choose a protected Vault export (.vaultx)."); }
+        if (code == 257) { return @tr("Vault couldn't print the kit ({}).", detail); }
         if (code == 20) { return @tr("That card number has a typo: check the digits (12 to 19, as printed on the card)."); }
         if (code == 21) { return @tr("Write the expiry date as MM/YY, for example 08/29."); }
         if (code == 22) { return @tr("The security code is the 3 digits on the back (4 on the front for American Express)."); }
@@ -656,7 +716,7 @@ export global Messages {
         if (code == 24) { return @tr("The vault file was changed outside this window (another window or program). Your last change was not saved: lock and unlock to load the newest version, then make it again."); }
         if (code == 14) { return @tr("Windows Hello couldn't open the vault ({}). Use your master password.", detail); }
         if (code == 15) { return @tr("The master password changed, so Windows Hello was turned off on this computer. Unlock with the master password, then turn it on again in Settings."); }
-        if (code == 16) { return @tr("It's been {} days: type your master password this time, so you keep remembering it. Windows Hello works again right after.", detail); }
+        if (code == 16) { return @tr("The master password session ({} hours) is over: type your master password this time. Windows Hello works again right after.", detail); }
         if (code == 18) { return @tr("Windows Hello was reset on this computer, so this vault's key is gone. Unlock with the master password, then turn Windows Hello on again in Settings."); }
         if (code == 17) { return @tr("Windows Hello isn't set up on this computer. Set it up in Windows Settings → Accounts → Sign-in options, or use your master password."); }
         if (code == 70) { return @tr("The browser extension's folder couldn't be written ({}). Try again; if it keeps failing, close the browser first.", detail); }
@@ -667,6 +727,14 @@ export global Messages {
         if (code == 92) { return @tr("The Secret Key kept on this computer couldn't be read just now ({}). Try again, or type it from your emergency kit.", detail); }
         if (code == 93) { return @tr("Tags are separated by commas: at most 32, each up to 40 characters."); }
         if (code == 144) { return @tr("The vault command can't reach this app: {}", detail); }
+        if (code == 260) { return @tr("AI agents can't reach this app: {}", detail); }
+        if (code == 261) { return @tr("The pending login could not be applied. The saved login or the browser's permissions may have changed."); }
+        if (code == 262) { return @tr("Choose a valid password or change the generator settings and try again."); }
+        if (code == 263 && detail == "") { return @tr("This key's host, user or port can't make an ssh command. Edit the item: a host is a name or an IP address, a user has no spaces."); }
+        if (code == 263 && detail == "OpenSSH") { return @tr("Windows' OpenSSH client isn't installed. Add it in Settings → System → Optional features → OpenSSH Client, or copy the command."); }
+        if (code == 263) { return @tr("ssh didn't start: {}", detail); }
+        if (code == 258) { return @tr("This vault has 16 browser connections. Disconnect one in Settings before adding another."); }
+        if (code == 259) { return @tr("Choose the browser that may access this folder."); }
         if (code == 142) { return @tr("Type your master password: it's asked once each time the app starts. Windows Hello works after that."); }
         if (code == 94) { return @tr("Type the expiry date as year-month-day, for example 2027-03-31."); }
         if (code == 95) { return @tr("The secure desktop couldn't be shown ({}). Type the master password in the field instead.", detail); }
@@ -757,7 +825,10 @@ export global Messages {
         if (code == 13) { return @tr("Windows Hello is off for this vault."); }
         if (code == 14) { return @tr("Windows Hello wasn't turned on: {}.", arg); }
         if (code == 15) { return @tr("Master password changed. Windows Hello was turned off; turn it on again below."); }
-        if (code == 16) { return arg == "1" ? @tr("Kit opened for printing: type the PDF password to open it. The file is wiped when the vault locks.") : @tr("Kit opened for printing. The file is wiped when the vault locks."); }
+        if (code == 16) {
+            if (arg == "native") { return @tr("Emergency kit sent to the Windows print queue."); }
+            return arg == "1" ? @tr("Kit opened for printing: type the PDF password to open it. The file is wiped when the vault locks.") : @tr("Kit opened for printing. The file is wiped when the vault locks.");
+        }
         if (code == 19) { return @tr("Imported {} items.", arg); }
         if (code == 20) { return @tr("Backup confirmed: {}. It was read back, matches the vault file and opens with this vault's key.", arg); }
         if (code == 21) { return @tr("Exported to {}. It isn't encrypted: delete it once it's imported elsewhere.", arg); }
@@ -792,7 +863,7 @@ export global Messages {
         if (code == 49) { return arg == "1" ? @tr("Leak check: one locked login wasn't checked, because the item lock keeps its password closed. None of the others is in a known breach. Open the item lock, then check again.") : @tr("Leak check: {} locked logins weren't checked, because the item lock keeps their passwords closed. None of the others is in a known breach. Open the item lock, then check again.", arg); }
         if (code == 50) { return @tr("Leak check done: {} found in known breaches. Change them first. Locked logins weren't checked: open the item lock, then check again.", arg); }
         if (code == 52) { return @tr("Synced: {} changes came from your other devices.", arg); }
-        if (code == 53) { return @tr("{} items were changed here and on another device. The newer version was kept, and the other password is in each item's history.", arg); }
+        if (code == 53) { return @tr("Combined changes from multiple devices on {} items.", arg); }
         if (code == 54) { return @tr("{} items were changed here and on another device, behind the item lock. Open the item lock to keep both passwords; until then this computer keeps its own version.", arg); }
         if (code == 55) { return @tr("The master password, keyfile or Recovery Key was changed on another device. Use that one the next time you unlock."); }
         if (code == 56 && arg == "") { return @tr("A copy from a device not in this vault's list was not used. It may be an older copy put back, or come from a device that was removed."); }
@@ -846,6 +917,13 @@ export global Messages {
         if (code == 152) { return @tr("Typed into “{}”.", arg); }
         if (code == 160) { return @tr("Text copied. The clipboard clears in {} seconds.", arg); }
         if (code == 300) { return @tr("The update service didn't take the update ({}). Vault stays open: try again, or download the installer from the release page.", arg); }
+        if (code == 310) { return @tr("{} is connected. Each sign-in it asks for is shown here first.", arg); }
+        if (code == 311) { return @tr("The AI agent is disconnected."); }
+        if (code == 313) { return @tr("The master password session ({} hours) ended, so the vault locked. Type your master password to open it; Windows Hello works again after that.", arg); }
+        if (code == 314) { return @tr("A browser login is ready for review in Pending saves."); }
+        if (code == 315 && arg == "0") { return @tr("Another program changed the file of logins saved while the vault was locked, so it was made anew. Logins saved in it since the last unlock may be lost. Settings → Security → Security log has the line."); }
+        if (code == 315) { return @tr("Logins saved while the vault was locked included {} that Vault didn't write: another program on this computer added them. None of them changed a saved login; any one added stands on its own. Settings → Security → Security log has the line.", arg); }
+        if (code == 312) { return @tr("The AI agent signed in with {}.", arg); }
         if (code == 153) { return @tr("Auto-type stopped: “{}” changed or another window took the keyboard. Nothing more was typed.", arg); }
         if (code == 154) { return @tr("Auto-type stopped: Ctrl, Alt, Shift or the Windows key was held. Let go and try again."); }
         if (code == 155) { return @tr("Windows refused the typed keys for “{}”.", arg); }

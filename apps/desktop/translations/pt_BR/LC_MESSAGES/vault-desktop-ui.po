@@ -601,6 +601,42 @@ msgid "That file couldn't be imported: {}"
 msgstr "Não foi possível importar este arquivo: {}"
 
 msgctxt "Messages"
+msgid "Choose a protected Vault export (.vaultx)."
+msgstr "Escolha uma exportação protegida do Vault (.vaultx)."
+
+msgctxt "Messages"
+msgid "Vault couldn't print the kit ({})."
+msgstr "O Vault não conseguiu imprimir o kit ({})."
+
+msgctxt "Messages"
+msgid "Emergency kit sent to the Windows print queue."
+msgstr "Kit de emergência enviado para a fila de impressão do Windows."
+
+msgctxt "KitPage"
+msgid "Printing…"
+msgstr "Imprimindo…"
+
+msgctxt "OnboardingScreen"
+msgid "Printing…"
+msgstr "Imprimindo…"
+
+msgctxt "KitPage"
+msgid "The printer or print queue may keep a copy of the kit."
+msgstr "A impressora ou a fila de impressão pode guardar uma cópia do kit."
+
+msgctxt "OnboardingScreen"
+msgid "The printer or print queue may keep a copy of the kit."
+msgstr "A impressora ou a fila de impressão pode guardar uma cópia do kit."
+
+msgctxt "PdfPassword"
+msgid "This password opens the kit's saved PDFs."
+msgstr "Esta senha abre os PDFs salvos do kit."
+
+msgctxt "TransferPage"
+msgid "Choose the .vaultx file you exported from Vault. You'll be asked for the password you set for that file."
+msgstr "Escolha o arquivo .vaultx exportado pelo Vault. Digite a senha que você definiu para esse arquivo quando ela for solicitada."
+
+msgctxt "Messages"
 msgid "That card number has a typo: check the digits (12 to 19, as printed on the card)."
 msgstr "Este número de cartão tem erro de digitação: confira os números (de 12 a 19, como impressos no cartão)."
 
@@ -1141,8 +1177,8 @@ msgid "Synced: {} changes came from your other devices."
 msgstr "Sincronizado: {} alterações vieram dos seus outros aparelhos."
 
 msgctxt "Messages"
-msgid "{} items were changed here and on another device. The newer version was kept, and the other password is in each item's history."
-msgstr "{} itens foram alterados aqui e em outro aparelho. A versão mais nova foi mantida, e a outra senha está no histórico de cada item."
+msgid "Combined changes from multiple devices on {} items."
+msgstr "Alterações de vários aparelhos foram combinadas em {} itens."
 
 msgctxt "Messages"
 msgid "{} items were changed here and on another device, behind the item lock. Open the item lock to keep both passwords; until then this computer keeps its own version."
@@ -2231,16 +2267,24 @@ msgid "Kept in Windows Credential Manager on this computer, never in the vault. 
 msgstr "Guardada no Gerenciador de Credenciais do Windows neste computador, nunca no cofre. Uma senha de aplicativo do seu servidor é melhor do que a senha da própria conta."
 
 msgctxt "BackupServerDialog"
-msgid "A second server keeps a copy too. While the main one is down the vault syncs through it, and the main one catches up as soon as it is back. On the backup server run vault-server invite, then give its address and the invite here."
-msgstr "Um segundo servidor também guarda uma cópia. Enquanto o principal estiver fora do ar, o cofre sincroniza por ele, e o principal se atualiza assim que voltar. No servidor de backup, execute vault-server invite e depois informe aqui o endereço dele e o convite."
+msgid "Paste the backup server's vaultsync: link, read its QR code, or type the details below."
+msgstr "Cole o link vaultsync: do servidor de backup, leia o QR code ou digite os dados abaixo."
 
 msgctxt "BackupServerDialog"
-msgid "Backup server address"
-msgstr "Endereço do servidor de backup"
+msgid "Backup server address or vaultsync: link"
+msgstr "Endereço do servidor de backup ou link vaultsync:"
 
 msgctxt "BackupServerDialog"
-msgid "Where the second vault-server answers: https://, http:// with a Tailscale address (100.x.y.z), or the address vault-server serve --tls printed, with its #pin= part."
-msgstr "Onde o segundo vault-server responde: https://, http:// com um endereço do Tailscale (100.x.y.z), ou o endereço que vault-server serve --tls mostrou, com a parte #pin=."
+msgid "Certificate pin (only for the server's own HTTPS)"
+msgstr "Pin do certificado (só para o HTTPS próprio do servidor)"
+
+msgctxt "BackupServerDialog"
+msgid "Invite or vaultsync: link"
+msgstr "Convite ou link vaultsync:"
+
+msgctxt "BackupServerDialog"
+msgid "From a QR picture…"
+msgstr "De uma imagem com QR code…"
 
 msgctxt "BackupServerDialog"
 msgid "The 32 letters and digits from vault-server invite on the backup server, or a vaultsync: line from it. It works once, and it doesn't open the vault."
@@ -3353,8 +3397,8 @@ msgid "Fill with Windows Hello while the vault is locked"
 msgstr "Preencher com o Windows Hello enquanto o cofre estiver trancado"
 
 msgctxt "SettingsPage"
-msgid "The app keeps the passwords of your logins for the extension in a file only Windows Hello opens, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN. The item lock's PIN does not work here, because a copied file could be tried against every PIN away from this app. It needs Windows Hello on this computer (to unlock the vault, or in Item lock: then locked items fill too) and the app running (closed to the notification area is fine). Usernames and websites stay readable to your Windows account so the extension can list them."
-msgstr "O aplicativo guarda as senhas dos seus logins para a extensão em um arquivo que só o Windows Hello abre, para que um cofre trancado ainda possa preencher: cada senha pede o seu rosto, a sua digital ou o PIN do Windows. O PIN da trava de itens não funciona aqui, porque um arquivo copiado poderia ser testado contra todos os PINs fora deste aplicativo. Precisa do Windows Hello neste computador (para desbloquear o cofre, ou na Trava de itens: aí os itens travados também são preenchidos) e do aplicativo em execução (fechado na área de notificação também serve). Os nomes de usuário e os sites continuam legíveis para a sua conta do Windows, para que a extensão possa listá-los."
+msgid "Once the vault has been opened, the app keeps the passwords of your logins for the extension in its own memory, encrypted and never in a file, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN, and nothing typed in the browser opens them. Locked items fill only with the item lock's own Windows Hello (Item lock). It needs Windows Hello on this computer and the app running (closed to the notification area is fine), and it stops when the master password session ends, when Windows sleeps or the app closes, until the vault is opened again."
+msgstr "Depois que o cofre é aberto, o aplicativo guarda as senhas dos seus logins para a extensão na própria memória, criptografadas e nunca em um arquivo, para que um cofre trancado ainda possa preencher: cada senha pede o seu rosto, a sua digital ou o PIN do Windows, e nada digitado no navegador as abre. Itens travados só são preenchidos com o Windows Hello da própria trava de itens (Trava de itens). Precisa do Windows Hello neste computador e do aplicativo em execução (fechado na área de notificação também serve), e para quando a sessão da senha mestra termina, quando o Windows entra em suspensão ou o aplicativo fecha, até que o cofre seja aberto de novo."
 
 msgctxt "SettingsPage"
 msgid "Show a notice here for every login the extension fills"
@@ -3857,14 +3901,30 @@ msgid "Save as PDF…"
 msgstr "Salvar como PDF…"
 
 msgctxt "KitPage"
-msgid "Save each part apart…"
-msgstr "Salvar cada parte separada…"
+msgid "Save A, B and C as separate PDFs…"
+msgstr "Salvar A, B e C em PDFs separados…"
 
 msgctxt "OnboardingScreen"
-msgid "Save each part apart…"
-msgstr "Salvar cada parte separada…"
+msgid "Save A, B and C as separate PDFs…"
+msgstr "Salvar A, B e C em PDFs separados…"
 
 msgctxt "KitPage"
+msgid "Save parts A and B as PDFs…"
+msgstr "Salvar as partes A e B em PDF…"
+
+msgctxt "OnboardingScreen"
+msgid "Save parts A and B as PDFs…"
+msgstr "Salvar as partes A e B em PDF…"
+
+msgctxt "KitPage"
+msgid "Part C is already in the picture."
+msgstr "A parte C já está na imagem."
+
+msgctxt "KitPage"
+msgid "Save part C in a picture…"
+msgstr "Salvar a parte C em uma imagem…"
+
+msgctxt "OnboardingScreen"
 msgid "Save part C in a picture…"
 msgstr "Salvar a parte C em uma imagem…"
 
@@ -3885,8 +3945,12 @@ msgid "A copy of a photo of yours, as a PNG that looks the same with part C in i
 msgstr "Uma cópia de uma foto sua, em PNG, que fica igual com a parte C nos pixels. Mantenha o arquivo como está: uma cópia redimensionada ou convertida perde a parte."
 
 msgctxt "KitPage"
-msgid "Leave part C out of the printed kit: it is in the picture"
-msgstr "Deixar a parte C fora do kit impresso: ela está na imagem"
+msgid "Exclude part C from prints and separate PDFs"
+msgstr "Omitir a parte C da impressão e dos PDFs separados"
+
+msgctxt "OnboardingScreen"
+msgid "Exclude part C from prints and separate PDFs"
+msgstr "Omitir a parte C da impressão e dos PDFs separados"
 
 msgctxt "KitPage"
 msgid "Printing makes a temporary PDF that is wiped from this computer when the vault locks. Save as PDF keeps the Secret Key only: the recovery parts, which together open the vault without the master password, go on paper or each to a file of its own, in different places. Neither goes to a folder a cloud copies away."
@@ -5994,9 +6058,9 @@ msgstr "Não perguntar de novo por esta chave e este programa durante 5 minutos"
 
 msgctxt "SshAskDialog"
 msgid "If you didn't just start this, refuse. {n} more question waits after this one."
-msgid_plural ""
-msgstr[0] "Se você não acabou de iniciar isso, recuse. Mais {n} pergunta espera depois desta."
-msgstr[1] "Se você não acabou de iniciar isso, recuse. Mais {n} perguntas esperam depois desta."
+msgid_plural "If you didn't just start this, refuse. {n} more questions wait after this one."
+msgstr[0] "Se você não iniciou esta ação, recuse. Há mais {n} solicitação na fila."
+msgstr[1] "Se você não iniciou esta ação, recuse. Há mais {n} solicitações na fila."
 
 msgctxt "SshAskDialog"
 msgid "If you didn't just start this, refuse: something else is trying to use your key."
@@ -6161,10 +6225,6 @@ msgstr "Pedir a senha mestra a cada"
 msgctxt "SettingsPage"
 msgid "days"
 msgstr "dias"
-
-msgctxt "SettingsPage"
-msgid "Also ask for it the first time after the app starts"
-msgstr "Pedir também na primeira vez depois que o app inicia"
 
 msgctxt "HealthPage"
 msgid "The vault locks only after {} minutes without use."
@@ -8136,3 +8196,1183 @@ msgstr "Isso não é um IBAN: os dígitos verificadores não batem. Confira com 
 msgctxt "Messages"
 msgid "That isn't an account number: its digits, then maybe a dash and its check digit."
 msgstr "Isso não é uma conta: os dígitos dela, e talvez um traço e o dígito verificador."
+
+msgctxt "CodeBoxes"
+msgid "Code: {}"
+msgstr "Código: {}"
+
+msgctxt "AiConnectDialog"
+msgid "Connect the AI agent “{}”?"
+msgstr "Conectar o agente de IA “{}”?"
+
+msgctxt "AiConnectDialog"
+msgid "It asks to have you sign it in to sites in your browser. It never gets a password or a code, and each sign-in is asked here first. Connect it only if you just asked it to connect and it shows this same code:"
+msgstr "Ele pede para você entrar por ele em sites do seu navegador. Ele nunca recebe uma senha nem um código, e cada entrada é perguntada aqui antes. Conecte só se você acabou de pedir que ele se conectasse e ele mostra este mesmo código:"
+
+msgctxt "AiConnectDialog"
+msgid "Program: {}"
+msgstr "Programa: {}"
+
+msgctxt "AiConnectDialog"
+msgid "Started by: {}"
+msgstr "Iniciado por: {}"
+
+msgctxt "AiConnectDialog"
+msgid "Master password"
+msgstr "Senha mestra"
+
+msgctxt "AiConnectDialog"
+msgid "The connection lasts 15 minutes at most, until you disconnect it in Settings → Security, or until this app closes."
+msgstr "A conexão dura no máximo 15 minutos, até você desconectá-la em Configurações → Segurança, ou até este app fechar."
+
+msgctxt "AiConnectDialog"
+msgid "Refuse"
+msgstr "Recusar"
+
+msgctxt "AiConnectDialog"
+msgid "Connect"
+msgstr "Conectar"
+
+msgctxt "AiConnectDialog"
+msgid "Checking…"
+msgstr "Verificando…"
+
+msgctxt "AiAskDialog"
+msgid "{} asks for the one-time code for {}"
+msgstr "{} pede o código de uso único de {}"
+
+msgctxt "AiAskDialog"
+msgid "{} asks to sign in to {}"
+msgstr "{} pede para entrar em {}"
+
+msgctxt "AiAskDialog"
+msgid "It says: “{}”"
+msgstr "Ele diz: “{}”"
+
+msgctxt "AiAskDialog"
+msgid "The code of:"
+msgstr "O código de:"
+
+msgctxt "AiAskDialog"
+msgid "With the login:"
+msgstr "Com o login:"
+
+msgctxt "AiAskDialog"
+msgid "The browser extension fills it into that site's tab and sends the form. The agent never sees it, but once signed in it can do what you can do on that site. Allow it only if you asked the agent for this."
+msgstr "A extensão do navegador preenche na aba desse site e envia o formulário. O agente nunca vê, mas depois de entrar ele pode fazer o que você pode fazer nesse site. Permita só se você pediu isso ao agente."
+
+msgctxt "AiAskDialog"
+msgid "Allowing asks for Windows Hello first."
+msgstr "Permitir pede o Windows Hello antes."
+
+msgctxt "AiAskDialog"
+msgid "To allow it, confirm it's you:"
+msgstr "Para permitir, confirme que é você:"
+
+msgctxt "AiAskDialog"
+msgid "Item lock PIN"
+msgstr "PIN da trava de itens"
+
+msgctxt "AiAskDialog"
+msgid "Item lock password"
+msgstr "Senha da trava de itens"
+
+msgctxt "AiAskDialog"
+msgid "Master password"
+msgstr "Senha mestra"
+
+msgctxt "AiAskDialog"
+msgid "Deny"
+msgstr "Negar"
+
+msgctxt "AiAskDialog"
+msgid "Allow once"
+msgstr "Permitir uma vez"
+
+msgctxt "Messages"
+msgid "AI agents can't reach this app: {}"
+msgstr "Os agentes de IA não conseguem falar com este app: {}"
+
+msgctxt "Messages"
+msgid "{} is connected. Each sign-in it asks for is shown here first."
+msgstr "{} está conectado. Cada entrada que ele pedir aparece aqui antes."
+
+msgctxt "Messages"
+msgid "The AI agent is disconnected."
+msgstr "O agente de IA foi desconectado."
+
+msgctxt "Messages"
+msgid "The AI agent signed in with {}."
+msgstr "O agente de IA entrou com {}."
+
+msgctxt "SettingsPage"
+msgid "AI agents"
+msgstr "Agentes de IA"
+
+msgctxt "SettingsPage"
+msgid "An agent that drives your browser (Claude Code, Codex…) can ask this app to sign in for it. It never gets a password or a code."
+msgstr "Um agente que controla seu navegador (Claude Code, Codex…) pode pedir a este app que entre nos sites por ele. Ele nunca recebe uma senha nem um código."
+
+msgctxt "SettingsPage"
+msgid "The agent asks through vault mcp. Connecting shows a code in the agent and here: compare them and type your master password. Then each sign-in is asked here first, with the site and its logins, and Windows Hello; the browser extension fills the page and sends the form, and the agent only hears how it went. Turn on “An AI agent or a program is using this browser” in the extension too. A connection ends after 15 minutes, when you disconnect it, after three refusals in a row, or when the app closes."
+msgstr "O agente pede pelo vault mcp. Ao conectar, aparece um código no agente e aqui: compare os dois e digite sua senha mestra. Depois, cada entrada é perguntada aqui antes, com o site e seus logins, e o Windows Hello; a extensão do navegador preenche a página e envia o formulário, e o agente só fica sabendo como foi. Ligue também “Um agente de IA ou um programa está usando este navegador” na extensão. A conexão termina depois de 15 minutos, quando você a desconecta, depois de três recusas seguidas ou quando o app fecha."
+
+msgctxt "SettingsPage"
+msgid "Let AI agents ask this app to sign in"
+msgstr "Deixar agentes de IA pedirem a este app para entrar nos sites"
+
+msgctxt "SettingsPage"
+msgid "Connected: {} (ends in {} min)"
+msgstr "Conectado: {} (termina em {} min)"
+
+msgctxt "SettingsPage"
+msgid "Disconnect"
+msgstr "Desconectar"
+
+msgctxt "Messages"
+msgid "An AI agent connected"
+msgstr "Um agente de IA se conectou"
+
+msgctxt "Messages"
+msgid "An AI agent's connection expired"
+msgstr "A conexão de um agente de IA expirou"
+
+msgctxt "Messages"
+msgid "An AI agent disconnected"
+msgstr "Um agente de IA se desconectou"
+
+msgctxt "Messages"
+msgid "The extension received a one-time code for an AI agent"
+msgstr "A extensão recebeu um código de uso único para um agente de IA"
+
+msgctxt "Messages"
+msgid "The extension received a login for an AI agent"
+msgstr "A extensão recebeu um login para um agente de IA"
+
+msgctxt "Messages"
+msgid "An AI agent's request was denied"
+msgstr "Um pedido de um agente de IA foi negado"
+
+msgctxt "Messages"
+msgid "An AI agent's request failed"
+msgstr "Um pedido de um agente de IA falhou"
+
+msgctxt "Messages"
+msgid "AI agent"
+msgstr "Agente de IA"
+
+msgctxt "AppWindow"
+msgid "Allow automatic saves for {}?"
+msgstr "Permitir salvamentos automáticos para {}?"
+
+msgctxt "AppWindow"
+msgid "Allow automatic fills for {}?"
+msgstr "Permitir preenchimentos automáticos para {}?"
+
+msgctxt "AppWindow"
+msgid "Until this connection ends or you lock this vault, the agent can apply existing save or update offers for logins outside the item lock. Updates keep the previous password in the item's history."
+msgstr "Até a conexão terminar ou você bloquear este cofre, o agente pode aceitar ofertas de salvamento e atualização para logins fora da trava de itens. Atualizações mantêm a senha anterior no histórico do item."
+
+msgctxt "AppWindow"
+msgid "Until this connection ends or you lock this vault, the agent can fill a login or one-time code without asking each time when the site has one eligible login outside the item lock."
+msgstr "Até a conexão terminar ou você bloquear este cofre, o agente pode preencher um login ou código de uso único sem perguntar a cada vez quando o site tiver um único login elegível fora da trava de itens."
+
+msgctxt "AppWindow"
+msgid "Allow for this session"
+msgstr "Permitir nesta sessão"
+
+msgctxt "SettingsPage"
+msgid "Turn off automatic fills"
+msgstr "Desativar preenchimentos automáticos"
+
+msgctxt "SettingsPage"
+msgid "Allow automatic fills…"
+msgstr "Permitir preenchimentos automáticos…"
+
+msgctxt "SettingsPage"
+msgid "Turn off automatic saves"
+msgstr "Desativar salvamentos automáticos"
+
+msgctxt "SettingsPage"
+msgid "Allow automatic saves…"
+msgstr "Permitir salvamentos automáticos…"
+
+msgctxt "Messages"
+msgid "Automatic saves were allowed for an AI agent"
+msgstr "Salvamentos automáticos foram permitidos para um agente de IA"
+
+msgctxt "Messages"
+msgid "Automatic fills were allowed for an AI agent"
+msgstr "Preenchimentos automáticos foram permitidos para um agente de IA"
+
+msgctxt "Messages"
+msgid "An AI agent requested a saved password update"
+msgstr "Um agente de IA solicitou a atualização de uma senha salva"
+
+msgctxt "Messages"
+msgid "An AI agent requested saving a login"
+msgstr "Um agente de IA solicitou o salvamento de um login"
+
+msgctxt "AppWindow"
+msgid "Enable AI agents?"
+msgstr "Ativar agentes de IA?"
+
+msgctxt "AppWindow"
+msgid "This lets local agents ask Vault to sign in through vault mcp. Each new connection needs your approval and master password, and lasts at most 15 minutes."
+msgstr "Isso permite que agentes locais peçam ao Vault para entrar em sites pelo vault mcp. Cada nova conexão exige sua aprovação e senha mestra e dura no máximo 15 minutos."
+
+msgctxt "AppWindow"
+msgid "Enable AI agents"
+msgstr "Ativar agentes de IA"
+
+msgctxt "AiScopeDialog"
+msgid "Let {} change {n} password?"
+msgid_plural "Let {} change {n} passwords?"
+msgstr[0] "Deixar {} trocar {n} senha?"
+msgstr[1] "Deixar {} trocar {n} senhas?"
+
+msgctxt "AiScopeDialog"
+msgid "For the time you choose, the agent signs in to these sites and changes their passwords without asking each time. Each new password is made by this app and saved in the login as pending before it is typed; the login keeps its password until the agent says the site took the new one, and the old one stays in its history. Logins behind the item lock are never on the list. Stop it any time on Password health."
+msgstr "Pelo tempo que você escolher, o agente entra nesses sites e troca as senhas deles sem perguntar a cada vez. Cada senha nova é criada por este app e salva no login como pendente antes de ser digitada; o login mantém a senha dele até o agente dizer que o site aceitou a nova, e a antiga fica no histórico. Logins atrás da trava de itens nunca entram na lista. Pare quando quiser em Saúde das senhas."
+
+msgctxt "AiScopeDialog"
+msgid "{n} hour"
+msgid_plural "{n} hours"
+msgstr[0] "{n} hora"
+msgstr[1] "{n} horas"
+
+msgctxt "AiScopeDialog"
+msgid "Master password"
+msgstr "Senha mestra"
+
+msgctxt "AiScopeDialog"
+msgid "Allow"
+msgstr "Permitir"
+
+msgctxt "Messages"
+msgid "An AI agent's list of passwords to change ended"
+msgstr "A lista de senhas para um agente de IA trocar terminou"
+
+msgctxt "Messages"
+msgid "An AI agent was allowed to change {} passwords"
+msgstr "Um agente de IA recebeu permissão para trocar {} senhas"
+
+msgctxt "Messages"
+msgid "A new password was sent to a site for an AI agent"
+msgstr "Uma senha nova foi enviada a um site para um agente de IA"
+
+msgctxt "Messages"
+msgid "An AI agent said a site took the new password"
+msgstr "Um agente de IA disse que um site aceitou a senha nova"
+
+msgctxt "Messages"
+msgid "An AI agent said a site refused the new password"
+msgstr "Um agente de IA disse que um site recusou a senha nova"
+
+msgctxt "Messages"
+msgid "An AI agent wasn't sure a site took the new password"
+msgstr "Um agente de IA não teve certeza de que um site aceitou a senha nova"
+
+msgctxt "Messages"
+msgid "The master password session ({} hours) is over: type your master password this time. Windows Hello works again right after."
+msgstr "A sessão da senha mestra ({} horas) terminou: digite sua senha mestra desta vez. O Windows Hello volta a funcionar logo depois."
+
+msgctxt "Messages"
+msgid "The master password session ({} hours) ended, so the vault locked. Type your master password to open it; Windows Hello works again after that."
+msgstr "A sessão da senha mestra ({} horas) terminou, então o cofre foi trancado. Digite sua senha mestra para abri-lo; o Windows Hello volta a funcionar depois disso."
+
+msgctxt "SettingsPage"
+msgid "Open this vault with your face, fingerprint or Windows PIN instead of typing the master password. The key is made inside this computer's security chip and only works here, after Windows Hello checks it's you, and only once the master password has opened the vault since the app started: the copy of the key it opens is locked with the vault itself. It works for the hours of the master password session below; then the master password is asked again, and changing the master password turns this off. Anyone who knows your Windows PIN could open the vault on this computer during the session."
+msgstr "Abra este cofre com seu rosto, sua digital ou o PIN do Windows em vez de digitar a senha mestra. A chave é criada dentro do chip de segurança deste computador e só funciona aqui, depois que o Windows Hello confirma que é você, e só depois que a senha mestra abriu o cofre desde que o aplicativo foi aberto: a cópia da chave que ele abre fica trancada com o próprio cofre. Funciona pelas horas da sessão da senha mestra, abaixo; depois a senha mestra é pedida de novo, e trocar a senha mestra desativa isso. Quem souber o seu PIN do Windows poderia abrir o cofre neste computador durante a sessão."
+
+msgctxt "SettingsPage"
+msgid "Master password session"
+msgstr "Sessão da senha mestra"
+
+msgctxt "SettingsPage"
+msgid "hours"
+msgstr "horas"
+
+msgctxt "SettingsPage"
+msgid "For this many hours after you type the master password, Windows Hello opens the vault, fills from the browser while it is locked (10 passwords an hour at most) and approves requests. Then every one of them asks for the master password again, the vault locks and an AI agent is disconnected. After the app starts again the master password comes first, and after Windows sleeps nothing is filled while locked until the vault is opened once."
+msgstr "Por esse número de horas depois que você digita a senha mestra, o Windows Hello abre o cofre, preenche pelo navegador enquanto ele está trancado (no máximo 10 senhas por hora) e aprova pedidos. Depois, cada um deles pede a senha mestra de novo, o cofre é trancado e um agente de IA é desconectado. Quando o app é aberto de novo a senha mestra vem primeiro, e depois que o Windows entra em suspensão nada é preenchido com o cofre trancado até que ele seja aberto uma vez."
+
+msgctxt "HealthPage"
+msgid "The master password session lasts {} hours: Windows Hello opens the vault and fills while it is locked for that long."
+msgstr "A sessão da senha mestra dura {} horas: por esse tempo o Windows Hello abre o cofre e preenche enquanto ele está trancado."
+
+msgctxt "HealthPage"
+msgid "{} is changing passwords: {} of {} settled, {} minutes left."
+msgstr "{} está trocando senhas: {} de {} resolvidas, faltam {} minutos."
+
+msgctxt "HealthPage"
+msgid "Stop"
+msgstr "Parar"
+
+msgctxt "HealthPage"
+msgid "Let {} change these"
+msgstr "Deixar {} trocar estas"
+
+msgctxt "HealthPage"
+msgid "{n} picked"
+msgid_plural "{n} picked"
+msgstr[0] "{n} escolhida"
+msgstr[1] "{n} escolhidas"
+
+msgctxt "HealthPage"
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgctxt "HealthPage"
+msgid "Continue"
+msgstr "Continuar"
+
+msgctxt "AppWindow"
+msgid "Disconnect {} ({})?"
+msgstr "Desconectar {} ({})?"
+
+msgctxt "AppWindow"
+msgid "Browser extension"
+msgstr "Extensão do navegador"
+
+msgctxt "AppWindow"
+msgid "This browser will lose access to this vault. Reconnecting requires your master password and a new code."
+msgstr "Este navegador perderá o acesso a este cofre. Para reconectar, use a senha mestra e um novo código."
+
+msgctxt "PairingDialog"
+msgid "Connect the extension in {}?"
+msgstr "Conectar a extensão no {}?"
+
+msgctxt "FolderDialog"
+msgid "Keep this folder out of all browsers or give access to one connection. Reconnecting a browser creates a new connection and does not restore its access to the folder."
+msgstr "Bloqueie o acesso a esta pasta em todos os navegadores ou permita uma única conexão. Reconectar um navegador cria outra conexão e não restaura o acesso à pasta."
+
+msgctxt "FolderDialog"
+msgid "Only one browser"
+msgstr "Apenas um navegador"
+
+msgctxt "FolderDialog"
+msgid "Browser with access"
+msgstr "Navegador com acesso"
+
+msgctxt "FolderDialog"
+msgid "Disconnected browser"
+msgstr "Navegador desconectado"
+
+msgctxt "FolderDialog"
+msgid "Choose a browser"
+msgstr "Escolha um navegador"
+
+msgctxt "Messages"
+msgid "This connection request has expired. Open the extension and connect again."
+msgstr "O pedido de conexão expirou. Abra a extensão e conecte novamente."
+
+msgctxt "Messages"
+msgid "The browser connections could not be saved. Try again."
+msgstr "Não foi possível salvar as conexões dos navegadores. Tente novamente."
+
+msgctxt "Messages"
+msgid "This vault has 16 browser connections. Disconnect one in Settings before adding another."
+msgstr "Este cofre tem 16 conexões de navegador. Desconecte uma em Configurações antes de adicionar outra."
+
+msgctxt "Messages"
+msgid "Choose the browser that may access this folder."
+msgstr "Escolha o navegador que pode acessar esta pasta."
+
+msgctxt "SettingsPage"
+msgid "Each browser profile connects to this vault separately using its code and your master password. The extension asks the active vault for logins on the exact HTTPS site they were saved for. If you allow filling while locked, it asks for Windows Hello. A program running under your Windows account could copy the browser's connection data, so keep sensitive accounts behind the item lock."
+msgstr "Cada perfil de navegador se conecta a este cofre separadamente, usando seu código e a sua senha mestra. A extensão pede ao cofre ativo os logins salvos para o site HTTPS exato. Se você permitir o preenchimento com o cofre trancado, ela pedirá o Windows Hello. Um programa em execução na sua conta do Windows pode copiar os dados de conexão do navegador. Proteja contas sensíveis com a trava de item."
+
+
+msgctxt "PasswordCheck"
+msgid "Check a password"
+msgstr "Verificar uma senha"
+
+msgctxt "PasswordCheck"
+msgid "Estimate its strength on this device without saving it to the vault."
+msgstr "Avalie a força neste aparelho sem salvar a senha no cofre."
+
+msgctxt "PasswordCheck"
+msgid "Password to check"
+msgstr "Senha para verificar"
+
+msgctxt "PasswordCheck"
+msgid "Very weak"
+msgstr "Muito fraca"
+
+msgctxt "PasswordCheck"
+msgid "Weak"
+msgstr "Fraca"
+
+msgctxt "PasswordCheck"
+msgid "Good"
+msgstr "Boa"
+
+msgctxt "PasswordCheck"
+msgid "Strong"
+msgstr "Forte"
+
+msgctxt "PasswordCheck"
+msgid "{n} character"
+msgid_plural "{n} characters"
+msgstr[0] "{n} caractere"
+msgstr[1] "{n} caracteres"
+
+msgctxt "PasswordCheck"
+msgid "Checking…"
+msgstr "Verificando…"
+
+msgctxt "PasswordCheck"
+msgid "Check for leaks"
+msgstr "Verificar vazamentos"
+
+msgctxt "PasswordCheck"
+msgid "Clear"
+msgstr "Limpar"
+
+msgctxt "PasswordCheck"
+msgid "No match in known breaches. New or unreported breaches may be missing."
+msgstr ""
+"Nenhuma ocorrência nos vazamentos conhecidos. Vazamentos recentes ou não "
+"divulgados podem ficar de fora."
+
+msgctxt "PasswordCheck"
+msgid "Found {n} time in known breaches. Change it wherever you use it."
+msgid_plural ""
+"Found {n} times in known breaches. Change it wherever you use it."
+msgstr[0] ""
+"Encontrada {n} vez em vazamentos conhecidos. Troque-a onde quer que você a "
+"use."
+msgstr[1] ""
+"Encontrada {n} vezes em vazamentos conhecidos. Troque-a onde quer que você a"
+" use."
+
+msgctxt "PasswordCheck"
+msgid "The leak check failed. Try again when you're online."
+msgstr "Falha ao consultar vazamentos. Tente novamente quando estiver online."
+
+msgctxt "PasswordCheck"
+msgid "Enter a password that fits in one line and uses at most 1,024 bytes."
+msgstr "Digite uma senha em uma única linha, com até 1.024 bytes."
+
+msgctxt "PasswordCheck"
+msgid ""
+"The leak check sends the first five characters of the password's hash to "
+"Have I Been Pwned."
+msgstr ""
+"A consulta envia os cinco primeiros caracteres do hash da senha ao Have I "
+"Been Pwned."
+
+msgctxt "AppWindow"
+msgid "This lets local agents ask Vault to sign in through vault-mcp. Each new connection needs your approval and master password, and lasts at most 15 minutes."
+msgstr "Isso permite que agentes locais peçam ao Vault para entrar em sites pelo vault-mcp. Cada nova conexão exige sua aprovação e senha mestra e dura no máximo 15 minutos."
+
+msgctxt "DetailPage"
+msgid "A new password waits in this login's “Pending password” field: an AI agent changed it on the site, or tried to. Sign in on the site to see which one works, then keep that one."
+msgstr "Uma senha nova espera no campo “Pending password” deste login: um agente de IA a trocou no site, ou tentou. Entre no site para ver qual das duas funciona e fique com ela."
+
+msgctxt "DetailPage"
+msgid "Use the new password"
+msgstr "Usar a senha nova"
+
+msgctxt "DetailPage"
+msgid "Keep the current one"
+msgstr "Manter a atual"
+
+msgctxt "SettingsPage"
+msgid "The agent asks through the MCP server add-on, vault-mcp.exe in this app's folder. Connecting shows a code in the agent and here: compare them and type your master password. Then each sign-in is asked here first, with the site and its logins, and Windows Hello; the browser extension fills the page and sends the form, and the agent only hears how it went. On Password health you can also let it change the passwords you pick. Turn on “An AI agent or a program is using this browser” in the extension too. A connection ends after 15 minutes, when you disconnect it, after three refusals in a row, or when the app closes."
+msgstr "O agente pede pelo complemento servidor MCP, o vault-mcp.exe na pasta deste app. Ao conectar, aparece um código no agente e aqui: compare os dois e digite sua senha mestra. Depois, cada entrada é perguntada aqui antes, com o site e seus logins, e o Windows Hello; a extensão do navegador preenche a página e envia o formulário, e o agente só fica sabendo como foi. Em Saúde das senhas você também pode deixá-lo trocar as senhas que escolher. Ligue também “Um agente de IA ou um programa está usando este navegador” na extensão. A conexão termina depois de 15 minutos, quando você a desconecta, depois de três recusas seguidas ou quando o app fecha."
+
+msgctxt "SettingsPage"
+msgid "The MCP server add-on isn't installed. To use AI agents, run Vault's installer again and choose it under Add-ons (or take vault-mcp.exe from the portable zip into this app's folder)."
+msgstr "O complemento servidor MCP não está instalado. Para usar agentes de IA, rode o instalador do Vault de novo e escolha-o em Complementos (ou copie o vault-mcp.exe do zip portátil para a pasta deste app)."
+
+msgctxt "SettingsPage"
+msgid "The browser extension add-on isn't installed. To fill from Chrome, Edge or Firefox, run Vault's installer again and choose it under Add-ons."
+msgstr "O complemento da extensão do navegador não está instalado. Para preencher pelo Chrome, Edge ou Firefox, rode o instalador do Vault de novo e escolha-o em Complementos."
+
+#: ui/app.slint:1390
+msgctxt "AppWindow"
+msgid "Pending saves in Vault"
+msgstr "Salvamentos pendentes no Vault"
+
+
+#: ui/app.slint:1393
+msgctxt "AppWindow"
+msgid "Review {n} browser login from the bell in Vault."
+msgid_plural "Review {n} browser logins from the bell in Vault."
+msgstr[0] "Revise {n} login do navegador no sino do Vault."
+msgstr[1] "Revise {n} logins do navegador no sino do Vault."
+
+
+#: ui/app.slint:3214
+msgctxt "AppWindow"
+msgid "{n} pending save"
+msgid_plural "{n} pending saves"
+msgstr[0] "{n} salvamento pendente"
+msgstr[1] "{n} salvamentos pendentes"
+
+
+#: ui/app.slint:3215
+msgctxt "AppWindow"
+msgid "Review browser logins before saving."
+msgstr "Revise os logins do navegador antes de salvar."
+
+
+#: ui/dialogs.slint:989
+msgctxt "AiScopeDialog"
+msgid ""
+"For the time you choose, the agent can sign in to the selected sites. Review"
+" each new password in Vault before it is saved as pending and sent to the "
+"site. Once the site accepts it, the old password stays in the login's "
+"history. Logins behind the item lock stay out of the list. Stop it any time "
+"on Password health."
+msgstr ""
+"Durante o período escolhido, o agente pode entrar nos sites selecionados. "
+"Revise cada senha nova no Vault antes de ela ser salva como pendente e "
+"enviada ao site. Quando o site aceitar a nova senha, a anterior fica no "
+"histórico do login. Logins protegidos pela trava de itens ficam fora da "
+"lista. Você pode interromper as trocas a qualquer momento em Saúde das "
+"senhas."
+
+
+#: ui/dialogs.slint:1041
+msgctxt "PendingSavesDialog"
+msgid "Pending saves"
+msgstr "Salvamentos pendentes"
+
+
+#: ui/dialogs.slint:1054
+msgctxt "PendingSavesDialog"
+msgid "Review password change for {} on {}"
+msgstr "Revisar a troca de senha de {} em {}"
+
+
+#: ui/dialogs.slint:1055
+msgctxt "PendingSavesDialog"
+msgid "Update {} on {}"
+msgstr "Atualizar {} em {}"
+
+
+#: ui/dialogs.slint:1056
+msgctxt "PendingSavesDialog"
+msgid "Save {} on {}"
+msgstr "Salvar {} em {}"
+
+
+#: ui/dialogs.slint:1061
+msgctxt "PendingSavesDialog"
+msgid "Change"
+msgstr "Troca"
+
+
+#: ui/dialogs.slint:1061
+msgctxt "PendingSavesDialog"
+msgid "Update"
+msgstr "Atualizar"
+
+
+#: ui/dialogs.slint:1061
+msgctxt "PendingSavesDialog"
+msgid "Save"
+msgstr "Salvar"
+
+
+#: ui/dialogs.slint:1082
+msgctxt "PendingSavesDialog"
+msgid "Item lock PIN"
+msgstr "PIN da trava de itens"
+
+
+#: ui/dialogs.slint:1082
+msgctxt "PendingSavesDialog"
+msgid "Item lock password"
+msgstr "Senha da trava de itens"
+
+
+#: ui/dialogs.slint:1082
+msgctxt "PendingSavesDialog"
+msgid "Master password"
+msgstr "Senha mestra"
+
+
+#: ui/dialogs.slint:1087
+msgctxt "PendingSavesDialog"
+msgid "Unlock"
+msgstr "Desbloquear"
+
+
+#: ui/dialogs.slint:1088
+msgctxt "PendingSavesDialog"
+msgid "Use Windows Hello"
+msgstr "Usar Windows Hello"
+
+
+#: ui/dialogs.slint:1100
+msgctxt "PendingSavesDialog"
+msgid "Pending password"
+msgstr "Senha pendente"
+
+
+#: ui/dialogs.slint:1105
+msgctxt "PendingSavesDialog"
+msgid "Hide password"
+msgstr "Ocultar senha"
+
+
+#: ui/dialogs.slint:1105
+msgctxt "PendingSavesDialog"
+msgid "Show password"
+msgstr "Mostrar senha"
+
+
+#: ui/dialogs.slint:1113
+msgctxt "PendingSavesDialog"
+msgid "Close"
+msgstr "Fechar"
+
+
+#: ui/dialogs.slint:1115
+msgctxt "PendingSavesDialog"
+msgid "Discard"
+msgstr "Descartar"
+
+
+#: ui/dialogs.slint:1119
+msgctxt "PendingSavesDialog"
+msgid "Review in item"
+msgstr "Revisar no item"
+
+
+#: ui/dialogs.slint:1119
+msgctxt "PendingSavesDialog"
+msgid "Approve"
+msgstr "Aprovar"
+
+
+#: ui/dialogs.slint:1139
+msgctxt "AgentPasswordDialog"
+msgid "Review password change"
+msgstr "Revisar troca de senha"
+
+
+#: ui/dialogs.slint:1139
+msgctxt "AgentPasswordDialog"
+msgid "Generate a password"
+msgstr "Gerar uma senha"
+
+
+#: ui/dialogs.slint:1143
+msgctxt "AgentPasswordDialog"
+msgid "{} requested a password for {}."
+msgstr "{} solicitou uma senha para {}."
+
+
+#: ui/dialogs.slint:1148
+msgctxt "AgentPasswordDialog"
+msgid "Length"
+msgstr "Comprimento"
+
+
+#: ui/dialogs.slint:1152
+msgctxt "AgentPasswordDialog"
+msgid "Include symbols"
+msgstr "Incluir símbolos"
+
+
+#: ui/dialogs.slint:1156
+msgctxt "AgentPasswordDialog"
+msgid "New password"
+msgstr "Nova senha"
+
+
+#: ui/dialogs.slint:1157
+msgctxt "AgentPasswordDialog"
+msgid "Regenerate"
+msgstr "Gerar outra"
+
+
+#: ui/dialogs.slint:1160
+msgctxt "AgentPasswordDialog"
+msgid ""
+"Vault saves the approved password as pending before the extension submits "
+"it."
+msgstr ""
+"O Vault salva a senha aprovada como pendente antes de a extensão enviá-la."
+
+
+#: ui/dialogs.slint:1161
+msgctxt "AgentPasswordDialog"
+msgid "The extension fills the approved password. You submit the page."
+msgstr "A extensão preenche a senha aprovada. Você envia o formulário."
+
+
+#: ui/dialogs.slint:1167
+msgctxt "AgentPasswordDialog"
+msgid "Deny"
+msgstr "Negar"
+
+
+#: ui/dialogs.slint:1169
+msgctxt "AgentPasswordDialog"
+msgid "Approve change"
+msgstr "Aprovar troca"
+
+
+#: ui/dialogs.slint:1169
+msgctxt "AgentPasswordDialog"
+msgid "Approve fill"
+msgstr "Aprovar preenchimento"
+
+
+#: ui/model.slint:713
+msgctxt "Messages"
+msgid ""
+"The pending login could not be applied. The saved login or the browser's "
+"permissions may have changed."
+msgstr ""
+"Não foi possível aplicar o login pendente. O login salvo ou as permissões do"
+" navegador podem ter mudado."
+
+
+#: ui/model.slint:714
+msgctxt "Messages"
+msgid ""
+"Choose a valid password or change the generator settings and try again."
+msgstr ""
+"Escolha uma senha válida ou altere as opções do gerador e tente de novo."
+
+
+#: ui/model.slint:902
+msgctxt "Messages"
+msgid "A browser login is ready for review in Pending saves."
+msgstr "Um login do navegador aguarda revisão em Salvamentos pendentes."
+
+#: ui/dialogs.slint:1056
+msgctxt "PendingSavesDialog"
+msgid "Website"
+msgstr "Site"
+
+#: ui/dialogs.slint:1056
+msgctxt "PendingSavesDialog"
+msgid "Username"
+msgstr "Usuário"
+
+#: ui/dialogs.slint:1056
+msgctxt "PendingSavesDialog"
+msgid "Password"
+msgstr "Senha"
+
+#: ui/dialogs.slint:1222
+msgctxt "AgentPasswordDialog"
+msgid "Generate another password"
+msgstr "Gerar outra senha"
+
+#: ui/dialogs.slint:1246
+msgctxt "AgentPasswordDialog"
+msgid "Generator options"
+msgstr "Opções do gerador"
+
+#: ui/pages.slint:6668
+msgctxt "SettingsPage"
+msgid "Add-ons"
+msgstr "Complementos"
+
+#: ui/pages.slint:6669
+msgctxt "SettingsPage"
+msgid ""
+"Run the Vault installer again. Under Add-ons, select the ones you want to "
+"install and clear the ones you want to remove."
+msgstr ""
+"Execute o instalador do Vault novamente. Em Complementos, marque os que "
+"deseja instalar e desmarque os que deseja remover."
+
+#: ui/pages.slint:6673
+msgctxt "SettingsPage"
+msgid "Browser extension link"
+msgstr "Conexão com a extensão do navegador"
+
+#: ui/pages.slint:6674 ui/pages.slint:6678 ui/pages.slint:6682
+msgctxt "SettingsPage"
+msgid "Installed"
+msgstr "Instalado"
+
+#: ui/pages.slint:6674 ui/pages.slint:6678 ui/pages.slint:6682
+msgctxt "SettingsPage"
+msgid "Not installed"
+msgstr "Não instalado"
+
+#: ui/pages.slint:6677
+msgctxt "SettingsPage"
+msgid "Vault command"
+msgstr "Comando vault"
+
+#: ui/pages.slint:6681
+msgctxt "SettingsPage"
+msgid "MCP server"
+msgstr "Servidor MCP"
+
+#: ui/pages.slint:6688
+msgctxt "SettingsPage"
+msgid "Get the installer"
+msgstr "Baixar o instalador"
+
+#: ui/app.slint:2663
+msgctxt "AppWindow"
+msgid "Show the setup key of “{}”?"
+msgstr "Mostrar a chave de configuração de “{}”?"
+
+#: ui/app.slint:2674
+msgctxt "AppWindow"
+msgid ""
+"The login will use the new key to generate one-time codes. Verify it’s you "
+"to replace it."
+msgstr ""
+"O login usará a nova chave para gerar códigos de uso único. Confirme sua "
+"identidade para substituí-la."
+
+#: ui/app.slint:2677
+msgctxt "AppWindow"
+msgid ""
+"Anyone with this key can generate the same one-time codes. Verify it’s you "
+"to show it."
+msgstr ""
+"Quem tiver esta chave poderá gerar os mesmos códigos de uso único. Confirme "
+"sua identidade para mostrá-la."
+
+#: ui/pages.slint:923
+msgctxt "DetailPage"
+msgid "SSH command"
+msgstr "Comando SSH"
+
+#: ui/pages.slint:1070
+msgctxt "DetailPage"
+msgid "Verify it's you to open this item."
+msgstr "Confirme sua identidade para abrir este item."
+
+#: ui/pages.slint:3352
+msgctxt "EditorPage"
+msgid "View or replace setup key"
+msgstr "Ver ou substituir a chave de configuração"
+
+#: ui/strength.slint:22
+msgctxt "StrengthBars"
+msgid "Strong"
+msgstr "Forte"
+
+#: ui/strength.slint:22
+msgctxt "StrengthBars"
+msgid "Good"
+msgstr "Boa"
+
+#: ui/strength.slint:23
+msgctxt "StrengthBars"
+msgid "Weak"
+msgstr "Fraca"
+
+#: ui/strength.slint:23
+msgctxt "StrengthBars"
+msgid "Very weak"
+msgstr "Muito fraca"
+
+#: ui/widgets.slint:1980
+msgctxt "IdentityVisibility"
+msgid "Fields to hide on the item page"
+msgstr "Campos a ocultar na página do item"
+
+#: ui/strength.slint:141
+msgctxt "PasswordCheck"
+msgid "Hide"
+msgstr "Ocultar"
+
+#: ui/pages.slint:5713
+msgctxt "SettingsPage"
+msgid ""
+"The agent asks through the MCP server add-on, vault-mcp.exe in this app's "
+"folder. Connecting shows a code in the agent and here: compare them and type"
+" your master password. Then each sign-in is asked here first, with the site "
+"and its logins, and Windows Hello; the browser extension fills the page and "
+"sends the form, and the agent only hears how it went. On Password health you"
+" can also let it change the passwords you pick. The paired browser extension"
+" activates agent mode for the approved connection. A connection ends after "
+"15 minutes, when you disconnect it, after three refusals in a row, or when "
+"the app closes."
+msgstr ""
+"O agente conversa com o complemento MCP, vault-mcp.exe, na pasta deste app. "
+"A conexão mostra um código no agente e no Vault. Compare os códigos e digite"
+" sua senha mestra. O Vault pede autorização para cada login com o site, os "
+"logins disponíveis e o Windows Hello. A extensão preenche e envia o "
+"formulário, e o agente recebe o resultado. Em Saúde das senhas, você pode "
+"permitir que ele troque as senhas que escolher. A extensão pareada ativa o "
+"modo agente para a conexão aprovada. A conexão termina em 15 minutos, ao "
+"desconectar, após três recusas seguidas ou quando o Vault é fechado."
+
+msgctxt "LockedFillsCard"
+msgid "Browser connections removed"
+msgstr "Conexões do navegador removidas"
+
+msgctxt "LockedFillsCard"
+msgid "While the vault was locked"
+msgstr "Enquanto o cofre estava trancado"
+
+msgctxt "LockedFillsCard"
+msgid "Your browser was given {n} password or code:"
+msgid_plural "Your browser was given {n} passwords or codes:"
+msgstr[0] "Seu navegador recebeu {n} senha ou código:"
+msgstr[1] "Seu navegador recebeu {n} senhas ou códigos:"
+
+msgctxt "LockedFillsCard"
+msgid "And {} more: Settings → Security → Security log."
+msgstr "E mais {}: Configurações → Segurança → Registro de segurança."
+
+msgctxt "LockedFillsCard"
+msgid "If you didn't fill these, another program on this computer may have your browser's connection to Vault."
+msgstr "Se não foi você que preencheu, outro programa neste computador pode ter a conexão do seu navegador com o Vault."
+
+msgctxt "LockedFillsCard"
+msgid "Wasn't me"
+msgstr "Não fui eu"
+
+msgctxt "LockedFillsCard"
+msgid "That was me"
+msgstr "Fui eu"
+
+msgctxt "LockedFillsCard"
+msgid "A copied connection key gets nothing from Vault now. Connect the extension again from its window, comparing the code. Then change these passwords on their sites: {}."
+msgstr "Uma chave de conexão copiada não recebe mais nada do Vault. Conecte a extensão de novo pela janela dela, comparando o código. Depois troque estas senhas nos sites delas: {}."
+
+msgctxt "LockedFillsCard"
+msgid "Close"
+msgstr "Fechar"
+
+msgctxt "AppWindow"
+msgid "Login fill approved"
+msgstr "Preenchimento de login autorizado"
+
+msgctxt "AppWindow"
+msgid "Password access approved"
+msgstr "Acesso à senha autorizado"
+
+msgctxt "AppWindow"
+msgid "One-time code access approved"
+msgstr "Acesso ao código de uso único autorizado"
+
+msgctxt "AppWindow"
+msgid "Passkey sign-in approved"
+msgstr "Login com chave de acesso autorizado"
+
+msgctxt "AppWindow"
+msgid "Passkey created"
+msgstr "Chave de acesso criada"
+
+msgctxt "AppWindow"
+msgid "Card fill approved"
+msgstr "Preenchimento de cartão autorizado"
+
+msgctxt "AppWindow"
+msgid "Personal details fill approved"
+msgstr "Preenchimento de dados pessoais autorizado"
+
+msgctxt "AppWindow"
+msgid "Password update approved"
+msgstr "Atualização de senha autorizada"
+
+msgctxt "AppWindow"
+msgid "Browser extension access approved"
+msgstr "Acesso à extensão autorizado"
+
+msgctxt "AppWindow"
+msgid "Username access approved"
+msgstr "Acesso ao nome de usuário autorizado"
+
+msgctxt "AppWindow"
+msgid "Verified with Windows Hello"
+msgstr "Confirmado pelo Windows Hello"
+
+msgctxt "Messages"
+msgid "Another program changed the file of logins saved while the vault was locked"
+msgstr "Outro programa alterou o arquivo dos logins salvos com o cofre trancado"
+
+msgctxt "Messages"
+msgid "Another program added logins saved while the vault was locked ({}): none changed a login"
+msgstr "Outro programa adicionou logins salvos com o cofre trancado ({}): nenhum alterou um login"
+
+msgctxt "Messages"
+msgid "Fills made while the vault was locked were marked as not yours ({}): the browser connections were removed"
+msgstr "Preenchimentos feitos com o cofre trancado foram marcados como não seus ({}): as conexões do navegador foram removidas"
+
+msgctxt "Messages"
+msgid "Another program changed the file of logins saved while the vault was locked, so it was made anew. Logins saved in it since the last unlock may be lost. Settings → Security → Security log has the line."
+msgstr "Outro programa alterou o arquivo dos logins salvos com o cofre trancado, então ele foi refeito. Logins salvos nele desde o último desbloqueio podem ter se perdido. A linha está em Configurações → Segurança → Registro de segurança."
+
+msgctxt "Messages"
+msgid "Logins saved while the vault was locked included {} that Vault didn't write: another program on this computer added them. None of them changed a saved login; any one added stands on its own. Settings → Security → Security log has the line."
+msgstr "Os logins salvos com o cofre trancado incluíam {} que o Vault não gravou: outro programa neste computador os adicionou. Nenhum deles alterou um login salvo; o que foi adicionado ficou como um login à parte. A linha está em Configurações → Segurança → Registro de segurança."
+
+msgctxt "SettingsPage"
+msgid "This computer has no security chip (TPM) the app can use. Without one, Windows Hello keeps its key in software, so a copy of this computer's disk lets someone try Windows PINs on it with no limit. That copy still doesn't open the vault: the key opens it only after your master password, in the same run of the app."
+msgstr "Este computador não tem um chip de segurança (TPM) que o app possa usar. Sem ele, o Windows Hello guarda a chave em software, então uma cópia do disco deste computador permite tentar PINs do Windows nela sem limite. Mesmo assim, essa cópia não abre o cofre: a chave só o abre depois da sua senha mestra, na mesma execução do app."
+
+msgctxt "DetailPage"
+msgid "Critical: never filled while the vault is locked nor given to an AI agent, and every use from the browser asks first."
+msgstr "Crítico: nunca preenchido com o cofre trancado nem entregue a um agente de IA, e cada uso pelo navegador pede verificação antes."
+
+msgctxt "EditorChecks"
+msgid "Critical"
+msgstr "Crítico"
+
+msgctxt "EditorChecks"
+msgid "Critical (a bank's)"
+msgstr "Crítico (de banco)"
+
+msgctxt "EditorChecks"
+msgid "Never filled while the vault is locked, never given to an AI agent, and every use from the browser asks for Windows Hello or the item lock, whatever Settings say. A bank's login and a bank account always are. For your main email and the accounts that reset others."
+msgstr "Nunca é preenchido com o cofre trancado, nunca é entregue a um agente de IA, e cada uso pelo navegador pede o Windows Hello ou a trava de itens, seja qual for a configuração. Logins de banco e contas bancárias sempre são. Use no seu e-mail principal e nas contas que redefinem as outras."
+
+msgctxt "HealthPage"
+msgid "Logins that could be critical"
+msgstr "Logins que poderiam ser críticos"
+
+msgctxt "HealthPage"
+msgid "Its account can reset your other passwords: open it and mark it Critical"
+msgstr "Essa conta pode redefinir suas outras senhas: abra o login e marque Crítico"
+
+msgctxt "HealthPage"
+msgid "{n} email or account login can reset your other passwords: mark it Critical, so it's never filled while the vault is locked."
+msgid_plural "{n} email or account logins can reset your other passwords: mark them Critical, so they're never filled while the vault is locked."
+msgstr[0] "{n} login de e-mail ou de conta pode redefinir suas outras senhas: marque-o como Crítico, para que nunca seja preenchido com o cofre trancado."
+msgstr[1] "{n} logins de e-mail ou de conta podem redefinir suas outras senhas: marque-os como Crítico, para que nunca sejam preenchidos com o cofre trancado."
+
+msgctxt "AppWindow"
+msgid "Verify to use this secret"
+msgstr "Confirme sua identidade para usar este segredo"
+
+msgctxt "AppWindow"
+msgid "Unlock"
+msgstr "Desbloquear"
+
+msgctxt "HeaderNumber"
+msgid "Copy {}"
+msgstr "Copiar {}"
+
+msgctxt "BankHeader"
+msgid "Copy holder"
+msgstr "Copiar titular"
+
+msgctxt "LockBox"
+msgid "Item locked"
+msgstr "Item bloqueado"
+
+msgctxt "LockBox"
+msgid "Verification required"
+msgstr "Verificação necessária"
+
+msgctxt "DetailPage"
+msgid "Excluded from the browser and AI agents."
+msgstr "Excluído do navegador e dos agentes de IA."
+
+msgctxt "EditorChecks"
+msgid "For the accounts that matter most (bank, main email). Only the title is shown until you verify with the item lock. The same check protects editing and deleting."
+msgstr "Para contas importantes, como seu banco ou e-mail principal. Só o título aparece até você passar pela trava de itens. A mesma verificação protege a edição e a exclusão."
+
+msgctxt "EditorChecks"
+msgid "Keep out of the browser and AI agents"
+msgstr "Excluir do navegador e dos agentes de IA"
+
+msgctxt "EditorChecks"
+msgid "Bank items are excluded from the browser and AI agents"
+msgstr "Itens bancários são excluídos do navegador e dos agentes de IA"
+
+msgctxt "EditorChecks"
+msgid "The extension and AI agents cannot list or use this item, even when the vault is unlocked."
+msgstr "A extensão e os agentes de IA não podem listar nem usar este item, mesmo com o cofre aberto."
+
+msgctxt "GeneratorPage"
+msgid "Show"
+msgstr "Mostrar"
+
+msgctxt "SettingsPage"
+msgid "Lock every secret"
+msgstr "Bloquear todos os segredos"
+
+msgctxt "SettingsPage"
+msgid "Lock every item"
+msgstr "Bloquear todos os itens"
+
+msgctxt "SettingsPage"
+msgid "Choose which tools to install or remove."
+msgstr "Escolha quais ferramentas instalar ou remover."
+
+msgctxt "SettingsPage"
+msgid "Manage add-ons"
+msgstr "Gerenciar complementos"
+
+msgctxt "HealthPage"
+msgid "{n} login can reset your other passwords. Consider excluding it from the browser and AI agents."
+msgid_plural "{n} logins can reset your other passwords. Consider excluding them from the browser and AI agents."
+msgstr[0] "{n} login pode redefinir suas outras senhas. Considere excluí-lo do navegador e dos agentes de IA."
+msgstr[1] "{n} logins podem redefinir suas outras senhas. Considere excluí-los do navegador e dos agentes de IA."
+
+msgctxt "StrengthMeter"
+msgid "· at least {} bits"
+msgstr "· pelo menos {} bits"
+
+msgctxt "OnboardingScreen"
+msgid "Lock every secret"
+msgstr "Bloquear todos os segredos"
+
+msgctxt "ItemLockDialog"
+msgid "Secrets in every item require verification."
+msgstr "Os segredos de todos os itens exigem verificação."
+
+msgctxt "ItemLockDialog"
+msgid "Items marked “Lock this item” require verification before their details open."
+msgstr "Os itens marcados com “Bloquear este item” exigem verificação para abrir os detalhes."
+
+msgctxt "SettingsPage"
+msgid "One use: every look at a locked password, code, hidden field, card number or key, every copy of one and every auto-type asks first (Windows Hello where it is set up, or the item lock's PIN or password), so a vault left open on an unattended computer gives nothing away. The browser extension asks for every use on its own side. Turn on “Lock every secret” to require this check for secrets in every item. This choice is kept on this computer and applies right away."
+msgstr "Um uso: cada visualização de senha bloqueada, código, campo oculto, número de cartão ou chave, cada cópia e cada digitação automática exige verificação pelo Windows Hello, se configurado, ou pelo PIN ou senha da trava de itens. A extensão verifica cada uso separadamente. Ative “Bloquear todos os segredos” para exigir essa verificação em todos os itens. Essa escolha vale imediatamente neste computador."
+
+msgctxt "HealthPage"
+msgid "This account can reset other passwords. Open it to exclude it from the browser and AI agents."
+msgstr "Esta conta pode redefinir outras senhas. Abra o item para excluí-lo do navegador e dos agentes de IA."
+
+msgctxt "DetailPage"
+msgid "Kept hidden until you verify."
+msgstr "Fica oculta até você verificar."
+
+msgctxt "DetailPage"
+msgid "View private key"
+msgstr "Ver chave privada"
+
+msgctxt "DetailPage"
+msgid "Hide private key"
+msgstr "Ocultar chave privada"
+
+msgctxt "GeneratorPage"
+msgid "Hide generated history"
+msgstr "Ocultar histórico de senhas geradas"
+
+msgctxt "GeneratorPage"
+msgid "Show generated history"
+msgstr "Mostrar histórico de senhas geradas"
+
+msgctxt "Messages"
+msgid "This key's host, user or port can't make an ssh command. Edit the item: a host is a name or an IP address, a user has no spaces."
+msgstr "O host, o usuário ou a porta desta chave não formam um comando ssh. Edite o item: o host é um nome ou um endereço IP, e o usuário não tem espaços."
+
+msgctxt "Messages"
+msgid "Windows' OpenSSH client isn't installed. Add it in Settings → System → Optional features → OpenSSH Client, or copy the command."
+msgstr "O cliente OpenSSH do Windows não está instalado. Adicione-o em Configurações → Sistema → Recursos opcionais → Cliente OpenSSH, ou copie o comando."
+
+msgctxt "Messages"
+msgid "ssh didn't start: {}"
+msgstr "O ssh não iniciou: {}"
+
+msgctxt "HealthPage"
+msgid "Checking {}/{}…"
+msgstr "Verificando {}/{}…"
+
+msgctxt "PasswordCheck"
+msgid "Check"
+msgstr "Verificar"

@@ -2,11 +2,12 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Sketch } from "theme.slint";
-import { DetailField, LinkedApp, ItemRow, FolderRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
+import { DetailField, LinkedApp, ItemRow, FolderRow, FileRow, PasskeyRow, CodeRow, AuthRow, EditField, HistoryRow, VersionRow, GeneratedRow, HealthRow, ImportRow, SourceRow, DeviceLine, ExtensionBrowser, BrowserConnection, SiteRuleRow, Messages, ItemLock, SecurityLine, ReviewRow } from "model.slint";
 import { FieldIcon, Glyph, BrandMark, FieldColors, SourceMark, SourcePicker, IconLook, FolderLook } from "icons.slint";
-import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown, MenuCard, MenuEntry, MenuRule, MarkStroke } from "widgets.slint";
+import { Button, QuietButton, EyeButton, IconButton, LineField, NotesField, NoteText, PlainText, ShownText, SecretField, HiddenValue, Well, Check, Stepper, Choice, Rule, Hint, ItemIcon, Slider, Dropdown, Countdown, MenuCard, MenuEntry, MenuRule, MarkStroke, IdentityVisibility } from "widgets.slint";
 import { KitSlip, PdfPassword } from "kit.slint";
-import { StrengthMeter } from "strength.slint";
+import { StrengthBars, StrengthMeter, PasswordCheck } from "strength.slint";
+import { PasswordCheckResult } from "model.slint";
 import { CardFace, MiniCardFace } from "card.slint";
 import { BankBlock, BankSlip, MiniCard } from "model.slint";
 import { BankHeader } from "bank.slint";
@@ -141,9 +142,23 @@ component ErrorText inherits Text {
     wrap: word-wrap;
 }
 
+// Measure translated labels in the same font as their rows.
+component DetailLabelMeasure inherits VerticalLayout {
+    in property <[string]> labels;
+    in property <[DetailField]> rows;
+    in property <bool> documents-br;
+    in property <length> size: Theme.body;
+    for label in root.labels: Text { text: label; font-size: root.size; }
+    for row in root.rows: Text {
+        text: row.code > 0 ? Messages.field-label(row.code, root.documents-br) : row.label;
+        font-size: root.size;
+    }
+}
+
 // One labelled value on the item page, with its actions on the right.
 component FieldRow inherits VerticalLayout {
     in property <string> label;
+    in property <length> label-width: 174px;
     // Icon name from icons.slint ("key", "user"…).
     in property <string> icon: "tag";
     in property <string> hint;
@@ -194,7 +209,7 @@ component FieldRow inherits VerticalLayout {
         spacing: 12px;
         min-height: root.note != "" ? 45px : 54px;
         HorizontalLayout {
-            width: 174px;
+            width: root.label-width;
             spacing: 10px;
             alignment: start;
             VerticalLayout {
@@ -206,6 +221,8 @@ component FieldRow inherits VerticalLayout {
                 font-size: Theme.body;
                 color: Theme.graphite;
                 vertical-alignment: center;
+                min-width: 0px;
+                wrap: word-wrap;
             }
             if root.hint != "": VerticalLayout {
                 alignment: center;
@@ -275,7 +292,7 @@ component FieldRow inherits VerticalLayout {
         @children
     }
     if root.note != "": HorizontalLayout {
-        padding-left: 198px;
+        padding-left: root.label-width + 24px;
         padding-right: 12px;
         padding-bottom: 12px;
         Text {
@@ -290,17 +307,18 @@ component FieldRow inherits VerticalLayout {
 
 // The item page's facts: one card of equal rows.
 component FactCard inherits Rectangle {
+    in property <bool> framed: true;
     border-radius: 10px;
-    border-width: 1px;
+    border-width: root.framed ? 1px : 0px;
     border-color: Theme.rule;
-    background: Theme.panel;
+    background: root.framed ? Theme.panel : transparent;
     VerticalLayout {
-        padding: 6px;
+        padding: root.framed ? 6px : 0px;
         spacing: 0px;
         @children
     }
     // No line above the first row.
-    Rectangle {
+    if root.framed: Rectangle {
         x: 1px;
         y: 6px;
         width: parent.width - 2px;
@@ -313,6 +331,7 @@ component FactCard inherits Rectangle {
 // every locked item until they are locked again.
 component LockBox inherits Rectangle {
     in property <int> check;
+    in property <bool> fresh;
     in property <string> text;
     in property <bool> busy;
     in property <int> error-code;
@@ -325,92 +344,103 @@ component LockBox inherits Rectangle {
     border-width: 1px;
     border-color: Theme.rule;
     background: Theme.panel;
-    VerticalLayout {
+    // The lock in a round seal on the left; what to do, then the way in, in one column beside
+    // it.
+    HorizontalLayout {
         padding: 18px;
-        spacing: 12px;
-        HorizontalLayout {
-            spacing: 10px;
+        spacing: 14px;
+        VerticalLayout {
             alignment: start;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.hover;
+                border-width: 1px;
+                border-color: Theme.rule;
+                FieldIcon { name: "lock"; size: 18px; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+            // The words, close together (the hidden lines take no room).
             VerticalLayout {
-                alignment: center;
-                FieldIcon { name: "lock"; size: 26px; }
+                spacing: 3px;
+                Text {
+                    text: root.fresh ? @tr("Item locked") : @tr("Verification required");
+                    font-size: Theme.lead;
+                    font-weight: 600;
+                    color: Theme.ink;
+                }
+                Text {
+                    text: root.text;
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.fresh ? "" : Messages.lock-lasts(ItemLock.open-for);
+                    visible: !root.fresh;
+                    height: root.fresh ? 0px : self.preferred-height;
+                    font-size: Theme.small;
+                    color: Theme.graphite;
+                    wrap: word-wrap;
+                }
+                // A newer item lock from another device waits: what to type for the move.
+                // Written out (not under an `if`), so the box measures its wrapped lines.
+                Text {
+                    text: Messages.guard-waiting(ItemLock.waiting);
+                    visible: ItemLock.waiting != 0;
+                    height: ItemLock.waiting != 0 ? self.preferred-height : 0px;
+                    font-size: Theme.small;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
             }
-            Text {
-                text: @tr("Secrets locked");
-                font-size: Theme.lead;
-                font-weight: 600;
-                color: Theme.ink;
-                vertical-alignment: center;
-            }
-        }
-        Text {
-            text: root.text;
-            font-size: Theme.small;
-            color: Theme.graphite;
-            wrap: word-wrap;
-        }
-        Text {
-            text: Messages.lock-lasts(ItemLock.open-for);
-            font-size: Theme.small;
-            color: Theme.graphite;
-            wrap: word-wrap;
-        }
-        // A newer item lock from another device waits: what to type for the move. Written
-        // out (not under an `if`), so the box measures its wrapped lines.
-        Text {
-            text: Messages.guard-waiting(ItemLock.waiting);
-            visible: ItemLock.waiting != 0;
-            height: ItemLock.waiting != 0 ? self.preferred-height : 0px;
-            font-size: Theme.small;
-            color: Theme.ink;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: start;
-            SecretField {
-                width: root.check == 1 ? 180px : 320px;
-                field: 11;
-                eye: true;
-                placeholder: root.check == 1 ? @tr("PIN") : root.check == 2 ? @tr("Item password") : @tr("Master password");
-                error: root.error-code == 35;
-                accepted => { root.unlock(); }
-                init => { self.focus(); }
-            }
-            // Windows Hello first where it is set up; the typed answer stays beside it.
-            if root.hello: Button {
-                text: @tr("Use Windows Hello");
-                enabled: !root.busy;
-                clicked => { root.unlock-hello(); }
-            }
-            if !root.hello: Button {
-                text: @tr("Unlock");
-                busy-text: @tr("Checking…");
-                busy: root.busy;
-                enabled: ItemLock.wait <= 0;
-                clicked => { root.unlock(); }
-            }
-            if root.hello: VerticalLayout {
-                alignment: center;
-                QuietButton {
-                    outlined: true;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                if !root.hello: SecretField {
+                    max-width: root.check == 1 ? 180px : 320px;
+                    min-width: 110px;
+                    horizontal-stretch: 1;
+                    field: 11;
+                    eye: true;
+                    placeholder: root.check == 1 ? @tr("PIN") : root.check == 2 ? @tr("Item password") : @tr("Master password");
+                    error: root.error-code == 35;
+                    accepted => { root.unlock(); }
+                    init => { self.focus(); }
+                }
+                // With Windows Hello on for the item lock, it is the way in: no PIN to type.
+                if root.hello: Button {
+                    icon: "fingerprint";
+                    text: @tr("Use Windows Hello");
+                    busy-text: @tr("Checking…");
+                    busy: root.busy;
+                    enabled: !root.busy;
+                    clicked => { root.unlock-hello(); }
+                }
+                if !root.hello: Button {
                     text: @tr("Unlock");
-                    enabled: !root.busy && ItemLock.wait <= 0;
+                    busy-text: @tr("Checking…");
+                    busy: root.busy;
+                    enabled: ItemLock.wait <= 0;
                     clicked => { root.unlock(); }
                 }
             }
-        }
-        if ItemLock.wait > 0: Text {
-            text: Messages.lock-wait(ItemLock.wait);
-            font-size: Theme.small;
-            color: Theme.seal;
-            wrap: word-wrap;
-        }
-        if root.error-code != 0 && ItemLock.wait <= 0: Text {
-            text: Messages.error(root.error-code, root.error-detail);
-            font-size: Theme.small;
-            color: Theme.seal;
-            wrap: word-wrap;
+            if ItemLock.wait > 0: Text {
+                text: Messages.lock-wait(ItemLock.wait);
+                font-size: Theme.small;
+                color: Theme.seal;
+                wrap: word-wrap;
+            }
+            if root.error-code != 0 && ItemLock.wait <= 0: Text {
+                text: Messages.error(root.error-code, root.error-detail);
+                font-size: Theme.small;
+                color: Theme.seal;
+                wrap: word-wrap;
+            }
         }
     }
 }
@@ -424,7 +454,9 @@ component BoxRow inherits HorizontalLayout {
     in property <bool> secret;
     in property <bool> hideable;
     in property <bool> shown;
+    in property <color> value-tint: Theme.ink;
     in property <bool> mono;
+    in property <bool> mark-spaces: true;
     in property <length> label-width: 120px;
     in property <bool> copyable: true;
     callback reveal();
@@ -437,7 +469,7 @@ component BoxRow inherits HorizontalLayout {
         font-size: Theme.small;
         color: Theme.graphite;
         vertical-alignment: center;
-        overflow: elide;
+        wrap: word-wrap;
     }
     if root.secret && !root.shown: Text {
         horizontal-stretch: 1;
@@ -453,12 +485,13 @@ component BoxRow inherits HorizontalLayout {
         alignment: center;
         accessible-role: AccessibleRole.text;
         accessible-label: @tr("{}: shown on screen, not read aloud", root.label);
-        ShownText { text: root.value; wrap: false; }
+        ShownText { text: root.value; wrap: false; mark-spaces: root.mark-spaces; }
     }
     if !root.secret: PlainText {
         horizontal-stretch: 1;
         text: root.value;
         mono: root.mono;
+        tint: root.value-tint;
     }
     if root.note != "": Text {
         text: root.note;
@@ -503,6 +536,16 @@ component IdBox inherits Rectangle {
     pure function label-of(row: DetailField) -> string {
         return row.code > 0 ? Messages.field-label(row.code, root.documents-br) : row.label;
     }
+    property <length> labels-width: Math.min(root.two-columns ? 120px : 154px, labels.preferred-width);
+    Rectangle {
+        visible: false;
+        labels := DetailLabelMeasure {
+            labels: [root.first-value == "" ? "" : root.first-label];
+            rows: root.rows;
+            documents-br: root.documents-br;
+            size: Theme.small;
+        }
+    }
     VerticalLayout {
         padding: 14px;
         padding-top: 10px;
@@ -517,12 +560,14 @@ component IdBox inherits Rectangle {
             vertical-alignment: center;
         }
         if root.first-value != "": BoxRow {
+            label-width: root.labels-width;
             label: root.first-label;
             value: root.first-value;
             copy => { root.copy-first(); }
         }
         if !root.two-columns: VerticalLayout {
             for row in root.rows: BoxRow {
+                label-width: root.labels-width;
                 label: root.label-of(row);
                 value: row.index == root.revealed-field && root.revealed-field-value != "" ? root.revealed-field-value : row.code == 105 ? Messages.account-type(row.value) : row.value;
                 note: row.note;
@@ -542,7 +587,7 @@ component IdBox inherits Rectangle {
                 spacing: 0px;
                 for row[i] in root.rows: VerticalLayout {
                     if Math.mod(i, 2) == column: BoxRow {
-                        label-width: 110px;
+                        label-width: root.labels-width;
                         label: root.label-of(row);
                         value: row.index == root.revealed-field && root.revealed-field-value != "" ? root.revealed-field-value : row.code == 105 ? Messages.account-type(row.value) : row.value;
                         note: row.note;
@@ -567,8 +612,10 @@ component CardRows inherits Rectangle {
     in property <string> masked;
     in property <string> username;
     in property <string> expiry;
+    in property <string> code-mask;
+    in property <string> password-mask;
+    in property <bool> expiring;
     in property <bool> expired;
-    in property <bool> locked;
     in property <bool> has-password;
     in property <int> revealed-field;
     in property <string> revealed-field-value;
@@ -584,32 +631,49 @@ component CardRows inherits Rectangle {
     border-width: 1px;
     border-color: Theme.rule;
     background: Theme.panel;
+    property <length> labels-width: Math.min(148px, labels.preferred-width);
+    Rectangle {
+        visible: false;
+        labels := DetailLabelMeasure {
+            labels: [@tr("Card number"), @tr("Name on card"), @tr("Expires"),
+                root.code-index >= 0 ? @tr("CVV") : "", root.has-password ? @tr("PIN") : ""];
+            size: Theme.small;
+        }
+    }
     VerticalLayout {
         padding: 12px;
         alignment: start;
         BoxRow {
+            label-width: root.labels-width;
             label: @tr("Card number");
+            mark-spaces: false;
             value: root.revealed-field == root.number-index && root.revealed-field-value != "" ? root.revealed-field-value : root.masked;
             mono: true;
-            hideable: !root.locked;
-            shown: root.revealed-field == root.number-index && root.revealed-field-value != "";
+            secret: true;
+            copyable: root.number-index >= 0;
+            hideable: root.number-index >= 0;
+            shown: root.number-index >= 0 && root.revealed-field == root.number-index && root.revealed-field-value != "";
             reveal => { root.reveal-field(root.number-index); }
             copy => { root.copy-field(root.number-index); }
         }
         BoxRow {
+            label-width: root.labels-width;
             label: @tr("Name on card");
             value: root.username;
             copy => { root.copy-username(); }
         }
         BoxRow {
+            label-width: root.labels-width;
             label: @tr("Expires");
             value: root.expired ? @tr("{} (expired)", root.expiry) : root.expiry;
+            value-tint: root.expired ? Theme.seal : root.expiring ? Theme.marker : Theme.ink;
             mono: true;
             copyable: false;
         }
         if root.code-index >= 0: BoxRow {
+            label-width: root.labels-width;
             label: @tr("CVV");
-            value: root.revealed-field-value;
+            value: self.shown ? root.revealed-field-value : root.code-mask;
             secret: true;
             hideable: true;
             shown: root.revealed-field == root.code-index && root.revealed-field-value != "";
@@ -620,8 +684,9 @@ component CardRows inherits Rectangle {
             }
         }
         if root.has-password: BoxRow {
+            label-width: root.labels-width;
             label: @tr("PIN");
-            value: root.revealed-password;
+            value: self.shown ? root.revealed-password : root.password-mask;
             secret: true;
             hideable: true;
             shown: root.revealed-password != "";
@@ -690,6 +755,7 @@ component ItemNotes inherits VerticalLayout {
 
 export component DetailPage inherits Rectangle {
     in property <bool> has-item;
+    in property <string> item-key;
     in property <string> title;
     in property <int> kind;
     in property <bool> favorite;
@@ -703,6 +769,9 @@ export component DetailPage inherits Rectangle {
     in property <int> glyph-bg;
     in property <string> username;
     in property <bool> has-password;
+    // A pending password from an AI agent's change, not settled yet.
+    in property <bool> pending-change;
+    callback settle-pending(bool);
     in property <string> revealed-password;
     in property <int> reveal-left;
     in property <string> totp-code;
@@ -726,6 +795,8 @@ export component DetailPage inherits Rectangle {
     // An SSH key's `ssh` command, to copy.
     in property <string> ssh-command;
     callback copy-ssh-command();
+    // Starts `ssh` in a console window of its own, connected with this key's host and user.
+    callback connect-ssh();
     // An identity's documents are Brazilian: labelled RG, CPF, CNH… (a bank account is a
     // Brazilian one: its agência and conta).
     in property <bool> documents-br;
@@ -766,11 +837,19 @@ export component DetailPage inherits Rectangle {
     in property <int> card-number-index: -1;
     in property <int> card-code-index: -1;
     in property <string> card-masked;
+    callback copy-bank-header(int);
     in property <string> card-expiry;
     in property <bool> card-expired;
-    property <bool> card-face: root.kind == 1 && root.card-masked != "";
+    in property <bool> card-expiring;
+    in property <string> code-mask;
+    in property <string> password-mask;
+    property <bool> card-face: root.kind == 1 && !(root.locked && root.fresh-check) && root.card-masked != "";
     // The card turns over for a few seconds when its CVV is copied.
     property <bool> cvv-copied;
+    changed item-key => { root.cvv-copied = false; }
+    changed revealed-field => {
+        if (root.revealed-field == root.card-number-index) { root.cvv-copied = false; }
+    }
     property <bool> wide: root.width >= 820px;
     in property <int> codes-total;
     in property <int> codes-left;
@@ -784,7 +863,6 @@ export component DetailPage inherits Rectangle {
     in property <bool> username-is-email;
     // Password health, shown under the password.
     in property <int> strength-bits;
-    in property <int> strength-score;
     in property <int> weakness;
     in property <int> reused-by;
     in property <int> age-unit;
@@ -807,6 +885,8 @@ export component DetailPage inherits Rectangle {
     in property <bool> archived;
     in property <bool> template;
     in property <bool> no-browser;
+    // Critical (format v17, U100): marked, or a bank's.
+    in property <bool> critical;
     in property <string> tags;
     // The tags, one chip each (at most six, then "+n").
     in property <[string]> tag-list;
@@ -856,6 +936,7 @@ export component DetailPage inherits Rectangle {
     // The item's secrets (password, codes, hidden fields) wait for a check; `check` says which:
     // 0 the master password, 1 a PIN, 2 another password.
     in property <bool> locked;
+    in property <bool> fresh-check;
     in property <int> check;
     // The item is guarded and its secrets are open now: offer to lock them again.
     in property <bool> guarded-open;
@@ -867,7 +948,9 @@ export component DetailPage inherits Rectangle {
     callback unlock-item-hello();
     callback lock-secrets();
     // Whether the card of facts has a row to show (a note with nothing else has none).
-    property <bool> has-facts: root.locked || (root.kind != 5 && root.kind != 6 && !root.card-face && (
+    // A locked item's box counts only where it shows (a check at each visit); otherwise an
+    // identity's or a bank account's empty card would show as a sliver.
+    property <bool> has-facts: (root.locked && root.fresh-check) || (root.kind != 5 && root.kind != 6 && !root.card-face && (
         root.username != "" || root.has-password || root.history-count > 0 || root.totp-code != ""
         || root.ssh-command != "" || ((root.kind == 0 || root.kind == 3) && root.urls.length > 0)
         || root.fields.length > 0 || root.codes-total > 0));
@@ -876,6 +959,41 @@ export component DetailPage inherits Rectangle {
         ? @tr("Password changed {}", Messages.ago(root.age-unit, root.age-amount)) : "";
     property <string> versions-text: root.versions.length > 0
         ? @tr("{n} earlier version" | "{n} earlier versions" % root.versions.length) : "";
+
+    property <length> facts-label-width: Math.min(Math.min(280px, Math.max(76px, root.width * 0.29)),
+        62px + Math.max(facts-labels.preferred-width, field-labels.preferred-width));
+    property <length> bank-label-width: Math.min(Math.min(280px, Math.max(76px, root.width * 0.29)),
+        36px + Math.max(Math.max(bank-account-labels.preferred-width, bank-number-labels.preferred-width),
+                        Math.max(bank-secret-labels.preferred-width, bank-other-labels.preferred-width)));
+
+    Rectangle {
+        visible: false;
+        facts-labels := DetailLabelMeasure {
+            labels: [
+                root.username == "" ? "" : root.kind == 1 ? @tr("Name on card") : root.kind == 4 ? @tr("User") : root.username-is-email ? @tr("Email") : @tr("Username"),
+                root.has-password ? (root.kind == 1 ? @tr("PIN") : root.kind == 4 ? @tr("Private key") : @tr("Password")) : "",
+                root.totp-code != "" ? @tr("One-time code") : "",
+                root.urls.length > 0 ? @tr("Website") : "",
+                root.apps.length > 0 ? @tr("Android app") : "",
+                root.codes-total > 0 ? @tr("Recovery codes") : "",
+                root.ssh-command != "" ? @tr("Connect") : "",
+                root.history-count > 0 ? @tr("Password history") : "",
+            ];
+        }
+        field-labels := DetailLabelMeasure { rows: root.fields; documents-br: root.documents-br; }
+        bank-account-labels := DetailLabelMeasure {
+            labels: [@tr("Holder")];
+            rows: root.bank-account-rows;
+            documents-br: root.documents-br;
+        }
+        bank-number-labels := DetailLabelMeasure { rows: root.bank-number-rows; documents-br: root.documents-br; }
+        bank-secret-labels := DetailLabelMeasure {
+            labels: [root.has-password ? @tr("Bank password") : ""];
+            rows: root.bank-secret-rows;
+            documents-br: root.documents-br;
+        }
+        bank-other-labels := DetailLabelMeasure { rows: root.id-others; documents-br: root.documents-br; }
+    }
 
     if !root.has-item: VerticalLayout {
         padding: 48px;
@@ -886,9 +1004,12 @@ export component DetailPage inherits Rectangle {
     }
 
     if root.has-item: ScrollView {
+        property <string> shown-item: root.item-key;
+        changed shown-item => { self.content-y = 0px; }
         // No sideways scrolling: the page is as wide as the window, and what it holds wraps.
         content-width: self.visible-width;
         VerticalLayout {
+            min-width: 0px;
             padding: 44px;
             padding-right: 48px;
             spacing: 0px;
@@ -932,11 +1053,12 @@ export component DetailPage inherits Rectangle {
                         text: root.trashed ? @tr("In the trash: deleted for good 30 days after it was put there.")
                             : root.archived ? @tr("Archived: kept, but out of search, filling and health.")
                             : root.template ? @tr("A template: new items can start from it.")
-                            : @tr("Kept out of the browser.");
+                            : @tr("Excluded from the browser and AI agents.");
                         font-size: Theme.small;
                         color: root.trashed ? Theme.seal : Theme.graphite;
                         wrap: word-wrap;
                     }
+
                 }
                 VerticalLayout {
                     alignment: start;
@@ -971,7 +1093,7 @@ export component DetailPage inherits Rectangle {
                         outlined: true;
                         icon: "pencil";
                         text: @tr("Edit");
-                        enabled: !root.locked;
+                        enabled: !root.busy;
                         clicked => { root.edit(); }
                     }
                 }
@@ -986,8 +1108,10 @@ export component DetailPage inherits Rectangle {
                 copy => { root.copy-notes(); }
             }
             if root.has-facts: FactCard {
+            framed: !(root.locked && (root.kind == 1 || root.fresh-check));
 
-            if root.username != "" && root.kind != 5 && root.kind != 6 && !root.card-face: FieldRow {
+            if root.username != "" && root.kind != 5 && root.kind != 6 && !root.card-face && !(root.kind == 1 && root.locked): FieldRow {
+                label-width: root.facts-label-width;
                 label: root.kind == 1 ? @tr("Name on card") : root.kind == 5 ? @tr("Full name") : root.kind == 6 ? @tr("Holder") : root.kind == 4 ? @tr("User") : root.username-is-email ? @tr("Email") : @tr("Username");
                 icon: root.username-is-email ? "mail" : "user";
                 value: root.username;
@@ -997,12 +1121,14 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
-            if root.locked: VerticalLayout {
+            if root.locked && root.fresh-check: VerticalLayout {
                 padding-top: 14px;
                 padding-bottom: 14px;
                 LockBox {
                     check: root.check;
-                    text: root.check == 1 ? @tr("The password, codes and hidden fields of this item open with your PIN.")
+                    fresh: root.fresh-check;
+                    text: root.fresh-check ? @tr("Verify it's you to open this item.")
+                        : root.check == 1 ? @tr("The password, codes and hidden fields of this item open with your PIN.")
                         : root.check == 2 ? @tr("The password, codes and hidden fields of this item open with your item password.")
                         : @tr("The password, codes and hidden fields of this item open with your master password.");
                     busy: root.busy;
@@ -1014,12 +1140,48 @@ export component DetailPage inherits Rectangle {
                 }
             }
 
-            if root.has-password && root.kind != 6 && !root.card-face: FieldRow {
-                label: root.kind == 1 ? @tr("PIN") : root.kind == 4 ? @tr("Private key") : root.kind == 6 ? @tr("Bank password") : @tr("Password");
-                icon: root.kind == 1 ? "pin" : root.kind == 4 ? "terminal" : "key";
-                // A private key is many lines: shown whole under its row.
-                value: root.revealed-password == "" ? "••••••••••••"
-                    : root.kind == 4 ? @tr("Shown below, as the file holds it") : root.revealed-password;
+            // An AI agent's change of password not settled: which password the site has now
+            // is for the person to say.
+            if root.pending-change && !root.locked: VerticalLayout {
+                padding-top: 10px;
+                padding-bottom: 10px;
+                Rectangle {
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        Text {
+                            text: @tr("A new password waits in this login's “Pending password” field: an AI agent changed it on the site, or tried to. Sign in on the site to see which one works, then keep that one.");
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            QuietButton {
+                                outlined: true;
+                                text: @tr("Use the new password");
+                                clicked => { root.settle-pending(true); }
+                            }
+                            QuietButton {
+                                text: @tr("Keep the current one");
+                                tint: Theme.graphite;
+                                clicked => { root.settle-pending(false); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.has-password && root.kind != 4 && root.kind != 6 && !root.card-face: FieldRow {
+                label-width: root.facts-label-width;
+                label: root.kind == 1 ? @tr("PIN") : @tr("Password");
+                icon: root.locked ? "lock" : root.kind == 1 ? "pin" : root.kind == 4 ? "terminal" : "key";
+                value: root.revealed-password == "" ? root.password-mask : root.revealed-password;
                 secret: true;
                 in-clear: root.revealed-password != "" && root.kind != 4;
                 // What is wrong with the password, right under it: only when something is.
@@ -1029,27 +1191,7 @@ export component DetailPage inherits Rectangle {
                     : root.weakness != 0 ? Messages.weakness(root.weakness)
                     : root.reused-by > 0 ? @tr("Also used by {n} other item: a leak at one site opens both." | "Also used by {n} other items: a leak at one site opens them all." % root.reused-by)
                     : "";
-                // How safe it is, in the row itself so every row keeps one height: four short
-                // bars (the word for screen readers).
-                if root.kind == 0 && root.strength-score > 0: HorizontalLayout {
-                    spacing: 3px;
-                    accessible-role: AccessibleRole.text;
-                    accessible-label: root.strength-score >= 4 ? @tr("Strong")
-                        : root.strength-score == 3 ? @tr("Good")
-                        : root.strength-score == 2 ? @tr("Weak")
-                        : @tr("Very weak");
-                    for i in 4: VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 14px;
-                            height: 4px;
-                            border-radius: 2px;
-                            background: i < Math.max(1, root.strength-score)
-                                ? (root.strength-score >= 4 ? Theme.good : root.strength-score >= 3 ? Theme.marker : Theme.seal)
-                                : Theme.rule;
-                        }
-                    }
-                }
+                if root.kind == 0: StrengthBars { bits: root.strength-bits; }
                 // Shown: the seconds until it is hidden again, quietly.
                 if root.revealed-password != "": Text {
                     text: @tr("{} s", root.reveal-left);
@@ -1066,6 +1208,17 @@ export component DetailPage inherits Rectangle {
                 QuietButton {
                     text: @tr("Copy");
                     clicked => { root.copy-password(); }
+                }
+            }
+            if root.kind == 4 && root.has-password: FieldRow {
+                label-width: root.facts-label-width;
+                label: @tr("Private key");
+                icon: "terminal";
+                value: @tr("Kept hidden until you verify.");
+                QuietButton {
+                    text: root.revealed-password == "" ? @tr("View private key") : @tr("Hide private key");
+                    horizontal-stretch: 0;
+                    clicked => { if (root.revealed-password == "") { root.reveal(); } else { root.conceal(); } }
                 }
             }
             // A private key shown: its lines as the file holds them, in the mono font (never
@@ -1093,6 +1246,7 @@ export component DetailPage inherits Rectangle {
                 }
             }
             if root.history-count > 0: FieldRow {
+                label-width: root.facts-label-width;
                 label: @tr("Password history");
                 icon: "history";
                 value: @tr("{n} earlier password" | "{n} earlier passwords" % root.history-count);
@@ -1159,6 +1313,7 @@ export component DetailPage inherits Rectangle {
             }
 
             if root.totp-code != "": FieldRow {
+                label-width: root.facts-label-width;
                 label: @tr("One-time code");
                 icon: "clock";
                 hint: @tr("The code for two-step sign-in, made from the secret saved in this item. It changes every 30 seconds.");
@@ -1170,9 +1325,10 @@ export component DetailPage inherits Rectangle {
                 copy-clicked => { root.copy-totp(); }
                 VerticalLayout {
                     alignment: center;
-                    Countdown { size: 20px; left: root.totp-left; period: root.totp-period; }
+                    if root.totp-period > 0: Countdown { size: 20px; left: root.totp-left; period: root.totp-period; }
                 }
                 Text {
+                    visible: root.totp-period > 0;
                     text: @tr("{} s", root.totp-left);
                     font-size: Theme.small;
                     color: root.totp-left <= 5 ? Theme.seal : Theme.faint;
@@ -1190,20 +1346,30 @@ export component DetailPage inherits Rectangle {
 
             // An SSH key: the command that connects with it.
             if root.ssh-command != "": FieldRow {
+                label-width: root.facts-label-width;
                 label: @tr("Connect");
                 icon: "terminal";
                 value: root.ssh-command;
                 mono: true;
                 QuietButton {
+                    text: @tr("Connect");
+                    clicked => { root.connect-ssh(); }
+                }
+                QuietButton {
                     text: @tr("Copy");
                     clicked => { root.copy-ssh-command(); }
                 }
+            }
+            if root.ssh-command != "" && root.error-code == 263: ErrorText {
+                code: root.error-code;
+                detail: root.error-detail;
             }
 
             // Websites belong to logins: a card's, a note's, a key's or an identity's stay kept
             // but aren't shown.
             if root.kind == 0 || root.kind == 3: VerticalLayout {
             for url[index] in root.urls: FieldRow {
+                label-width: root.facts-label-width;
                 label: @tr("Website");
                 icon: "globe";
                 value: url;
@@ -1220,6 +1386,7 @@ export component DetailPage inherits Rectangle {
             }
             // An app is no website: its package, never a link that opens a browser.
             for linked[index] in root.apps: FieldRow {
+                label-width: root.facts-label-width;
                 label: @tr("Android app");
                 icon: "phone";
                 value: linked.package;
@@ -1232,12 +1399,14 @@ export component DetailPage inherits Rectangle {
             }
 
             for field in root.fields: VerticalLayout {
-            if root.kind != 5 && root.kind != 6 && !root.card-face: field-row := FieldRow {
+            if root.kind != 5 && root.kind != 6 && !root.card-face && !(root.kind == 1 && root.locked): field-row := FieldRow {
                 property <bool> shown: field.index == root.revealed-field && root.revealed-field-value != "";
+                // Lined up with the rows above (an SSH key's public key, fingerprint, type).
+                label-width: root.facts-label-width;
                 label: field.code > 0 ? Messages.field-label(field.code, root.documents-br) : field.label;
                 heading: Messages.identity-section(field.heading);
-                icon: field.icon;
-                value: self.shown ? root.revealed-field-value : field.sensitive ? "••••••••" : field.code == 105 ? Messages.account-type(field.value) : field.value;
+                icon: root.locked && field.hideable ? "lock" : field.icon;
+                value: self.shown ? root.revealed-field-value : field.sensitive ? field.value : field.code == 105 ? Messages.account-type(field.value) : field.value;
                 mono: field.code >= 101 && field.code != 102 && field.code != 105 && field.code != 123;
                 secret: field.sensitive;
                 in-clear: self.shown;
@@ -1260,6 +1429,7 @@ export component DetailPage inherits Rectangle {
             }
 
             if root.codes-total > 0: FieldRow {
+                label-width: root.facts-label-width;
                 label: @tr("Recovery codes");
                 icon: "list";
                 value: root.codes-left == 0
@@ -1339,6 +1509,7 @@ export component DetailPage inherits Rectangle {
                             name: root.username;
                             expiry: root.card-expiry;
                             expired: root.card-expired;
+                        expiring: root.card-expiring;
                             cvv: root.revealed-field == root.card-code-index ? root.revealed-field-value : "";
                             back: (root.card-code-index >= 0 && root.revealed-field == root.card-code-index && root.revealed-field-value != "") || root.cvv-copied;
                         }
@@ -1347,11 +1518,13 @@ export component DetailPage inherits Rectangle {
                         horizontal-stretch: 1;
                         number-index: root.card-number-index;
                         code-index: root.card-code-index;
+                        code-mask: root.code-mask;
+                        password-mask: root.password-mask;
                         masked: root.card-masked;
                         username: root.username;
                         expiry: root.card-expiry;
                         expired: root.card-expired;
-                        locked: root.locked;
+                        expiring: root.card-expiring;
                         has-password: root.has-password;
                         revealed-field: root.revealed-field;
                         revealed-field-value: root.revealed-field-value;
@@ -1379,6 +1552,7 @@ export component DetailPage inherits Rectangle {
                             name: root.username;
                             expiry: root.card-expiry;
                             expired: root.card-expired;
+                        expiring: root.card-expiring;
                             cvv: root.revealed-field == root.card-code-index ? root.revealed-field-value : "";
                             back: (root.card-code-index >= 0 && root.revealed-field == root.card-code-index && root.revealed-field-value != "") || root.cvv-copied;
                         }
@@ -1386,11 +1560,13 @@ export component DetailPage inherits Rectangle {
                 CardRows {
                         number-index: root.card-number-index;
                         code-index: root.card-code-index;
+                        code-mask: root.code-mask;
+                        password-mask: root.password-mask;
                         masked: root.card-masked;
                         username: root.username;
                         expiry: root.card-expiry;
                         expired: root.card-expired;
-                        locked: root.locked;
+                        expiring: root.card-expiring;
                         has-password: root.has-password;
                         revealed-field: root.revealed-field;
                         revealed-field-value: root.revealed-field-value;
@@ -1418,7 +1594,7 @@ export component DetailPage inherits Rectangle {
             }
 
             // An identity: its details in boxes, as its editor groups them.
-            if root.kind == 5: VerticalLayout {
+            if root.kind == 5 && !(root.locked && root.fresh-check): VerticalLayout {
                 spacing: 14px;
                 if root.wide: HorizontalLayout {
                     spacing: 14px;
@@ -1514,7 +1690,7 @@ export component DetailPage inherits Rectangle {
             }
             // A card's bank account: a link to it (set in the card's editor or on the
             // account's page).
-            if root.kind == 1 && root.card-account != "": VerticalLayout {
+            if root.kind == 1 && !root.locked && root.card-account != "": VerticalLayout {
                 padding-top: 14px;
                 FieldRow {
                     label: @tr("Bank account");
@@ -1528,12 +1704,13 @@ export component DetailPage inherits Rectangle {
             // with its icon, its value and its Copy, under the headings of its groups (the
             // account, its numbers, its passwords, its other fields, its Pix keys); its cards
             // after them.
-            if root.kind == 6: VerticalLayout {
+            if root.kind == 6 && !root.locked: VerticalLayout {
                 spacing: 16px;
                 // Its statement header (a picture of it: every detail is in the rows under it).
-                BankHeader { icon: root.icon; has-icon: root.has-icon; slip: root.bank-slip; narrow: !root.wide; }
+                BankHeader { copyable: true; copy-part(n) => { root.copy-bank-header(n); } icon: root.icon; has-icon: root.has-icon; slip: root.bank-slip; narrow: !root.wide; }
                 if !root.locked: FactCard {
                     FieldRow {
+                        label-width: root.bank-label-width;
                         heading: @tr("Account");
                         label: @tr("Holder");
                         icon: "user";
@@ -1541,6 +1718,7 @@ export component DetailPage inherits Rectangle {
                         QuietButton { text: @tr("Copy"); clicked => { root.copy-username(); } }
                     }
                     for row in root.bank-account-rows: FieldRow {
+                        label-width: root.bank-label-width;
                         label: Messages.field-label(row.code, root.documents-br);
                         icon: row.code == 105 ? "list" : "bank";
                         value: row.code == 105 ? Messages.account-type(row.value) : row.value;
@@ -1550,6 +1728,7 @@ export component DetailPage inherits Rectangle {
                 }
                 if !root.locked && root.bank-number-rows.length > 0: FactCard {
                     for row[i] in root.bank-number-rows: number-row := FieldRow {
+                        label-width: root.bank-label-width;
                         property <bool> shown: row.index == root.revealed-field && root.revealed-field-value != "";
                         heading: i == 0 ? (root.documents-br ? @tr("Branch and account") : @tr("Numbers")) : "";
                         label: Messages.field-label(row.code, root.documents-br);
@@ -1567,10 +1746,11 @@ export component DetailPage inherits Rectangle {
                 }
                 if !root.locked && (root.has-password || root.bank-secret-rows.length > 0): FactCard {
                     if root.has-password: FieldRow {
+                        label-width: root.bank-label-width;
                         heading: @tr("Passwords");
                         label: @tr("Bank password");
                         icon: "key";
-                        value: root.revealed-password != "" ? root.revealed-password : "••••••••••••";
+                        value: root.revealed-password != "" ? root.revealed-password : root.password-mask;
                         secret: true;
                         in-clear: root.revealed-password != "";
                         EyeButton {
@@ -1586,6 +1766,7 @@ export component DetailPage inherits Rectangle {
                         QuietButton { text: @tr("Copy"); clicked => { root.copy-password(); } }
                     }
                     for row in root.bank-secret-rows: secret-row := FieldRow {
+                        label-width: root.bank-label-width;
                         property <bool> shown: row.index == root.revealed-field && root.revealed-field-value != "";
                         heading: root.has-password ? "" : @tr("Passwords");
                         label: Messages.field-label(row.code, root.documents-br);
@@ -1602,6 +1783,7 @@ export component DetailPage inherits Rectangle {
                 }
                 if !root.locked && root.id-others.length > 0: FactCard {
                     for row[i] in root.id-others: other-row := FieldRow {
+                        label-width: root.bank-label-width;
                         property <bool> shown: row.index == root.revealed-field && root.revealed-field-value != "";
                         heading: i == 0 ? @tr("More details") : "";
                         label: row.label;
@@ -1620,6 +1802,7 @@ export component DetailPage inherits Rectangle {
                     // Its Pix keys (abroad, its IBAN): an icon for each kind, the kind beside
                     // the key, the main one marked so.
                     for block[i] in root.bank-blocks: FieldRow {
+                        label-width: root.bank-label-width;
                         heading: i == 0 ? (root.documents-br ? @tr("Pix keys") : @tr("IBAN")) : "";
                         label: block.main && root.documents-br ? @tr("{} · main key", Messages.block-kind(block.what)) : Messages.block-kind(block.what);
                         icon: block.what == 3 ? "mail" : block.what == 4 ? "phone" : block.what == 1 ? "user" : block.what == 2 ? "briefcase" : block.what == 5 ? "swap" : block.what == 10 ? "bank" : "key";
@@ -2589,6 +2772,9 @@ component EditorChecks inherits HorizontalLayout {
     in-out property <bool> reprompt;
     in-out property <bool> no-browser;
     in-out property <bool> template;
+    in-out property <bool> critical;
+    // A bank's login or a bank account: critical whatever the box says.
+    in property <bool> critical-bank;
     // 0 every box, 1 the first two, 2 the others (a narrow page puts them on two lines).
     in property <int> part;
     spacing: 20px;
@@ -2600,17 +2786,23 @@ component EditorChecks inherits HorizontalLayout {
         VerticalLayout {
             alignment: center;
             Hint {
-                text: @tr("For the accounts that matter most (bank, main email). The item still shows its name, username and website, but its password, codes and hidden fields open only after a second check: your master password, or the PIN or password chosen in Settings → Item lock. Editing and deleting need it too. Settings can also lock every item at once.");
+                text: @tr("For the accounts that matter most (bank, main email). Only the title is shown until you verify with the item lock. The same check protects editing and deleting.");
             }
         }
     }
     if root.part != 1 && (root.kind == 0 || root.kind == 1 || root.kind == 5 || root.kind == 6): HorizontalLayout {
         spacing: 6px;
-        Check { text: @tr("Not in the browser"); checked <=> root.no-browser; min-width: self.preferred-width; }
+        if !root.critical-bank: Check { text: @tr("Keep out of the browser and AI agents"); checked <=> root.critical; min-width: self.preferred-width; }
+        if root.critical-bank: Text {
+            text: @tr("Bank items are excluded from the browser and AI agents");
+            font-size: Theme.body;
+            color: Theme.ink;
+            vertical-alignment: center;
+        }
         VerticalLayout {
             alignment: center;
             Hint {
-                text: @tr("The browser extension never gets this item: not listed, not filled, not compared, not in the file for filling while locked. A folder can be kept out of the browser too (its settings).");
+                text: @tr("The extension and AI agents cannot list or use this item, even when the vault is unlocked.");
             }
         }
     }
@@ -2666,6 +2858,9 @@ export component EditorPage inherits Rectangle {
     in property <int> code-digits: 6;
     in property <string> code-algorithm;
     property <bool> code-more;
+    in property <bool> setup-protected;
+    in property <bool> setup-open;
+    callback setup-show();
     callback qr-read();
     callback qr-paste();
     callback qr-picture();
@@ -2678,6 +2873,8 @@ export component EditorPage inherits Rectangle {
     in-out property <string> expires;
     in-out property <bool> no-browser;
     in-out property <bool> template;
+    in-out property <bool> critical;
+    in property <bool> critical-bank;
     // "No folder" first, then every folder; `folder` indexes this list.
     in property <[string]> folder-options;
     in property <[FolderRow]> folder-looks;
@@ -2693,6 +2890,8 @@ export component EditorPage inherits Rectangle {
     // vault_core::identity::FIELDS in their order): its extra fields are numbered after them.
     in property <[EditField]> fields;
     in property <[EditField]> id-fields;
+    in property <[bool]> id-concealed;
+    callback id-conceal(int, bool);
     in-out property <bool> documents-br;
     property <int> own-fields: root.id-fields.length;
     callback cep-fill();
@@ -3121,7 +3320,7 @@ export component EditorPage inherits Rectangle {
                             min-width: 0px;
                         }
                         Text { text: passkey.site; font-size: Theme.small; color: Theme.graphite; vertical-alignment: center; overflow: elide; }
-                        QuietButton { icon: "trash"; text: @tr("Remove"); tint: Theme.graphite; clicked => { root.passkey-remove(index); } }
+                        QuietButton { horizontal-stretch: 0; max-width: self.preferred-width; icon: "trash"; text: @tr("Remove"); tint: Theme.graphite; clicked => { root.passkey-remove(index); } }
                     }
                     Text {
                         text: @tr("A passkey removed here is gone once you save. The site still expects it until you remove it in the site's security settings too.");
@@ -3245,7 +3444,15 @@ export component EditorPage inherits Rectangle {
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 10px;
-                        HorizontalLayout {
+                        if root.setup-protected && !root.setup-open: HorizontalLayout {
+                            alignment: start;
+                            QuietButton {
+                                icon: "eye";
+                                text: @tr("View or replace setup key");
+                                clicked => { root.setup-show(); }
+                            }
+                        }
+                        if !root.setup-protected || root.setup-open: HorizontalLayout {
                             spacing: 4px;
                             SecretField {
                                 horizontal-stretch: 1;
@@ -3316,7 +3523,7 @@ export component EditorPage inherits Rectangle {
                     }
                 }
                 // An authenticator: a screenshot of the QR code pasted here.
-                if root.kind == 3: Rectangle {
+                if root.kind == 3 && (!root.setup-protected || root.setup-open): Rectangle {
                     border-radius: 10px;
                     border-width: 1.5px;
                     border-color: Theme.rule;
@@ -3597,6 +3804,12 @@ export component EditorPage inherits Rectangle {
             }
 
             // ---- Identity ----
+            if root.kind == 5: IdentityVisibility {
+                fields: root.id-fields;
+                concealed: root.id-concealed;
+                documents-br: root.documents-br;
+                changed(i, on) => { root.id-conceal(i, on); }
+            }
             if root.kind == 5 && root.id-fields.length >= 35: EditCard {
                 heading: @tr("Person");
                 icon: "user";
@@ -4023,6 +4236,8 @@ export component EditorPage inherits Rectangle {
                         reprompt <=> root.reprompt;
                         no-browser <=> root.no-browser;
                         template <=> root.template;
+                        critical <=> root.critical;
+                        critical-bank: root.critical-bank;
                     }
                     HorizontalLayout {
                         spacing: 16px;
@@ -4033,6 +4248,8 @@ export component EditorPage inherits Rectangle {
                             reprompt <=> root.reprompt;
                             no-browser <=> root.no-browser;
                             template <=> root.template;
+                            critical <=> root.critical;
+                            critical-bank: root.critical-bank;
                         }
                         Rectangle { horizontal-stretch: 1; }
                         VerticalLayout {
@@ -4087,6 +4304,8 @@ export component GeneratorPage inherits Rectangle {
     callback remove-wordlist();
     // Passwords generated and used, newest first, behind the item lock when one is in use.
     in property <[GeneratedRow]> history;
+    in property <bool> history-shown;
+    callback toggle-history();
     in property <bool> history-locked;
     in property <int> check;
     in property <bool> hello;
@@ -4346,89 +4565,83 @@ export component GeneratorPage inherits Rectangle {
 
             Rule { }
 
-            Text {
-                text: @tr("Recently generated");
-                font-size: Theme.lead;
-                font-weight: 600;
-                color: Theme.ink;
+            HorizontalLayout {
+                alignment: start;
+                QuietButton {
+                    icon: "history";
+                    outlined: true;
+                    text: root.history-shown ? @tr("Hide generated history") : @tr("Show generated history");
+                    clicked => { root.toggle-history(); }
+                }
             }
-            Prose {
-                font-size: Theme.small;
-                text: @tr("Passwords you copied or used from here or from the browser extension, newest first, in case a sign-up failed before you saved the login. Kept encrypted with this vault on this computer, at most 50.");
-            }
-            if root.history-locked && root.history.length > 0: LockBox {
-                check: root.check;
-                text: root.check == 1 ? @tr("They may be passwords of locked items. Your PIN shows them.")
-                    : root.check == 2 ? @tr("They may be passwords of locked items. Your item password shows them.")
-                    : @tr("They may be passwords of locked items. Your master password shows them.");
-                busy: root.busy;
-                error-code: root.error-code;
-                error-detail: root.error-detail;
-                hello: root.hello;
-                unlock => { root.unlock(); }
-                unlock-hello => { root.unlock-hello(); }
-            }
-            if root.history.length == 0: Prose {
-                text: @tr("Nothing yet.");
-            }
-            if !root.history-locked && root.history.length > 0: VerticalLayout {
-                spacing: 2px;
-                for entry[index] in root.history: Rectangle {
-                    min-height: 36px;
-                    border-radius: Theme.radius;
-                    background: entry-touch.has-hover ? Theme.hover : transparent;
-                    entry-touch := TouchArea { }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 4px;
-                        spacing: 10px;
-                        Text {
-                            width: 150px;
-                            text: entry.date;
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            width: 150px;
-                            text: entry.site != "" ? entry.site : @tr("In the app");
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        if entry.password == "": Text {
-                            horizontal-stretch: 1;
-                            text: "••••••••••••";
-                            font-size: Theme.body;
-                            color: Theme.ink;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        if entry.password != "": VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            ShownText { text: entry.password; }
-                        }
-                        EyeButton {
-                            open: entry.password != "";
-                            tint: Theme.graphite;
-                            clicked => { root.reveal-history(index); }
-                        }
-                        QuietButton {
-                            text: @tr("Copy");
-                            clicked => { root.copy-history(index); }
+            if root.history-shown: VerticalLayout {
+                spacing: 8px;
+                Prose {
+                    font-size: Theme.small;
+                    text: @tr("Passwords you copied or used from here or from the browser extension, newest first, in case a sign-up failed before you saved the login. Kept encrypted with this vault on this computer, at most 50.");
+                }
+                        if root.history.length == 0: Prose {
+                    text: @tr("Nothing yet.");
+                }
+                if root.history.length > 0: VerticalLayout {
+                    spacing: 2px;
+                    for entry[index] in root.history: Rectangle {
+                        min-height: 36px;
+                        border-radius: Theme.radius;
+                        background: entry-touch.has-hover ? Theme.hover : transparent;
+                        entry-touch := TouchArea { }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 10px;
+                            Text {
+                                width: 150px;
+                                text: entry.date;
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: 150px;
+                                text: entry.site != "" ? entry.site : @tr("In the app");
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if entry.password == "": Text {
+                                horizontal-stretch: 1;
+                                text: "••••••••••••";
+                                font-size: Theme.body;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if entry.password != "": VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                ShownText { text: entry.password; }
+                            }
+                            EyeButton {
+                                open: entry.password != "";
+                                tint: Theme.graphite;
+                                clicked => { root.reveal-history(index); }
+                            }
+                            QuietButton {
+                                text: @tr("Copy");
+                                clicked => { root.copy-history(index); }
+                            }
                         }
                     }
                 }
-            }
-            if root.history.length > 0: HorizontalLayout {
-                alignment: start;
-                QuietButton {
-                    text: @tr("Clear history");
-                    tint: Theme.seal;
-                    clicked => { root.clear-history(); }
+                if root.history.length > 0: HorizontalLayout {
+                    alignment: start;
+                    QuietButton {
+                        text: @tr("Clear history");
+                        tint: Theme.seal;
+                        clicked => { root.clear-history(); }
+                    }
                 }
             }
         }
@@ -4870,13 +5083,27 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> lock-on-tray;
     in-out property <bool> conceal-on-blur;
     in-out property <bool> allow-capture;
-    in-out property <bool> master-at-start;
-    in-out property <int> hello-master-days;
+    in-out property <int> master-session-hours;
     in-out property <int> quick-hotkey;
     in-out property <int> lock-hotkey;
     in property <bool> quick-hotkey-taken;
     in property <bool> lock-hotkey-taken;
     in-out property <bool> cli-link;
+    // Settings → Security → AI agents: allowed, and the agent connected (its name and the
+    // minutes left; empty when none), with Disconnect. `ai-addon`: the MCP server add-on is
+    // installed (else the card says how to add it); `browser-addon`: the browser extension's.
+    in property <bool> ai-addon: true;
+    in property <bool> browser-addon: true;
+    in property <bool> command-addon: true;
+    callback get-installer();
+    in-out property <bool> ai-agents;
+    callback ai-setting-toggled(bool);
+    in property <string> ai-connected;
+    in property <int> ai-connected-minutes;
+    callback ai-disconnect();
+    in property <bool> ai-auto-on;
+    in property <bool> ai-auto-save;
+    callback ai-auto-open(bool);
     // 1 the Secret Key is kept under the security chip, 2 by Windows alone, 0 not known.
     in property <int> secret-key-kept;
     in-out property <int> clipboard-seconds;
@@ -4967,11 +5194,14 @@ export component SettingsPage inherits Rectangle {
     // Item lock: every item or only marked ones; what opens them (0 master password, 1 PIN,
     // 2 another password); what the vault uses now.
     in-out property <bool> guard-all;
+    in-out property <bool> guard-whole;
     in-out property <int> guard-check;
     in property <int> guard-current-check;
     // Windows Hello as another way to open the item lock on this computer.
     in-out property <bool> guard-hello;
     in-out property <bool> browser-paired;
+    in property <[BrowserConnection]> browser-connections;
+    callback disconnect-browser(string);
     in property <string> sync-folder;
     in property <int> sync-state;
     in property <int> sync-minutes: -1;
@@ -5144,22 +5374,34 @@ export component SettingsPage inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 Hint {
-                                    text: @tr("Open this vault with your face, fingerprint or Windows PIN instead of typing the master password. The key is made inside this computer's security chip and only works here, after Windows Hello checks it's you. Every few days (you choose how many) the master password is asked once, so you don't forget it, and changing the master password turns this off. Anyone who knows your Windows PIN could open the vault on this computer.");
+                                    text: @tr("Open this vault with your face, fingerprint or Windows PIN instead of typing the master password. The key is made inside this computer's security chip and only works here, after Windows Hello checks it's you, and only once the master password has opened the vault since the app started: the copy of the key it opens is locked with the vault itself. It works for the hours of the master password session below; then the master password is asked again, and changing the master password turns this off. Anyone who knows your Windows PIN could open the vault on this computer during the session.");
                                 }
                             }
                         }
-                        if root.quick-unlock-available && root.quick-unlock-on: Stepper {
-                            label: @tr("Ask for the master password every");
-                            unit: @tr("days");
-                            value <=> root.hello-master-days;
-                            minimum: 1;
-                            maximum: 30;
-                            changed => { root.settings-changed(); }
+                        // U93: without a chip, Windows Hello's keys are software keys.
+                        if root.quick-unlock-available && root.secret-key-kept == 2: Text {
+                            text: @tr("This computer has no security chip (TPM) the app can use. Without one, Windows Hello keeps its key in software, so a copy of this computer's disk lets someone try Windows PINs on it with no limit. That copy still doesn't open the vault: the key opens it only after your master password, in the same run of the app.");
+                            font-size: Theme.small;
+                            color: Theme.seal;
+                            wrap: word-wrap;
                         }
-                        if root.quick-unlock-available && root.quick-unlock-on: Check {
-                            text: @tr("Also ask for it the first time after the app starts");
-                            checked <=> root.master-at-start;
-                            toggled => { root.settings-changed(); }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Stepper {
+                                label: @tr("Master password session");
+                                unit: @tr("hours");
+                                value <=> root.master-session-hours;
+                                minimum: 1;
+                                maximum: 24;
+                                changed => { root.settings-changed(); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Hint {
+                                    text: @tr("For this many hours after you type the master password, Windows Hello opens the vault, fills from the browser while it is locked (10 passwords an hour at most) and approves requests. Then every one of them asks for the master password again, the vault locks and an AI agent is disconnected. After the app starts again the master password comes first, and after Windows sleeps nothing is filled while locked until the vault is opened once.");
+                                }
+                            }
                         }
                     }
 
@@ -5259,9 +5501,14 @@ export component SettingsPage inherits Rectangle {
                             wrap: word-wrap;
                         }
                         Check {
-                            text: @tr("Lock every item (otherwise only items marked “Lock this item's secrets”)");
+                            text: @tr("Lock every secret");
                             checked <=> root.guard-all;
                         }
+                        Check {
+                            text: @tr("Lock every item");
+                            checked <=> root.guard-whole;
+                        }
+
                         if root.guard-check != 0 && root.quick-unlock-available: HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
@@ -5298,7 +5545,7 @@ export component SettingsPage inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 Hint {
-                                    text: @tr("One use: every look at a locked password, code, hidden field, card number or key, every copy of one and every auto-type asks first (Windows Hello where it is set up, or the item lock's PIN or password), so a vault left open on an unattended computer gives nothing away. The browser extension asks for every use on its own side. To have every item asked for, turn on “Lock every item” above and save. This choice is kept on this computer and applies right away.");
+                                    text: @tr("One use: every look at a locked password, code, hidden field, card number or key, every copy of one and every auto-type asks first (Windows Hello where it is set up, or the item lock's PIN or password), so a vault left open on an unattended computer gives nothing away. The browser extension asks for every use on its own side. Turn on “Lock every secret” to require this check for secrets in every item. This choice is kept on this computer and applies right away.");
                                 }
                             }
                         }
@@ -5447,6 +5694,136 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     SettingsCard {
+                        icon: "terminal";
+                        title: @tr("SSH agent");
+                        summary: @tr("ssh, scp and git sign in with the vault's SSH keys, and this app asks you before each signature. Off, programs can't reach the keys.");
+                        hint: @tr("The keys never leave the app: a program gets one signature after you approve it here, only while the vault is open. A key behind the item lock needs the lock opened first. “Don't ask again” lasts 5 minutes, for that key and that program only, and ends when the vault locks. Git for Windows uses an ssh of its own: run git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe so it asks this app. Limit: any program running under your Windows account can ask, and it can give itself another program's name, so approve only what you just started.");
+                        Check {
+                            text: @tr("Answer as the SSH agent for programs on this computer");
+                            checked <=> root.ssh-agent;
+                            toggled => { root.settings-changed(); }
+                        }
+                        if root.ssh-agent && root.ssh-agent-listening == 1: Text {
+                            text: @tr("Listening where Windows' OpenSSH looks for its agent: ssh finds it with nothing to set.");
+                            font-size: Theme.small;
+                            color: Theme.graphite;
+                            wrap: word-wrap;
+                        }
+                        if root.ssh-agent && root.ssh-agent-listening == 2: VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: @tr("Windows' own SSH agent (the “OpenSSH Authentication Agent” service) or another program holds the usual pipe. Stop and disable that service, or point programs at this app's pipe with this environment variable:");
+                                font-size: Theme.small;
+                                color: Theme.graphite;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: "SSH_AUTH_SOCK=" + root.ssh-agent-pipe;
+                                    font-family: Theme.mono-font;
+                                    font-size: Theme.small;
+                                    color: Theme.ink;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                QuietButton {
+                                    outlined: true;
+                                    text: @tr("Copy");
+                                    clicked => { root.copy-agent-pipe(); }
+                                }
+                            }
+                            if !root.ssh-agent-set-up: HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Button {
+                                    icon: "terminal";
+                                    text: @tr("Set it up for me");
+                                    clicked => { root.set-up-openssh(); }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Hint {
+                                        text: @tr("Sets SSH_AUTH_SOCK in your Windows account's environment, so ssh, scp and Git (with Windows' OpenSSH) started from now on ask this app. Terminals already open keep what they had: open a new one. Undo takes it away again.");
+                                    }
+                                }
+                            }
+                            if root.ssh-agent-set-up: HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: @tr("Set up: new terminals use this app's agent.");
+                                    font-size: Theme.small;
+                                    color: Theme.good;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                QuietButton {
+                                    outlined: true;
+                                    text: @tr("Undo");
+                                    clicked => { root.undo-openssh(); }
+                                }
+                            }
+                        }
+                        if root.ssh-agent && root.ssh-agent-listening == 3: Text {
+                            text: @tr("The SSH agent couldn't start: no pipe name was free. Turn it off and on again, or restart the app.");
+                            font-size: Theme.small;
+                            color: Theme.seal;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    SettingsCard {
+                        icon: "sparkle";
+                        title: @tr("AI agents");
+                        summary: @tr("An agent that drives your browser (Claude Code, Codex…) can ask this app to sign in for it. It never gets a password or a code.");
+                        hint: @tr("The agent asks through the MCP server add-on, vault-mcp.exe in this app's folder. Connecting shows a code in the agent and here: compare them and type your master password. Then each sign-in is asked here first, with the site and its logins, and Windows Hello; the browser extension fills the page and sends the form, and the agent only hears how it went. On Password health you can also let it change the passwords you pick. The paired browser extension activates agent mode for the approved connection. A connection ends after 15 minutes, when you disconnect it, after three refusals in a row, or when the app closes.");
+                        if root.ai-addon: Check {
+                            text: @tr("Let AI agents ask this app to sign in");
+                            checked <=> root.ai-agents;
+                            toggled(enabled) => { root.ai-setting-toggled(enabled); }
+                        }
+                        if !root.ai-addon: Text {
+                            text: @tr("The MCP server add-on isn't installed. To use AI agents, run Vault's installer again and choose it under Add-ons (or take vault-mcp.exe from the portable zip into this app's folder).");
+                            font-size: Theme.body;
+                            color: Theme.graphite;
+                            wrap: word-wrap;
+                        }
+                        if root.ai-addon && root.ai-agents && root.ai-connected != "": HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: @tr("Connected: {} (ends in {} min)", root.ai-connected, root.ai-connected-minutes);
+                                font-size: Theme.body;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            QuietButton {
+                                text: @tr("Disconnect");
+                                outlined: true;
+                                horizontal-stretch: 0;
+                                clicked => { root.ai-disconnect(); }
+                            }
+                        }
+                        if root.ai-addon && root.ai-agents && root.ai-connected != "": HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            QuietButton {
+                                outlined: true;
+                                text: root.ai-auto-on ? @tr("Turn off automatic fills") : @tr("Allow automatic fills…");
+                                clicked => { root.ai-auto-open(false); }
+                            }
+                            QuietButton {
+                                outlined: true;
+                                text: root.ai-auto-save ? @tr("Turn off automatic saves") : @tr("Allow automatic saves…");
+                                clicked => { root.ai-auto-open(true); }
+                            }
+                        }
+                    }
+
+                    SettingsCard {
                         icon: "history";
                         title: @tr("Security log");
                         summary: @tr("What was done with this vault on this computer, newest first: unlocks and wrong passwords, what the browser extension was given, exports, the emergency kit, devices. Look here for anything you didn't do.");
@@ -5581,86 +5958,6 @@ export component SettingsPage inherits Rectangle {
                         hint: @tr("Your Secret Key and your master password together open the vault, so this computer keeps the Secret Key for you. A program running as you can still ask for it while you're signed in, as it could ask Windows; the chip stops it from being copied away and opened on another computer. If the chip is ever cleared or replaced, the vault asks once for the Secret Key from your emergency kit.");
                         if root.secret-key-kept == 2: Text {
                             text: @tr("Weaker than with a chip: a copy of your Windows profile, with your Windows password, opens it on another computer.");
-                            font-size: Theme.small;
-                            color: Theme.seal;
-                            wrap: word-wrap;
-                        }
-                    }
-                    SettingsCard {
-                        icon: "terminal";
-                        title: @tr("SSH agent");
-                        summary: @tr("ssh, scp and git sign in with the vault's SSH keys, and this app asks you before each signature. Off, programs can't reach the keys.");
-                        hint: @tr("The keys never leave the app: a program gets one signature after you approve it here, only while the vault is open. A key behind the item lock needs the lock opened first. “Don't ask again” lasts 5 minutes, for that key and that program only, and ends when the vault locks. Git for Windows uses an ssh of its own: run git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe so it asks this app. Limit: any program running under your Windows account can ask, and it can give itself another program's name, so approve only what you just started.");
-                        Check {
-                            text: @tr("Answer as the SSH agent for programs on this computer");
-                            checked <=> root.ssh-agent;
-                            toggled => { root.settings-changed(); }
-                        }
-                        if root.ssh-agent && root.ssh-agent-listening == 1: Text {
-                            text: @tr("Listening where Windows' OpenSSH looks for its agent: ssh finds it with nothing to set.");
-                            font-size: Theme.small;
-                            color: Theme.graphite;
-                            wrap: word-wrap;
-                        }
-                        if root.ssh-agent && root.ssh-agent-listening == 2: VerticalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: @tr("Windows' own SSH agent (the “OpenSSH Authentication Agent” service) or another program holds the usual pipe. Stop and disable that service, or point programs at this app's pipe with this environment variable:");
-                                font-size: Theme.small;
-                                color: Theme.graphite;
-                                wrap: word-wrap;
-                            }
-                            HorizontalLayout {
-                                spacing: 12px;
-                                Text {
-                                    text: "SSH_AUTH_SOCK=" + root.ssh-agent-pipe;
-                                    font-family: Theme.mono-font;
-                                    font-size: Theme.small;
-                                    color: Theme.ink;
-                                    wrap: word-wrap;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
-                                QuietButton {
-                                    outlined: true;
-                                    text: @tr("Copy");
-                                    clicked => { root.copy-agent-pipe(); }
-                                }
-                            }
-                            if !root.ssh-agent-set-up: HorizontalLayout {
-                                spacing: 10px;
-                                alignment: start;
-                                Button {
-                                    icon: "terminal";
-                                    text: @tr("Set it up for me");
-                                    clicked => { root.set-up-openssh(); }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Hint {
-                                        text: @tr("Sets SSH_AUTH_SOCK in your Windows account's environment, so ssh, scp and Git (with Windows' OpenSSH) started from now on ask this app. Terminals already open keep what they had: open a new one. Undo takes it away again.");
-                                    }
-                                }
-                            }
-                            if root.ssh-agent-set-up: HorizontalLayout {
-                                spacing: 12px;
-                                Text {
-                                    text: @tr("Set up: new terminals use this app's agent.");
-                                    font-size: Theme.small;
-                                    color: Theme.good;
-                                    wrap: word-wrap;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
-                                QuietButton {
-                                    outlined: true;
-                                    text: @tr("Undo");
-                                    clicked => { root.undo-openssh(); }
-                                }
-                            }
-                        }
-                        if root.ssh-agent && root.ssh-agent-listening == 3: Text {
-                            text: @tr("The SSH agent couldn't start: no pipe name was free. Turn it off and on again, or restart the app.");
                             font-size: Theme.small;
                             color: Theme.seal;
                             wrap: word-wrap;
@@ -6012,25 +6309,32 @@ export component SettingsPage inherits Rectangle {
                         icon: "browser";
                         title: @tr("Connection with the browser");
                         summary: @tr("The extension fills and saves logins in Chrome, Edge, Firefox and the like by asking this app. Off, it can't reach the vault at all.");
-                        hint: @tr("The extension keeps no passwords. The first time, it asks to be connected and this app asks for your master password; after that only that extension gets answers, only while the vault is open, only for the exact site a login was saved for (write *.example.com as the website to include every site under it), and only on pages with https. A login behind the item lock is opened for one fill, show or copy by Windows Hello or by its PIN, typed in the extension's own window. Copies are made by this app, out of clipboard history. Limit: a malicious program already running under your Windows account could copy the browser's data and ask like the extension, which is why the accounts that matter belong behind the item lock.");
-                        Check {
+                        hint: @tr("Each browser profile connects to this vault separately using its code and your master password. The extension asks the active vault for logins on the exact HTTPS site they were saved for. If you allow filling while locked, it asks for Windows Hello. A program running under your Windows account could copy the browser's connection data, so keep sensitive accounts behind the item lock.");
+                        if root.browser-addon: Check {
                             text: @tr("Let the browser extension connect to this app");
                             checked <=> root.browser-extension;
                             toggled => { root.settings-changed(); }
                         }
-                        if root.browser-paired: HorizontalLayout {
+                        if !root.browser-addon: Text {
+                            text: @tr("The browser extension add-on isn't installed. To fill from Chrome, Edge or Firefox, run Vault's installer again and choose it under Add-ons.");
+                            font-size: Theme.body;
+                            color: Theme.graphite;
+                            wrap: word-wrap;
+                        }
+                        for connection in root.browser-connections: HorizontalLayout {
                             spacing: 12px;
-                            alignment: start;
                             Text {
-                                text: @tr("An extension is connected to this vault.");
+                                text: (connection.name == "" ? @tr("Browser extension") : connection.name) + " · " + connection.suffix;
                                 font-size: Theme.small;
                                 color: Theme.ink;
                                 vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
                             }
                             QuietButton {
                                 outlined: true;
                                 text: @tr("Disconnect…");
-                                clicked => { root.open-dialog(9); }
+                                clicked => { root.disconnect-browser(connection.id); }
                             }
                         }
                         if root.browser-extension && !root.browser-paired: Text {
@@ -6136,7 +6440,7 @@ export component SettingsPage inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 Hint {
-                                    text: @tr("The app keeps the passwords of your logins for the extension in a file only Windows Hello opens, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN. The item lock's PIN does not work here, because a copied file could be tried against every PIN away from this app. It needs Windows Hello on this computer (to unlock the vault, or in Item lock: then locked items fill too) and the app running (closed to the notification area is fine). Usernames and websites stay readable to your Windows account so the extension can list them.");
+                                    text: @tr("Once the vault has been opened, the app keeps the passwords of your logins for the extension in its own memory, encrypted and never in a file, so a locked vault can still fill: each password asks for your face, fingerprint or Windows PIN, and nothing typed in the browser opens them. Locked items fill only with the item lock's own Windows Hello (Item lock). It needs Windows Hello on this computer and the app running (closed to the notification area is fine), and it stops when the master password session ends, when Windows sleeps or the app closes, until the vault is opened again.");
                                 }
                             }
                         }
@@ -6538,6 +6842,35 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
+                    if root.install-mode == 1: SettingsCard {
+                        icon: "gear";
+                        title: @tr("Add-ons");
+                        summary: @tr("Choose which tools to install or remove.");
+                        VerticalLayout {
+                            spacing: 8px;
+                            Fact {
+                                label: @tr("Browser extension link");
+                                value: root.browser-addon ? @tr("Installed") : @tr("Not installed");
+                            }
+                            Fact {
+                                label: @tr("Vault command");
+                                value: root.command-addon ? @tr("Installed") : @tr("Not installed");
+                            }
+                            Fact {
+                                label: @tr("MCP server");
+                                value: root.ai-addon ? @tr("Installed") : @tr("Not installed");
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                QuietButton {
+                                    icon: "download";
+                                    text: @tr("Manage add-ons");
+                                    outlined: true;
+                                    clicked => { root.get-installer(); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -6676,18 +7009,6 @@ export component AuthenticatorPage inherits Rectangle {
             Prose {
                 text: @tr("Every two-step sign-in code in your vault, always current. Click a code to copy it, then paste it where the site asks. To add one, take a screenshot of the site's QR code (Win+Shift+S) and press Ctrl+V here.");
             }
-            if root.locked: LockBox {
-                check: root.check;
-                text: root.check == 1 ? @tr("The codes of locked items are hidden and can't be copied. Your PIN opens them.")
-                    : root.check == 2 ? @tr("The codes of locked items are hidden and can't be copied. Your item password opens them.")
-                    : @tr("The codes of locked items are hidden and can't be copied. Your master password opens them.");
-                busy: root.busy;
-                error-code: root.error-code;
-                error-detail: root.error-detail;
-                hello: root.hello;
-                unlock-hello => { root.unlock-hello(); }
-                unlock => { root.unlock(); }
-            }
             if root.guarded-open: HorizontalLayout {
                 alignment: start;
                 QuietButton {
@@ -6738,7 +7059,7 @@ export component AuthenticatorPage inherits Rectangle {
                 // moment anywhere but on a button or the title, the row lifts.
                 mover := TouchArea {
                     property <bool> held;
-                    property <bool> on-code: !row.locked && self.mouse-x >= code-text.x
+                    property <bool> on-code: self.mouse-x >= code-text.x
                         && self.mouse-x < code-text.x + code-text.width;
                     mouse-cursor: root.drag-from == index ? MouseCursor.grabbing
                         : self.on-code ? MouseCursor.pointer : MouseCursor.default;
@@ -6766,7 +7087,7 @@ export component AuthenticatorPage inherits Rectangle {
                         }
                     }
                     clicked => {
-                        if (!self.held && !row.locked && self.pressed-x >= code-text.x
+                        if (!self.held && self.pressed-x >= code-text.x
                             && self.pressed-x < code-text.x + code-text.width) {
                             root.copy-code(index);
                         }
@@ -6799,7 +7120,7 @@ export component AuthenticatorPage inherits Rectangle {
                     animate y { duration: root.drag-from == index ? 0ms : 160ms; easing: ease-out; }
                     // The time left as a line along the row's bottom, shorter each second (as in
                     // the browser extension).
-                    if !row.locked: Rectangle {
+                    if row.period > 0: Rectangle {
                         x: 0;
                         y: parent.height - 2px;
                         height: 2px;
@@ -6860,10 +7181,6 @@ export component AuthenticatorPage inherits Rectangle {
                                 overflow: elide;
                             }
                         }
-                        if row.locked: VerticalLayout {
-                            alignment: center;
-                            FieldIcon { name: "lock"; size: 18px; }
-                        }
                         code-text := Text {
                             text: row.locked || !row.shown ? "••• •••" : row.code;
                             accessible-label: @tr("One-time code: shown on screen, not read aloud");
@@ -6873,8 +7190,11 @@ export component AuthenticatorPage inherits Rectangle {
                             vertical-alignment: center;
                         }
                         // The time left right by the code, then its pie, as on the phone.
-                        if !row.locked: HorizontalLayout {
+                        HorizontalLayout {
+                            width: 58px;
+                            horizontal-stretch: 0;
                             spacing: 6px;
+                            visible: row.period > 0;
                             Text {
                                 width: 30px;
                                 text: @tr("{} s", row.left);
@@ -6888,7 +7208,8 @@ export component AuthenticatorPage inherits Rectangle {
                                 Countdown { size: 22px; left: row.left; period: row.period; }
                             }
                         }
-                        if !row.locked: VerticalLayout {
+                        VerticalLayout {
+                            horizontal-stretch: 0;
                             alignment: center;
                             EyeButton {
                                 open: row.shown;
@@ -6896,10 +7217,11 @@ export component AuthenticatorPage inherits Rectangle {
                             }
                         }
                         VerticalLayout {
+                            horizontal-stretch: 0;
                             alignment: center;
                             QuietButton {
+                                horizontal-stretch: 0;
                                 text: @tr("Copy");
-                                enabled: !row.locked;
                                 clicked => { root.copy-code(index); }
                             }
                         }
@@ -6978,6 +7300,7 @@ export component TransferPage inherits Rectangle {
         if (index == 12) { return @tr("In Dashlane (web app): My account → Settings → Export data → CSV. Unzip it and choose credentials.csv."); }
         if (index == 13) { return @tr("In Proton Pass: Settings → Export → format CSV, confirm with your password."); }
         if (index == 14) { return @tr("In NordPass: Settings → Export items → confirm with your master password. A .csv file is saved."); }
+        if (index == 16) { return @tr("Choose the .vaultx file you exported from Vault. You'll be asked for the password you set for that file."); }
         return @tr("Any CSV with a header row (name, url, username, password…) or an unencrypted .json export from another manager.");
     }
 
@@ -7014,7 +7337,7 @@ export component TransferPage inherits Rectangle {
                         label: root.import-mode == 0 ? @tr("Browser") : @tr("Password manager or file");
                         sources: root.sources;
                         first: root.import-mode == 0 ? 0 : 8;
-                        count: 8;
+                        count: root.import-mode == 0 ? 8 : root.sources.length - 8;
                         selected <=> root.source;
                         changed(i) => { root.pick-source(i); }
                     }
@@ -7097,13 +7420,15 @@ export component TransferPage inherits Rectangle {
                 }
             }
 
+            // No width cap on the block itself: its wrapped words would be measured wider than
+            // they show, and the buttons would spill over the Export section below.
             if root.import-stage == 1: VerticalLayout {
                 spacing: 12px;
-                max-width: 460px;
                 Prose {
                     text: @tr("“{}” is protected by a password (a KeePass-format database, or an export made here with “Protected by a password”). Type it to open the file; it is only used to read it.", root.import-file);
                 }
                 SecretField {
+                    max-width: 460px;
                     field: 8;
                     eye: true;
                     label: @tr("Password of the file");
@@ -7543,7 +7868,7 @@ export component HealthPage inherits Rectangle {
         if (code == 5) { return @tr("Updates aren't looked for: fixes don't reach this computer by themselves."); }
         if (code == 6) { return @tr("The browser extension fills without asking first."); }
         if (code == 7) { return @tr("The extension's window lists every login of the vault."); }
-        if (code == 8) { return @tr("Windows Hello opens the vault for {} days before the master password is asked.", arg); }
+        if (code == 8) { return @tr("The master password session lasts {} hours: Windows Hello opens the vault and fills while it is locked for that long.", arg); }
         return "";
     }
     in property <int> logins;
@@ -7552,14 +7877,38 @@ export component HealthPage inherits Rectangle {
     in property <int> score;
     in property <bool> leaks-checked;
     in property <bool> checking;
+    in property <int> checking-done;
+    in property <int> checking-total;
+    // "Checking 25/200…" while the check runs (plain "Checking…" before the first answer).
+    property <string> checking-text: root.checking-total > 0
+        ? @tr("Checking {}/{}…", root.checking-done, root.checking-total) : @tr("Checking…");
     in property <int> error-code;
     in property <string> error-detail;
     in-out property <int> filter: -1;
     callback filter-changed(int);
     callback check-leaks();
     callback open-row(int);
+    in property <PasswordCheckResult> password-check-result;
+    in-out property <bool> password-check-open;
+    callback password-check-hide();
+    callback password-check-leaks();
+    callback password-check-clear();
     // A warned login's page for changing its password on its site.
     callback change-row(int);
+    // The connected AI agent (empty: none), the picking of the logins it may change, and the
+    // list allowed: its logins, how many are settled and the minutes left.
+    in property <string> agent;
+    in property <bool> picking;
+    in property <int> picked;
+    in property <int> rotatable;
+    callback pick-start();
+    callback pick-row(int, bool);
+    callback pick-cancel();
+    callback pick-done();
+    in property <int> scope-total;
+    in property <int> scope-done;
+    in property <int> scope-minutes;
+    callback scope-stop();
 
     // Leaked and reused passwords: what to change first.
     property <int> urgent: root.counts[0] + root.counts[2];
@@ -7625,14 +7974,14 @@ export component HealthPage inherits Rectangle {
                             // The page's one yellow thing, until the first check; then a quiet one.
                             if !root.leaks-checked: Button {
                                 text: @tr("Check now");
-                                busy-text: @tr("Checking…");
+                                busy-text: root.checking-text;
                                 busy: root.checking;
                                 clicked => { root.check-leaks(); }
                             }
                             if root.leaks-checked: QuietButton {
                                 outlined: true;
                                 icon: "refresh";
-                                text: root.checking ? @tr("Checking…") : @tr("Check again");
+                                text: root.checking ? root.checking-text : @tr("Check again");
                                 enabled: !root.checking;
                                 clicked => { root.check-leaks(); }
                             }
@@ -7730,6 +8079,15 @@ export component HealthPage inherits Rectangle {
                 }
             }
 
+            PasswordCheck {
+                field: 24;
+                result: root.password-check-result;
+                expanded <=> root.password-check-open;
+                hide => { root.password-check-hide(); }
+                check => { root.password-check-leaks(); }
+                clear => { root.password-check-clear(); }
+            }
+
             // What to fix: each problem as a tile with how many logins have it.
             if root.logins > 0: VerticalLayout {
                 spacing: 12px;
@@ -7784,6 +8142,37 @@ export component HealthPage inherits Rectangle {
                     }
                 }
 
+                // The agent's list of passwords to change, while it runs.
+                if root.scope-total > 0: Rectangle {
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.rule;
+                    background: Theme.panel;
+                    HorizontalLayout {
+                        padding: 12px;
+                        padding-left: 16px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            Glyph { width: 16px; height: 16px; name: "key"; tint: Theme.graphite; }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: @tr("{} is changing passwords: {} of {} settled, {} minutes left.", root.agent, root.scope-done, root.scope-total, root.scope-minutes);
+                            font-size: Theme.body;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            QuietButton {
+                                text: @tr("Stop");
+                                clicked => { root.scope-stop(); }
+                            }
+                        }
+                    }
+                }
                 if root.filter == 6 || root.filter == 7: Prose {
                     text: @tr("Which sites offer them: data sourced from 2FA Directory and Passkeys Directory by 2factorauth, bundled with the app and compared here, offline. Turning one on makes a stolen password alone useless there.");
                     font-size: Theme.small;
@@ -7813,6 +8202,7 @@ export component HealthPage inherits Rectangle {
                                     : root.filter == 4 ? @tr("Cards expiring")
                                     : root.filter == 5 ? @tr("Websites without HTTPS")
                                     : root.filter == 6 ? @tr("Sites that offer one-time codes")
+                                    : root.filter == 8 ? @tr("Logins that could be critical")
                                     : @tr("Sites that take passkeys");
                                 font-size: Theme.small;
                                 font-weight: 600;
@@ -7826,12 +8216,45 @@ export component HealthPage inherits Rectangle {
                                     clicked => { root.filter = -1; root.filter-changed(-1); }
                                 }
                             }
-                            if root.filter == -1 && root.ignored-count > 0: VerticalLayout {
+                            if root.filter == -1 && root.ignored-count > 0 && !root.picking: VerticalLayout {
                                 alignment: center;
                                 QuietButton {
                                     text: @tr("{n} ignored" | "{n} ignored" % root.ignored-count);
                                     tint: Theme.graphite;
                                     clicked => { root.pick(-2); }
+                                }
+                            }
+                            // An AI agent is connected: it can be let change these passwords.
+                            if root.agent != "" && !root.picking && root.scope-total == 0 && root.rotatable > 0: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    text: @tr("Let {} change these", root.agent);
+                                    clicked => { root.pick-start(); }
+                                }
+                            }
+                            if root.picking: VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: @tr("{n} picked" | "{n} picked" % root.picked);
+                                    font-size: Theme.small;
+                                    color: Theme.graphite;
+                                }
+                            }
+                            if root.picking: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    text: @tr("Cancel");
+                                    tint: Theme.graphite;
+                                    clicked => { root.pick-cancel(); }
+                                }
+                            }
+                            if root.picking: VerticalLayout {
+                                alignment: center;
+                                QuietButton {
+                                    outlined: true;
+                                    text: @tr("Continue");
+                                    enabled: root.picked > 0;
+                                    clicked => { root.pick-done(); }
                                 }
                             }
                         }
@@ -7861,6 +8284,14 @@ export component HealthPage inherits Rectangle {
                             padding-left: 16px;
                             padding-right: 12px;
                             spacing: 12px;
+                            if root.picking: VerticalLayout {
+                                alignment: center;
+                                width: 22px;
+                                if row.rotatable: Check {
+                                    checked: row.picked;
+                                    toggled(on) => { root.pick-row(index, on); }
+                                }
+                            }
                             VerticalLayout {
                                 alignment: center;
                                 if row.kind != 1 || row.brand == 0: ItemIcon {
@@ -7893,6 +8324,7 @@ export component HealthPage inherits Rectangle {
                                         : row.problem == 6 ? @tr("Saved as {}: what you type there travels unencrypted", row.detail)
                                         : row.problem == 7 ? @tr("The site offers two-step sign-in with one-time codes")
                                         : row.problem == 8 ? @tr("The site takes passkeys: nothing to steal or reuse")
+                                        : row.problem == 9 ? @tr("This account can reset other passwords. Open it to exclude it from the browser and AI agents.")
                                         : row.weakness == 1 ? @tr("Expiry date {}", row.detail)
                                         : @tr("Expired in {}", row.detail);
                                     font-size: Theme.small;
@@ -7900,7 +8332,7 @@ export component HealthPage inherits Rectangle {
                                     overflow: elide;
                                 }
                             }
-                            if row.has-site && row.problem <= 4: VerticalLayout {
+                            if row.has-site && row.problem <= 4 && !root.picking: VerticalLayout {
                                 alignment: center;
                                 QuietButton {
                                     text: @tr("Change on the site");
@@ -7933,7 +8365,7 @@ export component HealthPage inherits Rectangle {
 
             // Not problems: what the logins' sites offer that would make them stronger
             // (found in the lists bundled with the app, offline).
-            if root.counts[6] > 0 || root.counts[7] > 0: Rectangle {
+            if root.counts[6] > 0 || root.counts[7] > 0 || root.counts[8] > 0: Rectangle {
                 border-radius: Theme.radius;
                 border-width: 1px;
                 border-color: Theme.rule;
@@ -7985,6 +8417,26 @@ export component HealthPage inherits Rectangle {
                     QuietButton {
                         text: root.filter == 7 ? @tr("Hide them") : @tr("Show them");
                         clicked => { root.pick(7); }
+                    }
+                }
+                // U100: email and account logins, which reset the others.
+                if root.counts[8] > 0: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        FieldIcon { name: "lock"; size: 26px; }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("{n} login can reset your other passwords. Consider excluding it from the browser and AI agents." | "{n} logins can reset your other passwords. Consider excluding them from the browser and AI agents." % root.counts[8]);
+                        font-size: Theme.small;
+                        color: Theme.graphite;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    QuietButton {
+                        text: root.filter == 8 ? @tr("Hide them") : @tr("Show them");
+                        clicked => { root.pick(8); }
                     }
                 }
               }
@@ -8041,6 +8493,9 @@ component KitAction inherits Rectangle {
     in property <string> icon;
     in property <string> text;
     in property <string> detail;
+    in property <bool> enabled: true;
+    accessible-enabled: root.enabled;
+    opacity: root.enabled ? 1 : 0.5;
     callback clicked;
     accessible-role: button;
     accessible-label: root.text;
@@ -8090,13 +8545,14 @@ component KitAction inherits Rectangle {
         }
     }
     touch := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
     focus := FocusScope {
         focus-on-click: false;
         key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
+            if (root.enabled && (event.text == Key.Return || event.text == " ")) {
                 root.clicked();
                 return accept;
             }
@@ -8143,6 +8599,9 @@ export component KitPage inherits Rectangle {
     // The keys and the PDF password wait for the item lock (in use and closed): its check
     // (`check`: 1 PIN, 2 item password, else the master password; or Windows Hello) shows them.
     in property <bool> keys-locked;
+    callback request-kit();
+    callback toggle-keys();
+    callback toggle-pdf-password();
     in property <int> check;
     in property <bool> hello;
     callback unlock();
@@ -8153,6 +8612,7 @@ export component KitPage inherits Rectangle {
     in property <string> kit-part-c;
     in property <int> vault-recovery;
     in-out property <bool> kit-filled: true;
+    in property <bool> kit-printing;
     callback show-kit();
     callback hide-kit();
     callback new-parts();
@@ -8233,33 +8693,20 @@ export component KitPage inherits Rectangle {
                 Button {
                     text: @tr("Show my kit…");
                     icon: "key";
-                    clicked => { root.asking-kit = true; }
+                    clicked => { root.request-kit(); }
                 }
             }
 
             if root.kit-secret-key != "": VerticalLayout {
                 spacing: 16px;
-                if root.keys-locked: LockBox {
-                    max-width: 1000px;
-                    check: root.check;
-                    text: root.check == 1 ? @tr("The kit's keys and its PDF password are behind the item lock. Your PIN shows them.")
-                        : root.check == 2 ? @tr("The kit's keys and its PDF password are behind the item lock. Your item password shows them.")
-                        : @tr("The kit's keys and its PDF password are behind the item lock. Your master password shows them.");
-                    busy: root.busy;
-                    error-code: root.error-code;
-                    error-detail: root.error-detail;
-                    hello: root.hello;
-                    unlock => { root.unlock(); }
-                    unlock-hello => { root.unlock-hello(); }
-                }
-                if !root.keys-locked: HorizontalLayout {
+                HorizontalLayout {
                     alignment: start;
                     spacing: 12px;
                     QuietButton {
                         outlined: true;
                         icon: root.keys-shown ? "eye-off" : "eye";
                         text: root.keys-shown ? @tr("Hide the keys") : @tr("Show the keys for 15 seconds");
-                        clicked => { root.keys-shown = !root.keys-shown; }
+                        clicked => { root.toggle-keys(); }
                     }
                     if root.keys-shown: HorizontalLayout {
                         spacing: 8px;
@@ -8324,6 +8771,8 @@ export component KitPage inherits Rectangle {
                             spacing: 14px;
                             Button {
                                 text: @tr("Print");
+                                busy-text: @tr("Printing…");
+                                busy: root.kit-printing;
                                 icon: "printer";
                                 clicked => { root.print-kit(); }
                             }
@@ -8331,29 +8780,31 @@ export component KitPage inherits Rectangle {
                                 alignment: center;
                                 horizontal-stretch: 1;
                                 Text {
-                                    text: root.kit-filled ? @tr("Opens a temporary PDF that asks for the PDF password, wiped from this computer when the vault locks.")
-                                        : @tr("Makes a temporary PDF, wiped from this computer when the vault locks.");
+                                    text: @tr("The printer or print queue may keep a copy of the kit.");
                                     font-size: Theme.small;
                                     color: Theme.graphite;
-                                    overflow: elide;
+                                    wrap: word-wrap;
                                 }
                             }
                         }
-                        // The password the printed and saved PDFs ask for, next to the actions
-                        // that write them.
+                        if root.error-code == 257: ErrorText {
+                            code: root.error-code;
+                            detail: root.error-detail;
+                        }
+                        // The password for the PDFs the user saves as files.
                         PdfPassword {
                             password: root.kit-pdf-password;
                             masked: !root.pdf-password-shown || root.keys-locked;
                             left: root.pdf-password-left;
-                            can-show: !root.keys-locked;
-                            can-copy: !root.keys-locked;
-                            toggle => { root.pdf-password-shown = !root.pdf-password-shown; }
+                            can-show: true;
+                            can-copy: true;
+                            toggle => { root.toggle-pdf-password(); }
                             copy => { root.copy-pdf-password(); }
                         }
                         // Part C kept in its picture: the paper kit then holds A and B only, so the
                         // three are never in one place (its page says C is kept apart, not where).
                         if root.kit-part-c != "" && root.part-c-pictured: Check {
-                            text: @tr("Leave part C out of the printed kit: it is in the picture");
+                            text: @tr("Exclude part C from prints and separate PDFs");
                             checked <=> root.leave-c-out;
                         }
                         HorizontalLayout {
@@ -8365,19 +8816,21 @@ export component KitPage inherits Rectangle {
                                     icon: "download";
                                     text: @tr("Save as PDF…");
                                     detail: @tr("The Secret Key only. The recovery parts stay out.");
-                                    clicked => { root.save-kit(); }
+                                clicked => { root.save-kit(); }
                                 }
                                 if root.kit-part-a != "": KitAction {
                                     icon: "stack";
-                                    text: @tr("Save each part apart…");
-                                    detail: @tr("Each recovery part in a PDF of its own.");
-                                    clicked => { root.save-parts-apart(); }
+                                    text: root.part-c-pictured && root.leave-c-out
+                                        ? @tr("Save parts A and B as PDFs…") : @tr("Save A, B and C as separate PDFs…");
+                                    detail: root.part-c-pictured && root.leave-c-out
+                                        ? @tr("Part C is already in the picture.") : @tr("Each recovery part in a PDF of its own.");
+                                clicked => { root.save-parts-apart(); }
                                 }
                                 if root.kit-part-c != "": KitAction {
                                     icon: "image";
                                     text: @tr("Save part C in a picture…");
                                     detail: @tr("Part C hidden in a copy of a photo of yours.");
-                                    clicked => { root.save-part-picture(); }
+                                clicked => { root.save-part-picture(); }
                                 }
                             }
                             KitGroup {

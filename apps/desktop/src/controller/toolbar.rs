@@ -248,6 +248,7 @@ impl Controller {
                 self.open_settings();
                 app.set_settings_section(2);
             }
+            11 => self.open_pending_saves(),
             _ => {}
         }
     }

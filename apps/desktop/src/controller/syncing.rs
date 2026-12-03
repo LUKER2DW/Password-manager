@@ -17,12 +17,13 @@ use slint::{ModelRc, SharedPixelBuffer, SharedString, TimerMode, VecModel};
 use vault_core::{storage, sync::DeviceId};
 use vault_platform::{
     DeviceState, SyncPlace, SyncTo, secret_store,
-    sync::{self, KnownTags, Role, ServerTarget, Target},
+    sync::{self, BackupInvite, KnownTags, Role, ServerTarget, Target},
 };
 use vault_sync_wire::{DeviceKey, InviteLink};
 use zeroize::Zeroizing;
 
 use super::{CURRENT, Controller, Runner, field, notice};
+use crate::view;
 
 /// After a save, how long to wait for more saves before one round.
 const AFTER_SAVE: Duration = Duration::from_secs(3);
@@ -240,6 +241,7 @@ impl Controller {
         self.state.borrow_mut().sync.key_changed();
         let Some(place) = self.sync_place() else {
             self.show_sync_settings();
+            self.start_icon_fetch();
             return;
         };
         if let Some(session) = self.state.borrow_mut().session.as_mut() {
@@ -266,6 +268,7 @@ impl Controller {
         let app = self.app();
         app.set_sync_invite(SharedString::new());
         app.set_sync_invite_qr(slint::Image::default());
+        self.sync_close_backup_form();
         let mut state = self.state.borrow_mut();
         state.sync.tags = KnownTags::default();
         state.sync.problems.clear();
@@ -387,11 +390,13 @@ impl Controller {
         let guarded_in_editor = {
             let state = self.state.borrow();
             match (state.editing, state.session.as_ref()) {
-                (Some(Some(id)), Some(session)) => session
-                    .vault
-                    .get_item(&id)
-                    .ok()
-                    .is_none_or(|item| item.is_locked() || session.vault.guards(&item)),
+                (Some(Some(id)), Some(session)) => {
+                    session.vault.get_item(&id).ok().is_none_or(|item| {
+                        item.is_locked()
+                            || session.vault.guards(&item)
+                            || view::needs_detail_check(item.kind)
+                    })
+                }
                 _ => false,
             }
         };
@@ -812,6 +817,13 @@ impl Controller {
             if !self.save_vault() {
                 return self.sync_failed("");
             }
+            if round
+                .reports
+                .iter()
+                .any(|report| report.website_icons_changed)
+            {
+                self.state.borrow_mut().icon_images.clear();
+            }
             self.refresh_list();
             self.show_detail();
             // The vault's name and icon, which another device may have changed.
@@ -1055,6 +1067,7 @@ impl Controller {
         self.state.borrow_mut().sync.running = false;
         self.show_sync_settings();
         app.set_sync_state(state::FAILED);
+        self.start_icon_fetch();
     }
 
     fn sync_finished(&self) {
@@ -1064,7 +1077,66 @@ impl Controller {
         let again = std::mem::take(&mut self.state.borrow_mut().sync.again);
         if again {
             self.sync_round();
+        } else {
+            self.start_icon_fetch();
         }
+    }
+
+    /// Fills the backup form from an invitation for the open vault without contacting it.
+    pub(super) fn fill_sync_backup_link(&self, text: &str) {
+        let app = self.app();
+        if !app.get_sync_backup_form() || app.get_sync_busy() {
+            return;
+        }
+        let Some(vault_id) = self.open_vault_id() else {
+            return;
+        };
+        match BackupInvite::from_link(text, &vault_id) {
+            Ok(details) => {
+                let (address, pin) = sync::split_pin(&details.address);
+                app.set_sync_backup_address(address.into());
+                app.set_sync_backup_pin(
+                    pin.map_or_else(String::new, |p| sync::pin_text(&p)).into(),
+                );
+                app.set_sync_backup_invite(details.invite.as_str().into());
+                app.set_sync_setup_error(SharedString::new());
+            }
+            Err(err) => self.sync_setup_failed(&err.to_string()),
+        }
+    }
+
+    pub(super) fn sync_choose_backup_qr(&self) {
+        if self.state.borrow().runner == Runner::Inline {
+            return;
+        }
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
+            .pick_file()
+        {
+            self.read_sync_backup_picture(&path);
+        }
+    }
+
+    pub(crate) fn read_sync_backup_picture(&self, path: &std::path::Path) {
+        if !self.app().get_sync_backup_form() || self.app().get_sync_busy() {
+            return;
+        }
+        match crate::qr::invite_in_file(path) {
+            Ok(text) => self.fill_sync_backup_link(&text),
+            Err(crate::qr::Problem::Unreadable(detail)) => self.sync_setup_failed(&detail),
+            Err(crate::qr::Problem::NoCode) => {
+                self.sync_setup_failed("no vaultsync: invite in that picture")
+            }
+        }
+    }
+
+    pub(super) fn sync_close_backup_form(&self) {
+        let app = self.app();
+        app.set_sync_backup_form(false);
+        app.set_sync_backup_invite(SharedString::new());
+        app.set_sync_backup_address(SharedString::new());
+        app.set_sync_backup_pin(SharedString::new());
+        app.set_sync_setup_error(SharedString::new());
     }
 
     /// "Add a backup server": joins a second server with an invite from it (made with
@@ -1075,16 +1147,13 @@ impl Controller {
         let (Some(vault_id), Some(device)) = (self.open_vault_id(), self.sync_device_id()) else {
             return;
         };
-        let typed = app.get_sync_backup_invite().trim().to_owned();
-        let (address, invite) = match InviteLink::parse(&typed) {
-            Some(link) if !link.fits(&vault_id) => {
-                return self.sync_setup_failed("that invite is for another vault");
-            }
-            Some(link) => (link.server, link.invite),
-            None => (app.get_sync_backup_address().trim().to_owned(), typed),
-        };
-        let address = match sync::check_address(&address) {
-            Ok(address) => address,
+        let BackupInvite { address, invite } = match BackupInvite::from_fields(
+            &app.get_sync_backup_address(),
+            &app.get_sync_backup_pin(),
+            &app.get_sync_backup_invite(),
+            &vault_id,
+        ) {
+            Ok(details) => details,
             Err(err) => return self.sync_setup_failed(&format!("{err:#}")),
         };
         let main = DeviceState::load()
@@ -1122,10 +1191,7 @@ impl Controller {
                         controller.notify_long(notice::DEVICE_STATE_NOT_SAVED, &err.to_string());
                         return;
                     }
-                    let app = controller.app();
-                    app.set_sync_backup_form(false);
-                    app.set_sync_backup_invite(SharedString::new());
-                    app.set_sync_backup_address(SharedString::new());
+                    controller.sync_close_backup_form();
                     controller.state.borrow_mut().sync.tags = KnownTags::default();
                     controller.notify(notice::SYNC_BACKUP_JOINED, "");
                     controller.show_sync_settings();

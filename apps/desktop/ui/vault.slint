@@ -283,6 +283,52 @@ component ListRow inherits Rectangle {
     }
 }
 
+// A quiet scroll thumb. The list still handles wheel, keyboard and touch. It shows while the
+// pointer is over the list (`hovered`) or the list moves, and fades out a moment after.
+component SlimScrollBar inherits Rectangle {
+    in property <length> viewport-height;
+    in property <length> content-height;
+    in-out property <length> position;
+    in property <bool> hovered;
+    width: 7px;
+    // Quarter seconds since the list last moved (4 and more: still).
+    property <int> still: 4;
+    changed position => { root.still = 0; }
+    Timer {
+        interval: 300ms;
+        running: root.still < 4;
+        triggered => { root.still += 1; }
+    }
+    opacity: root.hovered || touch.has-hover || touch.pressed || root.still < 4 ? 1 : 0;
+    animate opacity { duration: 250ms; easing: ease-out; }
+    property <length> travel: Math.max(0px, root.content-height - root.viewport-height);
+    visible: root.travel > 0px;
+    property <length> thumb-height: Math.min(root.height,
+        Math.max(22px, root.height * root.viewport-height / Math.max(1px, root.content-height)));
+    property <length> thumb-travel: Math.max(1px, root.height - root.thumb-height);
+    Rectangle {
+        width: 3px;
+        height: root.thumb-height;
+        y: root.thumb-travel * Math.clamp(-root.position / Math.max(1px, root.travel), 0, 1);
+        border-radius: 2px;
+        background: touch.has-hover || touch.pressed ? Theme.graphite : Theme.faint;
+    }
+    touch := TouchArea {
+        property <length> grab;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                let top = root.thumb-travel * Math.clamp(-root.position / Math.max(1px, root.travel), 0, 1);
+                self.grab = self.mouse-y >= top && self.mouse-y <= top + root.thumb-height
+                    ? self.mouse-y - top : root.thumb-height / 2;
+                root.position = -root.travel * Math.clamp((self.mouse-y - self.grab) / root.thumb-travel, 0, 1);
+            }
+        }
+        moved => {
+            if (self.pressed) { root.position = -root.travel * Math.clamp((self.mouse-y - self.grab) / root.thumb-travel, 0, 1); }
+        }
+    }
+}
+
 export component VaultIndex inherits Rectangle {
     in property <int> category;
     in property <[int]> counts;
@@ -323,8 +369,11 @@ export component VaultIndex inherits Rectangle {
         padding: 18px;
         spacing: 2px;
         // Categories and folders scroll together when there are many folders.
-        Flickable {
+        nav-area := TouchArea {
             vertical-stretch: 1;
+            nav-scroll := Flickable {
+            width: parent.width;
+            height: parent.height;
             content-height: tabs.preferred-height;
             interactive: root.drag-from < 0;
             tabs := VerticalLayout {
@@ -413,6 +462,16 @@ export component VaultIndex inherits Rectangle {
                         wrap: word-wrap;
                     }
                 }
+            }
+        }
+            // In the panel's right padding, clear of the tabs' counts.
+            SlimScrollBar {
+                x: parent.width - self.width + 12px;
+                height: parent.height;
+                hovered: nav-area.has-hover;
+                viewport-height: nav-scroll.height;
+                content-height: nav-scroll.content-height;
+                position <=> nav-scroll.content-y;
             }
         }
         Rectangle { height: 12px; }
@@ -529,13 +588,26 @@ export component ItemList inherits Rectangle {
                 wrap: word-wrap;
             }
         }
-        if root.items.length > 0: ListView {
+        if root.items.length > 0: items-area := TouchArea {
             vertical-stretch: 1;
+            items-scroll := ListView {
+                width: parent.width - 7px;
+                height: parent.height;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
             for item[index] in root.items: ListRow {
                 item: item;
                 selected: index == root.selected;
                 clicked => { root.select(index); }
                 context(x, y) => { root.item-menu(index, x, y); }
+            }
+            }
+            SlimScrollBar {
+                x: parent.width - self.width;
+                height: parent.height;
+                hovered: items-area.has-hover;
+                viewport-height: items-scroll.visible-height;
+                content-height: items-scroll.content-height;
+                position <=> items-scroll.content-y;
             }
         }
     }

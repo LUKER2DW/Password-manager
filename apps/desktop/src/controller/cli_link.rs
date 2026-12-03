@@ -66,11 +66,19 @@ fn listen() -> anyhow::Result<Listener> {
     std::thread::spawn(move || {
         while !stopping.load(Ordering::SeqCst) {
             let served = server.serve_one_from(|program, message| {
-                let answer = match serde_json::from_slice::<Request>(message) {
-                    Ok(request) => ask_app(program.to_owned(), request),
-                    Err(_) => Answer::Error {
-                        detail: "a request this app can't read".into(),
-                    },
+                // Only the `vault` command (signed as this app, once the programs are signed):
+                // another program of this user's can't put its own questions to the person.
+                let answer = if !cli_link::is_command(program) {
+                    Answer::Error {
+                        detail: "only the vault command is answered here".into(),
+                    }
+                } else {
+                    match serde_json::from_slice::<Request>(message) {
+                        Ok(request) => ask_app(program.to_owned(), request),
+                        Err(_) => Answer::Error {
+                            detail: "a request this app can't read".into(),
+                        },
+                    }
                 };
                 serde_json::to_vec(&answer).unwrap_or_default()
             });

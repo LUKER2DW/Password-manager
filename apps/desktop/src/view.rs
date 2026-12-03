@@ -45,6 +45,11 @@ pub fn identity_section(place: usize) -> i32 {
 pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
     let is_card = item.kind == ItemKind::Card;
     let is_identity = item.kind == ItemKind::Identity;
+    let hidden = if is_identity {
+        identity::hidden_details(item)
+    } else {
+        [false; identity::FIELDS.len()]
+    };
     let is_bank = item.kind == ItemKind::BankAccount;
     let is_ssh = item.kind == ItemKind::SshKey;
     let named = |field: &vault_core::CustomField, name: &str| {
@@ -62,7 +67,11 @@ pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
         .filter(|(_, f)| !named(f, card::BRAND))
         // Whose documents an identity's are is how it is labelled, not a detail; an SSH key's
         // host and port are in its `ssh` command.
-        .filter(|(_, f)| !(is_identity && f.name.eq_ignore_ascii_case(identity::DOCUMENTS_OF)))
+        .filter(|(_, f)| {
+            !(is_identity
+                && (f.name.eq_ignore_ascii_case(identity::DOCUMENTS_OF)
+                    || f.name.eq_ignore_ascii_case(identity::HIDDEN_DETAILS)))
+        })
         .filter(|(_, f)| !(is_ssh && (f.name == ssh::HOST_FIELD || f.name == ssh::PORT_FIELD)))
         // Whose account it is is how it is laid out; a card's bank account is a link, shown
         // as one.
@@ -92,18 +101,23 @@ pub fn detail_fields(item: &ItemData, now: (u32, u32)) -> Vec<FieldView> {
             } else {
                 0
             };
+            // An identity may open without a whole-item check. Keep its document numbers
+            // behind their own reveal and copy controls.
+            let sensitive = place.map_or(f.sensitive, |index| {
+                hidden[index] || f.sensitive || identity::FIELDS[index].1
+            });
             let mut view = FieldView {
                 label: f.name.clone(),
-                value: if f.sensitive {
+                value: if sensitive {
                     String::new()
                 } else {
                     f.value.clone()
                 },
-                sensitive: f.sensitive,
+                sensitive,
                 index,
                 warning: false,
-                icon: if f.sensitive { "shield" } else { "tag" },
-                hideable: f.sensitive,
+                icon: if sensitive { "shield" } else { "tag" },
+                hideable: sensitive,
                 code: match (place, bank_place) {
                     (Some(p), _) => i32::try_from(p + 1).unwrap_or(0),
                     (None, Some(106)) if identity::cpf_valid(&f.value) => 112,
@@ -162,6 +176,20 @@ pub fn brand_mark(brand: card::Brand) -> i32 {
     }
 }
 
+/// These item types need their own check on every visit to their details.
+pub fn needs_detail_check(kind: ItemKind) -> bool {
+    matches!(kind, ItemKind::Identity | ItemKind::BankAccount)
+}
+
+pub fn item_password_strength(item: &ItemData) -> health::Strength {
+    let words: Vec<&str> = [item.title.as_str(), item.username.as_str()]
+        .into_iter()
+        .chain(item.urls.iter().map(String::as_str))
+        .filter(|word| !word.is_empty())
+        .collect();
+    health::strength(&item.password, &words)
+}
+
 /// Code for `Messages.weakness` (0 = nothing to say).
 pub fn weakness_code(strength: &health::Strength) -> i32 {
     use health::Pattern;
@@ -207,18 +235,23 @@ pub fn code_note_line(label: &str, value: &str) -> String {
 
 /// Where a security log line came from, for its tag (`SecurityLine.source`): 0 this app,
 /// 1 the browser extension, 2 a phone (its autofill, its passkeys), 3 sync (devices joined or
-/// removed, a vault key renewed on another device), 4 the SSH agent, 5 auto-type.
+/// removed, a vault key renewed on another device), 4 the SSH agent, 5 auto-type, 6 AI agents.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn security_source(kind: u16, detail: &str) -> i32 {
     use vault_platform::security_log::{item_lock, kind as k};
     match kind {
-        k::EXTENSION_GAVE | k::EXTENSION_SAVED | k::LOCKED_FILL => 1,
+        k::EXTENSION_GAVE
+        | k::EXTENSION_SAVED
+        | k::LOCKED_FILL
+        | k::DROP_FOREIGN
+        | k::LOCKED_FILLS_DISOWNED => 1,
         k::ITEM_LOCK_OPENED | k::ITEM_LOCK_FAILED if detail == item_lock::EXTENSION => 1,
         k::AUTOFILL_GAVE | k::PASSKEY_USED | k::APP_LINKED => 2,
         k::DEVICE_JOINED | k::DEVICE_REMOVED => 3,
         k::KEY_RENEWED if detail == "taken" => 3,
         k::SSH_SIGNED => 4,
         k::AUTOTYPED => 5,
+        k::AI_CONNECTED | k::AI_ENDED | k::AI_GAVE | k::AI_FAILED | k::AI_AUTO | k::AI_SAVED => 6,
         _ => 0,
     }
 }
@@ -770,6 +803,11 @@ pub fn version_values(
         true,
     );
     for field in &version.custom_fields {
+        if version.kind == ItemKind::Identity
+            && field.name.eq_ignore_ascii_case(identity::HIDDEN_DETAILS)
+        {
+            continue;
+        }
         let now = current
             .custom_fields
             .iter()
@@ -851,6 +889,9 @@ pub fn filter(
 
 /// Second line of a list row: username, else the website host.
 pub fn subtitle(summary: &ItemSummary) -> String {
+    if needs_detail_check(summary.kind) {
+        return String::new();
+    }
     if !summary.card_hint.is_empty() {
         return summary.card_hint.clone();
     }
@@ -1643,12 +1684,21 @@ pub struct IdentityPage {
 }
 
 /// How an identity's details read on its page: the person, the contact, the documents (the
-/// numbers, hidden, with their issuer and dates beside them), the address in one block, and
+/// numbers, with their issuer and dates beside them), the address in one block, and
 /// work and other fields.
 pub fn identity_page(item: &ItemData) -> IdentityPage {
     let all = detail_fields(item, (1, 2000));
     let place_of = |code: i32| usize::try_from(code - 1).ok();
-    let value = |name: &str| identity::get(item, name);
+    let value = |name: &str| {
+        if all
+            .iter()
+            .any(|field| field.sensitive && field.label.eq_ignore_ascii_case(name))
+        {
+            String::new()
+        } else {
+            identity::get(item, name)
+        }
+    };
     let joined = |parts: &[String], separator: &str| {
         parts
             .iter()
@@ -1658,7 +1708,7 @@ pub fn identity_page(item: &ItemData) -> IdentityPage {
             .join(separator)
     };
     let mut page = IdentityPage::default();
-    for mut field in all {
+    for mut field in all.iter().cloned() {
         let Some(place) = place_of(field.code) else {
             page.others.push(field);
             continue;
@@ -1668,10 +1718,13 @@ pub fn identity_page(item: &ItemData) -> IdentityPage {
         match identity_section(place) {
             1 => {
                 // Born in: the birthplace, with the nationality after it.
-                if name == identity::NATIONALITY && !value(identity::BIRTHPLACE).is_empty() {
+                if name == identity::NATIONALITY
+                    && !field.sensitive
+                    && !value(identity::BIRTHPLACE).is_empty()
+                {
                     continue;
                 }
-                if name == identity::BIRTHPLACE {
+                if name == identity::BIRTHPLACE && !field.sensitive {
                     field.value =
                         joined(&[field.value.clone(), value(identity::NATIONALITY)], " · ");
                 }
@@ -1705,14 +1758,14 @@ pub fn identity_page(item: &ItemData) -> IdentityPage {
                     ),
                     identity::PASSPORT => value(identity::PASSPORT_EXPIRES),
                     // What goes with a number is beside it, not a row of its own.
-                    _ if !field.sensitive => continue,
+                    _ if !identity::FIELDS[place].1 && !field.sensitive => continue,
                     _ => String::new(),
                 };
                 field.note = note;
                 page.documents.push(field);
             }
             3 => page.contact.push(field),
-            4 => {}
+            4 if !field.sensitive => {}
             _ => page.others.push(field),
         }
     }
@@ -1753,6 +1806,7 @@ pub struct CardPage {
     /// "•••• •••• •••• 4242".
     pub masked: String,
     pub expiry: String,
+    pub expiring: bool,
     pub expired: bool,
 }
 
@@ -2066,17 +2120,28 @@ pub fn card_page(item: &ItemData, now: (u32, u32)) -> CardPage {
             .iter()
             .position(|f| f.name.eq_ignore_ascii_case(name) && !f.value.trim().is_empty())
     };
-    let number_index = find(card::NUMBER);
+    let number_index = find(card::NUMBER).or_else(|| {
+        item.sealed.as_ref().filter(|s| !s.card_hint.is_empty())?;
+        item.custom_fields
+            .iter()
+            .position(|f| f.name.eq_ignore_ascii_case(card::NUMBER))
+    });
     let digits = number_index
         .map(|i| card::digits(&item.custom_fields[i].value))
         .unwrap_or_default();
-    let masked = if digits.is_empty() {
-        String::new()
-    } else {
+    let masked = if !digits.is_empty() {
         format!(
             "•••• •••• •••• {}",
             &digits[digits.len().saturating_sub(4)..]
         )
+    } else if let Some(last) = item
+        .sealed
+        .as_ref()
+        .and_then(|s| s.card_hint.split_whitespace().last())
+    {
+        format!("•••• •••• •••• {last}")
+    } else {
+        String::new()
     };
     let expiry = find(card::EXPIRY).and_then(|i| card::parse_expiry(&item.custom_fields[i].value));
     CardPage {
@@ -2084,6 +2149,11 @@ pub fn card_page(item: &ItemData, now: (u32, u32)) -> CardPage {
         code_index: find(card::SECURITY_CODE),
         masked,
         expiry: expiry.map(card::format_expiry).unwrap_or_default(),
+        expiring: expiry.is_some_and(|(month, year)| {
+            let months =
+                i64::from(year) * 12 + i64::from(month) - i64::from(now.1) * 12 - i64::from(now.0);
+            (0..=1).contains(&months)
+        }),
         expired: expiry.is_some_and(|e| card::is_expired(e, now)),
     }
 }

@@ -3,6 +3,8 @@ Vault, portable copy
 
 This folder is a portable copy of Vault, the password manager. Run vault-desktop.exe.
 vault.exe is the command-line client (`vault --help`).
+vault-mcp.exe is the MCP server AI agents use (docs/CLI.md); delete it if you don't want it.
+The app answers it only here, next to vault-desktop.exe.
 
 What "portable" means
 ---------------------
@@ -31,7 +33,7 @@ Before you use it
 - It doesn't update by itself. When a new version is out, Vault says so (Settings -> About,
   and the button in its title bar), and Install now downloads it, checks it against the
   release's signed manifest and puts it in this folder. Only vault-desktop.exe is updated
-  that way; take vault.exe from the new zip when you want it newer too.
+  that way; take vault.exe and vault-mcp.exe from the new zip when you want them newer too.
 
 Making it a normal copy
 -----------------------

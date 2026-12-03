@@ -21,7 +21,7 @@ const KEEP: usize = 50;
 
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub(super) struct GeneratedEntry {
-    password: String,
+    pub(super) password: String,
     /// The site it was made for ("" when made in the app).
     #[zeroize(skip)]
     site: String,
@@ -79,7 +79,7 @@ fn load(vault: &vault_core::Vault) -> Loaded {
 impl Controller {
     /// The history, read once per unlock from its sealed file. A file that can't be opened
     /// is set aside (renamed, not deleted) so a new history can start without losing it.
-    fn generated_entries(&self) -> Vec<GeneratedEntry> {
+    pub(super) fn generated_entries(&self) -> Vec<GeneratedEntry> {
         if let Some(list) = &self.state.borrow().generated_history {
             return list.clone();
         }
@@ -110,7 +110,7 @@ impl Controller {
         list
     }
 
-    fn store_generated(&self, list: Vec<GeneratedEntry>) {
+    fn store_generated(&self, list: Vec<GeneratedEntry>) -> bool {
         let unreadable = self
             .state
             .borrow()
@@ -122,7 +122,7 @@ impl Controller {
                 error::OTHER,
                 "the history of generated passwords could not be read, so it was not changed",
             );
-            return;
+            return false;
         }
         let written = {
             let state = self.state.borrow();
@@ -145,14 +145,16 @@ impl Controller {
                 error::OTHER,
                 "the history of generated passwords could not be saved",
             );
+            return false;
         }
         self.state.borrow_mut().generated_history = Some(list);
+        true
     }
 
     /// Adds a password that was just used (copied, put into an item, filled by the extension).
-    pub(super) fn record_generated(&self, password: &str, site: &str) {
+    pub(super) fn record_generated(&self, password: &str, site: &str) -> bool {
         if password.is_empty() {
-            return;
+            return false;
         }
         if self.state.borrow().session.is_none() {
             // The extension used one while the vault was locked: kept until it is open.
@@ -166,23 +168,32 @@ impl Controller {
                     ));
                 }
             }
-            return;
+            return false;
         }
         let mut list = self.generated_entries();
-        if list.first().is_some_and(|entry| entry.password == password) {
-            return;
+        let same_entry = |entry: &GeneratedEntry| entry.password == password && entry.site == site;
+        if list.first().is_some_and(same_entry) {
+            if self.state.borrow().session.as_ref().is_some_and(|session| {
+                matches!(load(&session.vault), Loaded::Entries(saved) if saved.first().is_some_and(same_entry))
+            }) {
+                return true;
+            }
+        } else {
+            list.insert(
+                0,
+                GeneratedEntry {
+                    password: password.to_owned(),
+                    site: site.to_owned(),
+                    at: now(),
+                },
+            );
+            list.truncate(KEEP);
         }
-        list.insert(
-            0,
-            GeneratedEntry {
-                password: password.to_owned(),
-                site: site.to_owned(),
-                at: now(),
-            },
-        );
-        list.truncate(KEEP);
-        self.store_generated(list);
-        self.fill_generated_history();
+        let saved = self.store_generated(list);
+        if saved {
+            self.fill_generated_history();
+        }
+        saved
     }
 
     /// Adds what the extension used while this vault was locked, oldest first.
@@ -204,19 +215,36 @@ impl Controller {
     /// Whether what the item lock guards beside items (this history, the kit's keys) waits for
     /// it: one is in use and not open.
     pub(super) fn item_lock_closed(&self) -> bool {
+        let closed = {
+            let state = self.state.borrow();
+            if state.session.is_none() {
+                return true;
+            }
+            !state.secrets_open
+        };
+        closed && self.item_lock_in_use()
+    }
+
+    pub(super) fn item_lock_in_use(&self) -> bool {
         let state = self.state.borrow();
         let Some(session) = state.session.as_ref() else {
-            return true;
+            return false;
         };
         let guard = session.vault.item_guard();
-        let in_use = guard.encrypts()
+        guard.encrypts()
             || guard.all_items
-            || state.summaries.iter().any(|summary| summary.reprompt);
-        in_use && !state.secrets_open
+            || session.vault.settings().lock_every_item
+            || state.summaries.iter().any(|summary| summary.reprompt)
     }
 
     /// The generator page's list.
     pub(super) fn fill_generated_history(&self) {
+        if !self.app().get_gen_history_shown() {
+            // Drop any revealed row when the section closes.
+            self.app().set_gen_history(ModelRc::default());
+            return;
+        }
+
         let locked = self.item_lock_closed();
         let shown = self.state.borrow().generated_shown;
         let offset = vault_platform::locale::utc_offset_minutes();
@@ -241,7 +269,7 @@ impl Controller {
 
     /// Shows one entry (or hides it again). One at a time.
     pub(super) fn reveal_generated(&self, index: i32) {
-        if self.item_lock_closed() {
+        if self.request_history_action(index, false) {
             return;
         }
         let index = usize::try_from(index).ok();
@@ -253,11 +281,19 @@ impl Controller {
                 index
             };
         }
+        if self.state.borrow().generated_shown.is_none() {
+            self.spend_use(true);
+        } else {
+            if self.item_lock_in_use() {
+                self.start_reveal_countdown();
+            }
+            self.spend_when_hidden(true);
+        }
         self.fill_generated_history();
     }
 
     pub(super) fn copy_generated_entry(&self, index: i32) {
-        if self.item_lock_closed() {
+        if self.request_history_action(index, true) {
             return;
         }
         let value = usize::try_from(index).ok().and_then(|i| {
@@ -267,6 +303,7 @@ impl Controller {
         });
         if let Some(value) = value {
             self.copy(value, true, notice::GENERATED_COPIED);
+            self.spend_use(true);
         }
     }
 

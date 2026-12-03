@@ -7,8 +7,13 @@
 ; it, so a program running as the user can't replace Vault), with:
 ;   - vault-desktop.exe (the app, also the browser extension's native host) and
 ;     vault-updater.exe (the update service), always;
-;   - vault.exe (the `vault` command) if chosen (on by default), and on PATH if chosen too
-;     (off by default); a later install without them removes them;
+;   - the add-ons chosen on the Add-ons page (a later install without one removes it):
+;     - the browser extension's link (on by default), recorded under
+;       HKLM\Software\Vault\Addons (BrowserExtension, 1 or 0): left out, the app never
+;       answers a browser (vault_platform::install_mode::addons);
+;     - vault.exe, the `vault` command (on by default), and on PATH if chosen too (off);
+;     - vault-mcp.exe, the MCP server AI agents use (off by default): the app answers only
+;       this one, in its own folder;
 ;   - the update service VaultUpdater (LocalSystem, started at boot), which installs new
 ;     releases (docs/ARCHITECTURE.md, "Three ways to run it"; THREAT_MODEL.md §2.2);
 ;   - HKLM\Software\Vault\InstallDir (how the app knows it is installed) and the machine-wide
@@ -95,12 +100,34 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 [CustomMessages]
 en.DesktopShortcut=Create a desktop shortcut
 ptbr.DesktopShortcut=Criar um atalho na área de trabalho
-en.CliGroup=The vault command:
-ptbr.CliGroup=O comando vault:
-en.Cli=Install the vault command (vault.exe)
-ptbr.Cli=Instalar o comando vault (vault.exe)
+en.AddonsTitle=Add-ons
+ptbr.AddonsTitle=Complementos
+en.AddonsDescription=Choose which tools to install with Vault.
+ptbr.AddonsDescription=Escolha as ferramentas que deseja instalar com o Vault.
+en.AddonsHint=Run Setup again to add or remove these tools.
+ptbr.AddonsHint=Você pode adicionar ou remover essas ferramentas executando o instalador novamente.
+en.ShortcutTitle=Desktop shortcut
+ptbr.ShortcutTitle=Atalho na área de trabalho
+en.ShortcutDescription=Choose whether to add Vault to your desktop.
+ptbr.ShortcutDescription=Escolha se deseja adicionar o Vault à área de trabalho.
+en.UpdateTitle=Update Vault
+ptbr.UpdateTitle=Atualizar o Vault
+en.UpdateDescription=Vault %1 is installed in %2.
+ptbr.UpdateDescription=O Vault %1 está instalado em %2.
+en.KeepOptions=Keep my installation settings
+ptbr.KeepOptions=Manter minhas configurações de instalação
+en.ChangeOptions=Change installation settings
+ptbr.ChangeOptions=Alterar as configurações de instalação
+en.NoShortcut=No desktop shortcut
+ptbr.NoShortcut=Sem atalho na área de trabalho
+en.Browser=Browser extension link: Chrome, Edge and Firefox fill and save logins through Vault
+ptbr.Browser=Ligação com a extensão do navegador: Chrome, Edge e Firefox preenchem e salvam logins pelo Vault
+en.Cli=The vault command (vault.exe), for terminals and scripts
+ptbr.Cli=O comando vault (vault.exe), para terminais e scripts
 en.CliOnPath=Add it to PATH (for every user)
 ptbr.CliOnPath=Adicioná-lo ao PATH (para todos os usuários)
+en.Mcp=MCP server for AI agents (vault-mcp.exe): agents such as Claude Code sign in for you without seeing a password
+ptbr.Mcp=Servidor MCP para agentes de IA (vault-mcp.exe): agentes como o Claude Code entram por você sem ver nenhuma senha
 en.ServiceName=Vault update service
 ptbr.ServiceName=Serviço de atualização do Vault
 en.ServiceText=Looks for new releases of Vault on GitHub and installs them, signed by the project's key.
@@ -110,18 +137,47 @@ ptbr.UpdatesNote=O serviço de atualização do Vault procura uma nova versão n
 en.ServiceFailed=The update service couldn't be set up (sc.exe answered %1). Vault works, but updates won't install by themselves; installing again may fix it.
 ptbr.ServiceFailed=Não foi possível configurar o serviço de atualização (sc.exe respondeu %1). O Vault funciona, mas as atualizações não serão instaladas sozinhas; instalar de novo pode resolver.
 
+en.ProgramBusy=Setup could not replace %1. Quit Vault from the notification area, close any Vault command or MCP client still using this installation, and try again.
+ptbr.ProgramBusy=O instalador não conseguiu substituir %1. Encerre o Vault pela área de notificação, feche qualquer comando do Vault ou cliente MCP que ainda use esta instalação e tente novamente.
+
+en.UpdaterBusy=The update service is still using %1. Stop VaultUpdater and retry.
+ptbr.UpdaterBusy=O serviço de atualização ainda está usando %1. Pare o VaultUpdater e tente novamente.
+
+en.VaultsTitle=Vault folder
+ptbr.VaultsTitle=Pasta dos cofres
+en.VaultsDescription=Choose where new vaults are created for your Windows account.
+ptbr.VaultsDescription=Escolha onde criar novos cofres para sua conta do Windows.
+en.VaultsOption=Use Documents\Vaults for new vaults
+ptbr.VaultsOption=Usar Documentos\Vaults para novos cofres
+en.VaultsHint=The folder grants access to your account, administrators and Windows. If Documents is synced, its provider may copy the encrypted vault files.
+ptbr.VaultsHint=A pasta permite acesso à sua conta, aos administradores e ao Windows. Se Documentos for sincronizada, o provedor poderá copiar os arquivos de cofre criptografados.
+en.VaultsFailed=Vault could not configure Documents\Vaults. Check the folder permissions and run Setup again to enable it.
+ptbr.VaultsFailed=O Vault não conseguiu configurar Documentos\Vaults. Verifique as permissões da pasta e execute o instalador novamente para ativá-la.
+
 [Tasks]
-Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
+; The add-ons. Never rename these: an upgrade finds the earlier choices by their names, and one
+; new to it gets its default (on for the browser link, as before; off for the MCP server).
+Name: "browser"; Description: "{cm:Browser}"
 ; The `vault` command (on by default: earlier versions always installed it), and PATH only
-; with it. Never rename these: an upgrade finds the earlier choices by their names.
-Name: "cli"; Description: "{cm:Cli}"; GroupDescription: "{cm:CliGroup}"
+; with it.
+Name: "cli"; Description: "{cm:Cli}"
 Name: "cli\path"; Description: "{cm:CliOnPath}"; Flags: unchecked
+Name: "mcp"; Description: "{cm:Mcp}"; Flags: unchecked
 
 [Files]
-Source: "{#Bin}\vault-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\vault.exe"; DestDir: "{app}"; Flags: ignoreversion; Tasks: cli
-Source: "{#Bin}\vault-updater.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\vaults.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "vaults-folder.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\vault-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: CheckProgramReplacement('vault-desktop.exe')
+Source: "{#Bin}\vault.exe"; DestDir: "{app}"; Flags: ignoreversion; Tasks: cli; BeforeInstall: CheckProgramReplacement('vault.exe')
+Source: "{#Bin}\vault-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion; Tasks: mcp; BeforeInstall: CheckProgramReplacement('vault-mcp.exe')
+Source: "{#Bin}\vault-updater.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: CheckProgramReplacement('vault-updater.exe')
 Source: "..\..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+
+#ifdef MaintenanceSetup
+; The build embeds an installer made from the same binaries. It is installed with
+; the other protected program files and never copied from a user-writable download.
+Source: "{#MaintenanceSetup}"; DestDir: "{app}\maintenance"; DestName: "Vault-Setup.exe"; Flags: ignoreversion
+#endif
 
 [Dirs]
 ; The update service's folder, made by an administrator (the service then gives it an access
@@ -130,7 +186,7 @@ Name: "{commonappdata}\Vault"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\vault-desktop.exe"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\vault-desktop.exe"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\vault-desktop.exe"; Check: DesktopShortcutChosen
 
 [Registry]
 ; How the app knows it is installed (vault_platform::install_mode).
@@ -138,12 +194,16 @@ Root: HKLM; Subkey: "Software\Vault"; ValueType: string; ValueName: "InstallDir"
 ; The computer's update choices: on by default, kept as they are on an upgrade.
 Root: HKLM; Subkey: "Software\Vault\Updates"; ValueType: dword; ValueName: "CheckAutomatically"; ValueData: "1"; Flags: createvalueifdoesntexist
 Root: HKLM; Subkey: "Software\Vault\Updates"; ValueType: dword; ValueName: "InstallAutomatically"; ValueData: "1"; Flags: createvalueifdoesntexist
+; The browser extension's link, chosen or not (the app reads it; only administrators write it).
+Root: HKLM; Subkey: "Software\Vault\Addons"; ValueType: dword; ValueName: "BrowserExtension"; ValueData: "1"; Tasks: browser
+Root: HKLM; Subkey: "Software\Vault\Addons"; ValueType: dword; ValueName: "BrowserExtension"; ValueData: "0"; Tasks: not browser
 ; The `vault` command on PATH, when chosen.
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: cli; Check: AddToPath
 
 [InstallDelete]
-; The `vault` command left out of this install: an earlier install's copy goes.
+; An add-on left out of this install: an earlier install's copy goes.
 Type: files; Name: "{app}\vault.exe"; Tasks: not cli
+Type: files; Name: "{app}\vault-mcp.exe"; Tasks: not mcp
 
 [Run]
 Filename: "{app}\vault-desktop.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
@@ -154,6 +214,7 @@ Filename: "{sys}\sc.exe"; Parameters: "delete {#Service}"; Flags: runhidden wait
 
 [Code]
 const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{3194C592-B53E-4E41-A079-E020E2225604}_is1';
   Directory = $10;
   ReparsePoint = $400;
 
@@ -161,22 +222,134 @@ var
   { Whether the install before this one (0.6.0) put the `vault` command on PATH, under the
     task's former name `clipath`: read once at the start, before this install records its
     own choices in the same place. }
-  PathBefore: Boolean;
+  PathBefore, Existing, ShortcutBefore: Boolean;
+  PreviousTasks, InstalledDir, InstalledVersion, OriginalAddons: string;
+  ChoicesCaptured, OriginalShortcut, PreviousVaultFolder: Boolean;
+  UpdatePage, ShortcutPage, VaultsPage: TInputOptionWizardPage;
+  UpdaterStopped: Boolean;
 
 function InitializeSetup(): Boolean;
-var
-  Tasks: string;
 begin
-  PathBefore := RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{3194C592-B53E-4E41-A079-E020E2225604}_is1', 'Inno Setup: Selected Tasks', Tasks)
-    and (Pos(',clipath,', ',' + Lowercase(Tasks) + ',') > 0);
+  Existing := RegQueryStringValue(HKLM, UninstallKey, 'InstallLocation', InstalledDir);
+  if not Existing then
+    Existing := RegQueryStringValue(HKLM, 'Software\Vault', 'InstallDir', InstalledDir);
+  Existing := Existing and (InstalledDir <> '') and DirExists(InstalledDir);
+  RegQueryStringValue(HKLM, UninstallKey, 'DisplayVersion', InstalledVersion);
+  RegQueryStringValue(HKLM, UninstallKey, 'Inno Setup: Selected Tasks', PreviousTasks);
+  PreviousTasks := ',' + Lowercase(PreviousTasks) + ',';
+  PathBefore := Pos(',clipath,', PreviousTasks) > 0;
   Result := True;
+end;
+
+function HasTask(Tasks, Name: string): Boolean;
+begin
+  Result := Pos(',' + Name + ',', ',' + Lowercase(Tasks) + ',') > 0;
+end;
+
+procedure InitializeWizard();
+var
+  Tasks, MergeTasks: string;
+begin
+  if Existing then
+  begin
+    UpdatePage := CreateInputOptionPage(wpWelcome, CustomMessage('UpdateTitle'),
+      FmtMessage(CustomMessage('UpdateDescription'), [InstalledVersion, InstalledDir]), '', True, False);
+    UpdatePage.Add(CustomMessage('KeepOptions'));
+    UpdatePage.Add(CustomMessage('ChangeOptions'));
+    if (ExpandConstant('{param:MODIFY|0}') = '1') or (CompareText(ExpandConstant('{srcexe}'), AddBackslash(InstalledDir) + 'maintenance\Vault-Setup.exe') = 0) then UpdatePage.SelectedValueIndex := 1
+    else UpdatePage.SelectedValueIndex := 0;
+  end;
+  ShortcutPage := CreateInputOptionPage(wpSelectTasks, CustomMessage('ShortcutTitle'),
+    CustomMessage('ShortcutDescription'), '', False, False);
+  VaultsPage := CreateInputOptionPage(ShortcutPage.ID, CustomMessage('VaultsTitle'),
+    CustomMessage('VaultsDescription'), CustomMessage('VaultsHint'), False, False);
+  VaultsPage.Add(CustomMessage('VaultsOption'));
+  PreviousVaultFolder := GetPreviousData('DocumentsVaults', '0') = '1';
+  VaultsPage.Values[0] := PreviousVaultFolder;
+  ShortcutPage.Add(CustomMessage('DesktopShortcut'));
+  ShortcutBefore := Existing and (GetPreviousData('DesktopShortcut', '') = '1');
+  if Existing and (GetPreviousData('DesktopShortcut', '') = '') then
+    ShortcutBefore := (Pos(',desktopicon,', PreviousTasks) > 0) or FileExists(ExpandConstant('{autodesktop}\Vault.lnk'));
+  ShortcutPage.Values[0] := ShortcutBefore;
+  { Preserve the former desktopicon task for unattended installs. }
+  Tasks := ExpandConstant('{param:TASKS|#default}');
+  MergeTasks := ExpandConstant('{param:MERGETASKS|}');
+  if Tasks <> '#default' then ShortcutPage.Values[0] := HasTask(Tasks, 'desktopicon');
+  if HasTask(MergeTasks, 'desktopicon') then ShortcutPage.Values[0] := True;
+  if HasTask(MergeTasks, '!desktopicon') then ShortcutPage.Values[0] := False;
+  if PathBefore and (Tasks = '#default') and (MergeTasks = '') then WizardSelectTasks('cli\path');
+end;
+
+function DesktopShortcutChosen(): Boolean;
+begin
+  Result := ShortcutPage.Values[0];
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  if VaultsPage.Values[0] then SetPreviousData(PreviousDataKey, 'DocumentsVaults', '1')
+  else SetPreviousData(PreviousDataKey, 'DocumentsVaults', '0');
+  if DesktopShortcutChosen() then SetPreviousData(PreviousDataKey, 'DesktopShortcut', '1')
+  else SetPreviousData(PreviousDataKey, 'DesktopShortcut', '0');
+end;
+
+{ Going Back from a customized upgrade and choosing Keep restores the original choices. }
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if not Existing then exit;
+  if CurPageID <> UpdatePage.ID then exit;
+  if not ChoicesCaptured then
+  begin
+    OriginalAddons := Copy(PreviousTasks, 2, Length(PreviousTasks) - 2);
+    if PathBefore then OriginalAddons := OriginalAddons + ',cli,cli\path';
+    OriginalShortcut := DesktopShortcutChosen();
+    ChoicesCaptured := True;
+  end
+  else if UpdatePage.SelectedValueIndex = 0 then
+  begin
+    WizardSelectTasks('!browser,!cli\path,!cli,!mcp');
+    if OriginalAddons <> '' then WizardSelectTasks(OriginalAddons);
+    ShortcutPage.Values[0] := OriginalShortcut;
+    VaultsPage.Values[0] := GetPreviousData('DocumentsVaults', '0') = '1';
+  end;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if Existing then
+    if UpdatePage.SelectedValueIndex = 0 then
+      Result := (PageID = wpSelectDir) or (PageID = wpSelectTasks) or (PageID = ShortcutPage.ID) or (PageID = VaultsPage.ID);
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpSelectTasks then
+  begin
+    WizardForm.PageNameLabel.Caption := CustomMessage('AddonsTitle');
+    WizardForm.PageDescriptionLabel.Caption := CustomMessage('AddonsDescription');
+    WizardForm.SelectTasksLabel.Caption := CustomMessage('AddonsHint');
+  end;
+  if CurPageID = wpFinished then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + CustomMessage('UpdatesNote');
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: string): string;
+var
+  ShortcutText: string;
+begin
+  if DesktopShortcutChosen() then ShortcutText := CustomMessage('DesktopShortcut')
+  else ShortcutText := CustomMessage('NoShortcut');
+  Result := MemoDirInfo + NewLine + NewLine + MemoTasksInfo + NewLine + Space + ShortcutText;
 end;
 
 { The `vault` command on PATH: chosen now, or chosen under the former name before (an upgrade
   that asks nothing keeps it). }
 function PathChosen(): Boolean;
 begin
-  Result := WizardIsTaskSelected('cli\path') or (WizardSilent() and WizardIsTaskSelected('cli') and PathBefore);
+  Result := WizardIsTaskSelected('cli\path');
 end;
 
 { Whether `Dir` is not on the machine's PATH yet. }
@@ -207,12 +380,143 @@ begin
     Result := -1;
 end;
 
-{ Before files are replaced: the update service stopped (when the service itself started this
-  installer, it ends and this installer goes on). }
+{ Closing the desktop window may only send it to the notification area. The native host,
+  CLI agent and MCP server can also run without a window. Match the full image path on
+  the same process handle used to stop it, so PID reuse cannot select another program. }
+function EnumProcesses(var First: Cardinal; Bytes: Cardinal; var Used: Cardinal): Boolean;
+  external 'EnumProcesses@psapi.dll stdcall';
+function OpenProcess(Access: Cardinal; InheritHandle: Boolean; Pid: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function QueryImage(Process: THandle; Flags: Cardinal; Buffer: string; var Size: Cardinal): Boolean;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function TerminateProcess(Process: THandle; ExitCode: Cardinal): Boolean;
+  external 'TerminateProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Timeout: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+function EnumWindows(Callback, Pid: THandle): Boolean;
+  external 'EnumWindows@user32.dll stdcall';
+function GetWindowThreadProcessId(Window: THandle; var Pid: Cardinal): Cardinal;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function PostMessage(Window: THandle; Msg: Cardinal; WParam, LParam: THandle): Boolean;
+  external 'PostMessageW@user32.dll stdcall';
+function CreateFile(Path: string; Access, Share: Cardinal; Security: THandle;
+  Creation, Flags: Cardinal; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+
+function AskWindowToClose(Window, Pid: THandle): Boolean;
+var
+  Owner: Cardinal;
+begin
+  if (GetWindowThreadProcessId(Window, Owner) <> 0) and (Owner = Cardinal(Pid)) then
+    PostMessage(Window, $0010, 0, 0); { WM_CLOSE }
+  Result := True;
+end;
+
+procedure CloseInstalledProgram(Path: string);
+var
+  Pids: array of Cardinal;
+  Used, Size: Cardinal;
+  I: Integer;
+  H: THandle;
+  Image: string;
+begin
+  SetArrayLength(Pids, 1024);
+  repeat
+    if not EnumProcesses(Pids[0], GetArrayLength(Pids) * 4, Used) then exit;
+    if Used < Cardinal(GetArrayLength(Pids) * 4) then break;
+    SetArrayLength(Pids, GetArrayLength(Pids) * 2);
+  until False;
+  for I := 0 to Integer(Used div 4) - 1 do
+  begin
+    H := OpenProcess($101001, False, Pids[I]); { synchronize, limited query, terminate }
+    if H <> 0 then
+    try
+      Size := 32768;
+      SetLength(Image, Size);
+      if QueryImage(H, 0, Image, Size) and (CompareText(Copy(Image, 1, Size), Path) = 0) then
+      begin
+        if CompareText(ExtractFileName(Path), 'vault-desktop.exe') = 0 then
+        begin
+          EnumWindows(CreateCallback(@AskWindowToClose), Pids[I]);
+          if WaitForSingleObject(H, 1500) = 0 then continue;
+        end;
+        Log('Stopping installed Vault process ' + IntToStr(Pids[I]) + ': ' + Path);
+        if TerminateProcess(H, 0) then WaitForSingleObject(H, 3000);
+      end;
+    finally
+      CloseHandle(H);
+    end;
+  end;
+end;
+
+function CanReplaceFile(Path: string): Boolean;
+var
+  Handle: THandle;
+  ErrorCode: Integer;
+begin
+  { GENERIC_WRITE detects a mapped executable. DELETE also checks delete sharing, which
+    Setup needs for replacement. Nothing is opened with truncate or delete-on-close. }
+  Handle := CreateFile(Path, $40010000, 7, 0, 3, 0, 0);
+  if Handle = THandle(-1) then
+  begin
+    ErrorCode := DLLGetLastError();
+    Result := (ErrorCode = 2) or (ErrorCode = 3); { file or path not found }
+  end
+  else
+  begin
+    CloseHandle(Handle);
+    Result := True;
+  end;
+end;
+
+function PrepareProgramReplacement(Name: string): string;
+var
+  Path: string;
+begin
+  Result := '';
+  Path := AddBackslash(ExpandConstant('{app}')) + Name;
+  if CanReplaceFile(Path) then exit;
+  if Name = 'vault-updater.exe' then
+  begin
+    Result := FmtMessage(CustomMessage('UpdaterBusy'), [Path]);
+    exit;
+  end;
+  CloseInstalledProgram(Path);
+  if not CanReplaceFile(Path) then
+    Result := FmtMessage(CustomMessage('ProgramBusy'), [Path]);
+end;
+
+procedure CheckProgramReplacement(Name: string);
+var
+  Problem: string;
+begin
+  { The browser can start another native host after the first check. Recheck at the
+    point of replacement, while the updater is already stopped. }
+  Problem := PrepareProgramReplacement(Name);
+  if Problem <> '' then
+  begin
+    Log(Problem);
+    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+    Abort();
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  RunSystem('net.exe', 'stop {#Service}');
-  Result := '';
+  if not UpdaterStopped then
+    UpdaterStopped := RunSystem('net.exe', 'stop {#Service}') = 0;
+  Result := PrepareProgramReplacement('vault-updater.exe');
+  if Result = '' then Result := PrepareProgramReplacement('vault-desktop.exe');
+  if Result = '' then Result := PrepareProgramReplacement('vault.exe');
+  if Result = '' then Result := PrepareProgramReplacement('vault-mcp.exe');
+end;
+
+procedure DeinitializeSetup();
+begin
+  { If Setup stops before the post-install service setup, bring the old service back. }
+  if UpdaterStopped then RunSystem('net.exe', 'start {#Service}');
 end;
 
 { The update service made, or pointed at this installation again, then started. }
@@ -236,16 +540,45 @@ begin
   RunSystem('net.exe', 'start {#Service}');
 end;
 
-{ The last page says what the update service does. }
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if (CurPageID = wpSelectTasks) and PathBefore and WizardIsTaskSelected('cli') then
-    WizardSelectTasks('cli\path');
-  if CurPageID = wpFinished then
-    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + CustomMessage('UpdatesNote');
-end;
+
 
 procedure RemoveFromPath(); forward;
+
+{ Remove a previously selected shortcut only if it still opens this installation. }
+procedure RemoveOldShortcut();
+var
+  Path: string;
+  Shell, Shortcut: Variant;
+begin
+  if not ShortcutBefore or DesktopShortcutChosen() then exit;
+  Path := ExpandConstant('{autodesktop}\Vault.lnk');
+  if not FileExists(Path) then exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Path);
+    if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\vault-desktop.exe')) = 0 then
+      DeleteFile(Path);
+  except
+    Log('Could not inspect the existing desktop shortcut.');
+  end;
+end;
+
+procedure ConfigureVaultFolder();
+var
+  Mode, Params: string;
+  Code: Integer;
+begin
+  if WizardSilent() then exit;
+  if Existing then
+    if UpdatePage.SelectedValueIndex = 0 then exit;
+  if not VaultsPage.Values[0] and not PreviousVaultFolder then exit;
+  if VaultsPage.Values[0] then Mode := 'Enable' else Mode := 'Disable';
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\vaults-folder.ps1') + '" -Mode ' + Mode;
+  if not ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    Params, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    SuppressibleMsgBox(CustomMessage('VaultsFailed'), mbError, MB_OK, IDOK);
+end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
@@ -254,7 +587,10 @@ begin
     { PATH left out of this install: an earlier install's entry goes. }
     if not PathChosen() then
       RemoveFromPath();
+    ConfigureVaultFolder();
+    RemoveOldShortcut();
     SetUpService();
+    UpdaterStopped := False;
   end;
 end;
 

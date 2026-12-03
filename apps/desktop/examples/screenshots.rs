@@ -33,7 +33,8 @@ use vault_desktop::{
     apply_sketches,
     controller::{Controller, Runner},
     ui::{
-        AppWindow, ExtensionBrowser, ItemLock, NewPassword, PasskeyRow, RecentVault, Secrets, Theme,
+        AppWindow, BrowserConnection, ExtensionBrowser, ItemLock, ItemRow, NewPassword, PasskeyRow,
+        PendingSaveRow, RecentVault, Secrets, Theme,
     },
 };
 
@@ -303,7 +304,14 @@ fn main() {
     app.set_onboarding_guard(3);
     app.invoke_create_vault();
     let vault_id = app.get_vault_id().to_string();
-    camera.shot("emergency-kit", "Step 3: the emergency kit");
+    camera.tall_shot("emergency-kit", "Step 3: the emergency kit", 1250);
+    app.set_kit_part_c_pictured(true);
+    camera.tall_shot(
+        "emergency-kit-part-c",
+        "Step 3 with part C saved in a picture",
+        1250,
+    );
+    app.set_kit_part_c_pictured(false);
     app.set_kit_saved(true);
     camera.shot(
         "emergency-kit-confirmed",
@@ -455,6 +463,13 @@ fn main() {
         "vault-detail",
         "Item page: username, hidden password, live one-time code",
     );
+    // An AI agent's change of password not settled: the person says which one the site has.
+    app.set_detail_pending_change(true);
+    camera.shot(
+        "vault-detail-pending",
+        "Item page: a pending password from an AI agent's change, to use or drop",
+    );
+    app.set_detail_pending_change(false);
     app.invoke_reveal();
     camera.shot("vault-revealed", "Password shown for 15 seconds");
     app.invoke_conceal();
@@ -470,6 +485,35 @@ fn main() {
         "The vault command asks for secrets: which program, what for, which fields",
     );
     app.set_cli_asking(false);
+    // An AI agent asks to sign in (`vault-mcp`): the site, its reason, the site's logins.
+    app.set_ai_ask_name("Claude Code".into());
+    app.set_ai_ask_site("github.com".into());
+    app.set_ai_ask_what(0);
+    app.set_ai_ask_reason("Check the open pull requests".into());
+    app.set_ai_ask_logins(slint::ModelRc::new(slint::VecModel::from(vec![
+        ItemRow {
+            title: "GitHub".into(),
+            subtitle: "octocat".into(),
+            icon: app.get_detail_icon(),
+            has_icon: app.get_detail_has_icon(),
+            initial: app.get_detail_initial(),
+            tint: app.get_detail_tint(),
+            ..Default::default()
+        },
+        ItemRow {
+            title: "GitHub (work)".into(),
+            subtitle: "octo-work".into(),
+            glyph: "briefcase".into(),
+            ..Default::default()
+        },
+    ])));
+    app.set_ai_ask_choice(0);
+    app.set_ai_asking(true);
+    camera.shot(
+        "vault-ai-asks",
+        "An AI agent asks to sign in: the site, its reason, which login; Windows Hello or the check",
+    );
+    app.set_ai_asking(false);
     app.set_notes_shown(true);
     app.invoke_copy_username();
     camera.shot("vault-notes-notice", "Notes shown, copy notice");
@@ -754,9 +798,15 @@ fn main() {
         1760,
     );
     app.invoke_save_item();
+    camera.shot(
+        "vault-identity-locked",
+        "An identity waits for fresh verification",
+    );
+    type_into(&app, 11, PASSWORD);
+    app.invoke_unlock_item();
     camera.tall_shot(
         "vault-identity",
-        "An identity's page: grouped as its editor, document numbers hidden",
+        "An identity's page: grouped as its editor, document numbers shown after verification",
         1180,
     );
     app.invoke_toggle_sidebar();
@@ -786,6 +836,8 @@ fn main() {
         1000,
     );
     app.invoke_save_item();
+    type_into(&app, 11, PASSWORD);
+    app.invoke_unlock_item();
     // The vault's card linked to it from its page.
     app.invoke_bank_link_search("".into());
     app.invoke_bank_card_link(0);
@@ -794,6 +846,25 @@ fn main() {
         "A bank account's page: the slip (a picture), its Pix keys to copy, every detail in rows, its cards",
         1100,
     );
+    app.invoke_bank_card_open(0);
+    app.invoke_edit_item();
+    app.set_ed_reprompt(true);
+    app.invoke_save_item();
+    app.invoke_open_card_account();
+    type_into(&app, 11, PASSWORD);
+    app.invoke_unlock_item();
+    app.invoke_bank_card_open(0);
+    camera.shot(
+        "vault-card-linked-locked",
+        "A linked card waits for the item lock",
+    );
+    type_into(&app, 11, PASSWORD);
+    app.invoke_unlock_item();
+    camera.shot(
+        "vault-card-linked-open",
+        "The linked card after verification",
+    );
+    app.invoke_select_category(11);
     // Another country's: the IBAN and the BIC, the bank known from it.
     app.invoke_new_item();
     app.set_ed_title("Euro account".into());
@@ -813,6 +884,8 @@ fn main() {
         "An account abroad: IBAN, BIC, account, branch, type",
     );
     app.invoke_save_item();
+    type_into(&app, 11, PASSWORD);
+    app.invoke_unlock_item();
     camera.tall_shot(
         "vault-bank-abroad",
         "An account abroad: its IBAN, BIC and account number to copy",
@@ -1022,6 +1095,35 @@ fn main() {
     app.set_ssh_agent_set_up(false);
     app.set_ssh_agent(false);
     app.set_ssh_agent_listening(0);
+    // AI agents allowed, one connected: its name, the time left, Disconnect.
+    app.set_ai_agents(true);
+    app.set_ai_connected("Claude Code".into());
+    app.set_ai_connected_minutes(12);
+    camera
+        .window
+        .set_size(PhysicalSize::new(normal.width, normal.height * 4 + 500));
+    camera.shot(
+        "settings-ai-agents",
+        "Settings → Security: AI agents below SSH agent, with one connected and Disconnect",
+    );
+    // The MCP server and the browser extension add-ons left out at install.
+    app.set_ai_addon(false);
+    app.set_browser_addon(false);
+    camera.shot(
+        "settings-ai-agents-no-addon",
+        "Settings → Security: the MCP server add-on not installed, and how to add it",
+    );
+    app.set_ai_addon(true);
+    app.set_browser_addon(true);
+    app.set_ai_agents(false);
+    app.set_ai_connected("".into());
+    camera.window.set_size(normal);
+    app.set_ai_enable_confirm(true);
+    camera.shot(
+        "settings-enable-ai-agents",
+        "Enabling the AI agents listener asks for the master password",
+    );
+    app.set_ai_enable_confirm(false);
     camera
         .window
         .set_size(PhysicalSize::new(normal.width, normal.height * 2 + 200));
@@ -1113,6 +1215,38 @@ fn main() {
         "settings-browser",
         "Settings → Browser extension: what it may do",
     );
+    app.set_browser_paired(true);
+    app.set_browser_connections(slint::ModelRc::new(slint::VecModel::from(vec![
+        BrowserConnection {
+            name: "Chrome".into(),
+            suffix: "014965ca".into(),
+            id: "231957ba014965ca".into(),
+        },
+        BrowserConnection {
+            name: "Firefox".into(),
+            suffix: "d67011fb".into(),
+            id: "6449ec32d67011fb".into(),
+        },
+    ])));
+    camera.shot(
+        "browser-connections",
+        "Settings → Browser extension: two connected browsers",
+    );
+    app.set_folder_dialog(1);
+    app.set_fd_name("Work".into());
+    app.set_fd_browser(2);
+    app.set_fd_browsers(slint::ModelRc::new(slint::VecModel::from(vec![
+        "Chrome · 014965ca".into(),
+        "Firefox · d67011fb".into(),
+    ])));
+    app.set_fd_browser_choice(0);
+    camera.shot(
+        "folder-browser",
+        "Folder settings: restrict access to a browser connection",
+    );
+    app.set_folder_dialog(-1);
+    app.set_browser_paired(false);
+    app.set_browser_connections(slint::ModelRc::default());
     // Off: the card that adds it to a browser comes right under the first one.
     app.set_browser_extension(false);
     camera.shot(
@@ -1160,6 +1294,7 @@ fn main() {
     app.set_extension_steps(false);
     app.set_extension_steps_firefox(false);
     // The extension asks to connect: the code both show, to compare, then the master password.
+    app.set_pairing_browser("Chrome".into());
     app.set_pairing_code("74At LSYM".into());
     app.set_pairing_code_chars(slint::ModelRc::new(slint::VecModel::from(
         "74AtLSYM"
@@ -1172,6 +1307,76 @@ fn main() {
         "The browser extension asks to connect: compare its code, then the master password",
     );
     app.set_pairing_code("".into());
+    // An AI agent asks to connect: the code it shows, the programs, the master password.
+    app.set_ai_connect_name("Claude Code".into());
+    app.set_ai_connect_program(r"C:\Program Files\Vault\vault.exe".into());
+    app.set_ai_connect_parent(r"C:\Program Files\Claude\claude.exe".into());
+    app.set_ai_connect_code_chars(slint::ModelRc::new(slint::VecModel::from(
+        "Qd7hKmPw"
+            .chars()
+            .map(|c| slint::SharedString::from(c.to_string()))
+            .collect::<Vec<_>>(),
+    )));
+    app.set_ai_connect_code("Qd7h KmPw".into());
+    camera.shot(
+        "ai-connect",
+        "An AI agent asks to connect: compare its code, then the master password",
+    );
+    app.set_ai_connect_code("".into());
+    app.set_pending_save_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        PendingSaveRow {
+            id: "demo-save".into(),
+            origin: "https://shop.example".into(),
+            username: "demo@example.test".into(),
+            update: false,
+            rotation: false,
+            site_initial: "S".into(),
+            site_tint: slint::Color::from_rgb_u8(54, 97, 138),
+            ..Default::default()
+        },
+        PendingSaveRow {
+            id: "demo-update".into(),
+            origin: "https://mail.example".into(),
+            username: "test-account".into(),
+            update: true,
+            rotation: false,
+            site_initial: "M".into(),
+            site_tint: slint::Color::from_rgb_u8(78, 64, 134),
+            ..Default::default()
+        },
+    ])));
+    app.set_pending_save_count(2);
+    app.set_pending_save_selected("demo-save".into());
+    app.set_pending_saves_open(true);
+    camera.shot(
+        "agent-pending-saves",
+        "Review queued browser logins in Vault",
+    );
+    app.set_pending_saves_open(false);
+    app.set_pending_save_selected("".into());
+    app.set_pending_save_rows(slint::ModelRc::default());
+    app.set_pending_save_count(0);
+    app.set_ai_connected("Codex".into());
+    app.set_agent_password_site("https://mail.example".into());
+    app.set_agent_password_login("test-account".into());
+    app.set_agent_password_change(true);
+    app.set_agent_password_length(24);
+    app.set_agent_password_uppercase(true);
+    app.set_agent_password_lowercase(true);
+    app.set_agent_password_digits(true);
+    app.set_agent_password_symbols(true);
+    app.set_agent_password_open(true);
+    for c in "Example-fixture-7".chars() {
+        app.global::<Secrets>()
+            .invoke_insert(25, c.to_string().into());
+    }
+    camera.shot(
+        "agent-password-review",
+        "Review and adjust the agent's new password",
+    );
+    app.set_agent_password_open(false);
+    app.global::<Secrets>().invoke_clear(25);
+    app.set_ai_connected("".into());
     app.set_browser_extension(false);
     // A program asks the SSH agent for a signature, another waits; then one behind the lock.
     app.set_agent_key_title("Build server".into());
@@ -1210,6 +1415,16 @@ fn main() {
     camera.shot("settings-appearance", "Settings → Appearance");
     app.set_start_at_sign_in(false);
     app.set_settings_section(5);
+    let original_mode = app.get_install_mode();
+    app.set_install_mode(1);
+    app.set_ai_addon(false);
+    camera.tall_shot(
+        "settings-add-ons",
+        "Settings → About: check or change installed add-ons",
+        1200,
+    );
+    app.set_ai_addon(true);
+    app.set_install_mode(original_mode);
     // Check for updates found a newer version (what the person sees after pressing it).
     app.set_update_version("0.5.0".into());
     app.set_update_state(3);
@@ -1546,6 +1761,33 @@ fn main() {
     app.set_lock_warning_seconds(42);
     camera.shot("lock-warning", "The last minute before the auto-lock");
     app.set_lock_warning_seconds(0);
+    // At an unlock: what the browser was given while the vault was locked (U99 3).
+    let fill = |title: &str, site: &str, at: &str| vault_desktop::ui::SecurityLine {
+        kind: 5,
+        at: at.into(),
+        site: site.into(),
+        title: title.into(),
+        detail: "login".into(),
+        source: 1,
+        place: "".into(),
+    };
+    app.set_locked_fills(slint::ModelRc::new(slint::VecModel::from(vec![
+        fill("Bank", "bank.example", "12/02 14:12"),
+        fill("GitHub", "github.com", "12/02 09:40"),
+    ])));
+    app.set_locked_fills_total(2);
+    app.set_locked_fills_logins("Bank, GitHub".into());
+    app.set_locked_fills_state(1);
+    camera.shot(
+        "locked-fills",
+        "At an unlock: what the browser was given while the vault was locked",
+    );
+    app.set_locked_fills_state(2);
+    camera.shot(
+        "locked-fills-not-mine",
+        "Wasn't me: the browser connections removed, the passwords to change named",
+    );
+    app.set_locked_fills_state(0);
 
     // ---- password health: one weak, two sharing a password ----
     add_item(
@@ -1598,6 +1840,17 @@ fn main() {
     );
     app.invoke_open_health();
     camera.shot("health", "Password health: weak, reused, old, expired");
+    app.set_password_check_open(true);
+    type_into(&app, 24, "password123");
+    let mut check = app.get_password_check_result();
+    check.leak = vault_desktop::ui::PasswordLeak::Found;
+    check.count = 125;
+    app.set_password_check_result(check);
+    camera.shot(
+        "health-one-password",
+        "Password health: a check of one unsaved password",
+    );
+    app.invoke_hide_password_check();
     // The bell in the title bar, shown while something asks for attention, and its panel.
     app.set_alerts_panel(true);
     camera.shot(
@@ -1620,6 +1873,13 @@ fn main() {
         "health-passkeys",
         "Password health: sites that take passkeys, from the bundled list",
     );
+    app.set_health_filter(8);
+    app.invoke_health_filter_changed(8);
+    camera.tall_shot(
+        "health-critical",
+        "Password health: accounts that can reset other passwords",
+        1050,
+    );
     app.set_health_filter(2);
     app.invoke_health_filter_changed(2);
     app.invoke_health_ignore(0);
@@ -1629,6 +1889,53 @@ fn main() {
     app.invoke_health_unignore(0);
     app.set_health_filter(-1);
     app.invoke_health_filter_changed(-1);
+    // An AI agent connected: its list of passwords to change, picked here, allowed with the
+    // master password, then running (shown as the app sets them; no agent in the demo).
+    app.set_ai_agents(true);
+    app.set_ai_connected("Claude Code".into());
+    let rows: Vec<_> = app
+        .get_health_rows()
+        .iter()
+        .map(|mut row| {
+            row.rotatable = row.problem <= 3;
+            row.picked = row.rotatable;
+            row
+        })
+        .collect();
+    let picked = i32::try_from(rows.iter().filter(|row| row.picked).count()).unwrap_or(0);
+    app.set_health_rows(slint::ModelRc::from(std::rc::Rc::new(
+        slint::VecModel::from(rows),
+    )));
+    app.set_health_rotatable(picked);
+    camera.shot(
+        "health-agent-offer",
+        "Password health with an AI agent connected: \"Let … change these\"",
+    );
+    app.set_health_picking(true);
+    app.set_health_picked(picked);
+    camera.shot(
+        "health-agent-picking",
+        "Picking the logins the agent may change (never one behind the item lock)",
+    );
+    app.set_ai_scope_count(picked);
+    app.set_ai_scope_confirm(true);
+    camera.shot(
+        "health-agent-allow",
+        "Allowing the list: how long, and the master password",
+    );
+    app.set_ai_scope_confirm(false);
+    app.set_health_picking(false);
+    app.set_ai_scope_total(24);
+    app.set_ai_scope_done(7);
+    app.set_ai_scope_minutes(95);
+    camera.shot(
+        "health-agent-running",
+        "The agent's list running: how far it got, the time left, Stop",
+    );
+    app.set_ai_scope_total(0);
+    app.set_ai_connected("".into());
+    app.set_ai_agents(false);
+    app.invoke_open_health();
 
     app.invoke_open_transfer();
     camera.shot("transfer", "Import & export: where from");
@@ -1656,7 +1963,27 @@ fn main() {
     click(&app, 410.0, 260.0);
     camera.shot("transfer-managers", "Password managers and files");
     click(&app, 900.0, 700.0);
+    app.set_import_source(16);
+    app.invoke_pick_source(16);
+    camera.shot("transfer-vaultx", "Import a protected Vault export");
+    // The chosen file asks for its password (a long name, so the words wrap).
+    let protected = temp
+        .path()
+        .join("a-protected-export-with-a-long-name.vaultx");
+    std::fs::write(
+        &protected,
+        vault_core::sealed_export::seal("a long demo password for this screenshot only", b"{}")
+            .expect("demo vaultx"),
+    )
+    .expect("demo vaultx");
+    controller.start_import(protected);
+    camera.shot(
+        "transfer-vaultx-password",
+        "Import: a protected export asks for its password, above the Export section",
+    );
+    app.invoke_import_cancel();
     app.set_import_source(-1);
+    app.invoke_pick_source(-1);
     let demo_export = temp.path().join("export.json");
     std::fs::write(
         &demo_export,
@@ -1744,14 +2071,23 @@ fn main() {
         "kit-whole",
         "Emergency kit page, whole: print, keep a copy in a file, change the keys",
     );
+    app.set_kit_part_c_pictured(true);
+    camera.shot(
+        "kit-part-c",
+        "Emergency kit page with part C saved in a picture",
+    );
+    app.set_kit_part_c_pictured(false);
     camera.window.set_size(normal);
     // Keep a copy of the printable PDF next to the screenshots (fake keys only).
-    app.invoke_print_kit();
-    if let Ok(entries) = std::fs::read_dir(temp.path().join("home").join("print")) {
-        for entry in entries.flatten() {
-            let _ = std::fs::copy(entry.path(), dir.join("emergency-kit-demo.pdf"));
-        }
-    }
+    let printable = vault_platform::kit_pdf::render(&vault_platform::kit_pdf::KitContents {
+        secret_key: "",
+        parts: Some(["", "", ""]),
+        vault_id: "demo vault",
+        created_at: 1_794_441_600,
+        filled: false,
+        part_c_elsewhere: false,
+    });
+    let _ = std::fs::write(dir.join("emergency-kit-demo.pdf"), &*printable);
     // And the kit as Save as PDF and Save each part apart write it: protected by the kit's
     // PDF password (CRYPTO.md §3.10), written next to them, to check in any PDF viewer.
     write_protected_demo(&app, &dir);
@@ -1794,12 +2130,12 @@ fn main() {
     select_title(&app, "Netflix");
     app.invoke_edit_item();
     app.set_ed_reprompt(true);
-    camera.shot("editor-protected", "Editor: lock this item's secrets");
+    camera.shot("editor-protected", "Editor: lock this item");
     app.invoke_cancel_edit();
     app.invoke_open_settings();
     app.set_guard_check(1);
     app.set_guard_all(true);
-    app.set_guard_hello(true);
+    app.set_guard_hello(false);
     type_into(&app, 12, "4821");
     type_into(&app, 13, PASSWORD);
     app.invoke_save_guard();
@@ -1807,10 +2143,15 @@ fn main() {
     select_title(&app, "Netflix");
     camera.shot(
         "vault-protected",
-        "Item lock: who the account is stays visible, secrets wait for the PIN",
+        "Secret lock: account stays visible and its password is masked",
+    );
+    app.invoke_reveal();
+    camera.shot(
+        "vault-secret-prompt",
+        "Verification appears after clicking the password eye",
     );
     type_into(&app, 11, "0000");
-    app.invoke_unlock_item();
+    app.invoke_secret_prompt_answer(true);
     camera.shot(
         "vault-protected-wrong",
         "Item lock: a wrong PIN, tries left",
@@ -1822,6 +2163,7 @@ fn main() {
         "Item lock: too many wrong answers, the next one waits (counted down)",
     );
     app.global::<vault_desktop::ui::ItemLock>().set_wait(0);
+    app.invoke_secret_prompt_answer(false);
     app.invoke_open_authenticator();
     camera.shot(
         "authenticator-locked",
@@ -1840,6 +2182,24 @@ fn main() {
         "Item lock: open, with a Lock button",
     );
     app.invoke_lock_secrets();
+    // A visit that asks again each time (a bank account): the lock box, typed or by Windows
+    // Hello; an identity's page before it, its documents masked.
+    select_title(&app, "Me");
+    camera.shot(
+        "vault-identity-masked",
+        "Identity: documents masked while the lock is closed",
+    );
+    select_title(&app, "Main account");
+    camera.shot(
+        "vault-lock-box",
+        "Item locked: a bank account asks again at each visit",
+    );
+    app.set_guard_hello_on(true);
+    camera.shot(
+        "vault-lock-box-hello",
+        "Item locked with Windows Hello on: no PIN field, Windows Hello asked directly",
+    );
+    app.set_guard_hello_on(false);
     app.invoke_new_item();
     app.set_ed_title("New while locked".into());
     camera.shot(

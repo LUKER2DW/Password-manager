@@ -426,7 +426,7 @@ global BrandPaths {
 // otherwise (Chrome in its four colours, Edge, Proton Pass, NordPass, a plain file). Order of
 // vault_import::Source::ALL: 0 Chrome, 1 Edge, 2 Firefox, 3 Brave, 4 Opera,
 // 5 Opera GX, 6 Vivaldi, 7 Safari, 8 Bitwarden, 9 1Password, 10 LastPass, 11 KeePass,
-// 12 Dashlane, 13 Proton Pass, 14 NordPass, 15 any CSV/JSON file.
+// 12 Dashlane, 13 Proton Pass, 14 NordPass, 15 any CSV/JSON file, 16 protected Vault export.
 export component SourceMark inherits Rectangle {
     in property <int> source;
     in property <length> size: 24px;
@@ -469,7 +469,7 @@ export component SourceMark inherits Rectangle {
     }
 
     // Square marks
-    if root.source == 13 || root.source == 15: Rectangle {
+    if root.source == 13 || root.source == 15 || root.source == 16: Rectangle {
         width: root.size * 0.88; height: self.width; border-radius: self.width * 0.24;
         background: root.source == 13 ? #6D4AFF : (Theme.dark ? #3B4757 : #CBD3DD);
         if root.source == 13: Path {
@@ -478,10 +478,10 @@ export component SourceMark inherits Rectangle {
             commands: Glyphs.key;
             stroke: #FFFFFF; stroke-width: 2.2px; fill: transparent;
         }
-        if root.source == 15: Path {
+        if root.source == 15 || root.source == 16: Path {
             width: parent.width * 0.66; height: parent.height * 0.66;
             viewbox-width: 24; viewbox-height: 24;
-            commands: Glyphs.note;
+            commands: root.source == 16 ? Glyphs.lock : Glyphs.note;
             stroke: Theme.ink; stroke-width: 1.8px; fill: transparent;
         }
     }

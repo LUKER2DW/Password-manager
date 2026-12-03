@@ -1,8 +1,36 @@
 // The strength meter, shared by the desktop's generator and editor and the phone's generator.
 
-import { Theme } from "theme.slint";
-import { Messages } from "model.slint";
-import { Hint } from "widgets.slint";
+import { Theme, Secrets } from "theme.slint";
+import { Messages, PasswordCheckResult, PasswordLeak } from "model.slint";
+import { Hint, QuietButton, SecretField } from "widgets.slint";
+
+export global StrengthScale {
+    pure public function bars(bits: int) -> int {
+        return bits >= 70 ? 4 : bits >= 50 ? 3 : bits >= 35 ? 2 : 1;
+    }
+
+    pure public function tint(bars: int) -> color {
+        return bars == 4 ? Theme.good : bars == 3 ? Theme.marker : Theme.seal;
+    }
+}
+
+export component StrengthBars inherits HorizontalLayout {
+    in property <int> bits;
+    property <int> bars: StrengthScale.bars(root.bits);
+    spacing: 3px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.bars == 4 ? @tr("Strong") : root.bars == 3 ? @tr("Good")
+        : root.bars == 2 ? @tr("Weak") : @tr("Very weak");
+    for i in 4: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: Theme.touch ? 12px : 14px;
+            height: 4px;
+            border-radius: 2px;
+            background: i < root.bars ? StrengthScale.tint(root.bars) : Theme.rule;
+        }
+    }
+}
 
 // Strength of a password: a thin meter that fills up to 128 bits, the time to crack it and a
 // light comparison. Used by the generator and the editor.
@@ -15,7 +43,7 @@ export component StrengthMeter inherits VerticalLayout {
     in property <int> weakness;
     in property <bool> compact: false;
     spacing: 8px;
-    property <color> level: root.bits >= 70 ? Theme.good : root.bits >= 50 ? Theme.marker : Theme.seal;
+    property <int> bars: StrengthScale.bars(root.bits);
     Rectangle {
         height: 4px;
         border-radius: 2px;
@@ -24,7 +52,7 @@ export component StrengthMeter inherits VerticalLayout {
             x: 0;
             width: parent.width * Math.min(1, root.bits / 128);
             border-radius: 2px;
-            background: root.level;
+            background: StrengthScale.tint(root.bars);
             animate width { duration: 160ms; easing: ease-out; }
         }
     }
@@ -35,7 +63,7 @@ export component StrengthMeter inherits VerticalLayout {
             text: Messages.crack-time(root.crack-unit, root.crack-amount);
             font-size: root.compact ? Theme.small : Theme.body;
             font-weight: 600;
-            color: root.bits >= 70 ? Theme.good : root.bits >= 50 ? Theme.ink : Theme.seal;
+            color: root.bars == 3 ? Theme.ink : StrengthScale.tint(root.bars);
             vertical-alignment: center;
             // Long ones ("a 1 followed by 47 zeros times…") wrap instead of widening the page.
             wrap: word-wrap;
@@ -65,5 +93,122 @@ export component StrengthMeter inherits VerticalLayout {
         font-size: Theme.small;
         color: Theme.graphite;
         wrap: word-wrap;
+    }
+}
+
+export component PasswordCheck inherits VerticalLayout {
+    in property <int> field;
+    in property <PasswordCheckResult> result;
+    in-out property <bool> expanded;
+    // The phone's Password health: "Check" every saved login for leaks first, then this one.
+    in property <bool> check-all-shown;
+    in property <bool> checking-all;
+    callback check-all();
+    callback check();
+    callback clear();
+    callback hide();
+
+    property <int> length: Secrets.lengths[root.field];
+    property <bool> has-password: root.length > 0;
+
+    if !root.expanded: HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        if root.check-all-shown: QuietButton {
+            outlined: true;
+            icon: "shield";
+            text: root.checking-all ? @tr("Checking…") : @tr("Check");
+            enabled: !root.checking-all;
+            clicked => { root.check-all(); }
+        }
+        QuietButton {
+            outlined: true;
+            icon: "key";
+            text: @tr("Check a password");
+            clicked => { root.expanded = true; }
+        }
+    }
+
+    if root.expanded: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.rule;
+        background: Theme.panel;
+
+        VerticalLayout {
+            padding: Theme.touch ? 14px : 22px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: @tr("Check a password");
+                    font-size: Theme.lead;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                QuietButton {
+                    horizontal-stretch: 0;
+                    text: @tr("Hide");
+                    clicked => { root.hide(); }
+                }
+            }
+            Text {
+                text: @tr("Estimate its strength on this device without saving it to the vault.");
+                font-size: Theme.small;
+                color: Theme.graphite;
+                wrap: word-wrap;
+            }
+            SecretField {
+                field: root.field;
+                label: @tr("Password to check");
+                icon: "key";
+                eye: true;
+            }
+            if root.has-password: Text {
+                text: @tr("{n} character" | "{n} characters" % root.length);
+                font-size: Theme.small;
+                color: Theme.graphite;
+            }
+            if root.has-password: StrengthMeter {
+                bits: root.result.bits;
+                crack-unit: root.result.crack-unit;
+                crack-amount: root.result.crack-amount;
+                crack-comparison: root.result.crack-comparison;
+                weakness: root.result.weakness;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                QuietButton {
+                    outlined: true;
+                    text: root.result.leak == PasswordLeak.checking ? @tr("Checking…") : @tr("Check for leaks");
+                    enabled: root.has-password && root.result.leak != PasswordLeak.checking && root.result.leak != PasswordLeak.invalid-input;
+                    clicked => { root.check(); }
+                }
+                QuietButton {
+                    text: @tr("Clear");
+                    enabled: root.has-password || root.result.leak == PasswordLeak.invalid-input;
+                    clicked => { root.clear(); }
+                }
+            }
+            Text {
+                text: root.result.leak == PasswordLeak.absent
+                    ? @tr("No match in known breaches. New or unreported breaches may be missing.")
+                    : root.result.leak == PasswordLeak.found
+                    ? @tr("Found {n} time in known breaches. Change it wherever you use it." | "Found {n} times in known breaches. Change it wherever you use it." % root.result.count)
+                    : root.result.leak == PasswordLeak.failed
+                    ? @tr("The leak check failed. Try again when you're online.")
+                    : root.result.leak == PasswordLeak.invalid-input
+                    ? @tr("Enter a password that fits in one line and uses at most 1,024 bytes.")
+                    : @tr("The leak check sends the first five characters of the password's hash to Have I Been Pwned.");
+                font-size: Theme.small;
+                color: root.result.leak == PasswordLeak.found || root.result.leak == PasswordLeak.failed
+                    || root.result.leak == PasswordLeak.invalid-input ? Theme.seal : Theme.graphite;
+                wrap: word-wrap;
+            }
+        }
     }
 }

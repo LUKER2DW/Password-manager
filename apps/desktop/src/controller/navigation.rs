@@ -72,6 +72,23 @@ impl Controller {
         let Some(now) = self.current_place() else {
             return;
         };
+        let left_detail = now.panel != Panel::Detail
+            && self
+                .state
+                .borrow()
+                .history
+                .here
+                .as_ref()
+                .is_some_and(|place| place.panel == Panel::Detail);
+        if left_detail {
+            self.begin_detail_visit();
+            if self
+                .selected_item_raw()
+                .is_some_and(|(_, item)| crate::view::needs_detail_check(item.kind))
+            {
+                self.show_detail();
+            }
+        }
         {
             let mut state = self.state.borrow_mut();
             let history = &mut state.history;
@@ -108,6 +125,7 @@ impl Controller {
         if app.get_screen() != Screen::Vault
             || app.get_panel() == Panel::Editor
             || app.get_folder_dialog() >= 0
+            || app.get_confirm_kind() != 0
         {
             return;
         }
@@ -128,6 +146,7 @@ impl Controller {
             history.here = Some(target.clone());
             target
         };
+        self.begin_detail_visit();
         self.show_place(&target);
         // The place may have changed meanwhile (a deleted item, a removed folder).
         let now = self.current_place();

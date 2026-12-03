@@ -199,8 +199,8 @@ export component PdfPassword inherits VerticalLayout {
         spacing: 10px;
         alignment: start;
         Text {
-            text: root.masked ? "•••••• •••••• •••••• ••••••" : root.password;
             // Drawn, but kept out of the accessibility tree (UI Automation), as the keys are.
+            text: root.masked ? "•••••• •••••• •••••• ••••••" : root.password;
             accessible-label: @tr("PDF password: shown on screen, not read aloud");
             font-family: Theme.mono-font;
             font-size: Theme.body;
@@ -225,7 +225,7 @@ export component PdfPassword inherits VerticalLayout {
         }
     }
     Text {
-        text: @tr("Printing and Save as PDF make files that open only with this password: type it in the PDF viewer to open or print one. Someone who copies such a file, or opens it while you're away from the computer, sees nothing without it.");
+        text: @tr("This password opens the kit's saved PDFs.");
         font-size: Theme.small;
         color: Theme.graphite;
         wrap: word-wrap;

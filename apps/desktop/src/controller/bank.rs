@@ -119,12 +119,15 @@ impl Controller {
 
     /// What a bank account's page shows: its rows in their groups, its keys and its cards;
     /// a card's page, the account it is linked to.
-    pub(super) fn show_bank_detail(&self, id: ItemId, item: &ItemData) {
+    pub(super) fn show_bank_detail(&self, id: ItemId, item: &ItemData, locked: bool) {
         let app = self.app();
-        let is_bank = item.kind == ItemKind::BankAccount;
-        app.set_detail_bank_slip(slip_of(item));
+        let is_bank = item.kind == ItemKind::BankAccount && !locked;
+        app.set_detail_bank_slip(if is_bank {
+            slip_of(item)
+        } else {
+            BankSlip::default()
+        });
         // Its details in their groups; a hidden one's row only while the item is open.
-        let locked = item.is_locked();
         let page = if is_bank {
             view::bank_page(item)
         } else {
@@ -212,14 +215,16 @@ impl Controller {
         app.set_detail_card_account_line(
             account
                 .as_ref()
-                .map(|s| SharedString::from(s.card_hint.as_str()))
+                .and_then(|s| view::bank_look(&s.bank))
+                .map(|bank| SharedString::from(bank.name))
                 .unwrap_or_default(),
         );
         self.state.borrow_mut().card_account_page = account.map(|s| s.id);
     }
 
     /// Opens item `id` on its page, out of any list that might hide it.
-    fn open_item_page(&self, id: ItemId) {
+    pub(super) fn open_item_page(&self, id: ItemId) {
+        self.begin_detail_visit();
         let app = self.app();
         app.set_category(0);
         app.set_search_text(SharedString::new());
@@ -251,6 +256,9 @@ impl Controller {
     /// already on this account).
     pub(super) fn bank_link_search(&self, text: &str) {
         let words = text.trim().to_lowercase();
+        if self.selected_item().is_none() {
+            return;
+        }
         let mine = self.state.borrow().bank_cards.clone();
         let found: Vec<ItemSummary> = self
             .active_summaries()
@@ -384,7 +392,8 @@ impl Controller {
         app.set_ed_card_account_line(
             summary
                 .as_ref()
-                .map(|s| SharedString::from(s.card_hint.as_str()))
+                .and_then(|s| view::bank_look(&s.bank))
+                .map(|bank| SharedString::from(bank.name))
                 .unwrap_or_default(),
         );
         app.set_ed_card_account_rows(ModelRc::default());
@@ -401,8 +410,8 @@ impl Controller {
                 s.kind == ItemKind::BankAccount
                     && (words.is_empty()
                         || s.title.to_lowercase().contains(&words)
-                        || s.card_hint.to_lowercase().contains(&words)
-                        || s.username.to_lowercase().contains(&words))
+                        || view::bank_look(&s.bank)
+                            .is_some_and(|bank| bank.name.to_lowercase().contains(&words)))
             })
             .take(FOUND_ROWS)
             .collect();

@@ -25,7 +25,7 @@ use vault_core::{
     storage,
     totp::Totp,
 };
-use vault_import::ExportFormat;
+use vault_import::{ExportFormat, Source};
 use vault_platform::{
     DeviceState, RollbackStatus, SecretBuffer, StateFile, VersionStatus, clipboard, device, files,
     kit_pdf::{self, KitContents},
@@ -45,6 +45,7 @@ use crate::{
 };
 use vault_platform::website_icons::{self as favicon, IconCache};
 
+mod ai_agents;
 mod attachments;
 mod attempts;
 mod autotype;
@@ -64,9 +65,13 @@ mod folders;
 mod generated;
 mod health_ignored;
 mod locked_fill;
+mod master_session;
 mod navigation;
 mod passwords;
+mod pending_saves;
 mod protection;
+mod secret_action;
+use secret_action::{DetailAction, PageAction, SecretAction};
 mod renew;
 mod security;
 mod signals;
@@ -150,7 +155,11 @@ mod field {
     /// The editor's setup key for one-time codes (a login's two-step sign-in, an
     /// authenticator's own).
     pub const SETUP_KEY: usize = 22;
-    pub const COUNT: usize = 23;
+    /// The master password typed to connect an AI agent (Settings → Security → AI agents).
+    pub const AI_CONNECT: usize = 23;
+    pub const PASSWORD_TO_CHECK: usize = 24;
+    pub const AGENT_PASSWORD: usize = 25;
+    pub const COUNT: usize = 26;
     /// Fields whose eye also lays the characters out in boxes, as the kit prints them.
     pub const IN_BOXES: [usize; 4] = [SECRET_KEY, PART_A, PART_B, PART_C];
 }
@@ -235,6 +244,8 @@ mod error {
     pub const PARTS_TOGETHER: i32 = 66;
     /// A second request to connect replaced the one shown: its code is a new one.
     pub const PAIRING_REPLACED: i32 = 67;
+    pub const PAIRING_EXPIRED: i32 = 68;
+    pub const BROWSER_CONNECTION_STORE: i32 = 69;
     /// The browser extension's folder (Settings → Browser extension → Add to a browser)
     /// couldn't be written, or opened in Explorer; the detail says why.
     pub const EXTENSION_FOLDER: i32 = 70;
@@ -288,6 +299,17 @@ mod error {
     pub const BANK_TAX_NUMBER: i32 = 253;
     pub const BANK_IBAN: i32 = 254;
     pub const BANK_BIC: i32 = 255;
+    pub const IMPORT_PROTECTED: i32 = 256;
+    pub const KIT_PRINT: i32 = 257;
+    pub const BROWSER_CONNECTION_LIMIT: i32 = 258;
+    pub const BROWSER_CHOOSE: i32 = 259;
+    /// Settings → Security → AI agents: the pipe couldn't be made (detail: why).
+    pub const AI_LINK: i32 = 260;
+    pub const PENDING_BROWSER_SAVE: i32 = 261;
+    pub const AGENT_PASSWORD: i32 = 262;
+    /// An SSH key's Connect: its host, user or port can't make an `ssh` command (detail
+    /// empty), Windows' OpenSSH client is missing (detail "OpenSSH"), or it didn't start.
+    pub const SSH_CONNECT: i32 = 263;
 }
 
 /// Notice codes (texts live in model.slint → Messages.notice).
@@ -373,9 +395,8 @@ mod notice {
     pub const GUARD_MOVED: i32 = 81;
     /// The vault locked (or another one was chosen) before a changed item lock was saved.
     pub const GUARD_NOT_CHANGED: i32 = 82;
-    /// Filling while locked has to be set up once more (the file of an earlier version was
-    /// removed).
-    pub const LOCKED_FILL_AGAIN: i32 = 83;
+    // 83 was "filling while locked has to be set up once more" (nothing is set up for it any
+    // more: it lives in memory, taken from the open vault).
     /// Logins saved from the browser while locked wait for the item lock (a login for the
     /// same site and username is locked here).
     pub const BROWSER_DROPPED_WAITING: i32 = 84;
@@ -466,6 +487,17 @@ mod notice {
     pub const COPIED_PLAIN: i32 = 271;
     /// An installed copy's Close and install: the update service didn't take it (detail).
     pub const SERVICE_REFUSED: i32 = 300;
+    /// An AI agent was connected (the argument: its name); disconnected; a fill it asked
+    /// for was approved and done (the argument: the login).
+    pub const AI_CONNECTED: i32 = 310;
+    pub const AI_DISCONNECTED: i32 = 311;
+    pub const AI_FILLED: i32 = 312;
+    /// The master password session ended (the argument: its hours): the vault locked.
+    pub const MASTER_SESSION_ENDED: i32 = 313;
+    pub const PENDING_BROWSER_SAVE: i32 = 314;
+    /// The unlock found logins saved while locked that the app didn't write (the argument:
+    /// how many, "0" when only the file itself was changed): none changed a login.
+    pub const DROP_FOREIGN: i32 = 315;
 }
 
 const MIN_MASTER_PASSWORD_CHARS: usize = 12;
@@ -541,6 +573,7 @@ enum JobResult {
             Result<vault_platform::postal_code::Address, vault_platform::postal_code::LookupError>,
     },
     LeaksChecked {
+        skipped: usize,
         result: Result<Vec<(ItemId, u64)>, String>,
     },
     ExportVerified {
@@ -615,10 +648,30 @@ enum JobResult {
         session: Session,
         approved: vault_browser::pairing::PairingKey,
     },
-    /// A job that borrowed the open vault is done; `notice` (0: none) says how it went.
-    Returned {
+    /// The master password was right: the AI agent whose code was shown (`code`) may be
+    /// connected.
+    AiConnectVerified {
         session: Session,
-        notice: i32,
+        code: String,
+    },
+    /// The master password was verified to enable the AI agents' local listener.
+    AiEnableVerified {
+        session: Session,
+    },
+    /// The vault's Windows Hello key verified presence without opening the item lock.
+    AiPresenceChecked {
+        request: std::time::Instant,
+        choice: usize,
+        verified: bool,
+    },
+    AiAutoVerified {
+        session: Session,
+        until: std::time::Instant,
+        saving: bool,
+    },
+    /// The master password allowed the rotation list (Password health).
+    AiScopeVerified {
+        session: Session,
     },
     PartsIssued {
         session: Session,
@@ -695,6 +748,7 @@ struct State {
     /// The browser setting of the folder in the folder dialog, as it was (a pairing it is
     /// kept to stays that one).
     dialog_folder_browser: Option<vault_core::FolderBrowser>,
+    dialog_browser_choices: Vec<[u8; 8]>,
     copied: Option<Zeroizing<String>>,
     suggestion: Option<Zeroizing<String>>,
     /// The generator's mode and number of words before the new vault's first suggestion
@@ -752,7 +806,7 @@ struct State {
     /// Website icons for this vault (decrypted cache) and the images built from them.
     icons: IconCache,
     icon_images: HashMap<String, Image>,
-    fetching_icons: bool,
+    fetching_icons: Option<Arc<()>>,
     /// Windows Hello (or a fake in tests); `quick_available` caches whether it is set up.
     verifier: Option<Arc<dyn DeviceVerifier>>,
     quick_available: bool,
@@ -767,6 +821,12 @@ struct State {
     health_stale: bool,
     /// Counts audits started, so a result that arrives late is recognized and dropped.
     health_generation: u64,
+    password_check_generation: u64,
+    detail_visit: u64,
+    detail_verified: Option<ItemId>,
+    detail_guard_only: bool,
+    setup_request: Option<SetupRequest>,
+    pending_secret_action: Option<SecretAction>,
     health_ids: Vec<ItemId>,
     /// The group of each health row's warning and the page it links to (`health_ids`' order),
     /// and the warnings ignored for the open vault (read once per unlock).
@@ -793,9 +853,10 @@ struct State {
     update_told: Option<String>,
     /// Restart (after an update) was chosen: in tests, in place of starting the new program.
     restarted: bool,
-    /// The vaults opened with the master password since the app started (their ids): with
-    /// Settings → Security's "ask once each time the app starts", Windows Hello waits for it.
-    password_since_start: std::collections::HashSet<String>,
+    /// Each vault's wrapped key for Windows Hello's quick unlock, read (with the vault's own
+    /// key) when the vault opened in this run: Windows Hello opens a vault only after the
+    /// master password did since the app started (`quick_unlock::load`).
+    quick_kept: std::collections::HashMap<String, Vec<u8>>,
     /// The shortcuts from any program, registered while the app runs (Settings → Appearance).
     hotkeys: Option<vault_platform::hotkeys::Hotkeys>,
     /// The install under way was asked for (Install now, Try again), not started on its own.
@@ -836,6 +897,24 @@ struct State {
     cli_listener: Option<cli_link::Listener>,
     cli_pending: Option<cli_link::Pending>,
     cli_allowed: Vec<(PathBuf, cli_link::Asked, std::time::Instant)>,
+    /// AI agents (Settings → Security): the pipe, the connection, a question, a fill.
+    ai: ai_agents::AiState,
+    /// The master password session: when it ends, and the fills made while locked.
+    master: master_session::MasterSession,
+    /// What the browser extension fills from while the vault is locked, kept in memory only
+    /// (`locked_fill.rs`).
+    locked_fill: Option<locked_fill::LockedFill>,
+    /// What the app writes the logins the browser saves while locked with, taken from the open
+    /// vault at an unlock in this run (`drop_box.rs`): none, nothing is kept.
+    drop_keeping: Option<drop_box::Keeping>,
+    /// How many fills made while locked the card shown at this unlock names (0: none, or
+    /// answered): what "Wasn't me" says in the security log (`locked_fill.rs`).
+    locked_fills_told: usize,
+    /// Tests: every request the notification named.
+    #[cfg(test)]
+    hello_asked: Vec<browser::hello_ask::HelloAsk>,
+    /// The add-ons of this copy (`install_mode::addons`): what is left out can't be turned on.
+    addons: vault_platform::install_mode::Addons,
     /// The browsers Settings → Browser extension → Add to a browser lists, in its order.
     extension_browsers: Vec<vault_platform::browsers::Browser>,
     /// The last check of the extension's folder failed (the next failure is said).
@@ -846,29 +925,22 @@ struct State {
     /// being downloaded.
     extension_version: String,
     extension_fetching: bool,
-    /// The connected extension's key (read once per unlock), the app's half of a key
-    /// agreement under way, one waiting for the person's answer, and the guard against
-    /// replayed requests.
-    browser_pairing: Option<vault_browser::pairing::PairingKey>,
-    browser_offer: Option<vault_browser::pairing::Offer>,
-    browser_pending: Option<vault_browser::pairing::Pending>,
+    /// The open vault's connections, and the two stages of pairing bound to a vault.
+    browser_pairings: Option<Vec<browser::Connection>>,
+    browser_offer: Option<(String, Instant, vault_browser::pairing::Offer)>,
+    browser_pending: Option<browser::PendingConnection>,
+    browser_disconnect: Option<[u8; 8]>,
     browser_replay: vault_browser::pairing::Replay,
-    /// The extension's windows the person was verified for (`vault_browser::window`): ended
-    /// when the vault locks or the connection changes.
-    browser_windows: vault_browser::window::Windows,
+    browser_epoch: u64,
+    browser_access: HashMap<[u8; 8], browser::Access>,
+    /// The connection that opened the item lock. The app may use that unlock too.
+    browser_guard_owner: Option<[u8; 8]>,
     /// An extension older than this app answers was told so in the app already (once a run).
     outdated_told: bool,
-    /// Generated passwords handed to the extension, until used (see `browser.rs`).
-    browser_generated: Vec<(String, vault_browser::service::Kept)>,
-    /// "Every use asks" in the browser: Windows Hello answered there, and the length Settings
-    /// gives one right answer (one minute, five) is not over until then. `None`: one use.
-    browser_verified_until: Option<std::time::Instant>,
     /// What Windows said of each site's certificate, by origin, for this run of the app
     /// (`vault_platform::site_check`), filled by a thread of its own.
     #[cfg(windows)]
-    site_trust: std::sync::Arc<
-        std::sync::Mutex<std::collections::HashMap<String, vault_platform::site_check::Trust>>,
-    >,
+    site_trust: browser::SiteCertificates,
     /// The history of generated passwords, once read; the entry shown.
     generated_history: Option<Vec<generated::GeneratedEntry>>,
     /// Generated passwords the extension used while the vault was locked, with that vault's
@@ -993,6 +1065,21 @@ impl Controller {
             settings.browser_extension = std::env::current_exe()
                 .is_ok_and(|exe| vault_platform::browser_link::registration_intact(&exe));
         }
+        // The add-ons chosen at install (every one in headless tests): one left out stays off.
+        let addons = if runner == Runner::Inline {
+            vault_platform::install_mode::Addons {
+                browser_extension: true,
+                command: true,
+                mcp: true,
+            }
+        } else {
+            vault_platform::install_mode::addons()
+        };
+        settings.browser_extension &= addons.browser_extension;
+        settings.ai_agents &= addons.mcp;
+        app.set_browser_addon(addons.browser_extension);
+        app.set_ai_addon(addons.mcp);
+        app.set_command_addon(addons.command);
         // Left over from a crash or a viewer that kept the file open last time.
         files::wipe_print_dir();
         // Asking Windows whether Hello is set up can take a moment: never on the UI thread.
@@ -1030,6 +1117,7 @@ impl Controller {
                 editing: None,
                 editor_start: None,
                 dialog_folder_browser: None,
+                dialog_browser_choices: Vec::new(),
                 copied: None,
                 suggestion: None,
                 suggestion_restore: None,
@@ -1061,7 +1149,7 @@ impl Controller {
                 settings,
                 icons: IconCache::default(),
                 icon_images: HashMap::new(),
-                fetching_icons: false,
+                fetching_icons: None,
                 verifier,
                 quick_available,
                 wordlists: Vec::new(),
@@ -1070,6 +1158,12 @@ impl Controller {
                 health: None,
                 health_stale: false,
                 health_generation: 0,
+                password_check_generation: 0,
+                detail_visit: 0,
+                detail_verified: None,
+                detail_guard_only: false,
+                setup_request: None,
+                pending_secret_action: None,
                 health_ids: Vec::new(),
                 health_groups: Vec::new(),
                 health_links: Vec::new(),
@@ -1084,7 +1178,7 @@ impl Controller {
                 release_page: None,
                 update_told: None,
                 restarted: false,
-                password_since_start: std::collections::HashSet::new(),
+                quick_kept: std::collections::HashMap::new(),
                 hotkeys: None,
                 install_asked: false,
                 install_mode,
@@ -1107,19 +1201,28 @@ impl Controller {
                 cli_listener: None,
                 cli_pending: None,
                 cli_allowed: Vec::new(),
+                ai: ai_agents::AiState::default(),
+                master: master_session::MasterSession::default(),
+                locked_fill: None,
+                drop_keeping: None,
+                locked_fills_told: 0,
+                #[cfg(test)]
+                hello_asked: Vec::new(),
+                addons,
                 extension_browsers: Vec::new(),
                 extension_check_failed: false,
                 extension_flavour: vault_platform::extension_source::Flavour::Chromium,
                 extension_version: extension::VERSION.to_owned(),
                 extension_fetching: false,
-                browser_pairing: None,
+                browser_pairings: None,
                 browser_offer: None,
                 browser_pending: None,
+                browser_disconnect: None,
                 browser_replay: Default::default(),
-                browser_windows: Default::default(),
+                browser_epoch: 0,
+                browser_access: HashMap::new(),
+                browser_guard_owner: None,
                 outdated_told: false,
-                browser_generated: Vec::new(),
-                browser_verified_until: None,
                 #[cfg(windows)]
                 site_trust: std::sync::Arc::default(),
                 generated_history: None,
@@ -1150,12 +1253,21 @@ impl Controller {
         CURRENT.with(|current| *current.borrow_mut() = Rc::downgrade(&controller));
         if controller.state.borrow().settings.browser_extension {
             controller.apply_browser_link(true);
+        } else if !addons.browser_extension
+            && runner == Runner::Thread
+            && std::env::current_exe()
+                .is_ok_and(|exe| vault_platform::browser_link::registration_intact(&exe))
+        {
+            // The browser extension add-on was left out of this install: the browsers are no
+            // longer told where this app is.
+            vault_platform::browser_link::unregister_host();
         }
         if controller.state.borrow().settings.ssh_agent {
             controller.apply_ssh_agent(true);
         }
         controller.apply_hotkeys();
         controller.apply_cli_link();
+        controller.apply_ai_link();
 
         let secrets = app.global::<Secrets>();
         secrets.set_lengths(ModelRc::from(controller.lengths.clone()));
@@ -1229,8 +1341,17 @@ impl Controller {
                 if let Some(c) = weak.upgrade()
                     && let Ok(index) = usize::try_from(field)
                     && index < field::COUNT
+                    && (index != field::PASSWORD_TO_CHECK
+                        || c.app().get_password_check_active()
+                            && c.lengths.row_data(index).unwrap_or(0) > 0)
                 {
                     let on = !c.showing.row_data(index).unwrap_or(false);
+                    if index == field::SETUP_KEY && c.app().get_ed_setup_protected() {
+                        if c.app().get_ed_setup_open() {
+                            c.hide_editor_setup();
+                        }
+                        return;
+                    }
                     c.showing.set_row_data(index, on);
                     c.refresh_shown(index);
                     c.refresh_capture();
@@ -1241,9 +1362,7 @@ impl Controller {
             let weak = Rc::downgrade(self);
             secrets.on_insert(move |field, text| {
                 if let Some(c) = weak.upgrade() {
-                    c.edit_secret_at(field, |buffer, caret| {
-                        *caret += buffer.insert_str(*caret, &text);
-                    });
+                    c.insert_secret_text(field, &text, false);
                 }
             });
         }
@@ -1272,6 +1391,12 @@ impl Controller {
             let weak = Rc::downgrade(self);
             secrets.on_move_caret(move |field, to| {
                 if let Some(c) = weak.upgrade() {
+                    if field == field::PASSWORD_TO_CHECK as i32 {
+                        let length = c.lengths.row_data(field::PASSWORD_TO_CHECK).unwrap_or(0);
+                        c.carets
+                            .set_row_data(field::PASSWORD_TO_CHECK, to.clamp(0, length));
+                        return;
+                    }
                     c.edit_secret_at(field, |buffer, caret| {
                         *caret = usize::try_from(to).unwrap_or(0).min(buffer.char_count());
                     });
@@ -1332,13 +1457,7 @@ impl Controller {
                 if let Some(c) = weak.upgrade()
                     && let Some(text) = clipboard::paste_text()
                 {
-                    c.edit_secret_at(field, |buffer, caret| {
-                        if replace {
-                            buffer.clear();
-                            *caret = 0;
-                        }
-                        *caret += buffer.insert_str(*caret, &text);
-                    });
+                    c.insert_secret_text(field, &text, replace);
                 }
             });
         }
@@ -1398,12 +1517,32 @@ impl Controller {
         on!(on_new_item, |c| c.open_editor(None));
         // The `on!` macro counts the click as activity, which restarts the auto-lock.
         on!(on_stay_unlocked, |c| c.stop_lock_warning());
+        on!(on_locked_fills_mine, |c| c.locked_fills_mine());
+        on!(on_locked_fills_not_mine, |c| c.locked_fills_not_mine());
         on!(on_open_generator, |c| c.open_generator());
         on!(on_open_settings, |c| c.open_settings());
         on!(on_open_kit, |c| c.open_kit());
-        on!(on_print_kit, |c| c.print_kit());
-        on!(on_save_kit, |c| c.save_kit());
-        on!(on_save_parts_apart, |c| c.save_parts_apart());
+        on!(on_print_kit, |c| {
+            if c.app().get_screen() == Screen::Onboarding {
+                c.print_kit();
+            } else {
+                c.page_action(PageAction::PrintKit);
+            }
+        });
+        on!(on_save_kit, |c| {
+            if c.app().get_screen() == Screen::Onboarding {
+                c.save_kit();
+            } else {
+                c.page_action(PageAction::SaveKit);
+            }
+        });
+        on!(on_save_parts_apart, |c| {
+            if c.app().get_screen() == Screen::Onboarding {
+                c.save_parts_apart();
+            } else {
+                c.page_action(PageAction::SaveParts);
+            }
+        });
         on!(on_open_transfer, |c| c.open_transfer());
         on!(on_import_choose, |c| c.import_choose());
         on!(on_import_open, |c| c.parse_import());
@@ -1411,7 +1550,9 @@ impl Controller {
         on!(on_import_cancel, |c| c.import_cancel());
         on!(on_import_wipe, |c| c.import_wipe());
         on!(on_export_backup, |c| c.export_backup());
-        on!(on_export_ask, |c| c.ask_export());
+        on!(on_export_ask, |c| c.page_action(PageAction::Export(
+            c.app().get_export_format()
+        )));
         on!(on_export_cancel, |c| c.cancel_export());
         on!(on_export_plain, |c| c.verify_then(KitAction::Export));
         on!(on_export_choose_keyfile, |c| c.choose_export_keyfile());
@@ -1423,7 +1564,15 @@ impl Controller {
         on!(on_edit_item, |c| {
             let selected = c.state.borrow().selected;
             if let Some(id) = selected {
-                c.open_editor(Some(id));
+                if let Some((_, item)) = c.selected_item_raw()
+                    && c.detail_locked(id, &item)
+                    && let Some(stamp) = c.stamp(id)
+                {
+                    let visit = c.state.borrow().detail_visit;
+                    c.request_action(SecretAction::Detail(id, visit, stamp, DetailAction::Edit));
+                } else {
+                    c.open_editor(Some(id));
+                }
             }
         });
         on!(on_toggle_favorite, |c| c.toggle_favorite());
@@ -1446,14 +1595,23 @@ impl Controller {
         on!(on_change_kdf, |c| c.change_kdf());
         on!(on_choose_keyfile, |c| c.choose_keyfile());
         on!(on_keyfile_action, |c, what| c.keyfile_action(what));
-        on!(on_unlock_item, |c| c.unlock_secrets(AfterUnlock::Show));
+        on!(on_unlock_item, |c| c.unlock_detail(false));
+        on!(on_ed_setup_show, |c| c.ask_editor_setup());
+        on!(
+            on_ed_id_conceal,
+            |c, index, hidden| if let Ok(i) = usize::try_from(index) {
+                let model = c.app().get_ed_id_concealed();
+                if i < model.row_count() {
+                    model.set_row_data(i, hidden);
+                }
+            }
+        );
         on!(on_reveal_version_value, |c, version, value| c
             .reveal_version_value(version, value));
         on!(on_item_lock_open_for, |c, choice| c.set_each_use(choice));
-        on!(on_unlock_item_hello, |c| c
-            .unlock_secrets_hello(AfterUnlock::Show));
+        on!(on_unlock_item_hello, |c| c.unlock_detail(true));
         on!(on_pairing_decided, |c, allow| c.pairing_decided(allow));
-        on!(on_forget_pairing, |c| c.forget_pairing());
+        on!(on_disconnect_browser, |c, id| c.ask_disconnect_browser(&id));
         on!(on_agent_decided, |c, approve, for_a_while| c
             .agent_decided(approve, for_a_while));
         on!(on_copy_agent_pipe, |c| c.copy_agent_pipe());
@@ -1471,6 +1629,13 @@ impl Controller {
         on!(on_sync_use_webdav, |c| c.sync_use_webdav());
         on!(on_sync_add_device, |c| c.sync_add_device());
         on!(on_sync_join_backup, |c| c.sync_join_backup());
+        on!(on_sync_backup_link_edited, |c, text| {
+            if text.trim_start().starts_with("vaultsync:") {
+                c.fill_sync_backup_link(&text);
+            }
+        });
+        on!(on_sync_choose_backup_qr, |c| c.sync_choose_backup_qr());
+        on!(on_sync_close_backup_form, |c| c.sync_close_backup_form());
         on!(on_sync_remove_backup, |c| c.sync_remove_backup());
         on!(on_sync_change_address, |c, backup| c
             .sync_change_address(backup));
@@ -1500,6 +1665,39 @@ impl Controller {
         on!(on_toggle_archive, |c| c.toggle_archive());
         on!(on_new_from_template, |c| c.new_from_template());
         on!(on_restore_version, |c, index| c.restore_version(index));
+        on!(on_secret_prompt_answer, |c, yes| c
+            .secret_prompt_answer(yes));
+        on!(on_request_kit, |c| {
+            if c.item_lock_in_use() {
+                c.page_action(PageAction::OpenKit);
+            } else {
+                c.app().set_kit_asking(true);
+            }
+        });
+        on!(on_show_kit_keys, |c| {
+            if c.app().get_kit_keys_shown() {
+                c.app().set_kit_keys_shown(false);
+            } else {
+                c.page_action(PageAction::ShowKitKeys);
+            }
+        });
+        on!(on_toggle_kit_pdf_password, |c| {
+            if c.app().get_kit_pdf_password_shown() {
+                c.app().set_kit_pdf_password_shown(false);
+            } else {
+                c.page_action(PageAction::ShowKitPassword);
+            }
+        });
+        on!(on_toggle_generated_history, |c| {
+            let app = c.app();
+            let show = !app.get_gen_history_shown();
+            app.set_gen_history_shown(show);
+            if !show {
+                c.state.borrow_mut().generated_shown = None;
+            }
+            c.fill_generated_history();
+        });
+        on!(on_copy_bank_header, |c, n| c.copy_bank_header(n));
         on!(on_reveal, |c| c.reveal());
         on!(on_conceal, |c| c.conceal());
         on!(on_copy_username, |c| c
@@ -1520,7 +1718,10 @@ impl Controller {
         on!(on_clear_history, |c| c.clear_history());
         on!(on_open_health, |c| c.open_health());
         on!(on_health_filter_changed, |c, _filter| c.show_health());
-        on!(on_check_leaks, |c| c.check_leaks());
+        on!(on_check_leaks, |c| c.page_action(PageAction::CheckLeaks));
+        on!(on_password_check_leaks, |c| c.check_one_password());
+        on!(on_password_check_clear, |c| c
+            .clear_secret(field::PASSWORD_TO_CHECK));
         on!(on_check_updates, |c| c.check_updates());
         on!(on_add_extension, |c, index| c.add_extension(index));
         on!(on_site_rule_toggled, |c, site, which, on| c
@@ -1541,6 +1742,15 @@ impl Controller {
             .vault_icon_chosen(&icon, color, background));
         on!(on_choose_vault_icon, |c| c.choose_vault_icon());
         on!(on_open_alert, |c, kind| c.open_alert(kind));
+        on!(on_select_pending_save, |c, id| c
+            .select_pending_save(id.as_str()));
+        on!(on_close_pending_saves, |c| c.close_pending_saves());
+        on!(on_unlock_pending_save, |c, hello| c
+            .unlock_pending_save(hello));
+        on!(on_apply_pending_save, |c, allow| c
+            .apply_pending_save(allow));
+        on!(on_toggle_pending_save_password, |c, id| c
+            .toggle_pending_save_password(id.as_str()));
         on!(on_alerts_read, |c| c.mark_alerts_read());
         on!(on_open_whats_new, |c| c.open_whats_new());
         on!(on_whats_new_read, |c| c.whats_new_read());
@@ -1621,6 +1831,26 @@ impl Controller {
         on!(on_toggle_show_password, |c| c.toggle_show_password());
         on!(on_generate_for_item, |c| c.generate_for_item());
         on!(on_cli_decide, |c, choice| c.cli_decide(choice));
+        on!(on_ai_connect_decided, |c, allow| c
+            .ai_connect_decided(allow));
+        on!(on_ai_decide, |c, allow| c.ai_decide(allow));
+        on!(on_ai_disconnect, |c| c.ai_disconnect());
+        on!(on_ai_setting_toggled, |c, enabled| c
+            .ai_setting_toggled(enabled));
+        on!(on_ai_enable_decided, |c, allow| c.ai_enable_decided(allow));
+        on!(on_ai_auto_open, |c, saving| c.ai_auto_open(saving));
+        on!(on_ai_auto_decided, |c, allow| c.ai_auto_decided(allow));
+        on!(on_health_pick_start, |c| c.health_pick_start());
+        on!(on_health_pick, |c, index, on| c.health_pick(index, on));
+        on!(on_health_pick_cancel, |c| c.health_pick_cancel());
+        on!(on_health_pick_done, |c| c.health_pick_done());
+        on!(on_ai_scope_decided, |c, allow| c.ai_scope_decided(allow));
+        on!(on_ai_scope_stop, |c| c.ai_scope_stop());
+        on!(on_decide_agent_password, |c, allow| c
+            .decide_agent_password(allow));
+        on!(on_regenerate_agent_password, |c| c
+            .regenerate_agent_password());
+        on!(on_settle_pending, |c, use_new| c.settle_pending(use_new));
 
         on!(on_regenerate, |c| c.regenerate());
         on!(on_copy_generated, |c| c.copy_generated());
@@ -1642,6 +1872,7 @@ impl Controller {
         on!(on_ed_link_pick, |c, index| c.link_pick(index));
         on!(on_ed_link_clear, |c| c.link_clear());
         on!(on_copy_ssh_command, |c| c.copy_ssh_command());
+        on!(on_connect_ssh, |c| c.connect_ssh());
         on!(on_copy_address, |c| c.copy_identity_address());
         on!(on_open_settings_dialog, |c, kind| c
             .open_settings_dialog(kind));
@@ -1651,7 +1882,13 @@ impl Controller {
         on!(on_language_changed, |c, choice| c.set_language(choice));
         on!(on_change_password, |c| c.change_password());
         on!(on_show_kit, |c| c.verify_then(KitAction::Show));
-        on!(on_copy_kit_pdf_password, |c| c.copy_kit_pdf_password());
+        on!(on_copy_kit_pdf_password, |c| {
+            if c.app().get_screen() == Screen::Onboarding {
+                c.copy_kit_pdf_password();
+            } else {
+                c.page_action(PageAction::CopyKitPassword);
+            }
+        });
         on!(on_hide_kit, |c| {
             let app = c.app();
             hide_kit_keys(&app);
@@ -1660,7 +1897,13 @@ impl Controller {
         on!(on_new_parts, |c| c.verify_then(KitAction::NewParts));
         on!(on_renew_key, |c| c.verify_then(KitAction::RenewKey));
         on!(on_sync_take_key, |c| c.take_new_key());
-        on!(on_save_part_picture, |c| c.save_part_picture());
+        on!(on_save_part_picture, |c| {
+            if c.app().get_screen() == Screen::Onboarding {
+                c.save_part_picture();
+            } else {
+                c.page_action(PageAction::SavePartPicture);
+            }
+        });
     }
 
     /// Changes a secret field's text as a whole (set, cleared, generated); the cursor goes to
@@ -1678,6 +1921,11 @@ impl Controller {
         let Some(index) = usize::try_from(field).ok().filter(|&i| i < field::COUNT) else {
             return;
         };
+        if (index == field::PASSWORD_TO_CHECK && !self.app().get_password_check_active())
+            || (index == field::SETUP_KEY && !self.can_change_editor_setup())
+        {
+            return;
+        }
         let (length, caret) = {
             let mut state = self.state.borrow_mut();
             let mut caret = usize::try_from(self.carets.row_data(index).unwrap_or(0)).unwrap_or(0);
@@ -1691,12 +1939,20 @@ impl Controller {
             .set_row_data(index, i32::try_from(caret).unwrap_or(i32::MAX));
         if index == field::ITEM_PASSWORD {
             self.update_editor_strength();
+        } else if index == field::AGENT_PASSWORD {
+            self.update_agent_password_strength(None);
         }
         if index == field::HIDDEN_FIELD {
             self.hidden_field_typed();
         }
         if index == field::SETUP_KEY {
             self.tick_editor_code();
+        }
+        if index == field::PASSWORD_TO_CHECK {
+            if length == 0 {
+                self.showing.set_row_data(index, false);
+            }
+            self.password_check_edited();
         }
         self.new_password_edited(index);
         // A shown password in the editor must follow the buffer.
@@ -1709,6 +1965,23 @@ impl Controller {
         self.touch_activity();
     }
 
+    fn insert_secret_text(&self, field: i32, text: &str, replace: bool) {
+        let mut complete = true;
+        self.edit_secret_at(field, |buffer, caret| {
+            if replace {
+                buffer.clear();
+                *caret = 0;
+            }
+            let inserted = buffer.insert_str(*caret, text);
+            *caret += inserted;
+            complete = field != field::PASSWORD_TO_CHECK as i32 || inserted == text.chars().count();
+        });
+        if !complete {
+            self.clear_secret(field::PASSWORD_TO_CHECK);
+            self.password_check_invalid_input();
+        }
+    }
+
     /// Empties a field and hides it again: a field opened later starts hidden.
     fn clear_secret(&self, index: usize) {
         self.new_password_edited(index);
@@ -1717,6 +1990,11 @@ impl Controller {
         self.carets.set_row_data(index, 0);
         self.showing.set_row_data(index, false);
         self.refresh_shown(index);
+        if index == field::PASSWORD_TO_CHECK {
+            self.password_check_edited();
+        } else if index == field::AGENT_PASSWORD {
+            self.update_agent_password_strength(None);
+        }
     }
 
     /// Every field hidden again and its shown text dropped (the screen changed).
@@ -1897,6 +2175,11 @@ impl Controller {
         }
     }
 
+    fn is_current_job(&self, ticket: &JobTicket) -> bool {
+        let state = self.state.borrow();
+        ticket.epoch == state.session_epoch && same_path(&ticket.path, &state.path)
+    }
+
     /// Runs a background job's result on the UI thread, if it still belongs here: the vault
     /// it was started for (`ticket`) must still be the one in the window, in the same
     /// session. A result that comes back after the vault was locked (by hand, the timer, the
@@ -1914,11 +2197,7 @@ impl Controller {
         let app = self.app();
         app.set_busy(false);
         app.set_quick_waiting(false);
-        let current = {
-            let state = self.state.borrow();
-            ticket.epoch == state.session_epoch && same_path(&ticket.path, &state.path)
-        };
-        if !current {
+        if !self.is_current_job(ticket) {
             self.drop_job_result(result);
             return;
         }
@@ -1973,13 +2252,6 @@ impl Controller {
                     self.state.borrow_mut().unlock_seconds = seconds;
                 }
                 let id = session.vault.id_hex();
-                // Opened with the master password (Windows Hello gives no time).
-                if seconds.is_some() {
-                    self.state
-                        .borrow_mut()
-                        .password_since_start
-                        .insert(id.clone());
-                }
                 let revision = session.vault.revision();
                 // A damaged record of the newest revisions is set aside, never written over,
                 // and the person is told that older copies aren't caught until then.
@@ -2075,13 +2347,30 @@ impl Controller {
                 } else {
                     security_log::item_lock::TYPED
                 };
+                if let AfterUnlock::Detail { id, visit } = then {
+                    self.detail_unlocked(session, id, visit, upgraded, how);
+                    return;
+                }
+                if let AfterUnlock::SetupKey(request) = then {
+                    self.setup_key_unlocked(session, request, upgraded, how);
+                    return;
+                }
                 self.clear_secret(field::REPROMPT);
                 {
                     let mut state = self.state.borrow_mut();
                     state.session = Some(session);
+                    state.detail_guard_only = false;
                     state.secrets_open = true;
+                    state.browser_guard_owner = None;
                     state.guard_attempts = 0;
                     state.summaries_stale = true;
+                }
+                if let AfterUnlock::Action(action) = then
+                    && !self.secret_request_current(action)
+                {
+                    self.cancel_secret_action();
+                    self.lock_secrets();
+                    return;
                 }
                 self.set_error(error::NONE, "");
                 self.start_relock();
@@ -2101,11 +2390,25 @@ impl Controller {
                 self.open_drop_box();
                 match then {
                     AfterUnlock::Show => self.secrets_changed(),
+                    AfterUnlock::Action(action) => {
+                        self.cancel_secret_action();
+                        self.secrets_changed();
+                        self.finish_secret_action(action);
+                    }
+                    AfterUnlock::Detail { .. } | AfterUnlock::SetupKey(_) => unreachable!(),
                     AfterUnlock::SaveItem => {
                         self.sync_guard_state();
                         self.save_item();
                     }
                     AfterUnlock::CliAllow(choice) => self.cli_allowed(choice),
+                    AfterUnlock::AiAllow { request, choice } => self.ai_allowed(request, choice),
+                    AfterUnlock::PendingBrowserSave(id) => {
+                        if self.app().get_pending_saves_open()
+                            && self.app().get_pending_save_selected() == id.to_hex()
+                        {
+                            self.select_pending_save(&id.to_hex());
+                        }
+                    }
                     AfterUnlock::Unhide(index) => self.unhide_field(index),
                     AfterUnlock::PrivateKey(what) => self.private_key_passed(what),
                 }
@@ -2169,12 +2472,17 @@ impl Controller {
                 }
             }
             JobResult::ImportParsed { report } => self.import_parsed(report),
-            JobResult::LeaksChecked { result } => self.finish_leak_check(result),
+            JobResult::LeaksChecked { result, skipped } => {
+                self.finish_leak_check_with_skips(result, skipped)
+            }
             JobResult::CepLooked { result } => self.cep_found(result),
             JobResult::ExportVerified { session } => self.export_verified(session),
             JobResult::QuickUnlockEnabled { session } => {
                 self.state.borrow_mut().session = Some(session);
+                self.keep_quick_unlock();
                 app.set_quick_unlock_on(true);
+                // Windows Hello can stand in now: filling while locked may be possible.
+                self.refresh_locked_fill();
                 self.notify(notice::HELLO_ON, "");
             }
             JobResult::QuickUnlockNotEnabled { session, reason } => {
@@ -2188,16 +2496,37 @@ impl Controller {
                 self.state.borrow_mut().session = Some(session);
                 self.finish_pairing(&approved);
             }
+            JobResult::AiConnectVerified { session, code } => {
+                self.state.borrow_mut().session = Some(session);
+                self.ai_connect_verified(&code);
+            }
+            JobResult::AiEnableVerified { session } => {
+                self.state.borrow_mut().session = Some(session);
+                self.ai_enable_verified();
+            }
+            JobResult::AiAutoVerified {
+                session,
+                until,
+                saving,
+            } => {
+                self.state.borrow_mut().session = Some(session);
+                self.ai_auto_verified(until, saving);
+            }
+            JobResult::AiScopeVerified { session } => {
+                self.state.borrow_mut().session = Some(session);
+                self.ai_scope_verified();
+            }
+            JobResult::AiPresenceChecked {
+                request,
+                choice,
+                verified,
+            } => {
+                self.ai_presence_checked(request, choice, verified);
+            }
             JobResult::SettingsConfirmed { session, kind } => {
                 self.state.borrow_mut().session = Some(session);
                 self.clear_secret(field::CONFIRM_MASTER);
                 self.settings_confirmed(kind);
-            }
-            JobResult::Returned { session, notice } => {
-                self.state.borrow_mut().session = Some(session);
-                if notice != 0 {
-                    self.notify(notice, "");
-                }
             }
             JobResult::KitVerified { session } => {
                 self.clear_secret(field::CURRENT);
@@ -2244,6 +2573,9 @@ impl Controller {
                 detail,
                 session,
             } => {
+                if !app.get_secret_prompt() && self.state.borrow().pending_secret_action.is_some() {
+                    self.cancel_secret_action();
+                }
                 if session.is_some() {
                     self.state.borrow_mut().session = session;
                 }
@@ -2277,7 +2609,6 @@ impl Controller {
             let id = session.vault.id_hex();
             if hello.is_some() {
                 quick_unlock::item_lock_forget(&id);
-                locked_fill::remove_index(&id);
             }
             self.notify_long(notice::GUARD_NOT_CHANGED, "");
         }
@@ -2889,7 +3220,9 @@ impl Controller {
                 return;
             }
         };
-        // Settings → Security: the first unlock after the app starts takes the master password.
+        // The first unlock after the app starts takes the master password: Windows Hello's
+        // copy of the key is read with the vault's own key, so only an app that opened the
+        // vault in this run has it (`quick_unlock::load`).
         if self.password_at_start(&id) {
             app.set_password_at_start(true);
             self.set_error(error::PASSWORD_AT_START, "");
@@ -2899,8 +3232,7 @@ impl Controller {
             self.set_error(error::UNLOCK_WAIT, "");
             return;
         }
-        let days =
-            quick_unlock::interval_days(u64::from(self.state.borrow().settings.hello_master_days));
+        let hours = self.state.borrow().settings.master_session_hours;
         let secret_key = match secret_store::load_checked(&id) {
             Ok(Loaded::Key(key)) => key,
             kept => {
@@ -2914,18 +3246,11 @@ impl Controller {
                 return;
             }
         };
-        let Some(sealed) = quick_unlock::load(&id) else {
+        let kept = self.state.borrow().quick_kept.get(&id).cloned();
+        let Some(sealed) = kept.filter(|_| quick_unlock::is_enrolled(&id)) else {
+            self.state.borrow_mut().quick_kept.remove(&id);
             app.set_quick_unlock_on(false);
             return;
-        };
-        // Filling while locked, wanted, kept under this same Windows Hello key and not made
-        // yet: this answer makes it.
-        let make_fill = {
-            let settings = &self.state.borrow().settings;
-            settings.browser_extension
-                && settings.browser_locked_fill
-                && locked_fill::hello_key_id(&id).as_deref() == Some(id.as_str())
-                && !locked_fill::has_index(&id)
         };
         app.set_quick_waiting(true);
         self.run_job(move || {
@@ -2956,11 +3281,8 @@ impl Controller {
                 }
             };
             match Vault::open_with_device(&bytes, &secret, &sealed) {
-                Ok(vault) if quick_unlock::password_is_recent(&vault, days) => {
+                Ok(vault) if quick_unlock::session_is_open(&vault, hours) => {
                     security::unlocked(&vault, security_log::how::DEVICE);
-                    if make_fill {
-                        let _ = locked_fill::create(&vault, &secret);
-                    }
                     // Windows Hello holds the vault key itself; the keyfile is only needed
                     // later, to check or change the master password.
                     let keyfile = vault
@@ -2979,7 +3301,10 @@ impl Controller {
                         seconds: None,
                     }
                 }
-                Ok(_) => failed(error::PASSWORD_DUE, days.to_string()),
+                Ok(_) => failed(
+                    error::PASSWORD_DUE,
+                    quick_unlock::session_hours(hours).to_string(),
+                ),
                 Err(CoreError::DecryptionFailed) => {
                     // The master password changed (maybe on another device): this device
                     // unlock is dead for good.
@@ -2992,17 +3317,42 @@ impl Controller {
         });
     }
 
-    /// Whether this start of the app still waits for the master password before Windows
-    /// Hello opens the vault `id` (Settings → Security, off by default).
+    /// Whether this run of the app still waits for the master password before Windows Hello
+    /// opens the vault `id`: quick unlock is set up, and the vault wasn't opened since the app
+    /// started (Windows Hello's copy of the key is read with the vault's own key then).
     fn password_at_start(&self, id: &str) -> bool {
-        let state = self.state.borrow();
-        state.settings.master_at_start && !state.password_since_start.contains(id)
+        !id.is_empty()
+            && quick_unlock::is_enrolled(id)
+            && !self.state.borrow().quick_kept.contains_key(id)
     }
 
-    /// The app started again, in tests: every vault waits for its master password once more.
+    /// The vault just opened (any way): Windows Hello's copy of its key is read, with the vault
+    /// key, and kept in memory for the rest of this run; a file of an earlier version is sealed
+    /// now. Forgotten from memory when quick unlock isn't set up.
+    fn keep_quick_unlock(&self) {
+        let kept = {
+            let state = self.state.borrow();
+            let Some(session) = state.session.as_ref() else {
+                return;
+            };
+            (session.vault.id_hex(), quick_unlock::load(&session.vault))
+        };
+        let mut state = self.state.borrow_mut();
+        match kept {
+            (id, Some(wrapped)) => state.quick_kept.insert(id, wrapped),
+            (id, None) => state.quick_kept.remove(&id),
+        };
+    }
+
+    /// The app started again, in tests: every vault waits for its master password once more,
+    /// and nothing is filled while locked until it opens.
     #[cfg(test)]
     pub(crate) fn start_again(&self) {
-        self.state.borrow_mut().password_since_start.clear();
+        let mut state = self.state.borrow_mut();
+        state.quick_kept.clear();
+        state.master.forget();
+        state.locked_fill = None;
+        state.drop_keeping = None;
     }
 
     fn set_quick_unlock(&self, on: bool) {
@@ -3032,7 +3382,9 @@ impl Controller {
                     .map_err(|e| QuickUnlockError::Failed(e.to_string()))
             });
             match outcome {
-                Ok(()) => JobResult::QuickUnlockEnabled { session },
+                // The wrapped key is read back from its file once the vault is handed back
+                // (`keep_quick_unlock`).
+                Ok(_) => JobResult::QuickUnlockEnabled { session },
                 Err(QuickUnlockError::Cancelled) => JobResult::QuickUnlockNotEnabled {
                     session,
                     reason: None,
@@ -3048,6 +3400,9 @@ impl Controller {
     /// Deletes the wrapped key file now and the OS key in the background.
     fn turn_off_quick_unlock(&self, id: &str) {
         quick_unlock::forget(id);
+        self.state.borrow_mut().quick_kept.remove(id);
+        // Without a Windows Hello key left, nothing is filled while locked.
+        self.refresh_locked_fill();
         self.app().set_quick_unlock_on(false);
         let (verifier, runner) = {
             let state = self.state.borrow();
@@ -3074,6 +3429,8 @@ impl Controller {
         {
             let mut state = self.state.borrow_mut();
             state.session = Some(session);
+            state.detail_verified = None;
+            state.detail_guard_only = false;
             state.vault_open = true;
             state.unsaved = false;
             state.summaries_stale = true;
@@ -3102,17 +3459,19 @@ impl Controller {
         self.show_screen(Screen::Vault);
         self.reset_history();
         self.restart_auto_lock();
-        self.start_icon_fetch();
         self.refresh_health();
+        self.arm_master_session();
+        self.keep_quick_unlock();
         self.refresh_locked_fill();
-        self.ask_for_locked_fill();
         self.record_pending_generated();
         self.open_drop_box();
+        self.refresh_pending_saves();
         self.start_sync();
         self.start_leak_watch();
         self.keep_secret_key();
         let id = self.app().get_vault_id().to_string();
         self.tell_failed_unlocks(&id);
+        self.tell_locked_fills();
         self.load_each_use(&id);
     }
 
@@ -3291,19 +3650,34 @@ impl Controller {
 
     /// Windows locked the session, switched user, is signing out or suspending: the vault
     /// locks (Settings → Security, on by default). Also while a job holds it, as the tray's
-    /// Lock does.
-    pub fn windows_session_ended() {
+    /// Lock does. Before a sleep or hibernation, or a sign-out, what is filled while locked goes
+    /// too, like the vault's keys: memory may be written to the hibernation file.
+    pub fn windows_session_ended(event: vault_platform::session_watch::SessionEvent) {
         if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
-            // Windows shows the window's last frame when the session comes back: none shows
-            // a secret, whether the vault locks or not.
-            controller.leaving_screen();
-            let lock = {
-                let state = controller.state.borrow();
-                state.settings.lock_with_windows && state.vault_open
-            };
-            if lock {
-                controller.lock();
-            }
+            controller.session_event(event);
+        }
+    }
+
+    /// [`Controller::windows_session_ended`], on this window.
+    pub(crate) fn session_event(&self, event: vault_platform::session_watch::SessionEvent) {
+        use vault_platform::session_watch::SessionEvent;
+        // Windows shows the window's last frame when the session comes back: none shows a
+        // secret, whether the vault locks or not.
+        self.leaving_screen();
+        let lock = {
+            let state = self.state.borrow();
+            state.settings.lock_with_windows && state.vault_open
+        };
+        let away = matches!(event, SessionEvent::Suspending | SessionEvent::SigningOut);
+        if away {
+            self.drop_locked_fill();
+        }
+        if lock {
+            self.lock();
+        }
+        if away {
+            // (`lock` takes it again from an open vault when none is kept.)
+            self.drop_locked_fill();
         }
     }
 
@@ -3415,13 +3789,20 @@ impl Controller {
     }
 
     fn lock(&self) {
+        // What is filled while locked comes from the vault as it is now: kept current after
+        // each save, and taken again here when none is kept (dropped for a sleep while the
+        // vault stayed open, say).
+        if self.state.borrow().locked_fill.is_none() {
+            self.refresh_locked_fill();
+        }
+        self.keep_locked_notice_icons();
         self.stop_sync();
-        // The extension's windows ask for the person again.
-        self.state.borrow_mut().browser_windows.clear();
+        self.reset_browser_session();
         // Programs waiting for an SSH signature are refused, and approvals end.
         self.agent_refuse_all();
         self.autotype_cancel();
         self.cli_forget();
+        self.ai_on_lock();
         self.app().set_settings_dialog(dialog::NONE);
         self.app().set_export_asking(false);
         self.stop_lock_warning();
@@ -3484,6 +3865,12 @@ impl Controller {
             state.summaries_stale = true;
             state.visible.clear();
             state.selected = None;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
+            state.setup_request = None;
+            state.pending_secret_action = None;
+            self.app().set_secret_prompt(false);
+            state.confirm_pending = None;
             state.editing = None;
             state.generated = None;
             state.totp = None;
@@ -3492,6 +3879,7 @@ impl Controller {
             state.file_hash = None;
             state.icons = IconCache::default();
             state.icon_images.clear();
+            state.fetching_icons = None;
             state.health = None;
             state.health_ids.clear();
             state.health_ignored = None;
@@ -3501,11 +3889,6 @@ impl Controller {
             state.import_include.clear();
             state.history = navigation::History::default();
             state.dialog_folder = None;
-            state.browser_pairing = None;
-            state.browser_offer = None;
-            state.browser_pending = None;
-            state.browser_generated.clear();
-            state.browser_verified_until = None;
             state.generated_history = None;
             state.generated_shown = None;
             state.secrets_open = false;
@@ -3523,8 +3906,9 @@ impl Controller {
             app.set_vault_name(SharedString::new());
             app.set_vault_menu(false);
             app.set_alerts_panel(false);
-            app.set_health_counts(ModelRc::from(Rc::new(VecModel::from(vec![0; 8]))));
+            app.set_health_counts(ModelRc::from(Rc::new(VecModel::from(vec![0; 9]))));
             app.set_health_total(-1);
+            app.set_confirm_kind(confirm::kind::NONE);
             app.set_folder_dialog(-1);
             app.set_pairing_code(SharedString::new());
             app.set_can_go_back(false);
@@ -3532,6 +3916,9 @@ impl Controller {
         }
         files::wipe_print_dir();
         self.state.borrow_mut().pending_import = None;
+        self.close_pending_saves();
+        self.app().set_pending_save_count(0);
+        self.app().set_pending_save_rows(ModelRc::default());
         self.app().set_import_stage(0);
         self.items.set_vec(Vec::new());
         let app = self.app();
@@ -3751,6 +4138,13 @@ impl Controller {
 
         let (visible, counts) =
             view::filter(&summaries, category, browsing.map(|(id, _)| id), &query);
+        let hide_all = self
+            .state
+            .borrow()
+            .session
+            .as_ref()
+            .is_some_and(|s| s.vault.settings().lock_every_item);
+        let guard_open = self.state.borrow().secrets_open;
         let rows: Vec<ItemRow> = visible
             .iter()
             .map(|&i| {
@@ -3758,7 +4152,17 @@ impl Controller {
                 let visual = self.icon_for_summary(s);
                 ItemRow {
                     title: SharedString::from(s.title.as_str()),
-                    subtitle: SharedString::from(view::subtitle(s)),
+                    subtitle: if !guard_open
+                        && (hide_all
+                            || s.reprompt
+                            || s.kind == ItemKind::BankAccount
+                            || (s.kind == ItemKind::Login
+                                && vault_core::bank::bank_of_site(&s.url).is_some()))
+                    {
+                        SharedString::new()
+                    } else {
+                        SharedString::from(view::subtitle(s))
+                    },
                     kind: view::kind_to_int(s.kind),
                     favorite: s.favorite,
                     icon: visual.image,
@@ -3833,6 +4237,7 @@ impl Controller {
             .ok()
             .and_then(|i| self.state.borrow().visible.get(i).copied());
         let Some(id) = id else { return };
+        self.begin_detail_visit();
         {
             let mut state = self.state.borrow_mut();
             state.selected = Some(id);
@@ -3850,7 +4255,7 @@ impl Controller {
     /// route (the right-click menu, a shortcut).
     fn selected_item(&self) -> Option<(ItemId, ItemData)> {
         let (id, item) = self.selected_item_raw()?;
-        (!self.item_locked(&item)).then_some((id, item))
+        (!self.detail_locked(id, &item)).then_some((id, item))
     }
 
     fn selected_item_raw(&self) -> Option<(ItemId, ItemData)> {
@@ -3868,7 +4273,7 @@ impl Controller {
         app.set_detail_open_version(-1);
         app.set_confirming_delete(false);
         app.set_detail_locked(false);
-        let Some((id, item)) = self.selected_item_raw() else {
+        let Some((id, mut item)) = self.selected_item_raw() else {
             app.set_has_selection(false);
             self.state.borrow_mut().totp = None;
             self.state.borrow_mut().codes_shown = None;
@@ -3877,17 +4282,28 @@ impl Controller {
         };
         // Guarded and not opened yet: the page shows who the account is (title, username,
         // website, plain fields, notes) and nothing secret leaves Rust.
-        let locked = self.item_locked(&item);
+        let locked = self.detail_locked(id, &item);
+        let private_detail = self.whole_item(&item);
+        if locked && private_detail {
+            let mut header = ItemData::new(item.kind, &item.title);
+            header.icon_url = std::mem::take(&mut item.icon_url);
+            header.favorite = item.favorite;
+            header.trashed_at = item.trashed_at;
+            header.archived = item.archived;
+            item = header;
+        }
         app.set_detail_locked(locked);
+        app.set_detail_fresh_check(locked && private_detail);
         self.sync_guard_state();
         app.set_detail_guarded_open(
             !locked
-                && self
-                    .state
-                    .borrow()
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| s.vault.guards(&item)),
+                && (private_detail
+                    || self
+                        .state
+                        .borrow()
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.vault.guards(&item))),
         );
         app.set_detail_check(
             self.state
@@ -3900,12 +4316,21 @@ impl Controller {
             self.clear_secret(field::REPROMPT);
         }
         app.set_has_selection(true);
+        app.set_detail_item_key(id.to_hex().into());
         app.set_detail_title(SharedString::from(item.title.as_str()));
         app.set_detail_kind(view::kind_to_int(item.kind));
         self.apply_detail_icon(&item);
         app.set_detail_favorite(item.favorite);
         app.set_detail_username(SharedString::from(item.username.as_str()));
-        app.set_detail_has_password(!locked && !item.password.is_empty());
+        app.set_detail_has_password(
+            !item.password.is_empty()
+                || item
+                    .sealed
+                    .as_ref()
+                    .is_some_and(|sealed| sealed.has_password),
+        );
+        // An AI agent's change of password not settled yet (its "Pending password" field).
+        app.set_detail_pending_change(!locked && ai_agents::pending_of(&item).is_some());
         // A secure note's text is its secret.
         let notes_hidden = locked && item.kind == ItemKind::SecureNote;
         // Line breaks as typed, whatever the file or the import wrote them as.
@@ -3935,10 +4360,26 @@ impl Controller {
         let rows = |fields: Vec<view::FieldView>| -> ModelRc<DetailField> {
             let rows: Vec<DetailField> = fields
                 .into_iter()
-                .filter(|f| !locked || !f.hideable)
                 .map(|f| DetailField {
                     label: SharedString::from(f.label),
-                    value: SharedString::from(f.value),
+                    value: if f.sensitive {
+                        let length = if item.is_locked() {
+                            self.state
+                                .borrow()
+                                .session
+                                .as_ref()
+                                .and_then(|s| s.vault.display_hints(&id))
+                                .and_then(|h| h.field_length(f.index))
+                                .map(|n| n as usize)
+                        } else {
+                            item.custom_fields
+                                .get(f.index)
+                                .map(|f| f.value.chars().count())
+                        };
+                        "•".repeat(length.unwrap_or(4)).into()
+                    } else {
+                        f.value.into()
+                    },
                     sensitive: f.sensitive,
                     index: i32::try_from(f.index).unwrap_or(-1),
                     warning: f.warning,
@@ -3977,10 +4418,46 @@ impl Controller {
         };
         let place = |index: Option<usize>| index.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1);
         app.set_detail_card_number_index(place(card.number_index));
-        app.set_detail_card_code_index(if locked { -1 } else { place(card.code_index) });
+        app.set_detail_card_code_index(place(
+            item.custom_fields
+                .iter()
+                .position(|f| f.name.eq_ignore_ascii_case(card::SECURITY_CODE)),
+        ));
         app.set_detail_card_masked(SharedString::from(card.masked));
         app.set_detail_card_expiry(SharedString::from(card.expiry));
         app.set_detail_card_expired(card.expired);
+        app.set_detail_card_expiring(card.expiring);
+        let state = self.state.borrow();
+        let hints = state
+            .session
+            .as_ref()
+            .and_then(|s| s.vault.display_hints(&id));
+        let mask = |length: Option<usize>| "•".repeat(length.unwrap_or(4));
+        let password_len = if item.is_locked() {
+            hints.map(|h| h.password_length as usize)
+        } else {
+            Some(item.password.chars().count())
+        };
+        app.set_detail_password_mask(if locked && private_detail {
+            SharedString::new()
+        } else {
+            mask(password_len).into()
+        });
+        let cvv_index = item
+            .custom_fields
+            .iter()
+            .position(|f| f.name.eq_ignore_ascii_case(card::SECURITY_CODE));
+        app.set_detail_code_mask(
+            mask(cvv_index.and_then(|i| {
+                if item.is_locked() {
+                    hints.and_then(|h| h.field_length(i)).map(|n| n as usize)
+                } else {
+                    Some(item.custom_fields[i].value.chars().count())
+                }
+            }))
+            .into(),
+        );
+        drop(state);
         // An SSH key's `ssh` command; whose documents an identity's are; when it last changed.
         let field_of = |name: &str| {
             item.custom_fields
@@ -4003,7 +4480,7 @@ impl Controller {
                 && vault_core::identity::get(&item, vault_core::identity::DOCUMENTS_OF) == "BR")
                 || (item.kind == ItemKind::BankAccount && vault_core::bank::is_brazilian(&item)),
         );
-        self.show_bank_detail(id, &item);
+        self.show_bank_detail(id, &item, locked);
         let (unit, amount) = view::ago(item.updated_at, view::now_unix());
         app.set_detail_updated_unit(unit);
         app.set_detail_updated_amount(amount);
@@ -4026,6 +4503,10 @@ impl Controller {
 
         if locked {
             app.set_detail_history_count(0);
+            app.set_detail_brand(0);
+            app.set_detail_strength_bits(0);
+            app.set_detail_weakness(0);
+            app.set_detail_reused_by(0);
         } else {
             self.show_password_details(id, &item);
         }
@@ -4034,6 +4515,36 @@ impl Controller {
             .flatten();
         self.state.borrow_mut().totp = totp;
         self.tick_totp();
+        if locked
+            && !private_detail
+            && (item.sealed.as_ref().is_some_and(|sealed| sealed.has_totp) || !item.totp.is_empty())
+        {
+            app.set_totp_code("••• •••".into());
+            let period = self
+                .state
+                .borrow()
+                .session
+                .as_ref()
+                .and_then(|s| s.vault.display_hints(&id))
+                .and_then(|h| h.period)
+                .and_then(|p| i32::try_from(p).ok())
+                .unwrap_or(0);
+            app.set_totp_period(period);
+            if period > 0 {
+                let tick = |c: &Controller| {
+                    let p = i64::from(c.app().get_totp_period());
+                    if p <= 0 {
+                        return false;
+                    }
+                    c.app()
+                        .set_totp_left((p - view::now_unix().rem_euclid(p)) as i32);
+                    true
+                };
+                tick(self);
+                self.every_second(|c| &c.timers.totp, tick);
+            }
+            app.set_detail_code_shown(false);
+        }
         if self.state.borrow().totp.is_some() {
             self.every_second(
                 |c| &c.timers.totp,
@@ -4053,7 +4564,8 @@ impl Controller {
         app.set_detail_trashed(item.trashed_at != 0);
         app.set_detail_archived(item.archived);
         app.set_detail_template(item.template);
-        app.set_detail_no_browser(item.no_browser);
+        app.set_detail_no_browser(item.is_critical());
+        app.set_detail_critical(item.is_critical());
         app.set_detail_tags(SharedString::from(item.tags.join(", ")));
         app.set_detail_tag_list(ModelRc::from(Rc::new(VecModel::from(view::tag_chips(
             &item.tags,
@@ -4137,12 +4649,21 @@ impl Controller {
         if again {
             return;
         }
-        let Some((_, item)) = self.selected_item() else {
+        let Some((id, item)) = self.selected_item() else {
             return;
         };
+        if self.history_value_is_setup_key(&item, version, value) {
+            self.ask_setup_key(id, SetupAction::History { version, value }, &item.title);
+            return;
+        }
+        self.show_version_value(&item, version, value);
+    }
+
+    fn show_version_value(&self, item: &ItemData, version: i32, value: i32) {
+        let app = self.app();
         app.set_revealed_version(version);
         app.set_revealed_version_value(value);
-        let rows = self.version_rows(&item);
+        let rows = self.version_rows(item);
         app.set_detail_versions(ModelRc::from(Rc::new(VecModel::from(rows))));
         self.start_reveal_countdown();
         self.spend_when_hidden(self.selected_guarded());
@@ -4167,6 +4688,9 @@ impl Controller {
     fn reveal(&self) {
         // Hidden first: with one use, what was shown before closes the lock (and this asks).
         self.conceal();
+        if self.request_selected_action(secret_action::DetailAction::Password) {
+            return;
+        }
         if !self.private_key_may(key_use::SHOW) {
             return;
         }
@@ -4185,6 +4709,9 @@ impl Controller {
         let app = self.app();
         if app.get_revealed_field() == index {
             self.conceal();
+            if self.request_selected_action(secret_action::DetailAction::Field(index)) {
+                return;
+            }
             return;
         }
         self.conceal();
@@ -4229,8 +4756,26 @@ impl Controller {
     }
 
     fn conceal(&self) {
-        self.timers.reveal.stop();
         let app = self.app();
+        self.timers.reveal.stop();
+        if app.get_panel() == Panel::Generator {
+            let history_hidden = self.state.borrow_mut().generated_shown.take().is_some();
+            if history_hidden {
+                self.fill_generated_history();
+            }
+        }
+        let codes_hidden = {
+            let mut state = self.state.borrow_mut();
+            let shown = !state.codes_in_clear.is_empty();
+            state.codes_in_clear.clear();
+            shown
+        };
+        if codes_hidden {
+            app.set_detail_code_shown(false);
+            if app.get_panel() == Panel::Authenticator {
+                self.tick_auth();
+            }
+        }
         app.set_revealed_password(SharedString::new());
         app.set_revealed_field(-1);
         app.set_revealed_field_value(SharedString::new());
@@ -4254,9 +4799,12 @@ impl Controller {
 
     /// Opens one of the selected item's websites in the default browser.
     fn open_url(&self, index: i32) {
-        let Some((_, item)) = self.selected_item_raw() else {
+        let Some((id, item)) = self.selected_item_raw() else {
             return;
         };
+        if self.whole_item(&item) && self.detail_locked(id, &item) {
+            return;
+        }
         let websites = view::web_urls(&item.urls);
         let Some(url) = usize::try_from(index).ok().and_then(|i| websites.get(i)) else {
             return;
@@ -4276,9 +4824,12 @@ impl Controller {
     }
 
     fn copy_url(&self, index: i32) {
-        let Some((_, item)) = self.selected_item_raw() else {
+        let Some((id, item)) = self.selected_item_raw() else {
             return;
         };
+        if self.whole_item(&item) && self.detail_locked(id, &item) {
+            return;
+        }
         let websites = view::web_urls(&item.urls);
         if let Some(url) = usize::try_from(index).ok().and_then(|i| websites.get(i)) {
             self.copy(
@@ -4291,9 +4842,12 @@ impl Controller {
 
     /// Copies the package name of one of the selected item's Android apps.
     fn copy_app(&self, index: i32) {
-        let Some((_, item)) = self.selected_item_raw() else {
+        let Some((id, item)) = self.selected_item_raw() else {
             return;
         };
+        if self.whole_item(&item) && self.detail_locked(id, &item) {
+            return;
+        }
         let apps = view::linked_apps(&item.urls);
         if let Some(found) = usize::try_from(index).ok().and_then(|i| apps.get(i)) {
             self.copy(
@@ -4308,9 +4862,12 @@ impl Controller {
         if matches!(what, CopyWhat::Password) && !self.private_key_may(key_use::COPY) {
             return;
         }
-        let Some((_, item)) = self.selected_item_raw() else {
+        let Some((id, item)) = self.selected_item_raw() else {
             return;
         };
+        if self.whole_item(&item) && self.detail_locked(id, &item) {
+            return;
+        }
         // What a locked item still shows can be copied; its secrets cannot.
         let visible = match what {
             CopyWhat::Username => true,
@@ -4322,8 +4879,17 @@ impl Controller {
             _ => false,
         };
         if !visible && self.item_locked(&item) {
+            self.request_selected_action(secret_action::DetailAction::Copy(what));
             return;
         }
+        let item = if visible {
+            item
+        } else {
+            let Some((_, verified)) = self.selected_item() else {
+                return;
+            };
+            verified
+        };
         let (value, secret, code) = match what {
             CopyWhat::Username => (
                 Zeroizing::new(item.username.clone()),
@@ -4353,7 +4919,7 @@ impl Controller {
                 };
                 (
                     Zeroizing::new(field.value.clone()),
-                    field.sensitive,
+                    field.sensitive || !visible,
                     notice::FIELD_COPIED,
                 )
             }
@@ -4513,6 +5079,7 @@ impl Controller {
             .as_mut()
             .map(|s| s.vault.trash_item(&id));
         if matches!(trashed, Some(Ok(()))) && self.save_vault() {
+            self.begin_detail_visit();
             self.state.borrow_mut().selected = None;
             self.refresh_list();
             self.show_detail();
@@ -4608,7 +5175,7 @@ impl Controller {
 
     /// Opens the editor on a new item in the shape of the selected template.
     fn new_from_template(&self) {
-        let Some((_, template)) = self.selected_item_raw() else {
+        let Some((_, template)) = self.selected_item() else {
             return;
         };
         if !template.template {
@@ -4628,6 +5195,7 @@ impl Controller {
             .as_mut()
             .map(|s| s.vault.remove_item(&id));
         if matches!(removed, Some(Ok(()))) && self.save_vault() {
+            self.begin_detail_visit();
             self.state.borrow_mut().selected = None;
             self.refresh_list();
             self.show_detail();
@@ -4897,12 +5465,26 @@ impl Controller {
     /// Whatever a background job still does for the vault shown before (an unlock, a
     /// Windows Hello prompt) is dropped when it comes back: it belongs to the other file.
     pub fn switch_vault(&self, path: PathBuf) {
-        let open = {
+        let (open, changing_file) = {
             let state = self.state.borrow();
-            state.vault_open || state.session.is_some()
+            (
+                state.vault_open || state.session.is_some(),
+                !same_path(&path, &state.path),
+            )
         };
+        if changing_file {
+            self.ai_disconnect();
+        }
         if open {
             self.lock();
+        } else if changing_file {
+            self.reset_browser_session();
+        }
+        if changing_file {
+            // Filling and saving while locked are for the vault this window shows: the other
+            // file's go.
+            self.drop_locked_fill();
+            self.state.borrow_mut().drop_keeping = None;
         }
         self.clear_all_secrets();
         {
@@ -4972,7 +5554,11 @@ impl Controller {
         if self.state.borrow().runner == Runner::Inline || !self.may_switch_vault() {
             return;
         }
-        let Some(mut path) = rfd::FileDialog::new()
+        let mut dialog = rfd::FileDialog::new();
+        if let Ok(dir) = vault_platform::paths::new_vault_directory() {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(mut path) = dialog
             .set_title("Where to keep the new vault")
             .set_file_name("My vault.vault")
             .add_filter("Vault", &["vault"])
@@ -5034,10 +5620,9 @@ impl Controller {
         let (guard_all, open) = {
             let state = self.state.borrow();
             (
-                state
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| s.vault.item_guard().all_items),
+                state.session.as_ref().is_some_and(|s| {
+                    s.vault.item_guard().all_items || s.vault.settings().lock_every_item
+                }),
                 state.secrets_open,
             )
         };
@@ -5061,6 +5646,7 @@ impl Controller {
                     Err(_) => continue,
                 }
             };
+            let guarded = guarded || vault_core::bank::is_bank_item(&item);
             let totp = if guarded && !open {
                 None
             } else {
@@ -5078,7 +5664,23 @@ impl Controller {
             } else {
                 item.username.clone()
             };
+            let period = if let Some(t) = &totp {
+                (!t.is_counter_based()).then(|| t.period())
+            } else if item.is_locked() {
+                self.state
+                    .borrow()
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.vault.display_hints(&id))
+                    .and_then(|h| h.period)
+            } else {
+                Totp::parse(&item.totp)
+                    .ok()
+                    .filter(|t| !t.is_counter_based())
+                    .map(|t| t.period())
+            };
             entries.push(AuthEntry {
+                period,
                 id,
                 title: item.title.clone(),
                 subtitle,
@@ -5183,12 +5785,19 @@ impl Controller {
     /// The generator's result goes too: it may be the password a locked login was just given,
     /// and it would stay readable (and copyable) on the generator page after its item closed.
     fn lock_secrets(&self) {
+        self.cancel_secret_action();
         self.timers.relock.stop();
+        self.hide_pending_save_password();
         {
             let mut state = self.state.borrow_mut();
             state.secrets_open = false;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
             // What the browser was verified for ends with the lock (`browser.rs`).
-            state.browser_verified_until = None;
+            state.browser_guard_owner = None;
+            for access in state.browser_access.values_mut() {
+                access.verified_until = None;
+            }
             state.spend_on_conceal = false;
             state.summaries_stale = true;
             if let Some(session) = state.session.as_mut() {
@@ -5197,6 +5806,7 @@ impl Controller {
         }
         self.forget_generated_result();
         self.clear_secret(field::REPROMPT);
+        self.refresh_pending_save_lock();
         self.secrets_changed();
     }
 
@@ -5267,7 +5877,15 @@ impl Controller {
                         let (code, left) = totp.now();
                         (view::group_code(&code), left, totp.period())
                     }
-                    None => (String::new(), 0, 30),
+                    None => {
+                        let period = e.period.unwrap_or(0);
+                        let left = if period > 0 {
+                            period - (view::now_unix().max(0) as u64 % period)
+                        } else {
+                            0
+                        };
+                        (String::new(), left, period)
+                    }
                 };
                 AuthRow {
                     shown: state.codes_in_clear.contains(&e.id),
@@ -5322,6 +5940,9 @@ impl Controller {
     }
 
     fn auth_copy(&self, index: i32) {
+        if self.request_auth_action(index, true) {
+            return;
+        }
         let visible = self.visible_auth();
         let code = usize::try_from(index)
             .ok()
@@ -5375,6 +5996,9 @@ impl Controller {
 
     /// The eye of a code on the Authenticator page: shows it, or hides it again.
     fn auth_toggle_shown(&self, index: i32) {
+        if self.request_auth_action(index, false) {
+            return;
+        }
         let visible = self.visible_auth();
         let Some(id) = usize::try_from(index)
             .ok()
@@ -5389,6 +6013,9 @@ impl Controller {
 
     /// The item page's code eye, for the item shown there.
     fn detail_toggle_code(&self) {
+        if self.request_selected_action(secret_action::DetailAction::Code) {
+            return;
+        }
         let Some(id) = self.state.borrow().selected else {
             return;
         };
@@ -5398,9 +6025,30 @@ impl Controller {
     }
 
     fn toggle_code_in_clear(&self, id: ItemId) {
-        let mut state = self.state.borrow_mut();
-        if !state.codes_in_clear.remove(&id) {
-            state.codes_in_clear.insert(id);
+        let (shown, guarded) = {
+            let mut state = self.state.borrow_mut();
+            let guarded = state
+                .session
+                .as_ref()
+                .and_then(|s| {
+                    s.vault
+                        .get_item(&id)
+                        .ok()
+                        .map(|item| s.vault.guards(&item) || vault_core::bank::is_bank_item(&item))
+                })
+                .unwrap_or(false);
+            let shown = if state.codes_in_clear.remove(&id) {
+                false
+            } else {
+                state.codes_in_clear.insert(id);
+                true
+            };
+            (shown, guarded)
+        };
+        if shown {
+            self.spend_when_hidden(guarded);
+        } else {
+            self.spend_use(guarded);
         }
     }
 
@@ -5414,14 +6062,8 @@ impl Controller {
         else {
             return;
         };
-        let app = self.app();
-        app.set_category(0);
-        app.set_search_text(SharedString::new());
-        app.set_panel(Panel::Detail);
+        self.open_item_page(id);
         self.tick_auth(); // stops the page's timer
-        self.state.borrow_mut().selected = Some(id);
-        self.refresh_list();
-        self.show_detail();
     }
 
     // -----------------------------------------------------------------------------------------
@@ -5527,7 +6169,7 @@ impl Controller {
                 .session
                 .as_ref()
                 .and_then(|s| s.vault.get_item(&id).ok());
-            if item.is_some_and(|item| self.item_locked(&item)) {
+            if item.is_none_or(|item| self.detail_locked(id, &item)) {
                 return; // its check first
             }
         }
@@ -5571,6 +6213,8 @@ impl Controller {
         });
         app.set_ed_no_browser(item.no_browser);
         app.set_ed_template(item.template);
+        app.set_ed_critical(item.critical || item.no_browser);
+        app.set_ed_critical_bank(vault_core::bank::is_bank_item(&item));
         self.state.borrow_mut().editor_start = from_template.then(|| item.clone());
         app.set_ed_title(SharedString::from(item.title.as_str()));
         app.set_ed_username(SharedString::from(item.username.as_str()));
@@ -5593,7 +6237,10 @@ impl Controller {
         } else {
             SharedString::new()
         });
-        self.set_setup_key(&item.totp);
+        self.clear_secret(field::SETUP_KEY);
+        app.set_ed_setup_protected(!item.totp.is_empty());
+        app.set_ed_setup_open(false);
+        self.state.borrow_mut().secrets[field::SETUP_KEY].set(&item.totp);
         self.link_clear();
         self.close_private_text();
         app.set_ed_notes(SharedString::from(item.notes.as_str()));
@@ -5680,6 +6327,9 @@ impl Controller {
             .collect();
         // An identity's own details have places of their own (and whose documents they are, a
         // choice in the header).
+        app.set_ed_id_concealed(ModelRc::new(VecModel::from(
+            vault_core::identity::hidden_details(&item).to_vec(),
+        )));
         app.set_ed_documents_br(
             vault_core::identity::get(&item, vault_core::identity::DOCUMENTS_OF) == "BR",
         );
@@ -5768,6 +6418,7 @@ impl Controller {
     }
 
     fn close_editor(&self) {
+        self.cancel_setup_request();
         self.state.borrow_mut().editing = None;
         self.state.borrow_mut().editor_start = None;
         self.clear_secret(field::ITEM_PASSWORD);
@@ -5898,7 +6549,8 @@ impl Controller {
             self.set_error(error::BAD_EXPIRY, "");
             return;
         };
-        item.no_browser = app.get_ed_no_browser();
+        item.no_browser = app.get_ed_critical();
+        item.critical = app.get_ed_critical();
         item.template = app.get_ed_template();
         item.username = app.get_ed_username().to_string();
         if item.username.trim().is_empty() && app.get_ed_kind() == view::EDITOR_AUTHENTICATOR {
@@ -5981,6 +6633,7 @@ impl Controller {
             details.apply(&mut item);
         }
         if kind == ItemKind::Identity {
+            vault_core::identity::set_hidden_details(&mut item, app.get_ed_id_concealed().iter());
             vault_core::identity::set(
                 &mut item,
                 vault_core::identity::DOCUMENTS_OF,
@@ -6098,8 +6751,7 @@ impl Controller {
 
     fn regenerate(&self) {
         if let Some(value) = self.generate() {
-            self.app()
-                .set_gen_result(SharedString::from(value.as_str()));
+            self.app().set_gen_result(value.as_str().into());
             self.state.borrow_mut().generated = Some(value);
         }
     }
@@ -6115,6 +6767,7 @@ impl Controller {
     fn open_generator(&self) {
         let app = self.app();
         app.set_panel(Panel::Generator);
+        app.set_gen_history_shown(false);
         self.set_error(error::NONE, "");
         if app.get_gen_result().is_empty() {
             self.regenerate();
@@ -6124,6 +6777,10 @@ impl Controller {
     }
 
     fn copy_generated(&self) {
+        self.copy_generated_verified();
+    }
+
+    fn copy_generated_verified(&self) {
         let value = self.state.borrow().generated.clone();
         if let Some(value) = value {
             self.record_generated(&value, "");
@@ -6168,6 +6825,7 @@ impl Controller {
 
     /// A Settings dialog was closed without its change: what was typed in it is forgotten.
     fn close_settings_dialog(&self) {
+        self.state.borrow_mut().browser_disconnect = None;
         self.clear_settings_secrets();
         self.set_error(error::NONE, "");
         self.app().set_settings_dialog(dialog::NONE);
@@ -6239,15 +6897,12 @@ impl Controller {
         app.set_allow_capture(settings.allow_capture);
         app.set_lock_on_tray(settings.lock_on_tray);
         app.set_conceal_on_blur(settings.conceal_on_blur);
-        app.set_master_at_start(settings.master_at_start);
         app.set_quick_hotkey(i32::from(settings.quick_hotkey.min(2)));
         app.set_cli_link(settings.cli_link);
+        app.set_ai_agents(settings.ai_agents);
         app.set_lock_hotkey(i32::from(settings.lock_hotkey.min(2)));
-        app.set_hello_master_days(
-            i32::try_from(quick_unlock::interval_days(u64::from(
-                settings.hello_master_days,
-            )))
-            .unwrap_or(14),
+        app.set_master_session_hours(
+            i32::try_from(quick_unlock::session_hours(settings.master_session_hours)).unwrap_or(12),
         );
         app.set_clipboard_seconds(settings.clipboard_clear_seconds as i32);
         app.set_website_icons(settings.website_icons);
@@ -6270,7 +6925,7 @@ impl Controller {
         app.set_browser_ask_way(self.browser_ask_way());
         app.set_backdrop_on(settings.backdrop);
         app.set_settings_dialog(dialog::NONE);
-        app.set_browser_paired(self.browser_is_paired());
+        self.show_browser_connections();
         app.set_extension_steps(false);
         self.show_extension_browsers();
         self.show_extension_source();
@@ -6313,7 +6968,7 @@ impl Controller {
         }
     }
 
-    /// Reads the chosen file; KeePass databases first ask for their password. (The "Choose a
+    /// Reads the chosen file; protected files first ask for their password. (The "Choose a
     /// file" button calls this after its dialog; tests and the screenshot tool call it directly.)
     pub fn start_import(&self, path: PathBuf) {
         let app = self.app();
@@ -6325,6 +6980,11 @@ impl Controller {
             }
         };
         let format = vault_import::detect_format(&bytes);
+        if self.state.borrow().import_source == Some(Source::ProtectedExport)
+            && format != vault_import::Format::Sealed
+        {
+            return self.set_error(error::IMPORT_PROTECTED, "");
+        }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -6346,7 +7006,7 @@ impl Controller {
         }
     }
 
-    /// Parses the pending file (KeePass: with the typed password) on a worker thread.
+    /// Parses the pending file on a worker thread, with the file's password when required.
     fn parse_import(&self) {
         let (bytes, format) = match self.state.borrow().pending_import.as_ref() {
             Some(pending) => (pending.bytes.clone(), pending.format),
@@ -6899,6 +7559,7 @@ impl Controller {
     fn open_kit(&self) {
         let app = self.app();
         hide_kit_keys(&app);
+        app.set_kit_keys_shown(false);
         clear_kit_parts(&app);
         self.clear_secret(field::CURRENT);
         app.set_panel(Panel::Kit);
@@ -6906,13 +7567,42 @@ impl Controller {
         self.set_error(error::NONE, "");
     }
 
+    fn show_verified_kit(&self) {
+        let state = self.state.borrow();
+        let Some(session) = state.session.as_ref() else {
+            return;
+        };
+        let app = self.app();
+        show_kit_keys(&app, &session.vault, &session.secret_key);
+        drop(state);
+        self.log_now(security_log::kind::KIT_SHOWN, "");
+        self.refresh_kit_lock();
+        app.set_kit_keys_shown(true);
+    }
+
+    fn kit_output_allowed(&self) -> bool {
+        let state = self.state.borrow();
+        match self.app().get_screen() {
+            Screen::Onboarding => state.pending.is_some(),
+            Screen::Vault => {
+                self.app().get_panel() == Panel::Kit
+                    && state.session.is_some()
+                    && !self.item_lock_closed()
+            }
+            _ => false,
+        }
+    }
+
     /// The kit currently on screen as a PDF, with a file name. `None` until the keys are shown.
     /// Protected by the kit's PDF password (CRYPTO.md §3.10), which the PDF viewer asks for.
-    /// `print`: the kit to print, with the recovery parts' pages, in a temporary file wiped
-    /// when the vault locks (a kit of empty boxes, holding no key, is not protected).
+    /// `print`: include the recovery parts' pages. On Windows these go to the printer from
+    /// memory. The viewer fallback on other platforms protects the temporary PDF with keys.
     /// Otherwise the kit to keep in a file: the Secret Key's page only (the three parts
     /// together open the vault without the master password).
     fn kit_pdf(&self, print: bool) -> Option<anyhow::Result<(String, Zeroizing<Vec<u8>>)>> {
+        if !self.kit_output_allowed() {
+            return None;
+        }
         let app = self.app();
         let secret_key = app.get_kit_secret_key();
         let pdf_password = app.get_kit_pdf_password();
@@ -6937,7 +7627,7 @@ impl Controller {
             filled: app.get_kit_filled(),
             part_c_elsewhere: app.get_kit_part_c_pictured() && app.get_kit_leave_c_out(),
         };
-        let bytes = if print && !kit.filled {
+        let bytes = if print && (cfg!(windows) || !kit.filled) {
             Ok(kit_pdf::render(&kit))
         } else {
             kit_pdf::render_protected(&kit, &pdf_password)
@@ -6949,11 +7639,97 @@ impl Controller {
     /// The kit as it would print (`true`) or be saved (tests).
     #[cfg(test)]
     pub(crate) fn kit_pdf_for_test(&self, print: bool) -> Option<Zeroizing<Vec<u8>>> {
-        self.kit_pdf(print).map(|made| made.unwrap().1)
+        self.kit_pdf(print).map(|made| {
+            let bytes = made.unwrap().1;
+            if print && !cfg!(windows) && self.app().get_kit_filled() {
+                kit_pdf::open_protected(&bytes, &self.app().get_kit_pdf_password()).unwrap()
+            } else {
+                bytes
+            }
+        })
     }
 
-    /// Writes the kit to the print folder (wiped when the vault locks) and opens it in the PDF
-    /// viewer, where it can be printed.
+    /// Open the Windows print dialog first, then render and spool the kit without a disk file.
+    #[cfg(windows)]
+    fn print_kit(&self) {
+        use raw_window_handle::HasWindowHandle;
+        use vault_platform::kit_print::Printer;
+
+        let app = self.app();
+        if app.get_kit_secret_key().is_empty() || app.get_kit_printing() {
+            return;
+        }
+        if !self.kit_output_allowed() {
+            return;
+        }
+        let runner = self.state.borrow().runner;
+        if runner == Runner::Inline {
+            // Headless flows exercise the print preparation without an actual printer.
+            if self.kit_pdf(true).is_some_and(|made| made.is_ok()) {
+                self.log_now(security_log::kind::KIT_PRINTED, "");
+                self.notify(notice::KIT_OPENED, "native");
+            }
+            return;
+        }
+        let ticket = self.job_ticket();
+        let screen = app.get_screen();
+        app.set_kit_printing(true);
+        let handle = app.window().window_handle();
+        let printer = handle
+            .window_handle()
+            .map_err(anyhow::Error::from)
+            .and_then(|handle| Printer::choose(handle.as_raw()));
+        if !self.is_current_job(&ticket) || app.get_screen() != screen {
+            app.set_kit_printing(false);
+            return;
+        }
+        let printer = match printer {
+            Ok(Some(printer)) => printer,
+            Ok(None) => {
+                app.set_kit_printing(false);
+                return;
+            }
+            Err(err) => {
+                app.set_kit_printing(false);
+                return self.set_error(error::KIT_PRINT, &format!("{err:#}"));
+            }
+        };
+        // A modal dialog lets Windows process events. Read no keys if the vault locked or
+        // changed while it was open.
+        let Some(rendered) = self.kit_pdf(true) else {
+            app.set_kit_printing(false);
+            return;
+        };
+        let bytes = match rendered {
+            Ok((_, bytes)) => bytes,
+            Err(err) => {
+                app.set_kit_printing(false);
+                return self.set_error(error::KIT_PRINT, &format!("{err:#}"));
+            }
+        };
+        self.set_error(error::NONE, "");
+        syncing::off_thread(
+            runner,
+            move || printer.send(bytes),
+            move |controller, result| {
+                let app = controller.app();
+                app.set_kit_printing(false);
+                if !controller.is_current_job(&ticket) || app.get_screen() != screen {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        controller.log_now(security_log::kind::KIT_PRINTED, "");
+                        controller.notify(notice::KIT_OPENED, "native");
+                    }
+                    Err(err) => controller.set_error(error::KIT_PRINT, &format!("{err:#}")),
+                }
+            },
+        );
+    }
+
+    /// On other platforms, open the temporary PDF in the associated viewer.
+    #[cfg(not(windows))]
     fn print_kit(&self) {
         let (name, bytes) = match self.kit_pdf(true) {
             None => return,
@@ -6970,7 +7746,7 @@ impl Controller {
                 if self.state.borrow().runner == Runner::Thread
                     && let Err(err) = files::open_with_default_app(&path)
                 {
-                    self.set_error(error::OTHER, &err.to_string());
+                    self.set_error(error::KIT_PRINT, &err.to_string());
                     return;
                 }
                 self.log_now(security_log::kind::KIT_PRINTED, "");
@@ -6986,14 +7762,16 @@ impl Controller {
         if self.state.borrow().runner == Runner::Inline {
             return; // no dialogs in headless tests
         }
-        let (name, bytes) = match self.kit_pdf(false) {
-            None => return,
-            Some(Ok(made)) => made,
-            Some(Err(err)) => {
-                self.set_error(error::FILE, &format!("{err:#}"));
-                return;
-            }
-        };
+        if !self.kit_output_allowed() {
+            return;
+        }
+        let ticket = self.job_ticket();
+        let screen = self.app().get_screen();
+        let id = self.app().get_vault_id();
+        let name = format!(
+            "emergency-kit-{}.pdf",
+            id.chars().take(8).collect::<String>()
+        );
         let Some(path) = rfd::FileDialog::new()
             .set_title("Save emergency kit")
             .set_file_name(&name)
@@ -7006,6 +7784,17 @@ impl Controller {
             self.set_error(error::KIT_CLOUD, cloud);
             return;
         }
+        if !self.is_current_job(&ticket) || self.app().get_screen() != screen {
+            return;
+        }
+        let (_, bytes) = match self.kit_pdf(false) {
+            None => return,
+            Some(Ok(made)) => made,
+            Some(Err(err)) => {
+                self.set_error(error::FILE, &format!("{err:#}"));
+                return;
+            }
+        };
         match write_kit_file(&path, &bytes, &self.app().get_kit_pdf_password()) {
             Ok(()) => {
                 self.log_now(security_log::kind::KIT_SAVED, "");
@@ -7022,6 +7811,11 @@ impl Controller {
         if self.state.borrow().runner == Runner::Inline {
             return; // no dialogs in headless tests
         }
+        if !self.kit_output_allowed() {
+            return;
+        }
+        let ticket = self.job_ticket();
+        let screen = self.app().get_screen();
         let app = self.app();
         let parts = [
             app.get_kit_part_a(),
@@ -7054,6 +7848,12 @@ impl Controller {
             else {
                 break;
             };
+            if !self.kit_output_allowed()
+                || !self.is_current_job(&ticket)
+                || app.get_screen() != screen
+            {
+                return;
+            }
             if let Some(cloud) = files::cloud_folder(&path) {
                 self.set_error(error::KIT_CLOUD, cloud);
                 return;
@@ -7090,6 +7890,11 @@ impl Controller {
     /// Emergency kit → hide part C in a picture of the person's own: chosen, saved as a PNG
     /// with the part in its pixels, and read back before it is called done.
     fn save_part_picture(&self) {
+        if !self.kit_output_allowed() {
+            return;
+        }
+        let ticket = self.job_ticket();
+        let screen = self.app().get_screen();
         let app = self.app();
         let Ok(part) = RecoveryPart::parse(&app.get_kit_part_c()) else {
             return;
@@ -7131,6 +7936,10 @@ impl Controller {
         let Some(target) = dialog.save_file() else {
             return;
         };
+        if !self.kit_output_allowed() || !self.is_current_job(&ticket) || app.get_screen() != screen
+        {
+            return;
+        }
         self.write_part_picture(&target, &picture, &part);
     }
 
@@ -7229,7 +8038,8 @@ impl Controller {
             website_icons: app.get_website_icons(),
             leak_watch: app.get_leak_watch(),
             update_checks: app.get_update_checks(),
-            browser_extension: app.get_browser_extension(),
+            browser_extension: app.get_browser_extension()
+                && self.state.borrow().addons.browser_extension,
             ssh_agent: app.get_ssh_agent(),
             close_to_tray: app.get_close_to_tray(),
             start_in_tray: app.get_start_in_tray(),
@@ -7249,18 +8059,26 @@ impl Controller {
             secure_desktop: app.get_secure_desktop(),
             allow_capture: app.get_allow_capture(),
             site_rules: self.state.borrow().settings.site_rules.clone(),
-            master_at_start: app.get_master_at_start(),
+            // Always so now: Windows Hello opens a vault only after the master password did
+            // in this run (kept for older device states).
+            master_at_start: true,
             lock_on_tray: app.get_lock_on_tray(),
             conceal_on_blur: app.get_conceal_on_blur(),
-            hello_master_days: u32::try_from(app.get_hello_master_days().clamp(1, 30))
-                .unwrap_or(14),
+            hello_master_days: self.state.borrow().settings.hello_master_days,
+            master_session_hours: u32::try_from(app.get_master_session_hours().clamp(
+                1,
+                i32::try_from(quick_unlock::MAX_SESSION_HOURS).unwrap_or(24),
+            ))
+            .unwrap_or(quick_unlock::DEFAULT_SESSION_HOURS),
             review_ignored: self.state.borrow().settings.review_ignored.clone(),
             quick_hotkey: u8::try_from(app.get_quick_hotkey().clamp(0, 2)).unwrap_or(1),
             lock_hotkey: u8::try_from(app.get_lock_hotkey().clamp(0, 2)).unwrap_or(0),
             cli_link: app.get_cli_link(),
+            ai_agents: self.state.borrow().settings.ai_agents,
         };
         app.global::<Theme>()
             .set_backdrop(i32::from(settings.backdrop));
+        app.set_ai_agents(settings.ai_agents);
         let mut device_state = DeviceState::load().unwrap_or_default();
         device_state.settings = settings.clone();
         if let Err(err) = device_state.save() {
@@ -7273,6 +8091,7 @@ impl Controller {
         let browser_was_on = self.state.borrow().settings.browser_extension;
         let agent_was_on = self.state.borrow().settings.ssh_agent;
         let cli_was_on = self.state.borrow().settings.cli_link;
+        let session_was = self.state.borrow().settings.master_session_hours;
         let hotkeys_were = {
             let state = self.state.borrow();
             (state.settings.quick_hotkey, state.settings.lock_hotkey)
@@ -7285,6 +8104,9 @@ impl Controller {
             if settings.allow_capture {
                 self.notify(notice::CAPTURE_ALLOWED, "");
             }
+        }
+        if session_was != settings.master_session_hours {
+            self.master_session_changed();
         }
         if hotkeys_were != (settings.quick_hotkey, settings.lock_hotkey) {
             self.apply_hotkeys();
@@ -7306,7 +8128,7 @@ impl Controller {
             || browser_was_on != settings.browser_extension
         {
             if settings.browser_locked_fill && settings.browser_extension {
-                self.enable_locked_fill();
+                self.locked_fill_turned_on();
             } else {
                 self.refresh_locked_fill();
             }
@@ -7386,7 +8208,8 @@ impl Controller {
         if let Some(image) = state.icon_images.get(key) {
             return Some(image.clone());
         }
-        let pixels = state.icons.get(key)?.to_vec();
+        let vault = state.session.as_ref().map(|session| &session.vault);
+        let pixels = state.icons.get_with_vault(key, vault)?;
         let image = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
             &pixels,
             favicon::ICON_SIZE,
@@ -7457,6 +8280,7 @@ impl Controller {
         let mut state = self.state.borrow_mut();
         state.icons = loaded.unwrap_or_default();
         state.icon_images.clear();
+        state.fetching_icons = None;
     }
 
     fn save_icon_cache(&self) {
@@ -7486,31 +8310,23 @@ impl Controller {
         let mut state = self.state.borrow_mut();
         state.icons = IconCache::default();
         state.icon_images.clear();
+        state.fetching_icons = None;
     }
 
     /// Fetches icons for saved sites that don't have one yet, a few sites at a time.
     fn start_icon_fetch(&self) {
-        let (hosts, runner) = {
+        let (work, runner) = {
             let state = self.state.borrow();
-            if state.fetching_icons || state.session.is_none() {
+            let Some(session) = state.session.as_ref() else {
+                return;
+            };
+            if state.fetching_icons.is_some() {
                 return;
             }
             let all_sites = state.settings.website_icons;
-            let mut seen = std::collections::BTreeSet::new();
             // Every item's website when website icons are on; the icons chosen per item and
             // per folder always (the user asked for those).
-            let folder_links: Vec<String> = state
-                .session
-                .as_ref()
-                .map(|s| {
-                    s.vault
-                        .folders()
-                        .iter()
-                        .map(|f| f.icon_url.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let hosts: Vec<(String, favicon::IconSource)> = state
+            let sources = state
                 .summaries
                 .iter()
                 .filter_map(|s| {
@@ -7528,46 +8344,55 @@ impl Controller {
                     }
                 })
                 .chain(
-                    folder_links
+                    session
+                        .vault
+                        .folders()
                         .iter()
-                        .filter_map(|link| favicon::IconSource::parse(link)),
-                )
-                .filter_map(|source| {
-                    let key = source.key();
-                    (state.icons.needs_fetch(&key) && seen.insert(key.clone()))
-                        .then_some((key, source))
-                })
-                .collect();
-            (hosts, state.runner)
+                        .filter_map(|folder| favicon::IconSource::parse(&folder.icon_url)),
+                );
+            (
+                favicon::VaultIconBatch::new(&session.vault, &state.icons, sources),
+                state.runner,
+            )
         };
-        if hosts.is_empty() {
+        if work.is_empty() {
             return;
         }
-        self.state.borrow_mut().fetching_icons = true;
+        let batch = Arc::new(());
+        let pending = Arc::downgrade(&batch);
+        self.state.borrow_mut().fetching_icons = Some(batch);
         match runner {
             Runner::Inline => {
-                for (key, source) in hosts {
-                    let icon = source.fetch();
+                let results = std::sync::Mutex::new(Vec::new());
+                let encoded = work.run(
+                    || true,
+                    |key, icon| results.lock().unwrap().push((key, icon)),
+                );
+                for (key, icon) in results.into_inner().unwrap() {
                     self.icon_fetched(key, icon);
                 }
-                self.icons_done();
+                self.icons_done(encoded);
             }
             Runner::Thread => {
                 std::thread::spawn(move || {
-                    favicon::fetch_many(
-                        hosts,
-                        || true,
+                    let encoded = work.run(
+                        || pending.strong_count() != 0,
                         |key, icon| {
+                            let pending = pending.clone();
                             let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
+                                if pending.strong_count() != 0
+                                    && let Some(controller) = CURRENT.with(|c| c.borrow().upgrade())
+                                {
                                     controller.icon_fetched(key, icon);
                                 }
                             });
                         },
                     );
-                    let _ = slint::invoke_from_event_loop(|| {
-                        if let Some(controller) = CURRENT.with(|c| c.borrow().upgrade()) {
-                            controller.icons_done();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if pending.strong_count() != 0
+                            && let Some(controller) = CURRENT.with(|c| c.borrow().upgrade())
+                        {
+                            controller.icons_done(encoded);
                         }
                     });
                 });
@@ -7579,7 +8404,11 @@ impl Controller {
         if self.state.borrow().session.is_none() {
             return; // locked meanwhile: drop the result
         }
-        let found = self.state.borrow_mut().icons.insert(key, icon);
+        let found = {
+            let mut state = self.state.borrow_mut();
+            state.icon_images.remove(&key);
+            state.icons.insert(key, icon)
+        };
         if found {
             self.refresh_list();
             if let Some((_, item)) = self.selected_item() {
@@ -7588,9 +8417,42 @@ impl Controller {
         }
     }
 
-    fn icons_done(&self) {
-        self.state.borrow_mut().fetching_icons = false;
+    fn icons_done(&self, icons: Vec<(String, Vec<u8>)>) {
+        self.state.borrow_mut().fetching_icons = None;
         self.save_icon_cache();
+        if icons.is_empty() {
+            return;
+        }
+        let before = {
+            let mut state = self.state.borrow_mut();
+            if state.unsaved {
+                return;
+            }
+            let Some(session) = state.session.as_mut() else {
+                return;
+            };
+            let before = session.vault.snapshot();
+            let changed = icons.into_iter().fold(false, |changed, (key, png)| {
+                session.vault.remember_website_icon(&key, png) | changed
+            });
+            if !changed {
+                return;
+            }
+            before
+        };
+        if self.save_vault() {
+            self.state.borrow_mut().icon_images.clear();
+            self.refresh_list();
+            if let Some((_, item)) = self.selected_item() {
+                self.apply_detail_icon(&item);
+            }
+        } else {
+            let mut state = self.state.borrow_mut();
+            if let Some(session) = state.session.as_mut() {
+                session.vault.roll_back(before);
+            }
+            state.unsaved = false;
+        }
     }
 
     fn change_password(&self) {
@@ -7813,7 +8675,7 @@ fn clear_kit_parts(app: &AppWindow) {
     app.set_kit_part_c(SharedString::new());
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CopyWhat {
     Username,
     Password,
@@ -7827,17 +8689,44 @@ enum CopyWhat {
 /// What follows a passed item lock check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AfterUnlock {
+    Action(SecretAction),
     /// Show the secrets where they were asked for.
     Show,
+    /// Open only the current protected detail visit.
+    Detail {
+        id: ItemId,
+        visit: u64,
+    },
+    SetupKey(SetupRequest),
     /// Save the item in the editor, which needed the lock open.
     SaveItem,
     /// Answer the vault command's question as allowed (1 once, 2 for 10 minutes): the
     /// person was checked for it.
     CliAllow(i32),
+    /// Approve the AI agent's fill shown (the login chosen in it): the person was checked.
+    AiAllow {
+        request: std::time::Instant,
+        choice: usize,
+    },
+    PendingBrowserSave(ItemId),
     /// Show the editor's hidden extra field at this place in clear (its "Hidden" unticked).
     Unhide(i32),
     /// Do with an SSH key's private key what was asked (`KeyUse`), the check passed.
     PrivateKey(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SetupAction {
+    Editor,
+    History { version: i32, value: i32 },
+    ReplaceLinked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SetupRequest {
+    id: ItemId,
+    visit: u64,
+    action: SetupAction,
 }
 
 /// What is done with an SSH key's private key once its check passes.
@@ -7861,6 +8750,7 @@ enum KitAction {
 
 /// One code on the Authenticator page.
 struct AuthEntry {
+    period: Option<u64>,
     id: ItemId,
     title: String,
     subtitle: String,
@@ -7970,8 +8860,11 @@ fn clear_editor_extras(app: &AppWindow) {
     app.set_ed_card_account_query(Default::default());
     app.set_ed_card_account_rows(Default::default());
     app.set_ed_code(SharedString::new());
+    app.set_ed_setup_protected(false);
+    app.set_ed_setup_open(false);
     app.set_ed_cep_busy(false);
     app.set_ed_ssh_host(SharedString::new());
     app.set_ed_ssh_port(SharedString::new());
     app.set_ed_id_fields(ModelRc::default());
+    app.set_ed_id_concealed(ModelRc::default());
 }
