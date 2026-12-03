@@ -10,6 +10,7 @@
 //! without a terminal (`tests.rs`). This file is the loop that joins them to the vault.
 
 mod draw;
+mod item_access;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -31,7 +32,6 @@ use ratatui::{
         terminal::{Clear, ClearType},
     },
 };
-use vault_core::totp::Totp;
 use vault_platform::clipboard as system_clipboard;
 use zeroize::Zeroizing;
 
@@ -43,7 +43,7 @@ use crate::{
 };
 
 use draw::Theme;
-use state::{App, Effect, Generator, HealthSummary, Key, Overlay, Shown};
+use state::{App, Effect, Generator, HealthSummary, Key, Overlay};
 
 /// A copied secret, kept to clear the clipboard only while it still holds it.
 struct Copied {
@@ -127,6 +127,7 @@ pub fn run(ctx: &Context, mouse: bool) -> Result<()> {
     let theme = Theme::from_env();
     let mut app = App::new(title, idle, Instant::now());
     let mut session: Option<Session> = None;
+    let mut access = item_access::Access::default();
     let mut copied: Option<Copied> = None;
     let mut screen = Screen::open(mouse)?;
     // A crash puts the terminal back too (the screen wiped before the message).
@@ -140,7 +141,9 @@ pub fn run(ctx: &Context, mouse: bool) -> Result<()> {
     let result = (|| -> Result<()> {
         loop {
             let now = Instant::now();
+            access.expire(&mut app, session.as_mut(), now);
             if app.tick(now, unix_now()) {
+                access.clear();
                 lock(&mut app, &mut session, &mut copied, &mut screen);
                 app.say("Locked after being left idle.", now);
             }
@@ -160,8 +163,8 @@ pub fn run(ctx: &Context, mouse: bool) -> Result<()> {
             let key = match event::read()? {
                 Event::Key(key) => key_of(key),
                 Event::Mouse(mouse) => match mouse.kind {
-                    MouseEventKind::ScrollUp => Some(Key::Up),
-                    MouseEventKind::ScrollDown => Some(Key::Down),
+                    MouseEventKind::ScrollUp => Some(app.wheel_key(false)),
+                    MouseEventKind::ScrollDown => Some(app.wheel_key(true)),
                     _ => None,
                 },
                 _ => None,
@@ -172,6 +175,7 @@ pub fn run(ctx: &Context, mouse: bool) -> Result<()> {
                 Effect::None => {}
                 Effect::Quit => return Ok(()),
                 Effect::Lock => {
+                    access.clear();
                     lock(&mut app, &mut session, &mut copied, &mut screen);
                     app.say("Locked.", now);
                 }
@@ -185,21 +189,49 @@ pub fn run(ctx: &Context, mouse: bool) -> Result<()> {
                         .draw(|frame| draw::draw(frame, &app, theme, now))?;
                     unlock(ctx, &mut app, &mut session);
                 }
-                Effect::Open(id) => open(&mut app, session.as_mut(), &id, None),
-                Effect::OpenWithLock(id) => {
-                    let answer = match app.overlay.take() {
-                        Some(Overlay::ItemLock { value, .. }) => Some(value),
-                        _ => None,
-                    };
-                    open(&mut app, session.as_mut(), &id, answer);
-                    if app.overlay.is_none()
-                        && let Some(field) = app.pending_copy.take()
+                Effect::Open(id) => access.use_item(
+                    &mut app,
+                    session.as_mut(),
+                    &mut copied,
+                    id,
+                    state::ItemAction::Open,
+                    None,
+                ),
+                Effect::Reveal(id) => access.use_item(
+                    &mut app,
+                    session.as_mut(),
+                    &mut copied,
+                    id,
+                    state::ItemAction::Reveal,
+                    None,
+                ),
+                Effect::Copy { id, field } => access.use_item(
+                    &mut app,
+                    session.as_mut(),
+                    &mut copied,
+                    id,
+                    state::ItemAction::Copy(field),
+                    None,
+                ),
+                Effect::OpenWithLock => {
+                    if let Some(Overlay::ItemLock {
+                        id, action, value, ..
+                    }) = app.overlay.take()
                     {
-                        copy(&mut app, session.as_mut(), &mut copied, &id, &field);
+                        access.use_item(
+                            &mut app,
+                            session.as_mut(),
+                            &mut copied,
+                            id,
+                            action,
+                            Some(value),
+                        );
+                        if access.lock_out {
+                            access.clear();
+                            lock(&mut app, &mut session, &mut copied, &mut screen);
+                            app.say("Locked after failed item checks.", Instant::now());
+                        }
                     }
-                }
-                Effect::Copy { id, field } => {
-                    copy(&mut app, session.as_mut(), &mut copied, &id, &field);
                 }
                 Effect::Generate => generate(&mut app),
                 Effect::CopyGenerated => {
@@ -222,6 +254,9 @@ pub fn run(ctx: &Context, mouse: bool) -> Result<()> {
                 }
                 Effect::Sync => {
                     if let Some(open) = session.as_mut() {
+                        access.clear();
+                        open.vault.lock_secrets();
+                        app.shown = None;
                         sync(ctx, &mut screen, &mut app, open)?;
                     }
                 }
@@ -290,86 +325,6 @@ fn unlock(ctx: &Context, app: &mut App, session: &mut Option<Session>) {
                 });
             }
         }
-    }
-}
-
-/// Opens the item `id` in the item view, asking for the item lock when it waits for it.
-fn open(app: &mut App, session: Option<&mut Session>, id: &str, answer: Option<Zeroizing<String>>) {
-    let Some(session) = session else { return };
-    let now = Instant::now();
-    let Some(item_id) = vault_core::ItemId::from_hex(id) else {
-        return;
-    };
-    let mut prompter = Prompter::answers(
-        answer
-            .map(|value| vec![("Item", value)])
-            .unwrap_or_default(),
-    );
-    match session.open_item(&item_id, &mut prompter) {
-        Ok(item) => {
-            let totp = Totp::parse(&item.totp)
-                .ok()
-                .filter(|t| !t.is_counter_based());
-            let view = reader::view(&session.vault, &item_id, &item);
-            app.shown = Some(Shown::new(view, totp));
-            app.focus = state::Focus::Item;
-        }
-        Err(err) => {
-            if let Some(missing) = err.downcast_ref::<Missing>() {
-                let said = prompter.take_notes();
-                if let Some(note) = said.last() {
-                    app.say(note.clone(), now);
-                }
-                app.overlay = Some(Overlay::ItemLock {
-                    id: id.to_owned(),
-                    label: missing.0.clone(),
-                    value: Zeroizing::new(String::new()),
-                });
-            } else {
-                app.pending_copy = None;
-                app.say(format!("{err:#}"), now);
-            }
-        }
-    }
-}
-
-/// Copies `field` of the item `id` (the one shown, or opened for it).
-fn copy(
-    app: &mut App,
-    session: Option<&mut Session>,
-    copied: &mut Option<Copied>,
-    id: &str,
-    field: &str,
-) {
-    let now = Instant::now();
-    let Some(session) = session else { return };
-    let Some(item_id) = vault_core::ItemId::from_hex(id) else {
-        return;
-    };
-    let mut prompter = Prompter::answers(Vec::new());
-    let item = match session.open_item(&item_id, &mut prompter) {
-        Ok(item) => item,
-        Err(err) if err.downcast_ref::<Missing>().is_some() => {
-            app.pending_copy = Some(field.to_owned());
-            open(app, Some(session), id, None);
-            return;
-        }
-        Err(err) => {
-            app.say(format!("{err:#}"), now);
-            return;
-        }
-    };
-    match vault_platform::cli_link::field_value(&item, field) {
-        Some(value) => {
-            let what = match field {
-                "totp" => "Code".to_owned(),
-                "username" => "Username".to_owned(),
-                "password" => "Password".to_owned(),
-                other => other.to_owned(),
-            };
-            put_in_clipboard(app, copied, value, &what);
-        }
-        None => app.say(format!("{} has no {field}", item.title), now),
     }
 }
 

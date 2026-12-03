@@ -27,12 +27,13 @@ clap_complete = "4.6"
 aho-corasick = "1.1"
 rpassword = "7.5"
 zeroize = "1.9"
+subtle = "2.6"
 # `--json` output, and the messages between the command and its agent.
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # The full-screen interface (`vault`, `vault ui`): works in any terminal, over SSH too.
 # Both MIT. Crossterm comes through ratatui's re-export, so the two always match.
-ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
 
 [build-dependencies]
 # The version information in the .exe (Windows resource, ../windows-version-info.rs).

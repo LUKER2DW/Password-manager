@@ -677,6 +677,8 @@ struct Agent {
     vault: Vault,
     file_hash: [u8; 32],
     read_only: bool,
+    guard_until: Option<Instant>,
+    single_use: bool,
 }
 
 /// An error as the command gets it, with its exit code kept.
@@ -718,6 +720,8 @@ impl Agent {
             }
             state.record_revision(&vault.id_hex(), vault.revision());
             state.save()?;
+            self.guard_until = None;
+            self.single_use = false;
             self.vault = vault;
             self.file_hash = hash;
         }
@@ -740,7 +744,13 @@ impl Agent {
             let guard = self.vault.item_guard();
             (guard.encrypts() || guard.is_legacy()) && !self.vault.secrets_open()
         };
-        if item.is_locked() || (lock_closed && self.vault.guards(&item)) {
+        let protected = self.vault.guards(&item) || vault_core::bank::is_bank_item(&item);
+        if protected && self.vault.item_guard().check == vault_core::GuardCheck::Master {
+            return Err(Answer::Denied {
+                what: "the item needs a master password check: use --local or vault ui".into(),
+            });
+        }
+        if item.is_locked() || (lock_closed && protected) {
             return Err(Answer::ItemLocked);
         }
         Ok(item)
@@ -895,15 +905,46 @@ impl Agent {
                 }
                 Answer::Values { values }
             }
-            Request::OpenSecrets { secret } => match self.vault.unlock_secrets(secret.as_str()) {
-                Ok(true) => Answer::Done,
-                Ok(false) => Answer::Denied {
-                    what: "that isn't the item lock's PIN or password".into(),
-                },
-                Err(err) => Answer::Error {
-                    detail: explain(err).to_string(),
-                },
-            },
+            Request::OpenSecrets { secret } => {
+                use vault_platform::device::{Clock, item_lock_attempts};
+                let id = self.vault.id_hex();
+                if item_lock_attempts::wait(&id, Clock::read()) > 0 {
+                    return Answer::Denied {
+                        what: "wait before trying the item lock again".into(),
+                    };
+                }
+                match self.vault.unlock_secrets(secret.as_str()) {
+                    Ok(true) => {
+                        item_lock_attempts::succeeded(&id);
+                        let Ok(state) = DeviceState::load() else {
+                            self.vault.lock_secrets();
+                            return Answer::Error {
+                                detail: "cannot read item lock settings".into(),
+                            };
+                        };
+                        let seconds = state.item_lock_open_for(&id);
+                        self.single_use = seconds == 0;
+                        self.guard_until = Some(
+                            Instant::now()
+                                + Duration::from_secs(if seconds == 0 {
+                                    30
+                                } else {
+                                    u64::from(seconds)
+                                }),
+                        );
+                        Answer::Done
+                    }
+                    Ok(false) => {
+                        item_lock_attempts::failed(&id, Clock::read());
+                        Answer::Denied {
+                            what: "that isn't the item lock's PIN or password".into(),
+                        }
+                    }
+                    Err(err) => Answer::Error {
+                        detail: explain(err).to_string(),
+                    },
+                }
+            }
             change @ (Request::Add { .. } | Request::Edit { .. } | Request::Trash { .. }) => {
                 self.change(change)
             }
@@ -917,6 +958,19 @@ impl Agent {
         idle: Duration,
         last_use: &mut Instant,
     ) -> (Answer, bool) {
+        if self.guard_until.is_some_and(|end| Instant::now() >= end) {
+            self.guard_until = None;
+            self.single_use = false;
+            self.vault.lock_secrets();
+        }
+        let consume = self.single_use
+            && matches!(
+                request,
+                Request::Item { .. }
+                    | Request::Values { .. }
+                    | Request::Edit { .. }
+                    | Request::Trash { .. }
+            );
         let lock = matches!(request, Request::Lock);
         let answer = if matches!(request, Request::Status) {
             Answer::Status {
@@ -928,6 +982,11 @@ impl Agent {
             *last_use = Instant::now();
             self.answer(request)
         };
+        if consume {
+            self.guard_until = None;
+            self.single_use = false;
+            self.vault.lock_secrets();
+        }
         let ended = matches!(&answer, Answer::Error { .. }) && self.fresh().is_err();
         (answer, lock || ended)
     }
@@ -961,6 +1020,8 @@ pub fn serve(path: &Path, minutes: u64, read_only: bool) -> Result<()> {
                 secret,
                 sealed,
                 vault,
+                guard_until: None,
+                single_use: false,
                 read_only,
             },
             listener,

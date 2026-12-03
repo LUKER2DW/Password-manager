@@ -373,9 +373,14 @@ impl Session {
         } else {
             "Item password"
         };
+        let id = self.vault.id_hex();
         for _ in 0..3 {
+            if device::item_lock_attempts::wait(&id, Clock::read()) > 0 {
+                return Err(exit::denied("wait before trying the item lock again"));
+            }
             let typed = prompter.secret(label)?;
             if self.vault.unlock_secrets(&typed).map_err(explain)? {
+                device::item_lock_attempts::succeeded(&id);
                 // Items added while it was closed are sealed under it now, and a v5 lock
                 // has just become encryption: both are kept.
                 if self.vault.seal_pending().map_err(explain)? > 0 || legacy {
@@ -383,6 +388,7 @@ impl Session {
                 }
                 return Ok(());
             }
+            device::item_lock_attempts::failed(&id, Clock::read());
             prompter.warn("That isn't it.");
         }
         Err(exit::denied(
@@ -401,11 +407,25 @@ impl Session {
         // An item added while the item lock was closed is not sealed under it yet, and an
         // item behind a v5 lock never is, so they read in full: the check is asked for all
         // the same (and seals them).
-        let waits = self.lock_closed() && self.vault.guards(&item);
-        if !item.is_locked() && !waits {
+        let guarded = self.vault.guards(&item) || vault_core::bank::is_bank_item(&item);
+        if !guarded && !item.is_locked() {
             return Ok(item);
         }
-        self.open_secrets(prompter)?;
+        if self.vault.item_guard().check == vault_core::GuardCheck::Master {
+            use subtle::ConstantTimeEq;
+            let vault_id = self.vault.id_hex();
+            if device::item_lock_attempts::wait(&vault_id, Clock::read()) > 0 {
+                return Err(exit::denied("wait before trying the item lock again"));
+            }
+            let answer = prompter.secret("Item lock: master password")?;
+            if !bool::from(answer.as_bytes().ct_eq(self.password.as_bytes())) {
+                device::item_lock_attempts::failed(&vault_id, Clock::read());
+                return Err(exit::denied("incorrect item check"));
+            }
+            device::item_lock_attempts::succeeded(&vault_id);
+        } else {
+            self.open_secrets(prompter)?;
+        }
         self.vault.get_item(id).map_err(explain)
     }
 

@@ -768,21 +768,37 @@ pub fn passwd(ctx: &Context, prompter: &mut Prompter) -> Result<()> {
 }
 
 /// The desktop app's files for vault `id` that hold more than one sealed piece (the drop box
-/// of logins saved while locked, the index for filling while locked): the app seals them again
-/// itself when it renews or takes a key, this command can't. Named as in
-/// apps/desktop/src/controller/drop_box.rs and locked_fill.rs.
+/// of logins saved while locked): the app seals them again itself when it renews or takes a
+/// key, this command can't. Named as in apps/desktop/src/controller/drop_box.rs.
 fn app_files_held(id: &str) -> Vec<PathBuf> {
     let Ok(dir) = vault_platform::paths::app_dir() else {
         return Vec::new();
     };
-    [
-        format!("browser-drop-{id}.bin"),
-        format!("browser-locked-v2-{id}.bin"),
-    ]
-    .into_iter()
-    .map(|name| dir.join(name))
-    .filter(|path| path.exists())
-    .collect()
+    [format!("browser-drop-{id}.bin")]
+        .into_iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.exists())
+        .collect()
+}
+
+/// What earlier desktop apps kept for filling while locked (`browser-locked-v2-<id>.bin`,
+/// `browser-locked-<id>.bin`), opened by Windows Hello's fixed signature: the app now keeps it
+/// in memory only and deletes these when the vault opens; a renewal deletes them too.
+fn remove_old_locked_fill(id: &str) {
+    let dirs = [
+        vault_platform::paths::app_dir().ok(),
+        vault_platform::install_mode::this_pc_dir().ok(),
+    ];
+    for dir in dirs.into_iter().flatten() {
+        for name in [
+            format!("browser-locked-v2-{id}.bin"),
+            format!("browser-locked-{id}.bin"),
+        ] {
+            let path = dir.join(name);
+            let _ = std::fs::remove_file(vault_core::storage::backup_path(&path));
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Refuses a renewal (or a renewed key taken) here while the desktop app keeps files only it
@@ -823,10 +839,9 @@ fn reseal_app_files(vault: &Vault, former: &vault_core::FormerKey) -> bool {
             files::reseal(&dir.join(name), vault, former, purpose);
         }
     }
-    let _ = quick_unlock::record_password_unlock(vault);
-    let hello = quick_unlock::is_enrolled(&id);
-    quick_unlock::forget(&id);
-    hello
+    remove_old_locked_fill(&id);
+    // Quick unlock off, the item lock's Windows Hello file sealed again under the new key.
+    quick_unlock::renewed(vault, former)
 }
 
 /// Renews the vault key (`Vault::renew_key`): a new vault key, Secret Key and kit, with the
@@ -1011,6 +1026,7 @@ pub fn kit(
         check_kit_pdf_place(path)?;
     }
     let mut session = ctx.unlock(prompter)?;
+    session.open_secrets(prompter)?;
     let parts = if new_parts {
         let parts = RecoveryParts::generate().map_err(explain)?;
         let secret_key = &session.secret_key;
@@ -1050,7 +1066,8 @@ pub fn kit(
 /// `vault kit --pdf-password`: the password of the kit's saved PDF files (CRYPTO.md §3.10),
 /// and nothing else of the kit.
 pub fn kit_pdf_password(ctx: &Context, prompter: &mut Prompter) -> Result<()> {
-    let session = ctx.unlock(prompter)?;
+    let mut session = ctx.unlock(prompter)?;
+    session.open_secrets(prompter)?;
     let password = session.vault.kit_pdf_password(&session.secret_key);
     // codeql[rust/cleartext-logging] `vault kit --pdf-password`'s output: the password asked for.
     println!(

@@ -44,7 +44,8 @@ pub enum Effect {
     /// Open the selected item (its id).
     Open(String),
     /// Open the item again after the item lock's answer.
-    OpenWithLock(String),
+    OpenWithLock,
+    Reveal(String),
     /// Copy a field of the item shown (or of the selected one: its id), by field name.
     Copy {
         id: String,
@@ -201,6 +202,10 @@ pub struct Shown {
     pub reveal_until: Option<Instant>,
     /// The field selected (an index into [`Shown::fields`]).
     pub field: usize,
+    pub protected: bool,
+    /// Offset within a wrapped field, changed with Page Up/Down.
+    pub page: usize,
+    pub last_field_page: std::cell::Cell<usize>,
 }
 
 /// One line of the item view: its name, the field name a copy asks for, whether it is
@@ -219,6 +224,9 @@ impl Shown {
             totp,
             reveal_until: None,
             field: 0,
+            protected: false,
+            page: 0,
+            last_field_page: Default::default(),
         }
     }
 
@@ -292,6 +300,13 @@ pub struct HealthSummary {
     pub advice: usize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ItemAction {
+    Open,
+    Reveal,
+    Copy(String),
+}
+
 /// What covers the screen for a moment.
 pub enum Overlay {
     Help,
@@ -300,6 +315,8 @@ pub enum Overlay {
     /// The item lock's PIN or password, for the item (its id).
     ItemLock {
         id: String,
+        action: ItemAction,
+        hello: bool,
         label: String,
         value: Zeroizing<String>,
     },
@@ -320,8 +337,7 @@ pub struct App {
     pub status: Option<(String, Instant)>,
     /// What the clipboard holds of ours, and until when.
     pub copied: Option<(String, Instant)>,
-    /// A copy asked for an item behind the item lock: done once it opens.
-    pub pending_copy: Option<String>,
+
     pub last_input: Instant,
     pub idle: Duration,
     /// Unix seconds now (the codes are made for it).
@@ -343,7 +359,6 @@ impl App {
             overlay: None,
             status: None,
             copied: None,
-            pending_copy: None,
             last_input: now,
             idle,
             clock: 0,
@@ -380,7 +395,6 @@ impl App {
         self.rows.clear();
         self.shown = None;
         self.overlay = None;
-        self.pending_copy = None;
         self.copied = None;
         self.query.clear();
         self.selected = 0;
@@ -446,6 +460,21 @@ impl App {
         self.unlock.is_none() && now.duration_since(self.last_input) >= self.idle
     }
 
+    /// Scroll within an oversized field before moving the selection past it.
+    pub fn wheel_key(&self, down: bool) -> Key {
+        if self.focus == Focus::Item
+            && let Some(shown) = &self.shown
+        {
+            if down && shown.page < shown.last_field_page.get() {
+                return Key::PageDown;
+            }
+            if !down && shown.page > 0 {
+                return Key::PageUp;
+            }
+        }
+        if down { Key::Down } else { Key::Up }
+    }
+
     /// A key pressed at `now`.
     pub fn key(&mut self, key: Key, now: Instant) -> Effect {
         self.last_input = now;
@@ -507,12 +536,11 @@ impl App {
 
     fn overlay_key(&mut self, key: Key) -> Effect {
         match self.overlay.as_mut() {
-            Some(Overlay::ItemLock { id, value, .. }) => match key {
+            Some(Overlay::ItemLock { hello, value, .. }) => match key {
                 Key::Esc => {
                     self.overlay = None;
-                    self.pending_copy = None;
                 }
-                Key::Enter if !value.is_empty() => return Effect::OpenWithLock(id.clone()),
+                Key::Enter if *hello || !value.is_empty() => return Effect::OpenWithLock,
                 Key::Backspace => {
                     value.pop();
                 }
@@ -654,9 +682,33 @@ impl App {
                 self.shown = None;
                 self.focus = Focus::List;
             }
-            Key::Up | Key::Char('k') => shown.field = shown.field.saturating_sub(1),
+            Key::Up | Key::Char('k') => {
+                shown.field = shown.field.saturating_sub(1);
+                shown.page = 0;
+            }
             Key::Down | Key::Char('j') => {
                 shown.field = (shown.field + 1).min(count.saturating_sub(1));
+                shown.page = 0;
+            }
+            Key::Home => {
+                shown.field = 0;
+                shown.page = 0;
+            }
+            Key::End => {
+                shown.field = count.saturating_sub(1);
+                shown.page = 0;
+            }
+            Key::PageDown if shown.page < shown.last_field_page.get() => shown.page += 1,
+            Key::PageDown => {
+                shown.field = (shown.field + 5).min(count.saturating_sub(1));
+                shown.page = 0;
+            }
+            Key::PageUp if shown.page > 0 => shown.page -= 1,
+            Key::PageUp => {
+                shown.field = shown.field.saturating_sub(5);
+            }
+            Key::Char('r') if shown.protected && !shown.revealed(now) => {
+                return Effect::Reveal(shown.view.id.clone());
             }
             Key::Char('r') => {
                 shown.reveal_until = if shown.revealed(now) {

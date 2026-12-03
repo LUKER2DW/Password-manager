@@ -31,6 +31,20 @@ impl Env {
         }
     }
 
+    /// Advance only the isolated test vault's wait, without sleeping or changing the clock.
+    fn advance_item_lock_wait(&self) {
+        let path = self.home.join("state.json");
+        let mut state: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for vault in state["vaults"].as_object_mut().unwrap().values_mut() {
+            if let Some(attempts) = vault.get_mut("item_lock_attempts") {
+                attempts["last_at"] = (attempts["last_at"].as_i64().unwrap() - 901).into();
+                attempts["last_uptime"] = 0.into();
+            }
+        }
+        std::fs::write(path, serde_json::to_vec(&state).unwrap()).unwrap();
+    }
+
     /// Runs `vault <args>` feeding `stdin_lines`, one per prompt. One at a time across the
     /// tests: the OS credential store, shared by all of them, can miss a key written a moment
     /// before by another process while several write at once.
@@ -536,24 +550,31 @@ fn deleting_an_item_behind_the_item_lock_asks_for_it() {
         );
     };
 
-    // A wrong PIN three times: the title isn't even asked, and nothing is written.
+    // Wrong PINs start a wait without handing the command the item's secrets.
     let refused = env.fails(
         &["rm", "Locked item"],
         &[MASTER, "0000", "1111", "2222", "Locked item"],
     );
-    assert!(refused.contains("wrong three times"), "{refused}");
+    assert!(
+        refused.contains("wait before trying the item lock again"),
+        "{refused}"
+    );
     untouched();
     let refused = env.fails(
         &["rm", "Locked item", "--yes"],
         &[MASTER, "0000", "1111", "2222"],
     );
-    assert!(refused.contains("wrong three times"), "{refused}");
+    assert!(
+        refused.contains("wait before trying the item lock again"),
+        "{refused}"
+    );
     untouched();
     // The title where the PIN is asked doesn't pass either.
     env.fails(&["rm", "Locked item"], &[MASTER, "Locked item"]);
     untouched();
     assert!(env.ok(&["list"], &[MASTER]).contains("Locked item"));
 
+    env.advance_item_lock_wait();
     // The PIN, then the title: deleted.
     env.ok(&["rm", "Locked item"], &[MASTER, ITEM_PIN, "Locked item"]);
     assert!(env.ok(&["list"], &[MASTER]).contains("(no items)"));
@@ -592,9 +613,13 @@ fn a_v5_item_lock_is_asked_for_too() {
         &with_keyfile(&["rm", "Fixture Login", "--yes"]),
         &[V5_PASSWORD, "0000", "1111", "2222"],
     );
-    assert!(refused.contains("wrong three times"), "{refused}");
+    assert!(
+        refused.contains("wait before trying the item lock again"),
+        "{refused}"
+    );
     assert!(std::fs::read(&env.vault).unwrap() == before, "written");
 
+    env.advance_item_lock_wait();
     // The PIN: deleted, and the lock now encrypts (the file is written in today's format).
     env.ok(
         &with_keyfile(&["rm", "Fixture Login", "--yes"]),

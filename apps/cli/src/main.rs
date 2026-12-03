@@ -89,6 +89,9 @@ enum Command {
         /// Let the mouse scroll and pick items (it takes the terminal's own text selection).
         #[arg(long)]
         mouse: bool,
+        /// Leave wheel and text selection to the terminal.
+        #[arg(long, conflicts_with = "mouse")]
+        no_mouse: bool,
     },
     /// List items.
     #[command(alias = "ls")]
@@ -575,9 +578,10 @@ fn run() -> Result<i32> {
     let command = match cli.command {
         Some(command) => command,
         // `vault` alone: the full-screen interface at a terminal, the help elsewhere.
-        None if std::io::IsTerminal::is_terminal(&std::io::stdout()) => {
-            Command::Ui { mouse: false }
-        }
+        None if std::io::IsTerminal::is_terminal(&std::io::stdout()) => Command::Ui {
+            mouse: false,
+            no_mouse: false,
+        },
         None => {
             let _ = <Cli as clap::CommandFactory>::command().print_help();
             return Ok(exit::USAGE);
@@ -593,6 +597,9 @@ fn run() -> Result<i32> {
     }
     let path = match cli.vault {
         Some(path) => path,
+        None if matches!(command, Command::Init(_)) => {
+            vault_platform::paths::new_vault_directory()?.join("default.vault")
+        }
         None => session::default_vault_path()?,
     };
     let mut prompter = prompt::Prompter::new(cli.password_stdin)?;
@@ -625,7 +632,7 @@ fn run() -> Result<i32> {
         ));
     }
     let done = match command {
-        Command::Ui { mouse } => tui::run(&ctx, mouse),
+        Command::Ui { no_mouse, .. } => tui::run(&ctx, !no_mouse),
         Command::Read {
             reference,
             no_newline,

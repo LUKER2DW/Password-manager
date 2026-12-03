@@ -186,8 +186,13 @@ pub fn draw(frame: &mut Frame, app: &App, theme: Theme, now: Instant) {
                 rect,
             );
         }
-        Some(Overlay::ItemLock { label, value, .. }) => {
-            let rect = centered(area, 50, 6);
+        Some(Overlay::ItemLock {
+            label,
+            value,
+            hello,
+            ..
+        }) => {
+            let rect = centered(area, 63, 6);
             frame.render_widget(Clear, rect);
             let lines = vec![
                 Line::from(Span::styled(label.as_str(), theme.dim())),
@@ -196,7 +201,14 @@ pub fn draw(frame: &mut Frame, app: &App, theme: Theme, now: Instant) {
                     theme.accent(),
                 )),
                 Line::from(""),
-                Line::from(Span::styled("enter open · esc cancel", theme.dim())),
+                Line::from(Span::styled(
+                    if *hello {
+                        "enter Windows Hello · or type the answer · esc cancel"
+                    } else {
+                        "enter open · esc cancel"
+                    },
+                    theme.dim(),
+                )),
             ];
             frame.render_widget(Paragraph::new(lines).block(boxed(" Item lock ")), rect);
         }
@@ -378,7 +390,42 @@ fn item(frame: &mut Frame, app: &App, theme: Theme, area: Rect, now: Instant) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let lines = item_lines(shown, app, theme, now, inner.width as usize);
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    // Each field contributes a label and a value after the three header lines.
+    // Count visual rows with the renderer's own wrapping rules, including wide glyphs.
+    let selected = (3 + 2 * shown.field).min(lines.len());
+    let height = usize::from(inner.height).max(1);
+    let wrapped = |slice: &[Line]| {
+        slice
+            .iter()
+            .map(|line| {
+                Paragraph::new(line.clone())
+                    .wrap(Wrap { trim: false })
+                    .line_count(inner.width)
+            })
+            .sum::<usize>()
+    };
+    let before = wrapped(&lines[..selected]);
+    let field_rows = wrapped(&lines[selected..(selected + 2).min(lines.len())]);
+    shown
+        .last_field_page
+        .set(field_rows.saturating_sub(1) / height);
+    let start = before
+        .saturating_add(field_rows.min(height))
+        .saturating_sub(height);
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let last = paragraph.line_count(inner.width).saturating_sub(height);
+    let offset = start
+        .saturating_add(
+            shown
+                .page
+                .min(shown.last_field_page.get())
+                .saturating_mul(height),
+        )
+        .min(last);
+    frame.render_widget(
+        paragraph.scroll((u16::try_from(offset).unwrap_or(u16::MAX), 0)),
+        inner,
+    );
 }
 
 fn item_lines<'a>(
@@ -453,7 +500,14 @@ fn item_lines<'a>(
                 let full = (time.fraction * bar_width as f64).round() as usize;
                 lines.push(Line::from(vec![
                     Span::raw("    "),
-                    Span::styled(spaced(&code), theme.accent()),
+                    Span::styled(
+                        if shown.protected && !revealed {
+                            "••• •••".into()
+                        } else {
+                            spaced(&code)
+                        },
+                        theme.accent(),
+                    ),
                     Span::raw("  "),
                     Span::styled("━".repeat(full), theme.dim()),
                     Span::styled(" ".repeat(bar_width.saturating_sub(full)), theme.dim()),
@@ -480,7 +534,7 @@ fn masked(value: &str, revealed: bool) -> String {
     if revealed {
         value.to_owned()
     } else {
-        "••••••••••••".into()
+        "•".repeat(value.chars().count())
     }
 }
 
@@ -522,7 +576,9 @@ fn help(frame: &mut Frame, theme: Theme, area: Rect) {
     let rect = centered(area, 62, 20);
     frame.render_widget(Clear, rect);
     let rows = [
-        ("↑ ↓  j k", "move"),
+        ("↑ ↓  j k", "move through items or fields"),
+        ("pgup pgdn", "scroll long fields or move five fields"),
+        ("home end", "first or last item or field"),
         ("enter", "open the item / copy the field"),
         ("/", "search titles, usernames, sites, folders"),
         ("tab", "next category (shift+tab: back)"),

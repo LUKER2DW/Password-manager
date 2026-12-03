@@ -326,13 +326,13 @@ fn list_and_item_side_by_side() {
             "│  Wi-Fi                                 ││  username                                              │",
             "│                                        ││    me@mail.example                                     │",
             "│                                        ││› password                                              │",
-            "│                                        ││    ••••••••••••                                        │",
+            "│                                        ││    ••••••••••••••••••                                  │",
             "│                                        ││  one-time code                                         │",
             "│                                        ││    287 082  ━                               1s         │",
             "│                                        ││  website                                               │",
             "│                                        ││    https://mail.example                                │",
             "│                                        ││  PIN                                                   │",
-            "│                                        ││    ••••••••••••                                        │",
+            "│                                        ││    ••••                                                │",
             "│                                        ││  notes                                                 │",
             "│                                        ││    •••••••• (r shows)                                  │",
             "╰ 4 ─────────────────────────────────────╯╰────────────────────────────────────────────────────────╯",
@@ -394,4 +394,230 @@ fn help_screen() {
     }
     app.key(Key::Esc, now);
     assert!(app.overlay.is_none());
+}
+
+#[test]
+fn long_item_scrolls_to_its_selected_field_and_back() {
+    let now = Instant::now();
+    let mut app = open_app(now);
+    let mut item = view();
+    for i in 0..35 {
+        item.fields.push(FieldView {
+            name: format!("Field {i}"),
+            value: Secret::new("example value"),
+            sensitive: false,
+        });
+    }
+    app.shown = Some(Shown::new(item, None));
+    app.focus = Focus::Item;
+    app.key(Key::End, now);
+    assert!(screen(&app, 60, 12, now).join("\n").contains("› notes"));
+    app.key(Key::Home, now);
+    assert!(screen(&app, 60, 12, now).join("\n").contains("› username"));
+    let shown = app.shown.as_mut().unwrap();
+    shown.view.notes = Secret::new(&format!("{}ENDOFNOTE", "filler ".repeat(200)));
+    shown.reveal_until = Some(now + REVEAL_FOR);
+    app.key(Key::End, now);
+    assert!(!screen(&app, 60, 12, now).join("\n").contains("ENDOFNOTE"));
+    let pages = app.shown.as_ref().unwrap().last_field_page.get();
+    assert!(pages > 0);
+    for _ in 0..pages {
+        assert_eq!(app.wheel_key(true), Key::PageDown);
+        app.key(app.wheel_key(true), now);
+    }
+    assert!(screen(&app, 60, 12, now).join("\n").contains("ENDOFNOTE"));
+}
+
+#[test]
+fn bank_requires_a_check_on_each_visit_and_hides_at_expiry() {
+    // Device settings and failed attempts use the process's app directory.
+    const CHILD: &str = "VAULT_TEST_TUI_DETAIL";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tui::tests::bank_requires_a_check_on_each_visit_and_hides_at_expiry",
+            ])
+            .env(CHILD, "1")
+            .env("VAULT_HOME", dir.path())
+            .env("VAULT_TEST_CREDENTIALS", dir.path().join("credentials"))
+            .env_remove("VAULT_KEYFILE")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        return;
+    }
+    use vault_core::{GuardCheck, ItemData, ItemKind, KdfParams, SecretKey, Vault};
+    let key = SecretKey::generate().unwrap();
+    let master = "demo master password for a terminal test";
+    let mut vault = Vault::create(master, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let mut identity = ItemData::new(ItemKind::BankAccount, "Demo bank");
+    identity.reprompt = true;
+    let id = vault.add_item(&identity).unwrap().to_hex();
+    vault
+        .set_item_guard(false, GuardCheck::Pin, Some("4821"), Some(master))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("demo.vault");
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let mut state = vault_platform::DeviceState::load().unwrap();
+    state.set_item_lock_open_for(&vault.id_hex(), 60);
+    state.save().unwrap();
+    let mut prompts =
+        crate::prompt::Prompter::scripted(&[&key.to_display_string(), master], |_| {});
+    let mut session = crate::session::Session::unlock(&path, &mut prompts, false, None).unwrap();
+    let now = Instant::now();
+    let mut app = open_app(now);
+    let mut gate = super::item_access::Access::default();
+    let mut copied = None;
+    let mut open = |app: &mut App,
+                    gate: &mut super::item_access::Access,
+                    session: &mut crate::session::Session,
+                    answer: Option<&str>| {
+        app.overlay = None;
+        gate.use_item(
+            app,
+            Some(session),
+            &mut copied,
+            id.clone(),
+            ItemAction::Open,
+            answer.map(|s| zeroize::Zeroizing::new(s.to_owned())),
+        );
+    };
+    open(&mut app, &mut gate, &mut session, None);
+    assert!(app.shown.is_none() && matches!(app.overlay, Some(Overlay::ItemLock { .. })));
+    open(&mut app, &mut gate, &mut session, Some("1111"));
+    assert!(app.shown.is_none());
+    open(&mut app, &mut gate, &mut session, Some("4821"));
+    assert!(app.shown.as_ref().is_some_and(|s| s.protected));
+    app.key(Key::Esc, Instant::now());
+    open(&mut app, &mut gate, &mut session, None);
+    assert!(app.shown.is_none() && matches!(app.overlay, Some(Overlay::ItemLock { .. })));
+    open(&mut app, &mut gate, &mut session, Some("4821"));
+    gate.expire(
+        &mut app,
+        Some(&mut session),
+        Instant::now() + Duration::from_secs(59),
+    );
+    assert!(app.shown.is_some());
+    gate.expire(
+        &mut app,
+        Some(&mut session),
+        Instant::now() + Duration::from_secs(61),
+    );
+    assert!(app.shown.is_none() && !session.vault.secrets_open());
+}
+
+/// A right answer for one item opens the others for a while, but never a login marked "item
+/// locked" (asked at each visit) nor an SSH key's private key (asked at each look or copy).
+#[test]
+fn a_locked_login_and_a_private_key_ask_whatever_is_already_open() {
+    const CHILD: &str = "VAULT_TEST_TUI_ALWAYS_ASKS";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tui::tests::a_locked_login_and_a_private_key_ask_whatever_is_already_open",
+            ])
+            .env(CHILD, "1")
+            .env("VAULT_HOME", dir.path())
+            .env("VAULT_TEST_CREDENTIALS", dir.path().join("credentials"))
+            .env_remove("VAULT_KEYFILE")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        return;
+    }
+    use vault_core::{GuardCheck, ItemData, ItemKind, KdfParams, SecretKey, Vault};
+    let key = SecretKey::generate().unwrap();
+    let master = "demo master password for a terminal test";
+    let mut vault = Vault::create(master, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let plain = vault
+        .add_item(&ItemData::login(
+            "Plain",
+            "me",
+            "plain-pw",
+            "https://plain.example",
+        ))
+        .unwrap()
+        .to_hex();
+    let mut marked = ItemData::login("Marked", "me", "marked-pw", "https://marked.example");
+    marked.reprompt = true;
+    let marked = vault.add_item(&marked).unwrap().to_hex();
+    let mut ssh = ItemData::new(ItemKind::SshKey, "Server key");
+    ssh.password = "test private key".into();
+    let ssh = vault.add_item(&ssh).unwrap().to_hex();
+    vault
+        .set_item_guard(true, GuardCheck::Pin, Some("4821"), Some(master))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("demo.vault");
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let mut state = vault_platform::DeviceState::load().unwrap();
+    state.set_item_lock_open_for(&vault.id_hex(), 60);
+    state.save().unwrap();
+    let mut prompts =
+        crate::prompt::Prompter::scripted(&[&key.to_display_string(), master], |_| {});
+    let mut session = crate::session::Session::unlock(&path, &mut prompts, false, None).unwrap();
+    let mut app = open_app(Instant::now());
+    let mut gate = super::item_access::Access::default();
+    let mut copied = None;
+    let mut act = |app: &mut App,
+                   gate: &mut super::item_access::Access,
+                   id: &str,
+                   action,
+                   answer: Option<&str>| {
+        app.overlay = None;
+        gate.use_item(
+            app,
+            Some(&mut session),
+            &mut copied,
+            id.to_owned(),
+            action,
+            answer.map(|s| zeroize::Zeroizing::new(s.to_owned())),
+        );
+    };
+    let asked = |app: &App| matches!(app.overlay, Some(Overlay::ItemLock { .. }));
+    // The plain login asks once; the answer lasts the minute (no clipboard in a test).
+    act(&mut app, &mut gate, &plain, ItemAction::Reveal, None);
+    assert!(asked(&app));
+    act(
+        &mut app,
+        &mut gate,
+        &plain,
+        ItemAction::Reveal,
+        Some("4821"),
+    );
+    assert!(!asked(&app));
+    act(&mut app, &mut gate, &plain, ItemAction::Reveal, None);
+    assert!(!asked(&app), "within the minute");
+    // The marked login asks all the same.
+    act(&mut app, &mut gate, &marked, ItemAction::Open, None);
+    assert!(
+        asked(&app) && app.shown.is_none(),
+        "an item locked login asks at each visit"
+    );
+    // The SSH key's page opens within the minute, its private key asks.
+    act(&mut app, &mut gate, &ssh, ItemAction::Open, None);
+    assert!(!asked(&app) && app.shown.is_some());
+    act(
+        &mut app,
+        &mut gate,
+        &ssh,
+        ItemAction::Copy("password".into()),
+        None,
+    );
+    assert!(asked(&app), "a private key's copy asks every time");
+    act(&mut app, &mut gate, &ssh, ItemAction::Reveal, None);
+    assert!(asked(&app), "and so does its look");
 }
