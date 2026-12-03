@@ -3,28 +3,27 @@
 // in the app, with the master password, only if the two codes match. Nothing secret is typed
 // in the browser.
 
-import { ask, send } from "../app.js";
-import { agree, dropKey, loadKey, saveKey, startWaiting, stopWaiting, waitingCode } from "../link.js";
+import { confirmWaiting, send } from "../app.js";
+import { agree, connections, startWaiting, stopWaiting, waitingConnection } from "../link.js";
 import { routes } from "./state.js";
 import { $, drawCode, explain, t, view } from "./ui.js";
 
 /** Counts the waits started, so an older one stops when a newer view takes over. */
-let watching = 0;
+let watching;
 
 /** Not connected: carry on with a connection the app is still asking about, or offer one. */
 export async function connect() {
-  const code = await waitingCode();
-  return code ? waitForApp(code) : offerPairing();
+  const pending = await waitingConnection();
+  return pending ? waitForApp(pending) : offerPairing();
 }
 
 /**
  * First use, or the app no longer knows this extension (disconnected there, or another vault
- * is open): one button that sends the person to the app. The old connection key is dropped
- * only when they choose to connect again, never by itself.
+ * is open): one button that sends the person to the app. Previously confirmed keys stay.
  */
 export async function offerPairing() {
-  watching = 0;
-  const known = Boolean(await loadKey());
+  stopWatching();
+  const known = (await connections()).length > 0;
   view("pair");
   $("pair").classList.remove("waiting");
   $("pair-title").textContent = t(known ? "pairAgainTitle" : "pairTitle");
@@ -37,18 +36,16 @@ export async function offerPairing() {
   button.disabled = false;
   button.onclick = async () => {
     button.disabled = true;
-    await dropKey();
+    let ref;
     // The key and the code are kept before the app comes forward (which may close this
     // window); a connection the app then refuses leaves neither behind.
-    const agreed = await agree(send, async (key, code) => {
-      await saveKey(key);
-      await startWaiting(code);
-    });
+    const agreed = await agree(send, async (key, code) => { ref = await startWaiting(key, code); })
+      .catch(() => ({ error: "failed" }));
     if (agreed.error) {
-      await dropKey();
+      if (ref) await stopWaiting(ref);
       return explain(agreed.error === "not_paired" ? "failed" : agreed.error);
     }
-    waitForApp(agreed.code);
+    waitForApp({ code: agreed.code, ref });
   };
   button.focus();
 }
@@ -58,7 +55,7 @@ export async function offerPairing() {
  * more to do here: this window asks again every second and carries on by itself once the app
  * has connected it.
  */
-export function waitForApp(code) {
+export function waitForApp({ code, ref }) {
   view("pair");
   $("pair").classList.add("waiting");
   $("pair-title").textContent = t("pairWaitTitle");
@@ -69,23 +66,29 @@ export function waitForApp(code) {
   const restart = $("pair-restart");
   restart.textContent = t("pairRestart");
   restart.hidden = false;
-  restart.onclick = () => offerPairing();
-  const mine = ++watching;
+  restart.onclick = async () => {
+    stopWatching();
+    await stopWaiting(ref);
+    return offerPairing();
+  };
+  const mine = Symbol();
+  watching = mine;
   const look = async () => {
     if (mine !== watching) return;
-    const reply = await ask({ type: "vault" });
+    if ((await waitingConnection())?.ref !== ref) return routes.refresh();
+    const reply = await confirmWaiting(ref).catch(() => ({ code: "failed" }));
     if (mine !== watching) return;
     if (reply.code === "not_paired" || reply.code === "locked") {
       return setTimeout(look, 1000);
     }
-    watching = 0;
-    await stopWaiting();
-    routes.refresh();
+    stopWatching();
+    if (reply.type === "status") return routes.refresh();
+    explain(reply.code);
   };
   setTimeout(look, 1000);
 }
 
 /** Stops waiting for the app (another view took over). */
 export function stopWatching() {
-  watching = 0;
+  watching = undefined;
 }

@@ -18,8 +18,8 @@
 // login (entry.js), a new login (new-login.js), the settings (prefs.js), connecting
 // (pairing.js). The rules they share and test on their own are the small modules beside them.
 
-import { ask, pendingSave } from "./app.js";
-import { loadKey, stopWaiting, waitingCode } from "./link.js";
+import { ask, pendingSave, selectConnection, setWindowConnection } from "./app.js";
+import { waitingConnection } from "./link.js";
 import { showCodes } from "./popup/codes.js";
 import { showEntry } from "./popup/entry.js";
 import { showGenerator } from "./popup/generator.js";
@@ -43,7 +43,7 @@ Object.assign(routes, {
   entry: showEntry,
   newLogin: showNewLogin,
   connect,
-  verify: () => showVerify(() => open()),
+  verify: () => showVerify(() => open({ reuse: true })),
   refresh: () => open(),
   reload: () => load(),
 });
@@ -75,7 +75,8 @@ async function load() {
   const site = tab?.url ? await ask({ type: "logins", url: tab.url }) : { type: "error", code: "not_a_website" };
   here.site = site.type === "logins" && Array.isArray(site.items) ? site : undefined;
   here.siteProblem = site.code;
-  here.pending = tab?.id ? await pendingSave(tab.id) : undefined;
+  const pending = tab?.id ? await pendingSave(tab.id) : undefined;
+  here.pending = pending?.connection === here.connection ? pending : undefined;
   // Said once: kept for this window while it is open (a reload keeps what it was told).
   if (tab?.id && !here.warnings) {
     try {
@@ -157,24 +158,30 @@ function wire() {
 }
 
 /** Connected or not, verified or not, locked or open: asks the app and shows the right place. */
-async function open() {
+async function open({ reuse = false } = {}) {
   stopWatching();
   say(t("checking"));
-  // Before anything else: an extension that is not connected offers to connect, whatever
-  // page is in front.
-  if (!(await loadKey())) return offerPairing();
+  if (!reuse) {
+    const waiting = await waitingConnection();
+    if (waiting) return waitForApp(waiting);
+    const next = await selectConnection();
+    if (here.connection !== next.connection) {
+      here.warnings = undefined;
+      here.vault = undefined;
+      here.site = undefined;
+      here.pending = undefined;
+    }
+    here.connection = next.connection;
+    setWindowConnection(here.connection);
+    if (!here.connection) return next.status.code === "not_paired" ? offerPairing() : explain(next.status.code);
+    here.status = next.status;
+  }
   await claimWindow();
   const vault = await load();
   if (!here.vault) {
-    if (vault.code === "unverified") {
-      await stopWaiting();
-      return routes.verify();
-    }
-    // Locked while a connection waits: the app asks after it is unlocked, so keep waiting.
-    const code = vault.code === "locked" ? await waitingCode() : undefined;
-    return code ? waitForApp(code) : explain(vault.code);
+    if (vault.code === "unverified") return routes.verify();
+    return explain(vault.code);
   }
-  await stopWaiting();
   // On a page with nothing to fill, the vault itself is the useful place to land.
   if (here.site?.items.length || here.pending) showSite();
   else showVault();

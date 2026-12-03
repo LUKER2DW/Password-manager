@@ -284,7 +284,7 @@ function showOffer() {
       const listing = here.site || { hello: false };
       // For the version of the login the app compared, and its username (`updateRequest`).
       const request = updateRequest(pending);
-      const reply = await guarded(entry, listing, request, t("updateYes"), showSite);
+      const reply = await guarded(entry, listing, request, t("updateYes"), showSite, pending.connection);
       yes.disabled = false;
       if (!reply) return;
       // Changed since: nothing was replaced, and this offer can't be taken again.
@@ -300,7 +300,7 @@ function showOffer() {
     const entry = { title, username: pending.username, locked: false, site: pending.url };
     const listing = here.site || { hello: true };
     const request = { type: "save", url: pending.url, username: pending.username, password: pending.password };
-    const reply = await guarded(entry, { ...listing, hello: true }, request, t("saveYes"), showSite);
+    const reply = await guarded(entry, { ...listing, hello: true }, request, t("saveYes"), showSite, pending.connection);
     yes.disabled = false;
     if (!reply) return;
     if (reply.type !== "saved") return explainRefusal(reply, listing);

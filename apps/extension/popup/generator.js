@@ -20,10 +20,10 @@ let made;
 let ready = false;
 
 /** Asks the app for a password with `fields` (a `generate` request's), for the page in front. */
-export async function generate(fields) {
-  const reply = await ask({ type: "generate", ...fields, url: here.tab?.url });
+export async function generate(fields, connection = here.connection ?? null) {
+  const reply = await ask({ type: "generate", ...fields, url: here.tab?.url }, { connection });
   if (reply.type !== "generated") return { error: reply.code };
-  return { id: reply.id, password: reply.password, bits: reply.bits };
+  return { id: reply.id, password: reply.password, bits: reply.bits, connection };
 }
 
 /** The choices as the generator has them, for a password made elsewhere in the window. */
@@ -49,12 +49,13 @@ function keepOptions() {
 
 const live = throttleLatest({
   interval: LIVE_MS,
-  run: (fields) => generate(fields),
+  run: ({ fields, connection }) => generate(fields, connection),
   apply: (result) => showMade(result),
 });
 
 /** Shows what the app made (or why nothing). */
 function showMade(result) {
+  if (result?.connection && result.connection !== here.connection) return;
   const password = $("gen-password");
   const meter = $("gen-meter");
   if (!result || result.error) {
@@ -89,7 +90,7 @@ function remake() {
     live.cancel();
     return showMade(undefined);
   }
-  live.push(generateRequest(options));
+  live.push({ fields: generateRequest(options), connection: here.connection ?? null });
 }
 
 /** Puts the choices on screen. */
@@ -201,7 +202,7 @@ function wire() {
   $("gen-copy").onclick = async () => {
     if (!made) return;
     // The app copies it (out of clipboard history, cleared later) and keeps it in its history.
-    const reply = await ask({ type: "keep", id: made.id, copy: true });
+    const reply = await ask({ type: "keep", id: made.id, copy: true }, { connection: made.connection });
     if (reply.type === "copied") toast(t("copiedSecret", String(reply.seconds)));
     else if (reply.code === "no_match") remake();
     else explain(reply.code);

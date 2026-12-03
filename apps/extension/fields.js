@@ -151,7 +151,18 @@
     if (scope === undefined) return undefined;
     const fields = loginFields(inputs, scope);
     if (!fields) return undefined;
-    return { username: fields.user ? fields.user.value.trim() : "", password: fields.password ? fields.password.value : "" };
+    let password = fields.password?.value || "";
+    const marked = (el, role) => (attribute(el, "autocomplete") || "").toLowerCase().split(/\s+/).includes(role);
+    if (scope && fields.password && marked(fields.password, "current-password")) {
+      const replacements = inputs.filter(
+        (el) => el.form === scope && usable(el) && type(el) === "password" && marked(el, "new-password"),
+      );
+      if (replacements.length > 0) {
+        password = replacements[0].value;
+        if (!password || replacements.some((el) => el.value !== password)) return undefined;
+      }
+    }
+    return { username: fields.user ? fields.user.value.trim() : "", password };
   }
 
   // What a button that sends a sign-in says, in the app's languages and a few more: its whole

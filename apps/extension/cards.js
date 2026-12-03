@@ -109,7 +109,7 @@ export async function fillCardInTab(tab, id, rule, send = ask, securityCode = ""
 }
 
 /** Approves the frames of `site` (a frame's site) for cards on the page of `tab`. */
-export async function approveCardFrame(tab, site) {
-  const reply = await ask({ type: "site_rule", url: tab.url, rule: { allow_card_frame: site } });
+export async function approveCardFrame(tab, site, connection) {
+  const reply = await ask({ type: "site_rule", url: tab.url, rule: { allow_card_frame: site } }, { connection });
   return reply?.type === "site_rule" ? reply.rule : undefined;
 }

@@ -4,7 +4,7 @@
 // first "connect" is sealed with the connection key, and so is every answer (see link.js).
 // Each one names this extension's version: the app answers only one it accepts.
 
-import { extensionVersion, loadKey, opened, seal } from "./link.js";
+import { confirmConnection, connections, extensionVersion, opened, seal, validVaultId, waitingConnection } from "./link.js";
 
 const HOST = "vault.desktop.browser_host";
 
@@ -19,31 +19,99 @@ export async function send(message) {
   }
 }
 
+const NOT_PAIRED = { type: "error", code: "not_paired" };
+const BAD_ANSWER = { type: "error", code: "bad_answer" };
+const active = new WeakMap();
+const discovering = new WeakMap();
+const loaded = new Map();
+let windowConnection;
+
+async function exchange(key, request, via, token) {
+  const text = { version: extensionVersion(), request };
+  if (token) text.window = token;
+  const sent = await seal(key, text);
+  return opened(key, sent, await via(sent.message));
+}
+
+/** Checks the identity associated with a key, with a request containing no secrets. */
+function statusMatches(candidate, reply) {
+  const id = reply.vault_id;
+  if (id === undefined) return candidate.vaultId === undefined;
+  return validVaultId(id) && (candidate.vaultId === undefined || candidate.vaultId === id);
+}
+
+async function discover(via, retry = true) {
+  const cached = active.get(via);
+  const candidates = await connections();
+  if (cached) candidates.sort((a, b) => Number(b.ref === cached.ref) - Number(a.ref === cached.ref));
+  for (const candidate of candidates) {
+    const reply = await exchange(candidate.key, { type: "status" }, via);
+    if (reply.code === "not_paired") continue;
+    if (reply.type !== "status") return { status: heard(reply) };
+    if (!statusMatches(candidate, reply)) return { status: BAD_ANSWER };
+    const found = await confirmConnection(candidate, reply.vault_id);
+    if (!found) return retry ? discover(via, false) : { status: NOT_PAIRED };
+    loaded.set(found.ref, found);
+    active.set(via, found);
+    return { connection: found.ref, status: heard(reply) };
+  }
+  return { status: NOT_PAIRED };
+}
+
+/** Finds the active vault with sealed status probes only, starting with the last key that answered. */
+export function selectConnection({ via = send } = {}) {
+  const finding = discovering.get(via);
+  if (finding) return finding;
+  const running = discover(via).then((selection) => {
+    if (!selection.connection) active.delete(via);
+    return selection;
+  }).finally(() => discovering.delete(via));
+  discovering.set(via, running);
+  return running;
+}
+
+/** A rejected or unfinished pairing may not change any of the vault's confirmed keys. */
+export async function confirmWaiting(ref) {
+  const waiting = await waitingConnection();
+  if (!waiting || waiting.ref !== ref) return NOT_PAIRED;
+  const reply = await exchange(waiting.key, { type: "status" }, send);
+  if (reply.type !== "status") return reply;
+  if (!statusMatches(waiting, reply)) return BAD_ANSWER;
+  const accepted = await confirmConnection(waiting, reply.vault_id, true);
+  if (!accepted) return NOT_PAIRED;
+  loaded.set(accepted.ref, accepted);
+  active.set(send, accepted);
+  return heard(reply);
+}
+
+/** Pins every request made by the popup to the connection it selected when it opened. */
+export function setWindowConnection(connection) {
+  windowConnection = connection ?? null;
+}
+
 /**
- * One sealed question to the desktop app, and its answer once opened (link.js `opened`: an
- * answer a program between the browser and the app changed or made up is `bad_answer`). A
- * refusal as "not paired" is tried once more with a fresh counter before it is believed: the
- * extension then really is unknown to the app (it was disconnected there, or another vault is
- * open), and the caller offers to connect again. An app older than sealed questions answers
- * "not understood" (`bad_request`): the window says to update it. One that accepts no
- * extension of this version answers `outdated_extension` (with the version it carries, which
- * update.js reloads into when this copy came from the app's folder): the window says to update
- * the extension.
- *
- * What is sealed is `{ version, request }` (crates/browser/src/protocol.rs `asked`).
+ * Sends an operation once with its own connection. If the app no longer accepts that key,
+ * fresh work can discover again. The refused operation is never sent to another vault.
  */
-export async function ask(request, { window: token = windowToken } = {}) {
-  const key = await loadKey();
-  if (!key) return { type: "error", code: "not_paired" };
-  // The extension's window names the token the app handed it once the person was verified
-  // there (popup/window.js); nothing else in the extension holds one.
-  const text = token ? { version: extensionVersion(), window: token, request } : { version: extensionVersion(), request };
-  let sent = await seal(key, text);
-  let reply = await opened(key, sent, await send(sent.message));
-  if (reply.code !== "not_paired") return heard(reply);
-  await new Promise((done) => setTimeout(done, 120));
-  sent = await seal(key, text);
-  return heard(await opened(key, sent, await send(sent.message)));
+export async function ask(request, { window: token = windowToken, via = send, connection = windowConnection } = {}) {
+  let selected;
+  if (connection !== undefined) {
+    if (!validVaultId(connection)) return NOT_PAIRED;
+    selected = loaded.get(connection) ?? (await connections()).find((one) => one.ref === connection);
+  } else {
+    if (request.type === "status") return (await selectConnection({ via })).status;
+    selected = active.get(via);
+    if (!selected) {
+      const found = await selectConnection({ via });
+      if (!found.connection) return found.status;
+      selected = loaded.get(found.connection);
+    }
+  }
+  if (!selected) return NOT_PAIRED;
+  const reply = await exchange(selected.key, request, via, token);
+  if (reply.code === "not_paired" && active.get(via)?.ref === selected.ref) active.delete(via);
+  if (request.type === "status" && reply.type === "status" && !statusMatches(selected, reply)) return BAD_ANSWER;
+  return heard(reply);
 }
 
 /** The token of the extension's window, in this window's memory only (popup/window.js). */
@@ -110,17 +178,31 @@ export async function vaultSaves() {
 // typed for them and the worker sends nothing to compare. Not said yet counts as on (the
 // app's default): the app then refuses to compare, and nothing is shown.
 
-/**
- * Whether the person said an AI agent or a program uses this browser (the extension's window,
- * agent.js): nothing is then drawn in pages. Kept in `chrome.storage.local`, until turned off.
- */
-export async function agentChosen() {
+let detectedAgent = false;
+
+export function updateDetectedAgent(active) {
+  if (detectedAgent === active) return false;
+  detectedAgent = active;
+  return true;
+}
+
+export function agentDetected() {
+  return detectedAgent;
+}
+
+/** Whether the person asked to keep agent mode on for this browser. */
+export async function manualAgentChosen() {
   try {
     const { vaultAgent: on = false } = await chrome.storage.local.get("vaultAgent");
     return on === true;
   } catch {
     return false;
   }
+}
+
+/** A fresh paired-session signal or the person's persistent choice. */
+export async function agentChosen() {
+  return detectedAgent || await manualAgentChosen();
 }
 
 /** Whether the app's warnings about other sites are on, as its last answer said. */

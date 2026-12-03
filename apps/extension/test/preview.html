@@ -82,7 +82,7 @@
         if (state === "not_running") return { type: "error", code: "not_running" };
         if (state === "outdated") return { type: "error", code: "outdated_extension", minimum: "0.4.8" };
         if (state === "pair_wait") return { type: "error", code: "not_paired" };
-        if (state === "locked" && request.type !== "generate") return { type: "error", code: "locked" };
+        if (state === "locked" && !["generate", "status"].includes(request.type)) return { type: "error", code: "locked" };
         switch (request.type) {
           case "status":
             return { type: "status", locked: false, name: state === "long_texts" ? "A vault with a name far too long for the footer" : "Personal" };
@@ -120,9 +120,10 @@
 
       const session = {};
       // Verified in this window already, except where the verifying itself is under review.
-      if (!state.startsWith("verify")) session.vaultWindow = { token: "ab".repeat(16), keep: 300 };
+      const connection = "ab".repeat(16);
+      if (!state.startsWith("verify")) session.vaultWindow = { token: "ab".repeat(16), keep: 300, connection };
       if (state === "offer") {
-        session.pendingSaves = { 1: { id: "offer-1", url: page, origin: "https://github.com", username: "new.user@example.com", password: "test", at: Date.now() } };
+        session.pendingSaves = { 1: { id: "offer-1", url: page, origin: "https://github.com", username: "new.user@example.com", password: "test", at: Date.now(), connection } };
       }
       const local = {};
       if (state === "update") local.extensionUpdate = { version: "0.5.0", manual: false };
@@ -168,7 +169,7 @@
               const listed = { origin: logins.origin, hello: true, check: "pin", items: logins.items };
               return state === "inline_passkeys" ? { ...listed, items: logins.items.slice(0, 1), passkeys } : listed;
             }
-            if (message.kind === "frame-suggest") return { password: "q7#Vm2-kTz9@pLw4Rx8n", bits: 129 };
+            if (message.kind === "frame-suggest") return { password: "q7#Vm2-kTz9@pLw4Rx8n", bits: 129, pick: "preview" };
             if (message.kind === "frame-save-info") {
               return state === "save_lookalike"
                 ? { id: "offer-1", origin: "https://g1thub.com", username: "octocat", lookalike: "github.com" }
@@ -247,9 +248,9 @@
         await link.dropKey();
         if (state !== "pair") {
           const key = await crypto.subtle.importKey("raw", new Uint8Array(32), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-          await link.saveKey(key);
+          if (state === "pair_wait") await link.startWaiting(key, "74At LSYM");
+          else await link.saveKey(key);
         }
-        if (state === "pair_wait") await link.startWaiting("74At LSYM");
         await import("../popup.js");
         const click = (selector) => document.querySelector(selector)?.click();
         const wait = (ms) => new Promise((done) => setTimeout(done, ms));

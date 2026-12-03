@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { keyDatabase } from "./keys.mjs";
 
 import { openRequest, sealed } from "./sealed.mjs";
 
@@ -12,32 +13,8 @@ import { openRequest, sealed } from "./sealed.mjs";
 const hmacKey = await crypto.subtle.importKey("raw", new Uint8Array(32), { name: "HMAC", hash: "SHA-256" }, false, [
   "sign",
 ]);
-const later = (work) => setTimeout(work, 0);
-let paired = true;
-globalThis.indexedDB = {
-  open() {
-    const opening = {};
-    later(() => {
-      opening.result = {
-        transaction: () => ({
-          objectStore: () => ({
-            get: () => {
-              const getting = {};
-              later(() => {
-                getting.result = paired ? hmacKey : undefined;
-                getting.onsuccess();
-              });
-              return getting;
-            },
-          }),
-        }),
-        close() {},
-      };
-      opening.onsuccess();
-    });
-    return opening;
-  },
-};
+const keys = new Map([["connection", hmacKey]]);
+globalThis.indexedDB = keyDatabase(keys);
 
 /** What the browser has loaded, what the app carries, and what reloading does. */
 const world = {
@@ -101,7 +78,7 @@ function start({ version = "0.4.7", offered = "0.4.8", folder = offered } = {}) 
   world.logins = { type: "logins", origin: "https://login.example", items: [], extension_version: offered };
   local = {};
   session = {};
-  paired = true;
+  keys.set("connection", hmacKey);
   return run();
 }
 
@@ -207,7 +184,7 @@ test("no answer to go by changes nothing", async () => {
   }
   // Not connected, or the app isn't running.
   let { checkForUpdate } = await start();
-  paired = false;
+  keys.delete("connection");
   assert.equal(await checkForUpdate(), "unknown");
   assert.equal(world.asked, 0, "nothing is asked without a connection");
   ({ checkForUpdate } = await start());

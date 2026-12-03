@@ -237,7 +237,7 @@ async function showLogins() {
     row.addEventListener("click", async (event) => {
       if (!genuine(event)) return;
       for (const other of rows) other.disabled = true;
-      await say({ kind: "frame-passkey", id: entry.id, credential: entry.credential });
+      await say({ kind: "frame-passkey", id: entry.id, credential: entry.credential, offer: passkeys.offer });
     });
     rows.push(row);
   }
@@ -263,7 +263,7 @@ async function showLogins() {
     row.addEventListener("click", async (event) => {
       if (!genuine(event)) return;
       for (const other of rows) other.disabled = true;
-      await say({ kind: codes ? "frame-code" : "frame-fill", id: entry.id, offer });
+      await say({ kind: codes ? "frame-code" : "frame-fill", id: entry.id, offer, connection: listed.connection });
     });
     rows.push(row);
   }
@@ -343,7 +343,8 @@ async function showIdentities() {
     row.addEventListener("click", async (event) => {
       if (!genuine(event)) return;
       for (const other of rows) other.disabled = true;
-      await say(personal ? {kind: "frame-personal-fill", offer, group: mode, id: entry.id} : { kind: "frame-identity", id: entry.id });
+      const picked = personal ? { kind: "frame-personal-fill", offer, group: mode } : { kind: "frame-identity" };
+      await say({ ...picked, id: entry.id, connection: listed.connection });
     });
     return row;
   });
@@ -379,9 +380,9 @@ async function showCards() {
     row.addEventListener("click", async (event) => {
       if (!genuine(event)) return;
       for (const other of rows) other.disabled = true;
-      const outcome = await say({ kind: "frame-card", id: entry.id });
+      const outcome = await say({ kind: "frame-card", id: entry.id, connection: listed.connection });
       for (const other of rows) other.disabled = false;
-      if (outcome?.waiting?.length) askApproval(outcome);
+      if (outcome?.waiting?.length) askApproval(outcome, listed.connection);
     });
     return row;
   });
@@ -394,7 +395,7 @@ async function showCards() {
  * this site and that one (Settings → Browser extension → Site rules), and the card is filled
  * again. The same click check as every click here.
  */
-function askApproval(outcome) {
+function askApproval(outcome, connection) {
   const site = outcome.waiting[0];
   $("card-approve").hidden = false;
   $("card-approve-text").textContent = t(outcome.done ? "cardFramePartly" : "cardFrameAsk", site);
@@ -407,8 +408,8 @@ function askApproval(outcome) {
   yes.onclick = async (event) => {
     if (!genuine(event)) return;
     yes.disabled = true;
-    const again = await say({ kind: "frame-card-approve", site });
-    if (again?.waiting?.length && !again.done) return askApproval(again);
+    const again = await say({ kind: "frame-card-approve", site, connection });
+    if (again?.waiting?.length && !again.done) return askApproval(again, connection);
     if (!again?.done) {
       $("card-approve-text").textContent = t("cardFrameFailed");
       yes.hidden = true;
@@ -426,9 +427,11 @@ async function showNew() {
   $("new").hidden = false;
   $("new-title").textContent = t("suggestTitle");
   $("new-again-text").textContent = t("suggestAnother");
+  let pick;
   const draw = async () => {
     const made = await say({ kind: "frame-suggest" });
     if (!made?.password) return say({ kind: "frame-dismiss", which });
+    pick = made.pick;
     $("new-password").textContent = made.password;
     $("new-use").title = t("suggestNote", String(made.password.length));
     fit();
@@ -437,7 +440,7 @@ async function showNew() {
   $("new-use").onclick = async (event) => {
     if (!genuine(event)) return;
     $("new-use").disabled = true;
-    await say({ kind: "frame-use-password" });
+    await say({ kind: "frame-use-password", pick });
   };
   await draw();
 }

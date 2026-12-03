@@ -10,11 +10,14 @@ not in a store yet). Test with a test vault.
 
 ## What it does
 
-- **Connect once.** The first time you open it, it offers *Connect* and shows an
+- **Connect to each vault.** The first time you open it for a vault, it offers *Connect* and shows an
   eight-character code. The app comes forward with the same code: if the two match, type your
   master password there (in the app, never in the browser).
   The extension then holds a connection key (never a password), agreed with the app without
-  sending it, and seals every request with it; the app seals its answers the same way.
+  sending it, and seals every request with it. The app seals its answers the same way. After
+  you switch vaults in the app, reopen the extension to use the active vault's connection.
+  Each browser profile connects separately. You can revoke one profile's access to the active
+  vault under **Settings → Browser extension**.
 - **Under a sign-in field**, a small card with an arrow pointing at the field lists the
   usernames saved for that exact site (same scheme, host and port; https only), with the
   site's icon and the password as dots. Pick one and it is filled; *Manage passwords…* opens
@@ -114,9 +117,12 @@ not in a store yet). Test with a test vault.
   Nothing is deleted or renamed by itself. The browser's own handler is told too, where it has
   one.
 - **Works with the vault locked** (the app must be running, the window may be closed to the
-  notification area): logins are listed and each fill asks for Windows Hello. Turn it on or
-  off in the app: Settings → Browser extension → Fill with Windows Hello while the vault is
-  locked. It needs Windows Hello on in Settings → Item lock.
+  notification area, and the vault opened once since the app started): logins are listed and
+  each fill asks for Windows Hello. What the app fills from stays in its memory, never on
+  disk, until the master password session ends, Windows sleeps or the app closes. Turn it on
+  or off in the app: Settings → Browser extension → Fill with Windows Hello while the vault is
+  locked. It needs Windows Hello on this computer (to unlock the vault, or for the item lock;
+  logins behind the item lock fill only with the item lock's own Windows Hello).
 - Generated passwords you used are listed in the app's Generator page (encrypted with the
   vault on this computer, behind the item lock), with *Clear history*.
 - **Warnings about the wrong site** (in Firefox, which draws nothing in pages: a **!** on the
@@ -144,7 +150,8 @@ not in a store yet). Test with a test vault.
   button marks a login waiting to be saved (**1**) or a warning (**!**), and Vault's passkey
   window still answers a site's request. It happens by itself when the browser says a program
   drives it (`navigator.webdriver`: WebDriver, a headless browser, Chrome started for
-  automation), and when you turn on *An AI agent or a program is using this browser* in the
+  automation), when the paired app has an approved MCP session, or when you turn on
+  *Keep agent mode on for this browser* in the
   extension's Settings (kept until you turn it off). Cards already on screen go at once.
 
 ## How it stays safe
@@ -241,6 +248,22 @@ not in a store yet). Test with a test vault.
   until it is read it counts as on. `navigator.webdriver` is read in the extension's isolated
   world, which a page's scripts can't change; an agent can hide it, and no other standard sign
   of an agent exists, so the setting is there for those.
+- **An agent's sign-ins** (`agent-jobs.js`): an agent asks the desktop app through `vault-mcp`,
+  and the person approves each sign-in there. While the setting above is on, the worker asks
+  the app every second (every five while no agent is connected) over one native port, which
+  keeps the worker running; an approved fill comes with its origin and the tab the agent
+  named. The worker finds the tab among the browser's own (on that origin only; with several
+  and none named, nothing), asks for the login with the tab's address (given once, for that
+  origin only), and fills and submits a form only if its action and submit overrides use that
+  exact HTTPS origin. The person submits fields outside a form. The extension clears what it
+  filled after submission, or at once if the page turns the password field
+  into text. The app hears how it went, by name; nothing is drawn in the page.
+  With the MCP add-on enabled, the worker forwards submitted login forms to the paired,
+  unlocked Vault in agent mode. The desktop stores eligible offers in its encrypted local
+  queue and reviews them from its bell. `vault_review_save` can open this list or apply a
+  matching offer with separate master-password consent for the current MCP connection.
+  A `vault_generate_password` job fills marked new-password fields after desktop approval
+  and leaves form submission to the person.
 - **Versions:** the extension names its version (its manifest's) when it connects and inside
   every sealed request; the app answers only one of the version it accepts or later
   (`MIN_EXTENSION_VERSION`, `crates/browser/src/protocol.rs`). An older one hears
@@ -426,6 +449,7 @@ What differs in Firefox:
 | `kit.js` | Content script in every https document, frames too, at `document_start`: the emergency kit's keys refused in pages |
 | `agent.js` | Whether an AI agent or a program drives the browser (`navigator.webdriver`, or the person's setting): loaded before `passkeys.js`, `content.js` and `inline.js`, which then show nothing in pages |
 | `inline.html`, `inline.css`, `inline.js` | The frame under a field (logins, the site's passkeys, or a new password), the save offer, and the warnings (a lookalike page, another site's password pasted or sent, a key of the kit) |
+| `agent-jobs.js` | Detects approved MCP sessions from the paired app, claims a waiting job only after finding its tab, and fills the approved HTTPS origin. The worker clears its own fields when the session ends. |
 | `background.js` | The worker between the content script, the frame and the app |
 | `window-worker.js` | The worker's side of opening the window: asks the app, keeps the token for the window opened next, ends a one-use token when its window closes |
 | `passkeys-page.js` | In the page's own world: stands in front of `navigator.credentials` for passkeys |
@@ -434,7 +458,7 @@ What differs in Firefox:
 | `passkey.html`, `passkey.css`, `passkey.js` | The passkey window: the site, its passkeys or the one to make, the item lock's check |
 | `app.js` | Native messaging calls, and the login waiting to be saved |
 | `update.js` | Keeps the extension as new as the app: reloads itself from the app's folder when the app carries a newer version, or says to update it by hand |
-| `link.js` | The connection key (agreed with the app by ECDH, kept as a non-extractable browser key), each request sealed with it, and each answer opened, sealed by the app to its request |
+| `link.js` | The non-extractable key for each vault, a separate pending key, and the sealing of each request and answer |
 | `fill.js` | The function that types a login into the page (top frame, same origin) |
 | `card-fill.js` | The payment fields of a document, and the function that types a card into them (each document it may: its origin checked there) |
 | `address-fill.js` | The function that types an identity into the page's own address fields (top document, same origin) |
@@ -443,7 +467,7 @@ What differs in Firefox:
 | `generator.js` | Reads a field's password rules for the app's generator |
 | `tokens.css` | Colours and shared pieces (the desktop app's tokens) |
 | `_locales/en/messages.json`, `_locales/pt_BR/messages.json` | Every text shown, in English and Brazilian Portuguese (a test keeps the second complete) |
-| `test/*.test.mjs` | Tests: `node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs apps/extension/test/popup.test.mjs apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs` |
+| `test/*.test.mjs` | Tests: `node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs apps/extension/test/popup.test.mjs apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs apps/extension/test/agent-jobs.test.mjs` |
 | `test/preview.html`, `test/preview-app.js` | Visual review of the window and the frames with fixed test data (a stand-in for the app through an import map) |
 | `test/pages/clickjacking.html` | Manual test page that tries to steal a fill |
 

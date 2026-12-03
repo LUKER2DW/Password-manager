@@ -537,10 +537,13 @@
     "message": "Quando um site cria ou pede uma chave de acesso, o Vault oferece a sua: numa janela própria, ou sob o campo de login quando o site sugere chaves de acesso ali. Escolha “Usar outro dispositivo” na janela para um celular ou uma chave de segurança. Desativado, o navegador cuida das chaves de acesso como antes."
   },
   "prefsAgent": {
-    "message": "Um agente de IA ou um programa está usando este navegador"
+    "message": "Manter o modo agente ligado neste navegador"
   },
   "prefsAgentHint": {
-    "message": "Ativado, o Vault não mostra nada nas páginas: nenhuma lista sob campos de login, nenhuma oferta de salvar ali, nenhuma chave de acesso nas sugestões de um campo. Preencha, salve e copie por esta janela, que pede o de sempre. O que uma página contém está ao alcance de um agente, e uma página pode esconder instruções para ele. O Vault faz isso sozinho quando o navegador diz que um programa o controla."
+    "message": "O Vault ativa o modo agente enquanto o aplicativo pareado tem uma sessão MCP aprovada. Marque esta opção para manter o modo ligado entre sessões. Nesse modo, o Vault oculta seus cartões e sugestões nas páginas."
+  },
+  "prefsAgentMcp": {
+    "message": "O modo agente está ativo para a sessão MCP conectada ao Vault."
   },
   "prefsAgentAutomated": {
     "message": "Este navegador diz que um programa o está controlando: o Vault não mostra nada nas páginas, seja o que for que esta caixa diga."

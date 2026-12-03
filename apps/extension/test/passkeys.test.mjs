@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { keyDatabase } from "./keys.mjs";
 import vm from "node:vm";
 
 import { openRequest, sealed } from "./sealed.mjs";
@@ -315,32 +316,8 @@ const MESSAGES = JSON.parse(readFileSync(new URL("../_locales/en/messages.json",
 const hmacKey = await crypto.subtle.importKey("raw", new Uint8Array(32), { name: "HMAC", hash: "SHA-256" }, false, [
   "sign",
 ]);
-const soon = (work) => setTimeout(work, 0);
-// The connection key in IndexedDB (link.js), here a test key.
-globalThis.indexedDB = {
-  open() {
-    const opening = {};
-    soon(() => {
-      opening.result = {
-        transaction: () => ({
-          objectStore: () => ({
-            get: () => {
-              const getting = {};
-              soon(() => {
-                getting.result = hmacKey;
-                getting.onsuccess();
-              });
-              return getting;
-            },
-          }),
-        }),
-        close() {},
-      };
-      opening.onsuccess();
-    });
-    return opening;
-  },
-};
+const keys = new Map([["connection", hmacKey]]);
+globalThis.indexedDB = keyDatabase(keys);
 
 const browser = {
   tabs: new Map(),
@@ -361,6 +338,7 @@ globalThis.chrome = {
     // to the request as the app does.
     sendNativeMessage: async (_host, envelope) => {
       const request = openRequest(envelope);
+      if (request.type === "status") return sealed(envelope, { type: "status", name: "Test vault" });
       browser.asked.push(request);
       const answer = browser.answers[request.type];
       return sealed(envelope, typeof answer === "function" ? await answer(request) : (answer ?? { type: "error", code: "bad_request" }));
@@ -413,6 +391,8 @@ globalThis.chrome = {
 };
 
 const worker = await import("../passkey-worker.js");
+const { selectConnection } = await import("../app.js");
+const { connection } = await selectConnection();
 
 /** Waits (a few hundred turns at most) until `check()` holds. */
 async function until(check, what = "it") {
@@ -474,9 +454,10 @@ function load(tabId, url, { restarted = false, vouches = true, documentOrigin, w
       runtime: {
         // To the background worker, a moment later, as the browser relays it.
         sendMessage: async (message) => {
+          if (message.kind === "agent-mode-status") return { active: false };
           await new Promise((done) => setImmediate(done));
           const tab = await chrome.tabs.get(tabId);
-          if (message.kind === "passkey" && restarted && message.request.conditional) return { waits: true };
+          if (message.kind === "passkey" && restarted && message.request.conditional) return { waits: true, connection };
           if (message.kind === "passkey") {
             return worker.passkeyFromPage(tab, String(message.id), message.request, documentId);
           }
@@ -936,7 +917,7 @@ test("a worker stopped meanwhile hears the request again from the page; only a p
   await until(() => tab.doc.waiting(), "the request waits in the page");
   assert.equal(worker.passkeySuggestions(await tab.now()), undefined, "the worker knows nothing of it");
   // A request the page doesn't hold, told by someone else: listed, but never signed.
-  const made = { id: "made-up", request: SUGGEST };
+  const made = { id: "made-up", request: SUGGEST, connection };
   assert.equal(await worker.passkeysForField(await tab.now(), tab.doc.documentId, made), 1);
   assert.deepEqual(await worker.passkeyFromFrame(await tab.now(), PICK), { done: false });
   assert.ok(!madeAny(), "nothing signed for a request no page waits for");

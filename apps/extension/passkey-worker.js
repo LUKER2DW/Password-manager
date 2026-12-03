@@ -28,7 +28,8 @@
 // the app not running, no passkey for the site; for a field's suggestions, a locked vault
 // too), the page is told to use the browser's own handler, as if Vault weren't there.
 
-import { ask, originOf } from "./app.js";
+import { ask, originOf, selectConnection } from "./app.js";
+import { validVaultId } from "./link.js";
 import { signalRequest } from "./signals.js";
 
 const PAGE = chrome.runtime.getURL("passkey.html");
@@ -92,13 +93,13 @@ export function cleaned(request) {
  * whether the page may make one there), or that the vault is locked. `answer` when the page
  * goes on without asking anyone.
  */
-async function look(asked, url) {
+async function look(asked, url, connection) {
   const listed = await ask({
     type: "passkeys",
     url,
     rp_id: asked.rpId,
     allow: asked.kind === "get" ? asked.allow : [],
-  });
+  }, { connection });
   if (listed.type === "passkeys") {
     if (asked.kind === "get" && listed.items.length === 0) return { answer: { fallback: true } };
     return { listed };
@@ -168,7 +169,11 @@ export async function passkeyFromPage(tab, id, request, documentId) {
 
 /** Asks the app what it has for the request, then opens the window (or answers at once). */
 async function prepare(tab, token, wait) {
-  const state = await look(wait.asked, wait.url);
+  const { connection } = await selectConnection();
+  if (asking.get(token) !== wait) return;
+  if (!connection) return finish(token, { fallback: true });
+  wait.connection = connection;
+  const state = await look(wait.asked, wait.url, connection);
   // Cancelled, navigated away, closed or turned off meanwhile: the page has its answer.
   if (asking.get(token) !== wait) return;
   if (state.answer) {
@@ -191,7 +196,7 @@ async function prepare(tab, token, wait) {
 function waitsInDocument(wait) {
   const respond = wait.resolve;
   wait.resolve = (answer) => deliver(wait, answer);
-  respond({ waits: true });
+  respond({ waits: true, connection: wait.connection });
 }
 
 function deliver(wait, answer) {
@@ -224,7 +229,7 @@ function endSuggestions(tabId, which) {
  */
 export async function passkeysForField(tab, documentId, waiting) {
   endSuggestions(tab.id, (wait) => !wait.working && wait.documentId !== documentId);
-  if (!waiting || typeof waiting !== "object" || typeof waiting.id !== "string" || waiting.id.length > 64) return 0;
+  if (!waiting || typeof waiting.id !== "string" || waiting.id.length > 64 || !validVaultId(waiting.connection)) return 0;
   if (typeof documentId !== "string" || !documentId || !(await vaultPasskeys())) return 0;
   let [token, wait] = suggestionsOf(tab.id).find(([, one]) => one.documentId === documentId && one.id === waiting.id) ?? [];
   if (!wait) {
@@ -237,6 +242,7 @@ export async function passkeysForField(tab, documentId, waiting) {
     token = crypto.randomUUID();
     wait = {
       id: waiting.id,
+      connection: waiting.connection,
       asked,
       url,
       origin: originOf(url),
@@ -251,8 +257,9 @@ export async function passkeysForField(tab, documentId, waiting) {
     wait.resolve = (answer) => deliver(wait, answer);
     asking.set(token, wait);
   }
+  if (wait.connection !== waiting.connection) return 0;
   if (wait.working) return wait.state?.listed?.items.length ?? 0;
-  const listed = await ask({ type: "passkeys", url: wait.url, rp_id: wait.asked.rpId, allow: wait.asked.allow });
+  const listed = await ask({ type: "passkeys", url: wait.url, rp_id: wait.asked.rpId, allow: wait.asked.allow }, { connection: wait.connection });
   if (asking.get(token) !== wait) return 0;
   wait.state = listed.type === "passkeys" ? { listed } : {};
   return wait.state.listed?.items.length ?? 0;
@@ -263,10 +270,11 @@ export async function passkeysForField(tab, documentId, waiting) {
  * suggestions that waits in `tab`: who they are for, never a key. `undefined` when none.
  */
 export function passkeySuggestions(tab) {
-  const [, wait] = suggestionsOf(tab.id)[0] ?? [];
+  const [offer, wait] = suggestionsOf(tab.id)[0] ?? [];
   const listed = wait?.state?.listed;
   if (!listed?.items.length || originOf(tab.url) !== wait.origin) return undefined;
   return {
+    offer,
     origin: listed.origin,
     site: listed.rp_id,
     check: listed.check,
@@ -486,7 +494,7 @@ async function work(token, wait, request) {
   try {
     refusal = await unwanted(wait, true);
     if (!refusal) {
-      reply = await ask(request);
+      reply = await ask(request, { connection: wait.connection });
       if (reply.type === "assertion" || reply.type === "attestation") {
         refusal = reply.origin === wait.origin ? await unwanted(wait, false) : { error: "NotAllowedError" };
       }
@@ -552,7 +560,7 @@ export async function passkeyFromWindow(message, sender) {
       return {};
     case "passkey-retry": {
       // Asked as for any window: a vault still locked says so there.
-      const state = await look({ ...wait.asked, conditional: false }, wait.url);
+      const state = await look({ ...wait.asked, conditional: false }, wait.url, wait.connection);
       if (state.answer) {
         // A field's suggestions go on waiting (with nothing to list now, the frame shows none).
         if (wait.asked.conditional) closeWindow(wait);

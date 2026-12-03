@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fillCode, fillLogin } from "../fill.js";
+import { fillChange, fillCode, fillLogin } from "../fill.js";
 
 class Event {
   constructor(type) {
@@ -28,7 +28,7 @@ class Element {
 /** A form; `action` is its attribute as written in the page. */
 function form(action = null) {
   const made = new Element("FORM");
-  made.attributes = { action };
+  made.attributes = { action, method: "post" };
   return made;
 }
 
@@ -513,4 +513,110 @@ test("the first step of two in several forms, none focused: nothing is guessed",
     fields.map((input) => input.value),
     ["", "octocat"],
   );
+});
+
+test("a change of password: the current one in its field, the new one twice", () => {
+  const change = form();
+  const [search, current, fresh, again] = page([
+    { name: "q" },
+    { type: "password", autocomplete: "current-password", form: change },
+    { type: "password", autocomplete: "new-password", form: change },
+    { type: "password", name: "confirm_password", form: change },
+  ]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-1"), "both");
+  assert.deepEqual([search.value, current.value, fresh.value, again.value], ["", "old-test", "new-test", "new-test"]);
+  assert.equal(globalThis.VaultAgentFill.job, "job-1");
+  assert.equal(globalThis.VaultAgentFill.fields.length, 3);
+});
+
+test("an approved generated password goes only into marked new-password fields", () => {
+  const signup = form();
+  const [existing, fresh, again] = page([
+    { type: "password", autocomplete: "current-password", form: signup },
+    { type: "password", autocomplete: "new-password", form: signup },
+    { type: "password", autocomplete: "new-password", form: signup },
+  ]);
+  existing.value = "already-entered";
+  assert.equal(fillChange("https://github.com", "", "approved-fixture", "generate-1", "", true), "new_only");
+  assert.equal(existing.value, "already-entered");
+  assert.equal(fresh.value, "approved-fixture");
+  assert.equal(again.value, "approved-fixture");
+  assert.deepEqual(globalThis.VaultAgentFill.fields, [fresh, again]);
+});
+
+test("a change form that asks for the username again gets the login's, never over the page's", () => {
+  const change = form();
+  let [search, user, current, fresh, again] = page([
+    { name: "q" },
+    { name: "username", autocomplete: "username", form: change },
+    { type: "password", autocomplete: "current-password", form: change },
+    { type: "password", autocomplete: "new-password", form: change },
+    { type: "password", name: "confirm-password", form: change },
+  ]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-u1", "octocat"), "both");
+  assert.deepEqual(
+    [search.value, user.value, current.value, fresh.value, again.value],
+    ["", "octocat", "old-test", "new-test", "new-test"],
+  );
+  assert.equal(globalThis.VaultAgentFill.fields.length, 4);
+  // A different account in the form blocks the whole rotation.
+  [user, current, fresh] = page([
+    { name: "username", autocomplete: "username", form: change },
+    { type: "password", autocomplete: "current-password", form: change },
+    { type: "password", autocomplete: "new-password", form: change },
+  ]);
+  user.value = "someone-else";
+  user.readOnly = true;
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-u2", "octocat"), "wrong_account");
+  assert.equal(current.value, "");
+  assert.equal(fresh.value, "");
+  assert.equal(user.value, "someone-else");
+  user.value = "octocat";
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-u2", "octocat"), "both");
+  assert.equal(user.value, "octocat");
+  [user] = page([
+    { name: "username", form: change },
+    { type: "password", autocomplete: "current-password", form: change },
+    { type: "password", autocomplete: "new-password", form: change },
+  ]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-u3"), "both");
+  assert.equal(user.value, "");
+});
+
+test("a change form's fields are told apart by their names, else by their order", () => {
+  // Three unmarked fields: current, new, confirmation.
+  let fields = page([{ type: "password" }, { type: "password" }, { type: "password" }]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-2"), "both");
+  assert.deepEqual(fields.map((el) => el.value), ["old-test", "new-test", "new-test"]);
+  // Two, one marked new: the other is the current one.
+  fields = page([{ type: "password", name: "pass" }, { type: "password", name: "new_pass" }]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-3"), "both");
+  assert.deepEqual(fields.map((el) => el.value), ["old-test", "new-test"]);
+  // A site that doesn't ask for the current one.
+  fields = page([{ type: "password", autocomplete: "new-password" }, { type: "password", name: "repeat" }]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-4"), "new_only");
+  assert.deepEqual(fields.map((el) => el.value), ["new-test", "new-test"]);
+});
+
+test("a change types nothing where it doesn't fit or isn't the site's", () => {
+  let fields = page([{ type: "password", autocomplete: "current-password" }, { type: "password", autocomplete: "new-password", maxLength: 8 }]);
+  assert.equal(fillChange("https://github.com", "old-test", "a-longer-new-test", "job-5"), "password_rules");
+  assert.ok(fields.every((el) => el.value === ""));
+  fields = page([{ type: "password" }, { type: "password" }], { origin: "https://github.com.evil.example" });
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-6"), "wrong_page");
+  assert.ok(fields.every((el) => el.value === ""));
+  assert.equal((page([{ name: "q" }]), fillChange("https://github.com", "old-test", "new-test", "job-7")), "no_change_form");
+  const elsewhere = form("https://evil.example/change");
+  fields = page([
+    { type: "password", autocomplete: "current-password", form: elsewhere },
+    { type: "password", autocomplete: "new-password", form: elsewhere },
+  ]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-8"), "insecure_form");
+  assert.ok(fields.every((el) => el.value === ""));
+  // Two change forms, none focused: nothing guessed.
+  fields = page([
+    { type: "password", autocomplete: "new-password", form: form() },
+    { type: "password", autocomplete: "new-password", form: form() },
+  ]);
+  assert.equal(fillChange("https://github.com", "old-test", "new-test", "job-9"), "no_change_form");
 });

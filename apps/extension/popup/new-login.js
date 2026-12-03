@@ -8,6 +8,8 @@ import { $, explainRefusal, eye, siteName, t, toast, view } from "./ui.js";
 
 /** `generated`: a password the generator made (`{ id, password }`), to start with. */
 export function showNewLogin(generated) {
+  const connection = here.connection ?? null;
+  if (generated?.connection !== connection) generated = undefined;
   view("new-login", "foot");
   $("new-title").textContent = t("newLoginTitle");
   $("new-back-text").textContent = t("backButton");
@@ -41,7 +43,7 @@ export function showNewLogin(generated) {
     eye($("new-show"), pass.type === "text");
   };
   $("new-generate").onclick = async () => {
-    const made = await generate(await currentRequest());
+    const made = await generate(await currentRequest(), connection);
     if (made.error) return;
     kept = made;
     pass.value = made.password;
@@ -69,7 +71,7 @@ export function showNewLogin(generated) {
       username: $("new-user").value.trim(),
       password: pass.value,
     };
-    const reply = await guarded(entry, listing, request, t("saveYes"), () => showNewLogin(kept));
+    const reply = await guarded(entry, listing, request, t("saveYes"), () => showNewLogin(kept), connection);
     $("new-save").disabled = false;
     if (!reply) return;
     if (reply.type !== "saved") return explainRefusal(reply, listing);
@@ -77,7 +79,7 @@ export function showNewLogin(generated) {
       $("new-error").textContent = t("newExists");
       return;
     }
-    if (kept && kept.password === request.password) await ask({ type: "keep", id: kept.id });
+    if (kept && kept.password === request.password) await ask({ type: "keep", id: kept.id }, { connection });
     pass.value = "";
     toast(t(reply.queued ? "savedQueued" : "savedToast"));
     await routes.reload();

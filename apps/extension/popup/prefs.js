@@ -33,7 +33,10 @@ export async function showPrefs() {
   });
   agent.onchange = () => chrome.storage.local.set({ vaultAgent: agent.checked });
   // The browser's own word that a program drives it counts whatever the box says.
-  $("prefs-agent-state").textContent = globalThis.navigator?.webdriver === true ? t("prefsAgentAutomated") : "";
+  const detection = await chrome.runtime.sendMessage({ kind: "agent-mode-status" }).catch(() => undefined);
+  $("prefs-agent-state").textContent = detection?.active
+    ? t("prefsAgentMcp")
+    : globalThis.navigator?.webdriver === true ? t("prefsAgentAutomated") : "";
   const box = $("prefs-saving");
   const state = $("prefs-saving-state");
   const saving = chrome.privacy.services.passwordSavingEnabled;

@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { keyDatabase } from "./keys.mjs";
 import vm from "node:vm";
 
 import { openRequest, openText, sealed, versionOf } from "./sealed.mjs";
@@ -14,31 +15,8 @@ import { openRequest, openText, sealed, versionOf } from "./sealed.mjs";
 const hmacKey = await crypto.subtle.importKey("raw", new Uint8Array(32), { name: "HMAC", hash: "SHA-256" }, false, [
   "sign",
 ]);
-const later = (work) => setTimeout(work, 0);
-globalThis.indexedDB = {
-  open() {
-    const opening = {};
-    later(() => {
-      opening.result = {
-        transaction: () => ({
-          objectStore: () => ({
-            get: () => {
-              const getting = {};
-              later(() => {
-                getting.result = hmacKey;
-                getting.onsuccess();
-              });
-              return getting;
-            },
-          }),
-        }),
-        close() {},
-      };
-      opening.onsuccess();
-    });
-    return opening;
-  },
-};
+const keys = new Map([["connection", hmacKey]]);
+globalThis.indexedDB = keyDatabase(keys);
 
 const tabs = new Map();
 const scripted = [];
@@ -57,6 +35,7 @@ let onMessage;
 let onConnect;
 const windows = [];
 const ignored = { addListener() {} };
+let writeWarnings;
 
 globalThis.chrome = {
   runtime: {
@@ -74,6 +53,7 @@ globalThis.chrome = {
     // request as the app does.
     sendNativeMessage: async (_host, envelope) => {
       const request = openRequest(envelope);
+      if (request.type === "status") return sealed(envelope, answers.status ?? { type: "status", name: "Test vault" });
       versions.push(versionOf(envelope));
       windows.push(openText(envelope).window);
       asked.push(request);
@@ -102,6 +82,7 @@ globalThis.chrome = {
     local: {
       get: async (key) => ({ [key]: local[key] }),
       set: async (values) => {
+        if (values.vaultWarns === false && writeWarnings) await writeWarnings;
         const changes = {};
         for (const [key, value] of Object.entries(values)) {
           changes[key] = { oldValue: local[key], newValue: value };
@@ -128,14 +109,16 @@ globalThis.chrome = {
 };
 
 const { isFrameUrl } = await import("../background.js");
+const { selectConnection } = await import("../app.js");
+const { connection } = await selectConnection();
 
 const ORIGIN = "https://login.example";
 let nextTab = 1;
 
 /** A tab on the sign-in page; messages from its page and from the extension's frame in it. */
-function tab() {
+function tab(path = "/sign-in") {
   const id = nextTab++;
-  tabs.set(id, { id, url: `${ORIGIN}/sign-in` });
+  tabs.set(id, { id, url: `${ORIGIN}${path}` });
   const send = (message, sender) =>
     new Promise((resolve) => {
       onMessage(message, { id: "vault-extension", tab: tabs.get(id), ...sender }, resolve);
@@ -145,7 +128,7 @@ function tab() {
     page: (message) => send(message, { frameId: 0, url: tabs.get(id).url, documentId: `doc-${id}` }),
     /** The same address, in a document the site sandboxed: the browser gives its origin as "null". */
     sandboxed: (message) => send(message, { frameId: 0, url: tabs.get(id).url, documentId: `doc-${id}`, origin: "null" }),
-    frame: (message) => send(message, { frameId: 7, url: chrome.runtime.getURL("inline.html#logins|normal|x") }),
+    frame: (message) => send({ connection, ...message }, { frameId: 7, url: chrome.runtime.getURL("inline.html#logins|normal|x") }),
     /** A document in a frame of the page (an advert, a widget), one the site may have sandboxed. */
     sub: (message) => send(message, { frameId: 3, url: "https://widget.example/frame", documentId: `sub-${id}`, origin: "null" }),
   };
@@ -254,6 +237,30 @@ test("Save acts on the offer the card shows, never on a newer one", async () => 
   assert.equal(save.password, "second-pw");
 });
 
+test("agent mode forwards a submitted login to Vault and leaves no tab offer", async () => {
+  const t = tab();
+  local.vaultAgent = true;
+  try {
+    answers = { status: { type: "status", desktop_save_review: true }, stage_agent_save: { type: "staged" } };
+    asked.length = 0;
+    told.length = 0;
+    await t.page({ kind: "submitted", username: "agent-fixture", password: "queued-fixture-secret" });
+    const request = asked.find(({ type }) => type === "stage_agent_save");
+    assert.match(request.offer, /^[a-f0-9]{32}$/);
+    assert.equal(request.tab, t.id);
+    assert.equal(request.url, `${ORIGIN}/sign-in`);
+    assert.equal(request.username, "agent-fixture");
+    assert.equal(session.pendingSaves?.[t.id], undefined);
+    assert.ok(!told.some(({ message }) => message.kind === "offer-save"));
+    answers.status.desktop_save_review = false;
+    asked.length = 0;
+    await t.page({ kind: "submitted", username: "agent-fixture", password: "queued-fixture-secret" });
+    assert.ok(!asked.some(({ type }) => type === "stage_agent_save" || type === "save"));
+  } finally {
+    delete local.vaultAgent;
+  }
+});
+
 test("a save the app could not write is not done, and can be tried again", async () => {
   answers = { logins: LOGINS, save: { type: "error", code: "not_saved" } };
   const t = tab();
@@ -304,6 +311,26 @@ test("with saving left to the browser, nothing typed is kept or offered; compare
     await t.page({ kind: "submitted", username: "", password: "pw-after" });
     assert.equal((await t.frame({ kind: "frame-save-info" })).username, "");
   } finally {
+    await chrome.storage.local.set({ vaultSaves: true, vaultWarns: true });
+  }
+});
+
+test("a fresh status that turns warnings off takes effect before browser storage catches up", async () => {
+  answers = { status: { type: "status", warns: false } };
+  await chrome.storage.local.set({ vaultSaves: false, vaultWarns: true });
+  let release;
+  writeWarnings = new Promise((resolve) => { release = resolve; });
+  try {
+    const t = tab("/warnings-off");
+    asked.length = 0;
+    await t.page({ kind: "submitted", username: "me", password: "test-typed" });
+    await t.page({ kind: "pasted", password: "test-pasted" });
+    assert.equal(local.vaultWarns, true, "the storage write is still pending");
+    assert.deepEqual(asked.filter(({ url }) => url === `${ORIGIN}/warnings-off`), [], "the status prevents sending either password");
+  } finally {
+    release();
+    writeWarnings = undefined;
+    await settle();
     await chrome.storage.local.set({ vaultSaves: true, vaultWarns: true });
   }
 });
@@ -458,7 +485,7 @@ const AGENT_SCRIPT = readFileSync(new URL("../agent.js", import.meta.url), "utf8
  * inline.js as the save card, with the worker's replies from `replies` (by message kind).
  * `webdriver`: the browser says a program drives it; `agent`: the person said so (agent.js).
  */
-async function saveCard(replies, { webdriver = false, agent = false } = {}) {
+async function saveCard(replies, { webdriver = false, agent = false, detected = false } = {}) {
   const elements = new Map();
   const element = () => ({
     hidden: false,
@@ -508,8 +535,11 @@ async function saveCard(replies, { webdriver = false, agent = false } = {}) {
         onChanged: { addListener() {} },
       },
       runtime: {
+        id: "vault-extension",
         getURL: (path) => `chrome-extension://vault-extension/${path}`,
+        onMessage: { addListener() {} },
         sendMessage: async (message) => {
+          if (message.kind === "agent-mode-status") return { active: detected };
           sent.push(message);
           const reply = replies[message.kind];
           return typeof reply === "function" ? reply(message) : reply;
@@ -571,7 +601,7 @@ test("the card never closes silently on an offer that is gone: it shows the one 
 
 test("while an agent or a program drives the browser, a card drawn anyway takes no click", async () => {
   const replies = { "frame-save-info": { id: "offer-1", origin: ORIGIN, username: "me", update: false }, "frame-save": { done: true } };
-  for (const driven of [{ webdriver: true }, { agent: true }]) {
+  for (const driven of [{ webdriver: true }, { agent: true }, { detected: true }]) {
     const card = await saveCard(replies, driven);
     card.seen();
     card.later(500);
@@ -624,7 +654,7 @@ test("under a sign-in field, the page's request for a field's suggestions lists 
       items: [{ id: "item-9", credential: "Y3JlZA", title: "Login", user_name: "me", display_name: "", locked: false }],
     },
   };
-  const waiting = { id: "r1", request: { kind: "get", rpId: "", challenge: "AQ", allow: [], conditional: true } };
+  const waiting = { id: "r1", connection, request: { kind: "get", rpId: "", challenge: "AQ", allow: [], conditional: true } };
   const t = tab();
   assert.deepEqual(await t.page({ kind: "field-focused", fresh: false, code: false, passkey: waiting }), { show: true });
   const lookup = asked.findLast((request) => request.type === "passkeys");
@@ -913,11 +943,11 @@ test("only the extension's window opens itself, and a token of one use ends with
   assert.equal(await send({ kind: "open-window", hello: true }, { ...popup, id: "another-extension" }), undefined);
   assert.equal(asked.length, 0);
   // The window: what can verify, then Windows Hello; the token stays here, not in the answer.
-  assert.deepEqual(await send({ kind: "open-window" }, popup), { type: "verify", check: "pin", hello: true });
-  const opened = await send({ kind: "open-window", hello: true, check: "x".repeat(300) }, popup);
+  assert.deepEqual(await send({ kind: "open-window", connection }, popup), { type: "verify", check: "pin", hello: true });
+  const opened = await send({ kind: "open-window", hello: true, check: "x".repeat(300), connection }, popup);
   assert.deepEqual(opened, { type: "window_opened", keep_seconds: 0 });
   assert.equal(asked.at(-1).check, undefined, "nothing that long is passed on");
-  assert.deepEqual(session.vaultWindow, { token: TOKEN, keep: 0 });
+  assert.deepEqual(session.vaultWindow, { token: TOKEN, keep: 0, connection });
   // A port from anywhere else is closed; the window's port, closed, ends its one-use token.
   let closedOther = false;
   onConnect({ name: "vault-window", sender: { ...popup, tab: { id: 1 } }, disconnect: () => (closedOther = true) });

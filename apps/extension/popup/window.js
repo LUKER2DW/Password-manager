@@ -35,7 +35,7 @@ export async function claimWindow() {
   } catch {
     kept = undefined;
   }
-  const token = typeof kept?.token === "string" ? kept.token : undefined;
+  const token = kept?.connection === here.connection && typeof kept?.token === "string" ? kept.token : undefined;
   setWindow(token);
   here.window = token;
   if (token) watched()?.postMessage({ claimed: token });
@@ -58,7 +58,7 @@ export async function dropWindow() {
 /** Asks the worker to have the app verify the person; the token stays with the worker. */
 async function openWith(details) {
   try {
-    return (await chrome.runtime.sendMessage({ kind: "open-window", ...details })) ?? { type: "error", code: "failed" };
+    return (await chrome.runtime.sendMessage({ kind: "open-window", connection: here.connection, ...details })) ?? { type: "error", code: "failed" };
   } catch {
     return { type: "error", code: "failed" };
   }

@@ -7,3 +7,12 @@ export * from "../app.js?real";
 export async function ask(request) {
   return globalThis.previewAnswer(request);
 }
+
+export async function selectConnection() {
+  const status = await ask({ type: "status" });
+  return { status, connection: status.type === "status" ? "ab".repeat(16) : undefined };
+}
+
+export async function confirmWaiting() {
+  return ask({ type: "status" });
+}

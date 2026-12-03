@@ -34,11 +34,12 @@ export async function openWindow(message, ask, storage = chrome.storage.session)
   if (typeof message?.check === "string" && message.check.length > 0 && message.check.length <= 256) {
     request.check = message.check;
   }
-  const reply = await ask(request);
+  const connection = message?.connection ?? null;
+  const reply = await ask(request, { connection });
   if (reply?.type !== "window_opened") return reply;
   if (typeof reply.window !== "string" || !TOKEN.test(reply.window)) return { type: "error", code: "bad_answer" };
   const keep = Math.max(0, Number(reply.keep_seconds) || 0);
-  await storage.set({ [WINDOW_KEY]: { token: reply.window, keep } });
+  await storage.set({ [WINDOW_KEY]: { token: reply.window, keep, connection } });
   return { type: "window_opened", keep_seconds: keep };
 }
 
@@ -61,6 +62,6 @@ export async function closeWindow(token, ask, storage = chrome.storage.session) 
   const kept = (await storage.get(WINDOW_KEY))[WINDOW_KEY];
   if (kept?.token !== token || kept.keep > 0) return false;
   await storage.remove(WINDOW_KEY);
-  await ask({ type: "close_window" }, { window: token });
+  await ask({ type: "close_window" }, { window: token, connection: kept.connection ?? null });
   return true;
 }

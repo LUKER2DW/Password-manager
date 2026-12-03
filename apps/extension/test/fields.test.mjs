@@ -103,6 +103,20 @@ test("the form's own submit button and its submit event send it", () => {
   assert.deepEqual({ ...typedLogin(inputs, form) }, { username: "octocat", password: "s3cret" });
 });
 
+test("a submitted password change offers the new value only when its marked fields agree", () => {
+  const { form, inputs, password, el } = signInForm();
+  password.attributes.autocomplete = "current-password";
+  const next = { type: "password", value: "new-test-password", form };
+  el("INPUT", form, { ...next, attributes: { autocomplete: "new-password" } });
+  const confirmation = el("INPUT", form, { ...next, attributes: { autocomplete: "new-password" } });
+  const scope = sentScope("submit", form, inputs);
+  assert.deepEqual({ ...typedLogin(inputs, scope) }, { username: "octocat", password: "new-test-password" });
+  confirmation.value = "different-test-password";
+  assert.equal(typedLogin(inputs, scope), undefined);
+  confirmation.value = "";
+  assert.equal(typedLogin(inputs, scope), undefined);
+});
+
 test("a submit button of another form sends that form only", () => {
   const { body, inputs, el } = signInForm();
   const search = el("FORM", body);
@@ -312,6 +326,7 @@ async function contentScript(
         id: "vault",
         getURL: (path) => `chrome-extension://vault/${path}`,
         sendMessage: async (message) => {
+          if (message.kind === "agent-mode-status") return { active: false };
           toWorker.push(message);
           if (worker) return worker(message);
           return message.kind === "field-focused" ? { show: true } : undefined;
@@ -335,7 +350,7 @@ async function contentScript(
     fire(type, event) {
       for (const listener of listeners[type] ?? []) listener({ type, isTrusted: true, ...event });
     },
-    tell: (message) => fromWorker.forEach((listener) => listener(message)),
+    tell: (message) => fromWorker.forEach((listener) => listener(message, { id: "vault" })),
     turn: (on) => storage.forEach((listener) => listener({ vaultSaves: { newValue: on } }, "local")),
     agentTurn: (on) => storage.forEach((listener) => listener({ vaultAgent: { newValue: on } }, "local")),
     release: async () => {
@@ -665,4 +680,11 @@ test("until it is known whether an agent drives the browser, nothing is drawn; t
   page.agentTurn(false);
   page.tell({ kind: "offer-save" });
   assert.equal(page.appended.length, 2, "turned off: cards again");
+  page.tell({ kind: "agent-mode-changed", active: true });
+  assert.equal(page.appended[1].removed, true, "a paired agent session takes over");
+  page.tell({ kind: "offer-save" });
+  assert.equal(page.appended.length, 2, "no card while the session is active");
+  page.tell({ kind: "agent-mode-changed", active: false });
+  page.tell({ kind: "offer-save" });
+  assert.equal(page.appended.length, 3, "the ordinary flow returns when the session ends");
 });

@@ -27,7 +27,7 @@
   const origin = location.origin;
   /** This document's requests that wait for Vault's answer, by their id. */
   const open = new Set();
-  /** The request for a field's suggestions that waits in this document: `{ id, request }`. */
+  /** The request for a field's suggestions: `{ id, request, connection }`. */
   let suggesting = null;
   const answer = (id, reply) =>
     window.postMessage({ channel: CHANNEL, direction: "answer", id, answer: reply ?? { fallback: true } }, origin);
@@ -123,7 +123,7 @@
     if (reply?.waits === true && request.conditional === true) {
       // Vault has passkeys for this site: the page waits for a pick under a field (unless it
       // cancelled meanwhile, which the worker heard too).
-      if (open.has(id)) suggesting = { id, request };
+      if (open.has(id)) suggesting = { id, request, connection: reply.connection };
       return;
     }
     open.delete(id);
@@ -150,7 +150,7 @@
   /** For content.js, in this same isolated world (the page can't reach it). */
   globalThis.VaultPasskeys = Object.freeze({
     /** The request for a field's suggestions that waits in this document, or `undefined`. */
-    waiting: () => (suggesting ? { id: suggesting.id, request: suggesting.request } : undefined),
+    waiting: () => (suggesting ? { ...suggesting } : undefined),
   });
 
   // Leaving the page (or going into the back/forward cache) ends its requests: the worker

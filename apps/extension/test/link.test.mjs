@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { createECDH, createHash, createHmac, hkdfSync, webcrypto } from "node:crypto";
 import { test } from "node:test";
 
-import { agree, extensionVersion, freshCounter, opened, seal } from "../link.js";
-import { openText, sealed } from "./sealed.mjs";
+import { ask, confirmWaiting, selectConnection } from "../app.js";
+import { agree, confirmConnection, connections, extensionVersion, freshCounter, opened, seal, startWaiting, waitingConnection } from "../link.js";
+import { keyDatabase } from "./keys.mjs";
+import { openRequest, openText, sealed } from "./sealed.mjs";
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 // The extension's manifest, as the browser gives it.
@@ -86,6 +88,66 @@ test("an answer is read only when sealed to its own request", async () => {
   const request = await seal(key, { type: "logins", url: "https://github.com/" });
   const long = { type: "logins", items: Array.from({ length: 3000 }, (_, i) => ({ id: `${i}`, title: 'Quote "and" \\ é' })) };
   assert.deepEqual(await opened(key, request, sealed(request.message, long, RAW)), long);
+});
+
+test("two vaults keep their keys and an operation stays with the vault where it began", async () => {
+  const first = { id: "a1".repeat(16), raw: Buffer.alloc(32, 1) };
+  const second = { id: "b2".repeat(16), raw: Buffer.alloc(32, 2) };
+  const keys = new Map([["connection", await hmacKey(first.raw)]]);
+  globalThis.indexedDB = keyDatabase(keys);
+  let active = first;
+  const wire = [];
+  const received = [];
+  globalThis.chrome.runtime.sendNativeMessage = async (_host, envelope) => {
+    wire.push(envelope);
+    let request;
+    try {
+      request = openRequest(envelope, active.raw);
+    } catch {
+      return { type: "error", code: "not_paired" };
+    }
+    received.push(request);
+    const answer = request.type === "status"
+      ? { type: "status", vault_id: active.id }
+      : { type: "saved" };
+    return sealed(envelope, answer, active.raw);
+  };
+
+  const a = await selectConnection();
+  assert.equal(a.status.vault_id, first.id);
+  assert.ok(!keys.has("connection"), "authenticated discovery migrates the legacy key");
+  const pending = await startWaiting(await hmacKey(second.raw), "2345 ABCD");
+  assert.equal((await confirmWaiting(pending)).code, "not_paired");
+  assert.deepEqual((await connections()).map(({ vaultId }) => vaultId), [first.id]);
+
+  active = second;
+  assert.equal((await confirmWaiting(pending)).vault_id, second.id);
+  assert.equal(await waitingConnection(), undefined);
+  const b = await selectConnection();
+  assert.notEqual(b.connection, a.connection);
+  assert.deepEqual((await connections()).map(({ vaultId }) => vaultId), [first.id, second.id]);
+  const save = { type: "save", url: "https://test.example", password: "test-password" };
+  wire.length = received.length = 0;
+  assert.equal((await ask(save, { connection: a.connection })).code, "not_paired");
+  assert.equal(wire.length, 1, "the refused operation is sent once");
+  assert.deepEqual(received, [], "the other vault never opens it");
+  assert.deepEqual(openRequest(wire[0], first.raw), save);
+
+  active = first;
+  const back = await selectConnection();
+  assert.equal(back.connection, a.connection);
+  assert.equal(back.status.vault_id, first.id);
+  assert.deepEqual(received, [{ type: "status" }], "discovery sends only status probes");
+});
+
+test("legacy discovery cannot overwrite a newer pairing for the same vault", async () => {
+  const vaultId = "38".repeat(16);
+  globalThis.indexedDB = keyDatabase(new Map([["connection", await hmacKey(Buffer.alloc(32, 3))]]));
+  const [legacy] = await connections();
+  const fresh = await startWaiting(await hmacKey(Buffer.alloc(32, 4)), "3456 BCDE");
+  assert.equal((await confirmConnection(await waitingConnection(), vaultId, true)).ref, fresh);
+  assert.equal(await confirmConnection(legacy, vaultId), undefined);
+  assert.deepEqual((await connections()).map(({ ref }) => ref), [fresh]);
 });
 
 /** A P-256 key pair from a fixed secret (all bytes `byte`), as WebCrypto keys. */

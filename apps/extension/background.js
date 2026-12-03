@@ -18,7 +18,8 @@
 //   what comes back, and what the frame shows, is the name of the site it belongs to;
 // - while the person says an AI agent or a program uses this browser (agent.js), the frame's
 //   requests get nothing and the page is answered as one where no card is drawn: only the
-//   extension's window offers logins then.
+//   extension's window offers logins then, and the sign-ins an agent asked for and the person
+//   approved in the app (agent-jobs.js).
 
 import {
   ask,
@@ -27,13 +28,16 @@ import {
   markOffer,
   originOf,
   pendingSave,
+  selectConnection,
   setPendingSave,
   updateRequest,
   agentChosen,
+  agentDetected,
   vaultSaves,
   vaultWarns,
 } from "./app.js";
 import { fillAddress } from "./address-fill.js";
+import { watchAgentJobs } from "./agent-jobs.js";
 import { approveCardFrame, fillCardInTab } from "./cards.js";
 import { fillCode, fillLogin } from "./fill.js";
 import { fallbacks, patternTest, rulesFor } from "./generator.js";
@@ -168,20 +172,29 @@ function warningOf(reply) {
  * tab's frame: the site's name, never the password. Nothing is asked while the app's warnings
  * are off.
  */
-async function elsewhere(tab, password, about) {
+async function elsewhere(tab, password, about, selection) {
   if (!(await vaultWarns())) return undefined;
-  const found = warningOf(await ask({ type: "elsewhere", url: tab.url, password }));
+  const { connection, status } = selection ?? await selectConnection();
+  if (!connection || status.warns === false || !(await vaultWarns())) return undefined;
+  const found = warningOf(await ask({ type: "elsewhere", url: tab.url, password }, { connection }));
   if (found) keepWarning(tab, found.kit ? "kit" : about, found);
   return found;
 }
 
-async function loginsFor(tab) {
-  const cached = known.get(tab.id);
-  if (cached && cached.url === tab.url && Date.now() - cached.at < KNOWN_FOR_MS) return cached.reply;
-  const reply = await ask({ type: "logins", url: tab.url });
-  known.set(tab.id, { url: tab.url, at: Date.now(), reply });
+async function listingFor(tab, type, cache, connection) {
+  if (connection === undefined) {
+    const next = await selectConnection();
+    if (!next.connection) return next.status;
+    connection = next.connection;
+  }
+  const cached = cache.get(tab.id);
+  if (cached?.connection === connection && cached.url === tab.url && Date.now() - cached.at < KNOWN_FOR_MS) return cached.reply;
+  const reply = { ...await ask({ type, url: tab.url }, { connection }), connection };
+  if (reply.type === type) cache.set(tab.id, { url: tab.url, at: Date.now(), connection, reply });
   return reply;
 }
+
+const loginsFor = (tab, connection) => listingFor(tab, "logins", known, connection);
 
 function tell(tabId, message) {
   // The page may be navigating away: nobody to hear it, nothing to do.
@@ -203,11 +216,11 @@ async function continueInPopup() {
  * field allows. When the field has a pattern the first one misses, narrower options are
  * asked for (a few times at most).
  */
-async function suggestFor(tab, rules) {
+async function suggestFor(tab, rules, connection) {
   // A field that doesn't say what the site accepts: the app's built-in list may (F19,
   // password-manager-resources).
   if (!rules.passwordRules) {
-    const quirk = await ask({ type: "password_rules", url: tab.url });
+    const quirk = await ask({ type: "password_rules", url: tab.url }, { connection });
     if (quirk?.type === "password_rules" && typeof quirk.rules === "string" && quirk.rules.length <= 512) {
       rules = { ...rules, passwordRules: quirk.rules };
     }
@@ -215,7 +228,7 @@ async function suggestFor(tab, rules) {
   const fits = patternTest(rules.pattern);
   for (const options of fallbacks(rulesFor(rules))) {
     for (let i = 0; i < (fits ? 3 : 1); i++) {
-      const made = await ask({ type: "generate", ...options, url: tab.url });
+      const made = await ask({ type: "generate", ...options, url: tab.url }, { connection });
       if (made.type !== "generated") return undefined;
       if (!fits || fits(made.password)) return made;
     }
@@ -224,11 +237,11 @@ async function suggestFor(tab, rules) {
   return undefined;
 }
 
-async function fillFromFrame(tab, id, offer) {
-  const listed = await loginsFor(tab);
+async function fillFromFrame(tab, id, offer, connection) {
+  const listed = await loginsFor(tab, connection);
   const entry = listed.type === "logins" ? listed.items.find((item) => item.id === id) : undefined;
   if (!entry) return { done: false };
-  const reply = await ask({ type: "fill", url: tab.url, id, hello: entry.locked && listed.hello });
+  const reply = await ask({ type: "fill", url: tab.url, id, hello: entry.locked && listed.hello }, { connection });
   if (reply.type !== "fill") {
     // Windows Hello is not set up, or was closed: the PIN is typed in the extension's own
     // window, never inside a page.
@@ -251,12 +264,12 @@ async function fillFromFrame(tab, id, offer) {
 }
 
 /** Types the current one-time code of login `id` into the page's code field. */
-async function codeFromFrame(tab, id, offer) {
-  const listed = await loginsFor(tab);
+async function codeFromFrame(tab, id, offer, connection) {
+  const listed = await loginsFor(tab, connection);
   const entry =
     listed.type === "logins" ? listed.items.find((item) => item.id === id && item.has_code) : undefined;
   if (!entry) return { done: false };
-  const reply = await ask({ type: "code", url: tab.url, id, hello: entry.locked && listed.hello });
+  const reply = await ask({ type: "code", url: tab.url, id, hello: entry.locked && listed.hello }, { connection });
   if (reply.type !== "code") {
     // The PIN, or "Fill anyway" on a site whose certificate Windows refused: decided in the
     // extension's own window, never inside a page.
@@ -279,30 +292,18 @@ async function codeFromFrame(tab, id, offer) {
 
 // The vault's cards for a tab, kept as briefly as its logins.
 const cardsKnown = new Map();
-async function cardsFor(tab) {
-  const cached = cardsKnown.get(tab.id);
-  if (cached && cached.url === tab.url && Date.now() - cached.at < KNOWN_FOR_MS) return cached.reply;
-  const reply = await ask({ type: "cards", url: tab.url });
-  cardsKnown.set(tab.id, { url: tab.url, at: Date.now(), reply });
-  return reply;
-}
+const cardsFor = (tab, connection) => listingFor(tab, "cards", cardsKnown, connection);
 
 // The vault's identities for a tab, kept as briefly as its logins.
 const identitiesKnown = new Map();
-async function identitiesFor(tab) {
-  const cached = identitiesKnown.get(tab.id);
-  if (cached && cached.url === tab.url && Date.now() - cached.at < KNOWN_FOR_MS) return cached.reply;
-  const reply = await ask({ type: "identities", url: tab.url });
-  identitiesKnown.set(tab.id, { url: tab.url, at: Date.now(), reply });
-  return reply;
-}
+const identitiesFor = (tab, connection) => listingFor(tab, "identities", identitiesKnown, connection);
 
 /** Types identity `id` (picked under an address field) into the page's own address fields. */
-async function identityFromFrame(tab, id) {
-  const identities = await identitiesFor(tab);
+async function identityFromFrame(tab, id, connection) {
+  const identities = await identitiesFor(tab, connection);
   const entry = identities.type === "identities" ? identities.items.find((item) => item.id === id) : undefined;
   if (!entry) return { done: false };
-  const reply = await ask({ type: "identity_fill", url: tab.url, id, hello: Boolean(entry.locked && identities.hello) });
+  const reply = await ask({ type: "identity_fill", url: tab.url, id, hello: Boolean(entry.locked && identities.hello) }, { connection });
   if (reply.type !== "identity_fill") {
     const popup = reply.code === "item_locked" && (await continueInPopup());
     return { done: false, popup };
@@ -326,16 +327,16 @@ async function identityFromFrame(tab, id) {
 const cardWaits = new Map();
 
 /** Fills card `id` (picked in the card under a payment field) into the tab's payment fields. */
-async function cardFromFrame(tab, id) {
-  const cards = await cardsFor(tab);
+async function cardFromFrame(tab, id, connection) {
+  const cards = await cardsFor(tab, connection);
   const entry = cards.type === "cards" ? cards.items.find((item) => item.id === id) : undefined;
   if (!entry) return { done: false };
-  const listed = await loginsFor(tab);
+  const listed = await loginsFor(tab, connection);
   const rule = listed?.rule ?? {};
   const outcome = await fillCardInTab(tab, id, rule, (request) =>
-    ask({ ...request, hello: Boolean(entry.locked && cards.hello) }),
+    ask({ ...request, hello: Boolean(entry.locked && cards.hello) }, { connection }),
   );
-  if (outcome.waiting?.length) cardWaits.set(tab.id, { id, origin: originOf(tab.url), waiting: outcome.waiting });
+  if (outcome.waiting?.length) cardWaits.set(tab.id, { id, connection, origin: originOf(tab.url), waiting: outcome.waiting });
   else cardWaits.delete(tab.id);
   // The PIN, a card's security code (typed to confirm it, never in a page) or a certificate
   // Windows doesn't trust: asked in the extension's window.
@@ -352,9 +353,9 @@ const WEIGH_TRIES = 4;
 const WEIGH_AGAIN_MS = 1500;
 
 /** Asks the app about the new password of offer `offer`, again while the breach service is asked. */
-async function weighOffer(offer, url, password) {
+async function weighOffer(offer, url, password, connection) {
   for (let i = 0; i < WEIGH_TRIES; i++) {
-    const reply = await ask({ type: "weigh", url, password });
+    const reply = await ask({ type: "weigh", url, password }, { connection });
     if (reply?.type !== "weighed") {
       weighed.delete(offer);
       return;
@@ -371,12 +372,16 @@ async function weighOffer(offer, url, password) {
 }
 
 async function submitted(tab, message) {
+  if (!(await vaultSaves()) && !(await vaultWarns())) return;
   const password = typeof message.password === "string" ? message.password : "";
   let username = typeof message.username === "string" ? message.username : "";
   if (!password || password.length > 1024 || username.length > 1024) return;
+  const selection = await selectConnection();
+  const { connection, status } = selection;
+  if (!connection) return;
   // Another site's password sent here, or a key of the kit: said in the corner, and nothing is
   // offered for it (saving another site's password for this one would only spread it).
-  const found = await elsewhere(tab, password, "sent");
+  const found = await elsewhere(tab, password, "sent", selection);
   if (found) {
     tell(tab.id, { kind: "warn", about: found.kit ? "kit" : "sent" });
     if (message.framed === false) markWarning(tab.id);
@@ -387,7 +392,20 @@ async function submitted(tab, message) {
   const step = usernames.get(tab.id);
   if (!username && step && step.origin === originOf(tab.url)) username = step.username;
   known.delete(tab.id);
-  const listed = await loginsFor(tab);
+  if (await agentChosen() && status.desktop_save_review !== undefined) {
+    if (status.desktop_save_review && status.saves !== false) {
+      await ask({
+        type: "stage_agent_save",
+        offer: crypto.randomUUID().replaceAll("-", ""),
+        tab: tab.id,
+        url: tab.url,
+        username,
+        password,
+      }, { connection });
+    }
+    return;
+  }
+  const listed = await loginsFor(tab, connection);
   // Saving logins from the browser is turned off in the app, or by the person's rule for
   // this site: nothing is offered.
   if (listed.saves === false || siteRule(listed).neverSave) return;
@@ -412,7 +430,7 @@ async function submitted(tab, message) {
     // Enter in that form (content.js takes a submit only right after one, since a submit a
     // page script asks for is trusted too), and a login behind the item lock is never
     // compared (the app answers "can't tell", and the card always comes).
-    const reply = await ask({ type: "changed", url: tab.url, username, password });
+    const reply = await ask({ type: "changed", url: tab.url, username, password }, { connection });
     if (reply.type !== "changed" || reply.changed === false) return;
     // The stamp names the version of the login the app compared: the update the card offers
     // is for that version only (`updateRequest`).
@@ -425,7 +443,7 @@ async function submitted(tab, message) {
   const lookalike = lookalikeOf(listed)?.site;
   const offer = crypto.randomUUID();
   // Not for an update of the same login: its own old password is not "another login's".
-  if (!update) weighOffer(offer, tab.url, password);
+  if (!update) weighOffer(offer, tab.url, password, connection);
   await setPendingSave(tab.id, {
     id: offer,
     url: tab.url,
@@ -434,6 +452,7 @@ async function submitted(tab, message) {
     password,
     update,
     lookalike,
+    connection,
   });
   tell(tab.id, { kind: "offer-save" });
 }
@@ -450,10 +469,11 @@ async function saveFromFrame(tab, offer) {
   if (!(await vaultSaves())) return { done: false, stale: true };
   const pending = await pendingSave(tab.id);
   if (!pending || typeof offer !== "string" || pending.id !== offer) return { done: false, stale: true };
+  const connection = pending.connection ?? null;
   if (pending.update) {
-    const listed = await loginsFor(tab);
+    const listed = await loginsFor(tab, connection);
     const hello = pending.update.locked && listed.type === "logins" && listed.hello;
-    const reply = await ask({ ...updateRequest(pending), hello });
+    const reply = await ask({ ...updateRequest(pending), hello }, { connection });
     if (reply.type === "updated") {
       // Only this offer is done with: one that came meanwhile stays.
       await dropPendingSave(tab.id, pending.id);
@@ -475,7 +495,7 @@ async function saveFromFrame(tab, offer) {
     url: pending.url,
     username: pending.username,
     password: pending.password,
-  });
+  }, { connection });
   if (reply.type === "saved") {
     await dropPendingSave(tab.id, pending.id);
     known.delete(tab.id);
@@ -514,6 +534,7 @@ async function takeWarnings(tabId) {
 async function handle(message, sender) {
   const tab = sender.tab;
   if (sender.id !== chrome.runtime.id || typeof message?.kind !== "string") return undefined;
+  if (message.kind === "agent-mode-status") return { active: agentDetected() };
   // The extension's window: take the new version that waits (update.js).
   if (message.kind === "apply-update") {
     return !tab && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("popup.html"))
@@ -564,41 +585,43 @@ async function handle(message, sender) {
   if (fromPage) {
     switch (message.kind) {
       case "field-focused": {
+        const listed = await loginsFor(tab);
+        const connection = listed.connection ?? null;
         // Where no card can be clicked (content.js): only whether the page looks like a
         // saved site it isn't.
         if (message.framed === false) {
-          const looks = Boolean(lookalikeOf(await loginsFor(tab)));
+          const looks = Boolean(lookalikeOf(listed));
           if (looks) markWarning(tab.id);
           return { show: looks ? "lookalike" : false };
         }
         // The person's rule for this site: no card under its fields at all (a warning about a
         // lookalike still comes, it fills nothing), and none to fill from when it never fills.
-        const ruled = siteRule(await loginsFor(tab));
+        const ruled = siteRule(listed);
         if (ruled.noCard || (ruled.neverFill && !message.fresh)) {
-          return { show: lookalikeOf(await loginsFor(tab)) ? "lookalike" : false };
+          return { show: lookalikeOf(listed) ? "lookalike" : false };
         }
         if (message.personal) {
-          const list = await ask({ type: "personal_items", url: tab.url, field: message.personal.field });
+          const list = await ask({ type: "personal_items", url: tab.url, field: message.personal.field }, { connection });
           return { show: list.type === "identities" && list.items.length > 0 };
         }
         if (message.address) {
           // An address field: the vault's identities, when it has any.
-          const identities = await identitiesFor(tab);
+          const identities = await identitiesFor(tab, connection);
           return { show: identities.type === "identities" && identities.items.length > 0 };
         }
         if (message.card) {
           // A payment field: the vault's cards, when it has any (no card is read for this).
-          const cards = await cardsFor(tab);
+          const cards = await cardsFor(tab, connection);
           return { show: cards.type === "cards" && cards.items.length > 0 };
         }
         if (message.code) {
-          const listed = await loginsFor(tab);
           return { show: listed.type === "logins" && listed.items.some((item) => item.has_code) };
         }
         if (message.fresh) {
           const rules = message.rules && typeof message.rules === "object" ? message.rules : {};
           fresh.set(tab.id, {
             origin: originOf(tab.url),
+            connection,
             rules: {
               maxLength: Number(rules.maxLength) || undefined,
               minLength: Number(rules.minLength) || undefined,
@@ -608,10 +631,8 @@ async function handle(message, sender) {
           });
           // The app makes the password: offered whenever it answers, locked or not (its
           // generator needs no vault).
-          const status = await loginsFor(tab);
-          return { show: status.type === "logins" || status.code === "locked" };
+          return { show: listed.type === "logins" || listed.code === "locked" };
         }
-        const listed = await loginsFor(tab);
         // The site's passkeys too, when this document waits for a field's suggestions.
         const passkeys = await passkeysForField(tab, sender.documentId, message.passkey);
         if ((listed.type === "logins" && listed.items.length > 0) || passkeys > 0) return { show: true };
@@ -667,6 +688,7 @@ async function handle(message, sender) {
       if (listed.type !== "logins") return passkeys ? { origin: passkeys.origin, items: [], passkeys } : { items: [] };
       return {
         origin: listed.origin,
+        connection: listed.connection,
         hello: listed.hello,
         check: listed.check,
         items: listed.items.map(({ id, title, username, locked, has_code }) => ({
@@ -685,6 +707,7 @@ async function handle(message, sender) {
       if (cards.type !== "cards") return { items: [] };
       return {
         origin: cards.origin,
+        connection: cards.connection,
         hello: cards.hello,
         check: cards.check,
         items: cards.items.map(({ id, title, holder, hint, brand, expiry, expired, locked }) => ({
@@ -706,13 +729,15 @@ async function handle(message, sender) {
         args: [message.offer]});
       const chosen = probe?.result;
       if (!chosen || chosen.group !== message.group) return { items: [] };
-      const listed = await ask({type: "personal_items", url: tab.url, field: chosen.field});
+      const connection = message.kind === "frame-personal-list"
+        ? (await selectConnection()).connection ?? null : message.connection ?? null;
+      const listed = await ask({type: "personal_items", url: tab.url, field: chosen.field}, {connection});
       if (listed.type !== "identities") return { items: [] };
-      if (message.kind === "frame-personal-list") return { ...listed, field: chosen.field };
+      if (message.kind === "frame-personal-list") return { ...listed, connection, field: chosen.field };
       const entry = listed.items.find((e) => e.id === message.id);
       if (!entry) return;
       const reply = await ask({type: "personal_fill", url: tab.url, field: chosen.field,
-        id: entry.id, hello: Boolean(entry.locked && listed.hello)});
+        id: entry.id, hello: Boolean(entry.locked && listed.hello)}, {connection});
       if (reply.type === "personal_fill" && reply.origin === originOf(tab.url)) {
         await chrome.scripting.executeScript({target: {tabId: tab.id, frameIds: [0]},
           func: (id, origin, token, field, value) => globalThis.VaultOffer?.id === id &&
@@ -730,18 +755,19 @@ async function handle(message, sender) {
       if (identities.type !== "identities") return { items: [] };
       return {
         origin: identities.origin,
+        connection: identities.connection,
         hello: identities.hello,
         check: identities.check,
         items: identities.items.map(({ id, title, name, summary, locked }) => ({ id, title, name, summary, locked })),
       };
     }
     case "frame-identity": {
-      const outcome = await identityFromFrame(tab, String(message.id));
+      const outcome = await identityFromFrame(tab, String(message.id), message.connection ?? null);
       tell(tab.id, { kind: "close", which: "logins" });
       return outcome;
     }
     case "frame-card": {
-      const outcome = await cardFromFrame(tab, String(message.id));
+      const outcome = await cardFromFrame(tab, String(message.id), message.connection ?? null);
       // Payment fields left in a frame of another site wait for the person's approval: the
       // card stays to ask for it.
       if (!outcome.waiting?.length || outcome.done) tell(tab.id, { kind: "close", which: "logins" });
@@ -752,25 +778,26 @@ async function handle(message, sender) {
       // rules (Settings shows it), then the card is filled again.
       const site = String(message.site ?? "");
       const pending = cardWaits.get(tab.id);
-      if (!pending || pending.origin !== originOf(tab.url) || !pending.waiting.includes(site)) return { done: false };
-      if (!(await approveCardFrame(tab, site))) return { done: false };
+      if (!pending || pending.connection !== message.connection || pending.origin !== originOf(tab.url) || !pending.waiting.includes(site)) return { done: false };
+      if (!(await approveCardFrame(tab, site, pending.connection))) return { done: false };
       known.delete(tab.id);
-      const outcome = await cardFromFrame(tab, pending.id);
+      const outcome = await cardFromFrame(tab, pending.id, pending.connection);
       if (outcome.done) tell(tab.id, { kind: "close", which: "logins" });
       return outcome;
     }
     case "frame-passkey": {
+      if (!message.offer || message.offer !== passkeySuggestions(tab)?.offer) return { done: false };
       const outcome = await passkeyFromFrame(tab, { id: String(message.id), credential: String(message.credential) });
       tell(tab.id, { kind: "close", which: "logins" });
       return outcome;
     }
     case "frame-fill": {
-      const outcome = await fillFromFrame(tab, String(message.id), String(message.offer ?? ""));
+      const outcome = await fillFromFrame(tab, String(message.id), String(message.offer ?? ""), message.connection ?? null);
       tell(tab.id, { kind: "close", which: "logins" });
       return outcome;
     }
     case "frame-code": {
-      const outcome = await codeFromFrame(tab, String(message.id), String(message.offer ?? ""));
+      const outcome = await codeFromFrame(tab, String(message.id), String(message.offer ?? ""), message.connection ?? null);
       tell(tab.id, { kind: "close", which: "logins" });
       return outcome;
     }
@@ -778,19 +805,22 @@ async function handle(message, sender) {
       const entry = fresh.get(tab.id);
       // The field it was asked for is on the site still in front.
       if (!entry || entry.origin !== originOf(tab.url)) return {};
-      const made = await suggestFor(tab, entry.rules);
+      const made = await suggestFor(tab, entry.rules, entry.connection);
       if (!made) return {};
       entry.password = made.password;
       entry.id = made.id;
-      return { password: made.password, bits: made.bits };
+      entry.pick = crypto.randomUUID();
+      return { password: made.password, bits: made.bits, pick: entry.pick };
     }
     case "frame-use-password": {
       const entry = fresh.get(tab.id);
-      if (!entry?.password || entry.origin !== originOf(tab.url)) return { done: false };
+      if (!entry?.password || entry.pick !== message.pick || entry.origin !== originOf(tab.url)) return { done: false };
+      const status = await ask({ type: "status" }, { connection: entry.connection });
+      if (status.type !== "status") return { done: false };
       tell(tab.id, { kind: "put-password", password: entry.password });
       fresh.delete(tab.id);
       // The app adds it to its history of generated passwords.
-      await ask({ type: "keep", id: entry.id });
+      await ask({ type: "keep", id: entry.id }, { connection: entry.connection });
       return { done: true };
     }
     case "frame-save-info": {
@@ -889,6 +919,10 @@ chrome.runtime.onConnect.addListener((port) => {
 // Each start of the worker: is the app carrying a newer version of the extension? (At most
 // every few minutes; update.js.)
 checkForUpdate().catch(() => {});
+
+// An AI agent's sign-ins approved in the app, while the person says an agent uses this
+// browser (agent-jobs.js).
+watchAgentJobs();
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   known.delete(tabId);

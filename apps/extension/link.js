@@ -25,6 +25,7 @@ export function extensionVersion() {
 const DB = "vault-link";
 const STORE = "keys";
 const NAME = "connection";
+const VAULTS = "vault-connections";
 
 function open() {
   return new Promise((resolve, reject) => {
@@ -39,9 +40,10 @@ async function store(mode, work) {
   const db = await open();
   try {
     return await new Promise((resolve, reject) => {
-      const request = work(db.transaction(STORE, mode).objectStore(STORE));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      const transaction = db.transaction(STORE, mode);
+      const request = work(transaction.objectStore(STORE));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error);
     });
   } finally {
     db.close();
@@ -65,6 +67,7 @@ export async function saveKey(key) {
 export async function dropKey() {
   try {
     await store("readwrite", (keys) => keys.delete(NAME));
+    await store("readwrite", (keys) => keys.delete(VAULTS));
     await store("readwrite", (keys) => keys.delete(WAITING));
   } catch {
     // Nothing to forget.
@@ -76,27 +79,110 @@ export async function dropKey() {
 
 const WAITING = "waiting";
 const WAIT_FOR_MS = 5 * 60 * 1000;
+const ID = /^[0-9a-f]{32}$/;
+const REF_LABEL = new TextEncoder().encode("vault-browser/local-connection-id");
 
-export async function startWaiting(code) {
-  await store("readwrite", (keys) => keys.put({ code, since: Date.now() }, WAITING));
+/** A local reference to this exact key, stable across closing the window or restarting the worker. */
+async function reference(key) {
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, REF_LABEL));
+  return hex(digest.subarray(0, 16));
 }
 
-/** The code of a connection still waiting for the app, or `undefined`. */
-export async function waitingCode() {
+export async function startWaiting(key, code) {
+  const pending = { key, ref: await reference(key), code, since: Date.now() };
+  await store("readwrite", (keys) => keys.put(pending, WAITING));
+  return pending.ref;
+}
+
+/** A connection still waiting for the app, or `undefined`. */
+export async function waitingConnection() {
   try {
     const waiting = await store("readonly", (keys) => keys.get(WAITING));
-    return waiting && Date.now() - waiting.since < WAIT_FOR_MS ? waiting.code : undefined;
+    if (waiting?.key && Date.now() - waiting.since < WAIT_FOR_MS) return waiting;
+    // Older versions put the pending key in `connection`. It is probed as a legacy key.
+    if (waiting?.code && !waiting.key && Date.now() - waiting.since < WAIT_FOR_MS) {
+      const key = await loadKey();
+      if (key) return { ...waiting, key, ref: await reference(key), legacyWaiting: true };
+    }
   } catch {
     return undefined;
   }
 }
 
-export async function stopWaiting() {
+/** Reads or changes the connection records in one IndexedDB transaction. */
+async function withConnections(mode, work) {
+  const db = await open();
   try {
-    await store("readwrite", (keys) => keys.delete(WAITING));
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      const keys = tx.objectStore(STORE);
+      let result;
+      const saved = keys.get(VAULTS);
+      const legacy = keys.get(NAME);
+      const waiting = keys.get(WAITING);
+      waiting.onsuccess = () => {
+        result = work(keys, saved.result ?? {}, legacy.result, waiting.result);
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function stopWaiting(ref) {
+  try {
+    if (ref === undefined) return await store("readwrite", (keys) => keys.delete(WAITING));
+    await withConnections("readwrite", (keys, _saved, _legacy, waiting) => {
+      if (waiting?.ref === ref || (waiting?.code && !waiting.key)) keys.delete(WAITING);
+    });
   } catch {
     // Nothing to forget.
   }
+}
+
+/** Confirmed keys only. Legacy is an authenticated probe candidate until its vault is known. */
+export async function connections() {
+  const [saved, legacy] = await withConnections("readonly", (_keys, saved, legacy) => [saved, legacy])
+    .catch(() => [{}, undefined]);
+  const list = Object.entries(saved).map(([vaultId, entry]) => ({ ...entry, vaultId }));
+  if (legacy) {
+    const key = legacy.key ?? legacy;
+    list.push({ key, ref: legacy.ref ?? await reference(key) });
+  }
+  return list;
+}
+
+export function validVaultId(id) {
+  return typeof id === "string" && ID.test(id);
+}
+
+/** Records the vault named by a sealed status. Pending approval promotes only the key probed. */
+export async function confirmConnection(candidate, vaultId, pending = false) {
+  if (candidate.vaultId === vaultId && !pending) return candidate;
+  const migrated = { key: candidate.key, ref: candidate.ref };
+  return withConnections("readwrite", (keys, saved, legacy, waiting) => {
+    if (pending && (candidate.legacyWaiting ? waiting?.code !== candidate.code : waiting?.ref !== candidate.ref)) return undefined;
+    if (!pending) {
+      const current = saved[vaultId];
+      if (legacy?.ref && legacy.ref !== candidate.ref) return undefined;
+      if (current) {
+        // Another extension context can finish pairing or migrate this key during the probe.
+        if (legacy) keys.delete(NAME);
+        return current.ref === candidate.ref ? { ...current, vaultId } : undefined;
+      }
+      if (!legacy) return undefined;
+    }
+    if (vaultId) {
+      keys.put({ ...saved, [vaultId]: migrated }, VAULTS);
+      if (legacy && (!pending || candidate.legacyWaiting)) keys.delete(NAME);
+    } else {
+      keys.put(migrated, NAME);
+    }
+    if (pending) keys.delete(WAITING);
+    return { ...migrated, vaultId };
+  });
 }
 
 /**
@@ -301,7 +387,29 @@ export async function agree(send, keep, pair) {
   }
   const code = await agreedCode(ours, theirs);
   await keep(key, code);
-  const waiting = await send({ type: "pair_key", key: hex(ours) });
+  const reveal = { type: "pair_key", key: hex(ours) };
+  if (offer.browser_names === true) reveal.browser = await browserName();
+  const waiting = await send(reveal);
   if (waiting?.type !== "pair_wait") return { error: waiting?.type === "error" ? waiting.code : "bad_answer" };
   return { code };
+}
+
+/** A label hint only. Chromium variants whose UA is identical to Chrome can report Chrome. */
+async function browserName() {
+  const browser = globalThis.navigator;
+  const ua = browser?.userAgent ?? "";
+  try {
+    if (await browser?.brave?.isBrave?.()) return "brave";
+  } catch {
+    // Fall back to the browser's brands and user agent.
+  }
+  const brands = (browser?.userAgentData?.brands ?? []).map(({ brand }) => brand).join(" ");
+  const info = `${brands} ${ua}`;
+  if (/Firefox|FxiOS/i.test(info)) return "firefox";
+  if (/Microsoft Edge|Edg(?:e|A|iOS)?\//i.test(info)) return "edge";
+  if (/Brave/i.test(info)) return "brave";
+  if (/Opera|OPR\//i.test(info)) return "opera";
+  if (/Vivaldi/i.test(info)) return "vivaldi";
+  if (/Google Chrome|Chrome\/|CriOS\//i.test(info)) return "chrome";
+  return "other";
 }

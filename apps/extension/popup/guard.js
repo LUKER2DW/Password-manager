@@ -7,6 +7,7 @@
 
 import { ask } from "../app.js";
 import { refusal } from "./asks.js";
+import { here } from "./state.js";
 import { $, siteIcon, t, view } from "./ui.js";
 
 /**
@@ -15,8 +16,9 @@ import { $, siteIcon, t, view } from "./ui.js";
  * typed here. Resolves with the app's final reply, or `undefined` when the person turned
  * back (`back` has shown where they were).
  */
-export async function guarded(entry, listing, request, goLabel, back) {
-  const reply = await ask({ ...request, hello: Boolean(entry.locked && listing?.hello) });
+export async function guarded(entry, listing, request, goLabel, back, connection = here.connection ?? null) {
+  const options = { connection, window: here.window ?? null };
+  const reply = await ask({ ...request, hello: Boolean(entry.locked && listing?.hello) }, options);
   if (refusal(reply, listing) !== "prompt") return reply;
   return new Promise((resolve) => {
     const pin = reply.check === "pin";
@@ -48,7 +50,7 @@ export async function guarded(entry, listing, request, goLabel, back) {
       if (!typed) return;
       input.value = "";
       $("check-go").disabled = true;
-      const answer = await ask({ ...request, check: typed });
+      const answer = await ask({ ...request, check: typed }, options);
       $("check-go").disabled = false;
       if (answer.code === "wrong_check") {
         $("check-error").textContent =
