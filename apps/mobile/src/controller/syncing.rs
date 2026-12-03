@@ -59,6 +59,7 @@ impl Controller {
     pub(super) fn sync_hide_invite(&self) {}
     pub(super) fn sync_change_address(&self) {}
     pub(super) fn sync_join_backup(&self) {}
+    pub(super) fn fill_sync_backup_link(&self, _text: &str) {}
     pub(super) fn sync_remove_backup(&self) {}
     pub(super) fn check_update(&self) {}
     pub(super) fn sync_take_key(&self) {}
@@ -396,6 +397,7 @@ mod native {
             }
             let Some(place) = self.sync_place() else {
                 self.show_sync();
+                self.fetch_icons();
                 return;
             };
             if let Some(vault) = self.state.borrow_mut().vault.as_mut() {
@@ -414,6 +416,7 @@ mod native {
             self.sync_every.stop();
             self.sync_soon.stop();
             self.stop_watch();
+            self.sync_close_backup_form();
             let mut state = self.state.borrow_mut();
             state.sync.tags = KnownTags::default();
             state.sync.problems.clear();
@@ -805,6 +808,13 @@ mod native {
                 if round.reports.iter().any(|report| report.guard_changed) {
                     self.after_guard_changed();
                 }
+                if round
+                    .reports
+                    .iter()
+                    .any(|report| report.website_icons_changed)
+                {
+                    self.invalidate_icon_images();
+                }
                 self.after_sync_changes();
             }
             let revision = self
@@ -946,6 +956,7 @@ mod native {
             let app = self.app();
             app.set_sync_detail(SharedString::from(why));
             app.set_sync_state(state::FAILED);
+            self.fetch_icons();
         }
 
         /// Is there an update? Asked by itself (unless the person turned that off) while a
@@ -1067,6 +1078,8 @@ mod native {
             let again = std::mem::take(&mut self.state.borrow_mut().sync.again);
             if again {
                 self.sync_round();
+            } else {
+                self.fetch_icons();
             }
         }
 
@@ -1420,6 +1433,29 @@ mod native {
             });
         }
 
+        /// Fills the backup form from an invitation for the open vault without contacting it.
+        pub(in crate::controller) fn fill_sync_backup_link(&self, text: &str) {
+            let app = self.app();
+            if !app.get_sync_backup_form() || app.get_sync_busy() {
+                return;
+            }
+            let Some(vault_id) = self.vault_id() else {
+                return;
+            };
+            match sync::BackupInvite::from_link(text, &vault_id) {
+                Ok(details) => {
+                    let (address, pin) = sync::split_pin(&details.address);
+                    app.set_sync_backup_address(address.into());
+                    app.set_sync_backup_pin(
+                        pin.map_or_else(String::new, |p| sync::pin_text(&p)).into(),
+                    );
+                    app.set_sync_backup_invite(details.invite.as_str().into());
+                    self.set_error(super::super::error::NONE, "");
+                }
+                Err(err) => self.set_error(super::super::error::SYNC_SETUP, &err.to_string()),
+            }
+        }
+
         /// "Add a backup server": joins a second server with an invite for it (a
         /// `vaultsync:` line that names it, or one from `vault-server invite` with its
         /// address), keeps this phone's key for it, and syncs through both from now on.
@@ -1428,16 +1464,13 @@ mod native {
             let (Some(vault_id), Some(device)) = (self.vault_id(), self.device_id()) else {
                 return;
             };
-            let typed = app.get_sync_backup_invite().trim().to_owned();
-            let (address, invite) = match InviteLink::parse(&typed) {
-                Some(link) if !link.fits(&vault_id) => {
-                    return self.sync_setup_failed("that invite is for another vault");
-                }
-                Some(link) => (link.server, link.invite),
-                None => (app.get_sync_backup_address().trim().to_owned(), typed),
-            };
-            let address = match sync::check_address(&address) {
-                Ok(address) => address,
+            let sync::BackupInvite { address, invite } = match sync::BackupInvite::from_fields(
+                &app.get_sync_backup_address(),
+                &app.get_sync_backup_pin(),
+                &app.get_sync_backup_invite(),
+                &vault_id,
+            ) {
+                Ok(details) => details,
                 Err(err) => return self.sync_setup_failed(&format!("{err:#}")),
             };
             let main = DeviceState::load()
@@ -1449,6 +1482,7 @@ mod native {
             {
                 return self.sync_setup_failed("that is the main server: a backup is another one");
             }
+            self.set_error(super::super::error::NONE, "");
             app.set_sync_busy(true);
             let job = {
                 let (vault_id, address) = (vault_id.clone(), address.clone());
@@ -1477,9 +1511,7 @@ mod native {
                 if let Err(err) = device_state.save() {
                     return controller.sync_setup_failed(&format!("{err:#}"));
                 }
-                app.set_sync_backup_form(false);
-                app.set_sync_backup_invite(SharedString::new());
-                app.set_sync_backup_address(SharedString::new());
+                controller.sync_close_backup_form();
                 controller.state.borrow_mut().sync.tags = KnownTags::default();
                 controller.notify(super::super::notice::BACKUP_JOINED, "");
                 controller.show_sync();

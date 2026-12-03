@@ -144,6 +144,7 @@ impl Controller {
             .unwrap_or_default();
         self.forget_sync_here(vault_id);
         self.forget_biometrics(vault_id);
+        self.forget_lock_biometrics(vault_id);
         let _ = crate::platform::secret_store::forget(vault_id);
         files::remove(&path);
         files::remove(&super::settings::bak(&path));

@@ -8,7 +8,7 @@ use std::{
 };
 
 use slint::{ModelRc, SharedString, VecModel};
-use vault_core::{Error as CoreError, SecretKey, Unlock, Vault, health};
+use vault_core::{Error as CoreError, GuardCheck, ItemGuard, SecretKey, Unlock, Vault};
 use zeroize::Zeroizing;
 
 use super::{Controller, Opened, error, field, fingerprint, notice, scan, sheet};
@@ -31,6 +31,11 @@ pub(super) enum BioPending {
     Sealing(String, Vec<u8>),
     /// Opening the vault with this id.
     Opening(String),
+    /// The item lock's fingerprint copy being made for the vault with this id: the lock's key
+    /// sealed under the secret being sealed (`bio::ItemLockBio`).
+    GuardSealing(String, Vec<u8>),
+    /// Opening the item lock of the vault with this id, for the use that waits for it.
+    GuardOpening(String),
 }
 
 /// The leak check as the app makes it (the tests put a stand-in in its place).
@@ -120,7 +125,21 @@ impl Controller {
     /// way opens nothing.
     pub fn left_app(&self) {
         self.hide_codes_on_leaving();
+        self.use_check_dropped();
+        self.hide_editor_setup();
+        self.state.borrow_mut().show_setup_key = false;
+        self.app().set_d_setup_key(SharedString::new());
         if !self.state.borrow().prefs.lock_on_leave {
+            let private_item = self.state.borrow().detail_verified.is_some();
+            if private_item {
+                if self.app().get_page() == Page::Editor {
+                    self.close_editor();
+                }
+                self.close_item();
+            }
+            if self.app().get_password_check_active() {
+                self.app().invoke_hide_password_check();
+            }
             return;
         }
         if self.is_unlocked() {
@@ -164,14 +183,16 @@ impl Controller {
     /// "Scan the QR code": the system's code scanner, for the invite line a computer shows under
     /// Add a device.
     pub(super) fn scan_invite(&self, purpose: i32) {
+        if purpose == scan::OTP && !self.can_change_editor_setup() {
+            return;
+        }
         self.set_error(0, "");
         if let Err(detail) = self.system().scan_code(purpose) {
             self.set_error(error::CAMERA, &detail);
         }
     }
 
-    /// The camera read a QR code: its line goes where the scan was asked for, and is used at
-    /// once, as if pasted and confirmed.
+    /// The camera read a QR code. A backup invitation fills the form for review.
     pub fn code_scanned(&self, purpose: i32, text: &str) {
         // A part or the Secret Key from the emergency kit goes into its secure field, never
         // into the screen's text.
@@ -189,6 +210,7 @@ impl Controller {
                 app.set_sync_invite_typed(line);
                 self.sync_join();
             }
+            scan::BACKUP => self.fill_sync_backup_link(&line),
             scan::OTP => self.code_into_editor(&line),
             _ => {}
         }
@@ -197,6 +219,17 @@ impl Controller {
     /// The QR code couldn't be scanned ("unavailable": the phone has no Google Play services).
     pub fn scan_failed(&self, detail: &str) {
         self.set_error(error::CAMERA, detail);
+    }
+
+    pub(super) fn sync_close_backup_form(&self) {
+        let app = self.app();
+        app.set_sync_backup_form(false);
+        app.set_sync_backup_address(SharedString::new());
+        app.set_sync_backup_pin(SharedString::new());
+        app.set_sync_backup_invite(SharedString::new());
+        if matches!(app.get_error_code(), error::CAMERA | error::SYNC_SETUP) {
+            self.set_error(error::NONE, "");
+        }
     }
 
     pub(super) fn refresh_autofill(&self) {
@@ -801,6 +834,7 @@ impl Controller {
         };
         self.sync_stop();
         self.forget_biometrics(&id);
+        self.forget_lock_biometrics(&id);
         let _ = secret_store::forget(&id);
         self.lock();
         files::remove(&path);
@@ -855,6 +889,17 @@ impl Controller {
 
     fn write_bio(&self, vault_id: &str, unlock: &BioUnlock) -> Result<(), String> {
         bio::write(&self.folder(), vault_id, unlock)
+    }
+
+    /// Drops the item lock's fingerprint copy of the vault `vault_id`, and its hardware key.
+    pub(super) fn forget_lock_biometrics(&self, vault_id: &str) {
+        let path = bio::item_lock_path(&self.folder(), vault_id);
+        if files::read_any(&path).is_ok() {
+            files::remove(&path);
+            files::remove(&bak(&path));
+        }
+        self.system()
+            .forget_biometrics(&bio::item_lock_alias(vault_id));
     }
 
     pub(super) fn forget_biometrics(&self, vault_id: &str) {
@@ -914,6 +959,22 @@ impl Controller {
         let id = self.state.borrow().vault.as_ref().map(Vault::id_hex);
         if let Some(id) = id {
             app.set_bio_on(self.read_bio(&id).is_some());
+            app.set_guard_bio(bio::read_item_lock(&self.folder(), &id).is_some());
+        }
+        let guard = self.state.borrow().vault.as_ref().map(|vault| {
+            let guard = vault.item_guard();
+            let check = match guard.check {
+                GuardCheck::Master => 0,
+                GuardCheck::Pin => 1,
+                GuardCheck::Password => 2,
+            };
+            (check, guard.all_items, vault.settings().lock_every_item)
+        });
+        if let Some((check, all, whole)) = guard {
+            app.set_guard_current_check(check);
+            app.set_guard_check(check);
+            app.set_guard_all(all);
+            app.set_guard_whole(whole);
         }
         let prefs = self.state.borrow().prefs.clone();
         app.set_lock_on_leave(prefs.lock_on_leave);
@@ -1000,8 +1061,12 @@ impl Controller {
     /// on: turning it off and on again with the phone's own lock renews nothing.
     pub fn biometric_sealed(&self, sealed: Result<Vec<u8>, String>) {
         let pending = std::mem::take(&mut self.state.borrow_mut().bio);
-        let BioPending::Sealing(id, sealed_key) = pending else {
-            return;
+        let (id, sealed_key) = match pending {
+            BioPending::Sealing(id, sealed_key) => (id, sealed_key),
+            BioPending::GuardSealing(id, sealed_guard) => {
+                return self.lock_biometrics_sealed(&id, sealed_guard, sealed);
+            }
+            _ => return,
         };
         let app = self.app();
         let password_at = self.password_typed_at(&id);
@@ -1027,6 +1092,199 @@ impl Controller {
                 }
             }
         }
+    }
+
+    /// Settings, Security: the item lock chosen there (its check, every secret, every item,
+    /// the fingerprint here), saved once the master password typed in the sheet opens the
+    /// vault file (`ask(24)`). A new PIN or password is typed twice; left empty, a PIN or
+    /// password lock keeps its own. Every device takes the new lock at its next sync.
+    pub(super) fn save_item_lock(&self) {
+        let app = self.app();
+        if app.get_busy() {
+            return;
+        }
+        let master = self.secret(field::EXPORT_MASTER);
+        if master.is_empty() {
+            return self.set_error(error::WRONG_CURRENT, "");
+        }
+        let check = match app.get_guard_check() {
+            1 => GuardCheck::Pin,
+            2 => GuardCheck::Password,
+            _ => GuardCheck::Master,
+        };
+        let current = self.secret(field::ITEM_CHECK);
+        let new = self.secret(field::GUARD_NEW);
+        if check != GuardCheck::Master && *new != *self.secret(field::GUARD_AGAIN) {
+            return self.set_error(error::MISMATCH, "");
+        }
+        let secret = (check != GuardCheck::Master && !new.is_empty()).then_some(new);
+        if let Some(secret) = &secret
+            && ItemGuard::check_secret(check, secret).is_err()
+        {
+            return self.set_error(error::GUARD_SECRET, "");
+        }
+        let (all, whole, with_bio) = (
+            app.get_guard_all(),
+            app.get_guard_whole(),
+            app.get_guard_bio(),
+        );
+        self.set_error(error::NONE, "");
+        let Some((vault, secret_key, session)) = self.lend_vault() else {
+            return;
+        };
+        let path = self.state.borrow().path.clone();
+        struct Saved {
+            vault: Vault,
+            secret_key: SecretKey,
+            outcome: Result<(), (i32, String)>,
+        }
+        self.run(
+            move || {
+                let mut vault = vault;
+                let outcome = files::read(&path)
+                    .map_err(|e| (error::UNREADABLE, e.to_string()))
+                    .and_then(|bytes| {
+                        Vault::open(
+                            &bytes,
+                            Unlock::Password {
+                                password: &master,
+                                secret_key: &secret_key,
+                            },
+                        )
+                        .map(drop)
+                        .map_err(|err| match err {
+                            CoreError::DecryptionFailed => (error::WRONG_CURRENT, String::new()),
+                            other => (error::UNREADABLE, other.to_string()),
+                        })
+                    })
+                    .and_then(|()| {
+                        if !current.is_empty()
+                            && !vault.secrets_open()
+                            && !vault.unlock_secrets(&current).unwrap_or(false)
+                        {
+                            return Err((error::WRONG_CHECK, String::new()));
+                        }
+                        let before = vault.snapshot();
+                        let mut settings = vault.settings().clone();
+                        settings.lock_every_item = whole;
+                        vault
+                            .set_settings(settings)
+                            .and_then(|()| {
+                                vault.set_item_guard(
+                                    all,
+                                    check,
+                                    secret.as_ref().map(|s| s.as_str()),
+                                    Some(&master),
+                                )
+                            })
+                            .map_err(|err| {
+                                vault.roll_back(before);
+                                vault.lock_secrets();
+                                match err {
+                                    CoreError::InvalidGuardSecret => {
+                                        (error::GUARD_SECRET, String::new())
+                                    }
+                                    CoreError::SecretsLocked => {
+                                        (error::GUARD_CLOSED, String::new())
+                                    }
+                                    other => (error::NOT_SAVED, other.to_string()),
+                                }
+                            })
+                    });
+                Saved {
+                    vault,
+                    secret_key,
+                    outcome,
+                }
+            },
+            move |c, saved| {
+                if !c.take_back(saved.vault, saved.secret_key, session) {
+                    return;
+                }
+                c.clear_fields(&[
+                    field::EXPORT_MASTER,
+                    field::ITEM_CHECK,
+                    field::GUARD_NEW,
+                    field::GUARD_AGAIN,
+                ]);
+                if let Err((code, detail)) = saved.outcome {
+                    return c.set_error(code, &detail);
+                }
+                if !c.save() {
+                    return;
+                }
+                c.close_sheet(sheet::ITEM_LOCK);
+                // The fingerprint's copy is bound to the lock's key and PIN: made again now,
+                // while the new lock is open, or dropped.
+                c.seal_lock_for_biometrics(with_bio);
+                c.after_guard_changed();
+                c.refresh_security();
+                c.notify(notice::ITEM_LOCK_SAVED, "");
+            },
+        );
+    }
+
+    /// The item lock's fingerprint copy, made while the lock is open (`with_bio`), else
+    /// dropped. Saving asks the fingerprint once; its answer is
+    /// [`Controller::lock_biometrics_sealed`].
+    fn seal_lock_for_biometrics(&self, with_bio: bool) {
+        let Some(id) = self.state.borrow().vault.as_ref().map(Vault::id_hex) else {
+            return;
+        };
+        self.forget_lock_biometrics(&id);
+        if !with_bio || !self.system().biometrics() {
+            return;
+        }
+        let made = (|| {
+            let state = self.state.borrow();
+            let vault = state.vault.as_ref().filter(|v| v.item_guard().encrypts())?;
+            let secret = Vault::new_device_secret().ok()?;
+            let sealed_guard = vault.seal_guard_for_device(secret.as_ref()).ok()?;
+            Some((secret, sealed_guard))
+        })();
+        let Some((secret, sealed_guard)) = made else {
+            return;
+        };
+        let app = self.app();
+        self.state.borrow_mut().bio = BioPending::GuardSealing(id.clone(), sealed_guard);
+        let words = PromptWords {
+            title: app.get_guard_bio_title().into(),
+            detail: app.get_vault_name().into(),
+            cancel: app.get_use_cancel().into(),
+        };
+        if let Err(detail) =
+            self.system()
+                .seal_with_biometrics(&bio::item_lock_alias(&id), secret.as_ref(), &words)
+        {
+            self.state.borrow_mut().bio = BioPending::None;
+            self.set_error(error::BIOMETRICS, &detail);
+        }
+    }
+
+    /// The shell's answer for the item lock's fingerprint copy: kept, or why not ("" when
+    /// the person cancelled: the PIN or password stays the only way in).
+    fn lock_biometrics_sealed(
+        &self,
+        id: &str,
+        sealed_guard: Vec<u8>,
+        sealed: Result<Vec<u8>, String>,
+    ) {
+        let written = sealed.and_then(|hardware| {
+            bio::write_item_lock(
+                &self.folder(),
+                id,
+                &bio::ItemLockBio {
+                    sealed_guard,
+                    hardware,
+                },
+            )
+        });
+        if let Err(detail) = written
+            && !detail.is_empty()
+        {
+            self.set_error(error::BIOMETRICS, &detail);
+        }
+        self.refresh_security();
     }
 
     /// "Unlock with fingerprint": the shell asks for it and opens the device secret.
@@ -1067,8 +1325,10 @@ impl Controller {
     /// fingerprints changed since, which retires the key).
     pub fn biometric_opened(&self, secret: Result<Zeroizing<Vec<u8>>, String>) {
         let pending = std::mem::take(&mut self.state.borrow_mut().bio);
-        let BioPending::Opening(id) = pending else {
-            return;
+        let id = match pending {
+            BioPending::Opening(id) => id,
+            BioPending::GuardOpening(id) => return self.lock_opened_by_biometrics(&id, secret),
+            _ => return,
         };
         let secret = match secret {
             Ok(secret) => secret,
@@ -1139,12 +1399,18 @@ impl Controller {
     /// already in the vault are skipped. A file that needs a password (a KeePass database, a
     /// protected export) waits in memory while the sheet asks for it (`import_retry`).
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn import_file(&self, name: &str, bytes: Vec<u8>) {
+    pub(super) fn import_file(&self, name: &str, bytes: Vec<u8>, protected_only: bool) {
         if !self.is_unlocked() || self.app().get_busy() {
             return;
         }
         let bytes = Zeroizing::new(bytes);
-        if vault_import::detect_format(&bytes).needs_password() {
+        let format = vault_import::detect_format(&bytes);
+        if protected_only && format != vault_import::Format::Sealed {
+            self.app().set_import_added(-1);
+            self.forget_import_warnings();
+            return self.set_error(error::IMPORT_PROTECTED, "");
+        }
+        if format.needs_password() {
             self.state.borrow_mut().import_pending = Some(bytes);
             let app = self.app();
             app.set_import_added(-1);
@@ -1157,7 +1423,7 @@ impl Controller {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(super) fn import_file(&self, _name: &str, _bytes: Vec<u8>) {
+    pub(super) fn import_file(&self, _name: &str, _bytes: Vec<u8>, _protected_only: bool) {
         self.set_error(error::IMPORT, "the browser preview imports nothing");
     }
 
@@ -1272,13 +1538,10 @@ impl Controller {
             return;
         }
         let app = self.app();
-        let strength = health::strength(
-            &item.password,
-            &[item.title.as_str(), item.username.as_str()],
-        );
+        let strength = view::item_password_strength(&item);
         let bits = strength.bits;
         let (unit, amount) = view::crack_time(bits);
-        app.set_d_bits(bits.round() as i32);
+        app.set_d_bits(bits as i32);
         app.set_d_crack_unit(unit);
         app.set_d_crack_amount(amount);
         app.set_d_crack_comparison(view::crack_comparison(bits));

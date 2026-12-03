@@ -72,7 +72,11 @@ mod field {
     pub const SETUP_KEY: usize = 15;
     /// The editor's hidden detail being typed (an identity's document number), one at a time.
     pub const HIDDEN_FIELD: usize = 16;
-    pub const COUNT: usize = 17;
+    pub const PASSWORD_TO_CHECK: usize = 17;
+    /// Settings, Security: the item lock's new PIN or password, and the same again.
+    pub const GUARD_NEW: usize = 18;
+    pub const GUARD_AGAIN: usize = 19;
+    pub const COUNT: usize = 20;
 }
 
 /// The shortest master password the phone sets (the desktop's rule).
@@ -156,6 +160,10 @@ mod error {
     pub const WEAK_EXPORT: i32 = 46;
     /// Too many failed unlocks in a row: the next try waits (controller/attempts.rs).
     pub const UNLOCK_WAIT: i32 = 47;
+    /// The item lock's new PIN or password doesn't fit its kind.
+    pub const GUARD_SECRET: i32 = 48;
+    /// The closed item lock needs its current PIN or password to change.
+    pub const GUARD_CLOSED: i32 = 49;
     /// An identity's CEP: not eight digits; no address has it; the service didn't answer (the
     /// detail says why).
     pub const NOT_A_CEP: i32 = 220;
@@ -177,6 +185,8 @@ mod error {
     pub const BANK_TAX_NUMBER: i32 = 231;
     pub const BANK_IBAN: i32 = 232;
     pub const BANK_BIC: i32 = 233;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const IMPORT_PROTECTED: i32 = 234;
 }
 
 /// The sheets that ask for a password (app.slint `ask`, `confirming`).
@@ -203,12 +213,15 @@ mod sheet {
     /// Settings, Security: remove this phone's copy after failed unlocks (what goes, and the
     /// master password).
     pub const REMOVE_AFTER_FAILURES: i32 = 21;
+    /// Settings, Security: the item lock chosen there, saved after the master password.
+    pub const ITEM_LOCK: i32 = 24;
     /// Linking a code to a login that has one already: replace it?
     pub const REPLACE_CODE: i32 = 23;
     /// The editor: an extra field taken out, and a hidden one shown in clear from now on
     /// (`extra_fields`).
     pub const REMOVE_FIELD: i32 = 250;
     pub const UNHIDE_FIELD: i32 = 251;
+    pub const SHOW_SETUP_KEY: i32 = 252;
 }
 
 /// Where the line of a scanned QR code goes (the screens' `scan-invite` purpose).
@@ -223,6 +236,8 @@ pub mod scan {
     pub const PART: i32 = 3;
     /// Unlock: the Secret Key from the emergency kit.
     pub const SECRET_KEY: i32 = 4;
+    /// Settings, Sync: filling the backup server form from an invitation.
+    pub const BACKUP: i32 = 5;
 }
 
 /// The editor's kinds (`ed-kind`), the desktop's: an authenticator item is a login kept for
@@ -319,6 +334,15 @@ mod notice {
     /// Another device's copy couldn't be read (arg: its name, empty when not in the list).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub const SYNC_UNREADABLE: i32 = 33;
+    pub const ITEM_LOCK_SAVED: i32 = 34;
+    /// Password health's "Check": no saved password is in a known leak.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub const LEAKS_NONE: i32 = 35;
+    /// Password health's "Check": how many saved passwords are in a known leak.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub const LEAKS_FOUND: i32 = 36;
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub const LEAK_CHECK_FAILED: i32 = 37;
     /// Text of a note copied through the app (the argument: seconds until it is cleared).
     pub const TEXT_COPIED: i32 = 160;
     /// The CEP's address filled the empty fields.
@@ -388,6 +412,8 @@ const TRASH_FILTER: i32 = 7;
 /// The list's filter for bank accounts (format v14; after the trash's, added later).
 const BANK_FILTER: i32 = 8;
 const NOTICE_FOR: Duration = Duration::from_secs(3);
+/// How long before the vault locks by itself the countdown shows.
+const LOCK_WARNING: Duration = Duration::from_secs(30);
 
 /// How long until just after the clock's next whole second: when a one-time code changes.
 /// A few milliseconds past it, so that a timer woken a little early still reads the new second.
@@ -646,8 +672,12 @@ struct State {
     leak_for: Option<ItemId>,
     /// The leak watch: how it asks (the tests put a stand-in in its place), the logins its last
     /// check found in a breach, and when it last looked whether a day had passed.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     leak_batch: LeakBatch,
+    password_check_generation: u64,
+    detail_visit: u64,
+    detail_verified: Option<ItemId>,
+    detail_guard_only: bool,
+    person_prompt_open: bool,
     leaked: std::collections::HashSet<ItemId>,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     watch_looked: Option<Instant>,
@@ -672,7 +702,7 @@ struct State {
     weak_kept: Option<usize>,
     leaks_cleared: Option<usize>,
     /// The item page: the hidden details shown after their check (their places among the
-    /// item's fields), the setup key shown, and the password's strength (1–4) by item and
+    /// item's fields), the setup key shown, and the password's estimated bits by item and
     /// change, so it isn't weighed again every second.
     shown_fields: Vec<usize>,
     show_setup_key: bool,
@@ -838,6 +868,11 @@ impl Controller {
                 leak_lookup: settings::leak_lookup_default,
                 leak_for: None,
                 leak_batch: settings::leak_batch_default,
+                password_check_generation: 0,
+                detail_visit: 0,
+                detail_verified: None,
+                detail_guard_only: false,
+                person_prompt_open: false,
                 leaked: std::collections::HashSet::new(),
                 watch_looked: None,
                 health_ids: Vec::new(),
@@ -987,6 +1022,9 @@ impl Controller {
         on!(on_toggle_code_at, |c, index| c.toggle_code_at(index));
         on!(on_copy, |c, what| c.copy(what));
         on!(on_unlock_item, |c| c.unlock_item());
+        on!(on_save_guard, |c| c.save_item_lock());
+        on!(on_health_check_leaks, |c| c.check_leaks_now());
+        on!(on_request_item_access, |c| c.request_item_access());
         on!(on_ed_toggle_password, |c| {
             let shown = !c.app().get_ed_password().is_empty();
             c.show_editor_password(!shown);
@@ -1061,6 +1099,12 @@ impl Controller {
         });
         on!(on_sync_change_address, |c| c.sync_change_address());
         on!(on_sync_join_backup, |c| c.sync_join_backup());
+        on!(on_sync_backup_link_edited, |c, text| {
+            if text.trim_start().starts_with("vaultsync:") {
+                c.fill_sync_backup_link(&text);
+            }
+        });
+        on!(on_sync_close_backup_form, |c| c.sync_close_backup_form());
         on!(on_sync_remove_backup, |c| c.sync_remove_backup());
         on!(on_check_update, |c| c.check_update());
         on!(on_install_update, |c| c.install_update());
@@ -1075,6 +1119,8 @@ impl Controller {
         on!(on_health_opened, |c| c.refresh_health());
         on!(on_health_open, |c, index| c.health_open(index));
         on!(on_health_filtered, |c, _which| c.show_health_rows());
+        on!(on_password_check_leaks, |c| c.check_one_password());
+        on!(on_password_check_clear, |c| c.clear_password_check());
         on!(on_folder_edit, |c, index| c.folder_edit(index));
         on!(on_folder_save, |c| c.folder_save());
         on!(on_folder_delete, |c| c.folder_delete());
@@ -1136,6 +1182,17 @@ impl Controller {
         on!(on_toggle_field, |c, index| c.toggle_field(index));
         on!(on_copy_field, |c, index| c.copy_field(index));
         on!(on_toggle_setup_key, |c| c.toggle_setup_key());
+        on!(on_setup_key_confirmed, |c, edit| c
+            .setup_key_confirmed(edit));
+        on!(
+            on_ed_id_conceal,
+            |c, index, hidden| if let Ok(i) = usize::try_from(index) {
+                let model = c.app().get_ed_id_concealed();
+                if i < model.row_count() {
+                    model.set_row_data(i, hidden);
+                }
+            }
+        );
         on!(on_link_from_page, |c| c.link_from_page());
         on!(on_ed_kind_changed, |c| {
             c.editor_kind_changed();
@@ -1194,9 +1251,7 @@ impl Controller {
         let weak = Rc::downgrade(self);
         secrets.on_insert(move |id, text| {
             if let Some(c) = weak.upgrade() {
-                c.with_secret_at(id, |buffer, caret| {
-                    *caret += buffer.insert_str(*caret, &text);
-                });
+                c.insert_secret_text(id, &text, false);
             }
         });
         let weak = Rc::downgrade(self);
@@ -1254,6 +1309,16 @@ impl Controller {
         let weak = Rc::downgrade(self);
         secrets.on_move_caret(move |id, to| {
             if let Some(c) = weak.upgrade() {
+                if id == field::PASSWORD_TO_CHECK as i32 {
+                    let mut state = c.state.borrow_mut();
+                    let index = field::PASSWORD_TO_CHECK;
+                    state.carets[index] = usize::try_from(to)
+                        .unwrap_or(0)
+                        .min(state.secrets[index].char_count());
+                    drop(state);
+                    c.publish_lengths();
+                    return;
+                }
                 c.with_secret_at(id, |buffer, caret| {
                     *caret = usize::try_from(to).unwrap_or(0).min(buffer.char_count());
                 });
@@ -1278,7 +1343,16 @@ impl Controller {
         secrets.on_toggle_shown(move |id| {
             if let Some(c) = weak.upgrade()
                 && let Some(index) = usize::try_from(id).ok().filter(|i| *i < field::COUNT)
+                && (index != field::PASSWORD_TO_CHECK
+                    || c.app().get_password_check_active()
+                        && c.state.borrow().secrets[index].char_count() > 0)
             {
+                if index == field::SETUP_KEY && c.app().get_ed_setup_protected() {
+                    if c.app().get_ed_setup_open() {
+                        c.hide_editor_setup();
+                    }
+                    return;
+                }
                 // A hidden field's value shows only after the phone's check.
                 if index == field::HIDDEN_FIELD && !c.state.borrow().showing[index] {
                     return c.show_hidden_field();
@@ -1305,9 +1379,16 @@ impl Controller {
                 return SharedString::new();
             };
             let cursor = usize::try_from(cursor).unwrap_or(0);
+            let mut complete = true;
             c.with_secret_at(id, |buffer, caret| {
                 *caret = system_edit(buffer, &text, cursor);
+                complete = id != field::PASSWORD_TO_CHECK as i32
+                    || buffer.char_count() == text.chars().count();
             });
+            if !complete {
+                c.reject_password_check_input();
+                return SharedString::new();
+            }
             SharedString::from(stand_ins(&text).as_str())
         });
         let weak = Rc::downgrade(self);
@@ -1322,15 +1403,12 @@ impl Controller {
                 let Some(pasted) = clipboard::paste_text() else {
                     return;
                 };
-                let line = pasted.lines().next().unwrap_or_default().to_owned();
-                let line = Zeroizing::new(line);
-                c.with_secret_at(id, |buffer, caret| {
-                    if replace {
-                        buffer.clear();
-                        *caret = 0;
-                    }
-                    *caret += buffer.insert_str(*caret, &line);
-                });
+                let text = if id == field::PASSWORD_TO_CHECK as i32 {
+                    pasted.as_str()
+                } else {
+                    pasted.lines().next().unwrap_or_default()
+                };
+                c.insert_secret_text(id, text, replace);
             }
         });
 
@@ -1379,12 +1457,21 @@ impl Controller {
         let Some(index) = usize::try_from(id).ok().filter(|i| *i < field::COUNT) else {
             return;
         };
+        if (index == field::PASSWORD_TO_CHECK && !self.app().get_password_check_active())
+            || (index == field::SETUP_KEY && !self.can_change_editor_setup())
+        {
+            return;
+        }
         {
             let mut state = self.state.borrow_mut();
             state.last_touch = Instant::now();
             let state = &mut *state;
             change(&mut state.secrets[index], &mut state.carets[index]);
-            state.carets[index] = state.carets[index].min(state.secrets[index].char_count());
+            let length = state.secrets[index].char_count();
+            state.carets[index] = state.carets[index].min(length);
+            if index == field::PASSWORD_TO_CHECK && length == 0 {
+                state.showing[index] = false;
+            }
         }
         // A password typed over a shown one is no longer the one on screen.
         if index == field::ITEM_PASSWORD && !self.app().get_ed_password().is_empty() {
@@ -1396,7 +1483,24 @@ impl Controller {
             field::ITEM_PASSWORD => self.editor_strength(),
             field::SETUP_KEY => self.setup_key_edited(),
             field::HIDDEN_FIELD => self.hidden_field_typed(),
+            field::PASSWORD_TO_CHECK => self.password_check_edited(),
             _ => {}
+        }
+    }
+
+    fn insert_secret_text(&self, id: i32, text: &str, replace: bool) {
+        let mut complete = true;
+        self.with_secret_at(id, |buffer, caret| {
+            if replace {
+                buffer.clear();
+                *caret = 0;
+            }
+            let inserted = buffer.insert_str(*caret, text);
+            *caret += inserted;
+            complete = id != field::PASSWORD_TO_CHECK as i32 || inserted == text.chars().count();
+        });
+        if !complete {
+            self.reject_password_check_input();
         }
     }
 
@@ -1485,6 +1589,7 @@ impl Controller {
             state.showing = [false; field::COUNT];
         }
         self.publish_lengths();
+        self.password_check_edited();
     }
 
     fn secret(&self, index: usize) -> Zeroizing<String> {
@@ -2121,6 +2226,7 @@ impl Controller {
     }
 
     fn opened(&self, opened: Opened) {
+        self.app().set_locked_idle(0);
         let Opened {
             vault,
             vault_id,
@@ -2310,6 +2416,8 @@ impl Controller {
             let mut state = self.state.borrow_mut();
             state.last_touch = Instant::now();
             state.selected = None;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
             state.editing = None;
             let name = state
                 .vault
@@ -2327,6 +2435,8 @@ impl Controller {
         app.set_place(Place::Items);
         app.set_page(Page::None);
         app.set_screen(Screen::Vault);
+        // Settings, Security shows this vault's item lock.
+        self.refresh_security();
         app.set_choosing_vault(false);
         app.set_settings_section(-1);
         app.set_bio_ready(false);
@@ -2340,7 +2450,6 @@ impl Controller {
         self.refresh_list();
         self.refresh_health();
         self.publish_generated();
-        self.fetch_icons();
         self.start_sync();
         self.watch_leaks();
     }
@@ -2352,15 +2461,15 @@ impl Controller {
     /// The next look at a locked item asks for the new lock's check.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn after_guard_changed(&self) {
+        self.refresh_security();
         let copied = self.state.borrow_mut().copied.take();
         if let Some((value, _)) = copied {
             self.take_back_copy(&value);
         }
         let guarded = |state: &State, id: Option<ItemId>| match (state.vault.as_ref(), id) {
-            (Some(vault), Some(id)) => vault
-                .get_item(&id)
-                .ok()
-                .is_none_or(|item| item.is_locked() || vault.guards(&item)),
+            (Some(vault), Some(id)) => vault.get_item(&id).ok().is_none_or(|item| {
+                item.is_locked() || vault.guards(&item) || view::needs_detail_check(item.kind)
+            }),
             _ => false,
         };
         let (in_editor, on_item) = {
@@ -2373,6 +2482,8 @@ impl Controller {
             state.checked_at = None;
             state.codes_shown.clear();
             state.master_checked = false;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
             if let Some(vault) = state.vault.as_mut() {
                 vault.lock_secrets();
             }
@@ -2438,6 +2549,7 @@ impl Controller {
     /// Locks: the vault and its secrets leave memory and the screen. A job that
     /// holds the vault meanwhile ([`Controller::lend_vault`]) can't give it back any more.
     pub fn lock(&self) {
+        self.app().set_lock_in(0);
         self.stop_sync();
         self.new_session();
         let autofill_locked = self.capture_locked_logins();
@@ -2458,6 +2570,8 @@ impl Controller {
             state.health_ids.clear();
             state.health_all.clear();
             state.selected = None;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
             state.editing = None;
             state.master_checked = false;
             state.show_password = false;
@@ -2563,6 +2677,12 @@ impl Controller {
             sheet::IMPORT => &[field::IMPORT_PASSWORD],
             sheet::MASTER_PASSWORD => &[field::CURRENT, field::NEW, field::NEW_AGAIN],
             sheet::ITEM_CHECK | sheet::USE_CHECK => &[field::ITEM_CHECK],
+            sheet::ITEM_LOCK => &[
+                field::EXPORT_MASTER,
+                field::ITEM_CHECK,
+                field::GUARD_NEW,
+                field::GUARD_AGAIN,
+            ],
             sheet::SSH_PASSPHRASE => &[field::SSH_PASSPHRASE],
             _ => &[],
         }
@@ -2583,6 +2703,15 @@ impl Controller {
     fn sheet_opened(&self, kind: i32) {
         self.clear_fields(Self::sheet_fields(kind));
         self.set_error(error::NONE, "");
+        if kind == sheet::ITEM_LOCK {
+            // A closed PIN or password lock that the master password can't reset opens with
+            // its own PIN or password first.
+            let needs = self.state.borrow().vault.as_ref().is_some_and(|vault| {
+                let guard = vault.item_guard();
+                guard.encrypts() && !vault.secrets_open() && !guard.master_can_reset()
+            });
+            self.app().set_guard_needs_current(needs);
+        }
     }
 
     /// A sheet closed without its action: its fields are cleared, and a file that waited
@@ -2841,12 +2970,37 @@ impl Controller {
         }
     }
 
+    /// Check for this visit, independent of a recent check for another item.
+    fn detail_check(&self, state: &State, vault: &Vault, id: ItemId, item: &ItemData) -> i32 {
+        if !view::needs_detail_check(item.kind) {
+            return self.check_for(vault, item);
+        }
+        if state.detail_verified == Some(id) && !item.is_locked() {
+            return 0;
+        }
+        if !item.is_locked() && state.person_check == Some(true) {
+            return 4;
+        }
+        each_use::typed_check(vault).unwrap_or(1)
+    }
+
     /// The selected item with its secrets, or nothing while it waits for its check.
     fn selected_item(&self) -> Option<ItemData> {
         let state = self.state.borrow();
         let vault = state.vault.as_ref()?;
-        let item = vault.get_item(state.selected.as_ref()?).ok()?;
-        (self.check_for(vault, &item) == 0).then_some(item)
+        let id = state.selected?;
+        let item = vault.get_item(&id).ok()?;
+        (self.detail_check(&state, vault, id, &item) == 0).then_some(item)
+    }
+
+    fn selected_detail_waits(&self) -> bool {
+        let state = self.state.borrow();
+        let Some((vault, id)) = state.vault.as_ref().zip(state.selected) else {
+            return false;
+        };
+        vault.get_item(&id).is_ok_and(|item| {
+            view::needs_detail_check(item.kind) && self.detail_check(&state, vault, id, &item) != 0
+        })
     }
 
     fn open_item(&self, index: i32) {
@@ -2856,20 +3010,7 @@ impl Controller {
         let Some(id) = id else {
             return;
         };
-        {
-            let mut state = self.state.borrow_mut();
-            state.selected = Some(id);
-            state.show_password = false;
-            state.show_card = false;
-            state.show_card_code = false;
-            state.show_note = false;
-            state.each_use = None;
-            state.shown_fields.clear();
-            state.show_setup_key = false;
-        }
-        self.set_error(error::NONE, "");
-        self.show_item();
-        self.app().set_page(Page::Item);
+        self.open_item_id(id);
     }
 
     fn show_item(&self) {
@@ -2879,12 +3020,37 @@ impl Controller {
         let (Some(vault), Some(id)) = (state.vault.as_ref(), state.selected.as_ref()) else {
             return;
         };
-        let Ok(item) = vault.get_item(id) else {
+        let Ok(mut item) = vault.get_item(id) else {
             return;
         };
         let item_id = *id;
-        let check = self.check_for(vault, &item);
+        let check = self.detail_check(&state, vault, item_id, &item);
         let open = check == 0;
+        // The whole item waits for the check (only its card shows), or only its secrets do:
+        // then the page shows the item, its secrets masked, and an eye or a copy asks first.
+        let whole = view::needs_detail_check(item.kind)
+            || item.reprompt
+            || vault.settings().lock_every_item
+            || vault_core::bank::is_bank_item(&item);
+        let closed = !open && !whole;
+        // What a sealed item still says of its secrets: which there are, a card's last digits.
+        let (sealed_password, sealed_code, sealed_card) =
+            item.sealed
+                .as_ref()
+                .map_or((false, false, String::new()), |sealed| {
+                    (
+                        sealed.has_password,
+                        sealed.has_totp,
+                        sealed.card_hint.clone(),
+                    )
+                });
+        app.set_d_whole(whole);
+        if !open && whole {
+            let mut header = ItemData::new(item.kind, &item.title);
+            header.icon_url = std::mem::take(&mut item.icon_url);
+            header.favorite = item.favorite;
+            item = header;
+        }
         // An Android app's address is no website: it has rows of its own.
         let website = view::web_urls(&item.urls)
             .first()
@@ -2959,6 +3125,8 @@ impl Controller {
                     card::masked(&details.number)
                 }
             }
+            Some(details) if closed && details.number.len() >= 4 => card::masked(&details.number),
+            _ if closed => sealed_card,
             _ => String::new(),
         };
         app.set_d_card(card.into());
@@ -2985,7 +3153,9 @@ impl Controller {
         };
         app.set_d_card_expiry(expiry.into());
         self.show_item_files(&item, open);
-        app.set_d_has_password(open && !item.password.is_empty());
+        app.set_d_has_password(
+            (open || closed) && !item.password.is_empty() || closed && sealed_password,
+        );
         app.set_d_password(if open && state.show_password {
             item.password.as_str().into()
         } else {
@@ -3009,6 +3179,12 @@ impl Controller {
                 app.set_d_code(SharedString::new());
                 app.set_d_code_hidden(false);
             }
+        }
+        if closed && (sealed_code || !item.totp.is_empty()) {
+            app.set_d_has_code(true);
+            app.set_d_code_eye(true);
+            app.set_d_code_hidden(true);
+            app.set_d_code("••• •••".into());
         }
         drop(state);
         self.show_item_sections(&item, item_id, open);
@@ -3059,7 +3235,7 @@ impl Controller {
         app.set_d_contact(ModelRc::default());
         app.set_d_address(SharedString::new());
         app.set_d_setup_key(SharedString::new());
-        app.set_d_strength(0);
+        app.set_d_strength_bits(0);
         app.set_d_code_only(false);
         let mut state = self.state.borrow_mut();
         state.leak_for = None;
@@ -3073,6 +3249,9 @@ impl Controller {
         {
             let mut state = self.state.borrow_mut();
             let left = state.selected.take();
+            state.detail_verified = None;
+            state.detail_guard_only = false;
+            state.detail_visit = state.detail_visit.wrapping_add(1);
             state.codes_shown.retain(|(id, _)| Some(*id) != left);
             state.show_password = false;
             state.show_card = false;
@@ -3082,6 +3261,8 @@ impl Controller {
             state.show_setup_key = false;
             state.each_use = None;
             state.master_checked = false;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
             if let Some(vault) = state.vault.as_mut() {
                 vault.lock_secrets();
             }
@@ -3096,6 +3277,19 @@ impl Controller {
         self.publish_generated();
     }
 
+    fn request_item_access(&self) {
+        let available = self.system().checks_person();
+        if self.state.borrow().person_check != available {
+            self.state.borrow_mut().person_check = available;
+            self.show_item();
+        }
+        match self.app().get_d_check() {
+            0 => {}
+            4 => self.ask_first(Use::OpenSensitive),
+            _ => self.app().invoke_ask(sheet::ITEM_CHECK),
+        }
+    }
+
     /// The item lock's check, typed on the item's page.
     fn unlock_item(&self) {
         if self.app().get_busy() {
@@ -3106,36 +3300,61 @@ impl Controller {
             return self.set_error(error::WRONG_CHECK, "");
         }
         let check = self.app().get_d_check();
-        if check == 1 {
-            // The master password, tried against the vault file itself.
-            let (path, secret_key) = {
-                let state = self.state.borrow();
-                // A copy for the check's own thread.
-                let key = state.secret_key.as_ref().map(SecretKey::duplicate);
-                (state.path.clone(), key)
-            };
-            let Some(secret_key) = secret_key else {
-                return;
-            };
-            // A check passed for this session only: once locked, it opens nothing.
-            return self.run_in_session(
-                move || {
-                    files::read(&path).is_ok_and(|bytes| {
-                        Vault::open(
-                            &bytes,
-                            Unlock::Password {
-                                password: &typed,
-                                secret_key: &secret_key,
-                            },
-                        )
-                        .is_ok()
-                    })
-                },
-                |c, right| c.item_checked(right),
-            );
+        if !(1..=3).contains(&check) {
+            return;
         }
+        let visit = self.state.borrow().detail_visit;
+        if check == 1 {
+            return self.verify_item_master(typed, move |c, right| {
+                if c.state.borrow().detail_visit == visit && c.app().get_page() == Page::Item {
+                    c.item_checked(right);
+                }
+            });
+        }
+        let was_open = self
+            .state
+            .borrow()
+            .vault
+            .as_ref()
+            .is_some_and(Vault::secrets_open);
         let right = self.open_item_lock(&typed);
+        if right && !was_open && self.selected_detail_waits() {
+            self.state.borrow_mut().detail_guard_only = true;
+        }
         self.item_checked(right);
+    }
+
+    fn verify_item_master(
+        &self,
+        typed: Zeroizing<String>,
+        ready: impl FnOnce(&Self, bool) + Send + 'static,
+    ) {
+        let (path, secret_key) = {
+            let state = self.state.borrow();
+            (
+                state.path.clone(),
+                state.secret_key.as_ref().map(SecretKey::duplicate),
+            )
+        };
+        let Some(secret_key) = secret_key else {
+            return;
+        };
+        self.clear_fields(&[field::ITEM_CHECK]);
+        self.run_in_session(
+            move || {
+                files::read(&path).is_ok_and(|bytes| {
+                    Vault::open(
+                        &bytes,
+                        Unlock::Password {
+                            password: &typed,
+                            secret_key: &secret_key,
+                        },
+                    )
+                    .is_ok()
+                })
+            },
+            ready,
+        );
     }
 
     /// Opens the item lock with its PIN or password; `false` when it is wrong. Items added
@@ -3149,26 +3368,35 @@ impl Controller {
                 .is_some_and(|vault| vault.unlock_secrets(typed).unwrap_or(false))
         };
         if right {
-            // Items added while the lock was closed are sealed under it now.
-            let sealed = {
-                let mut state = self.state.borrow_mut();
-                state
-                    .vault
-                    .as_mut()
-                    .and_then(|vault| vault.seal_pending().ok())
-                    .unwrap_or(0)
-            };
-            if sealed > 0 {
-                self.save();
-            }
+            self.lock_opened();
         }
         right
+    }
+
+    /// The item lock opened: items added while it was closed are sealed under it now, and the
+    /// vault saved.
+    fn lock_opened(&self) {
+        let sealed = {
+            let mut state = self.state.borrow_mut();
+            state
+                .vault
+                .as_mut()
+                .and_then(|vault| vault.seal_pending().ok())
+                .unwrap_or(0)
+        };
+        if sealed > 0 {
+            self.save();
+        }
     }
 
     fn item_checked(&self, right: bool) {
         self.clear_fields(&[field::ITEM_CHECK]);
         if !right {
             return self.set_error(error::WRONG_CHECK, "");
+        }
+        if self.selected_detail_waits() {
+            self.finish_sensitive_visit();
+            return;
         }
         let shows = self.each_use_asks() != Ask::Nothing;
         let master = self.app().get_d_check() == 1;
@@ -3199,6 +3427,15 @@ impl Controller {
         // The secrets read now tell which generated passwords logins use: those leave the
         // generator's history.
         self.publish_generated();
+    }
+
+    fn finish_sensitive_visit(&self) {
+        let mut state = self.state.borrow_mut();
+        state.detail_verified = state.selected;
+        drop(state);
+        self.set_error(error::NONE, "");
+        self.close_sheet(sheet::ITEM_CHECK);
+        self.show_item();
     }
 
     fn toggle_favorite(&self) {
@@ -3257,6 +3494,9 @@ impl Controller {
     }
 
     fn copy_now(&self, what: i32) {
+        if self.selected_detail_waits() {
+            return;
+        }
         // Username and website show while the item is locked; the rest goes through
         // `selected_item`, which gives nothing before the check.
         let plain = {
@@ -3492,6 +3732,8 @@ impl Controller {
         app.set_ed_favorite(false);
         app.set_ed_reprompt(false);
         app.set_ed_no_browser(false);
+        app.set_ed_critical(false);
+        app.set_ed_critical_bank(false);
         app.set_ed_template(false);
         app.set_ed_trashed(false);
         app.set_ed_confirm_delete(false);
@@ -3504,6 +3746,9 @@ impl Controller {
         app.set_ed_card_mark(0);
         app.set_ed_cep_busy(false);
         app.set_ed_card_number_shown(false);
+        app.set_ed_setup_protected(false);
+        app.set_ed_setup_open(false);
+        app.set_ed_id_concealed(ModelRc::default());
         app.set_ed_bits(0);
         app.set_ed_icons_open(false);
         app.set_ed_folders_open(false);
@@ -3528,6 +3773,8 @@ impl Controller {
             },
             None => None,
         };
+        self.state.borrow_mut().show_setup_key = false;
+        self.app().set_d_setup_key(SharedString::new());
         self.clear_editor();
         self.set_error(error::NONE, "");
         let app = self.app();
@@ -3544,6 +3791,7 @@ impl Controller {
             state.secrets[field::ITEM_PASSWORD].set(password);
             state.carets[field::ITEM_PASSWORD] = state.secrets[field::ITEM_PASSWORD].char_count();
             let key = item.as_ref().map_or("", |item| item.totp.as_str());
+            app.set_ed_setup_protected(!key.is_empty());
             state.secrets[field::SETUP_KEY].set(key);
             state.carets[field::SETUP_KEY] = state.secrets[field::SETUP_KEY].char_count();
         }
@@ -3562,6 +3810,8 @@ impl Controller {
             app.set_ed_favorite(item.favorite);
             app.set_ed_reprompt(item.reprompt);
             app.set_ed_no_browser(item.no_browser);
+            app.set_ed_critical(item.critical || item.no_browser);
+            app.set_ed_critical_bank(vault_core::bank::is_bank_item(item));
             app.set_ed_template(item.template);
             app.set_ed_tags(item.tags.join(", ").into());
             app.set_ed_expires(if item.expires_at == 0 {
@@ -3647,6 +3897,7 @@ impl Controller {
             let mut state = self.state.borrow_mut();
             state.secrets[field::ITEM_PASSWORD].clear();
             state.confirm_delete = false;
+            state.each_use = None;
             state.editing.take().is_some() && state.selected.is_some()
         };
         self.clear_editor();
@@ -3762,7 +4013,8 @@ impl Controller {
             kind,
             editor::LOGIN | editor::CARD | editor::IDENTITY | editor::BANK
         ) {
-            item.no_browser = app.get_ed_no_browser();
+            item.no_browser = app.get_ed_critical();
+            item.critical = app.get_ed_critical();
         }
         if kind != editor::AUTHENTICATOR && kind != editor::SSH {
             item.template = app.get_ed_template();
@@ -3889,6 +4141,8 @@ impl Controller {
             let mut state = self.state.borrow_mut();
             state.editing = None;
             state.selected = None;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
         }
         self.close_editor();
         self.clear_item_page();
@@ -3924,6 +4178,8 @@ impl Controller {
             let mut state = self.state.borrow_mut();
             state.editing = None;
             state.selected = None;
+            state.detail_verified = None;
+            state.detail_guard_only = false;
         }
         self.close_editor();
         self.clear_item_page();
@@ -4183,6 +4439,27 @@ impl Controller {
 
     // ---- time ----
 
+    /// The last half minute before the vault locks by itself, counted down on screen (any
+    /// use starts the time again).
+    fn show_lock_countdown(&self, now: Instant) {
+        let left = {
+            let state = self.state.borrow();
+            if state.vault.is_none() {
+                Duration::ZERO
+            } else {
+                state
+                    .lock_after
+                    .saturating_sub(now.duration_since(state.last_touch))
+            }
+        };
+        let seconds = if left.is_zero() || left > LOCK_WARNING {
+            0
+        } else {
+            left.as_secs() + u64::from(left.subsec_nanos() > 0)
+        };
+        self.app().set_lock_in(i32::try_from(seconds).unwrap_or(0));
+    }
+
     fn every_second(&self) {
         let now = Instant::now();
         let (expired_copy, notice_over, idle) = {
@@ -4203,8 +4480,13 @@ impl Controller {
             self.app().set_notice_code(0);
         }
         if idle {
-            return self.lock();
+            let minutes = self.state.borrow().lock_after.as_secs() / 60;
+            self.lock();
+            self.app()
+                .set_locked_idle(i32::try_from(minutes.max(1)).unwrap_or(1));
+            return;
         }
+        self.show_lock_countdown(now);
         self.tick_unlock_wait();
         self.watch_tick();
         // Returns at once unless its time has come.

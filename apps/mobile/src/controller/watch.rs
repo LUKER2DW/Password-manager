@@ -8,6 +8,7 @@
 #[cfg(target_arch = "wasm32")]
 impl super::Controller {
     pub(super) fn watch_leaks(&self) {}
+    pub(super) fn check_leaks_now(&self) {}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -138,6 +139,71 @@ mod native {
             if !newly.is_empty() {
                 self.notify(notice::LEAKS_NEW, &newly.len().to_string());
             }
+        }
+
+        /// Password health's "Check": every saved login's password now, whether or not the
+        /// watch is on or due. What it finds is kept and marked as the watch's own findings are,
+        /// and the person hears how it went.
+        pub(in crate::controller) fn check_leaks_now(&self) {
+            if self.app().get_health_checking() {
+                return;
+            }
+            let (vault_id, queries) = {
+                let state = self.state.borrow();
+                let Some(vault) = state.vault.as_ref() else {
+                    return;
+                };
+                let queries: Vec<(ItemId, BreachQuery)> = vault
+                    .item_ids()
+                    .filter_map(|id| {
+                        let item = vault.get_item(&id).ok()?;
+                        (item.kind == ItemKind::Login && !item.password.is_empty())
+                            .then(|| (id, BreachQuery::new(&item.password)))
+                    })
+                    .collect();
+                (vault.id_hex(), queries)
+            };
+            if queries.is_empty() {
+                return self.notify(notice::LEAKS_NONE, "");
+            }
+            let keys: Vec<(String, ItemId)> = queries
+                .iter()
+                .map(|(id, query)| (Watch::key(&id.to_hex(), query), *id))
+                .collect();
+            let indexed: Vec<(usize, BreachQuery)> = queries
+                .into_iter()
+                .enumerate()
+                .map(|(i, (_, query))| (i, query))
+                .collect();
+            let lookup = self.state.borrow().leak_batch;
+            self.app().set_health_checking(true);
+            self.run_quietly(
+                move || Checked {
+                    vault_id,
+                    keys,
+                    found: lookup(&indexed),
+                },
+                |c, checked| c.leaks_checked_now(checked),
+            );
+        }
+
+        fn leaks_checked_now(&self, checked: Checked) {
+            self.app().set_health_checking(false);
+            if let Err(detail) = &checked.found {
+                return self.notify(notice::LEAK_CHECK_FAILED, detail);
+            }
+            let notices = self.app().get_notice_code();
+            self.leaks_watched(checked);
+            let leaked = self.state.borrow().leaked.len();
+            // Newly leaked ones were told already (`leaks_watched`).
+            if self.app().get_notice_code() == notices || notices == notice::LEAKS_NEW {
+                if leaked == 0 {
+                    self.notify(notice::LEAKS_NONE, "");
+                } else {
+                    self.notify(notice::LEAKS_FOUND, &leaked.to_string());
+                }
+            }
+            self.refresh_health();
         }
 
         /// The hourly look, from the once-a-second tick.

@@ -28,8 +28,11 @@ use std::time::Duration;
 use slint::{ComponentHandle, Model};
 use vault_core::{GuardCheck, ItemId, ItemKind, Vault, totp::Totp};
 
-use super::{Controller, Instant, error, field, fingerprint, grouped, notice, sheet};
-use crate::{prefs::CHECK_LASTS, system::PromptWords, ui::Words, view};
+use super::{
+    Controller, Instant, error, field, fingerprint, grouped, notice, settings::BioPending, sheet,
+};
+use crate::{bio, prefs::CHECK_LASTS, system::PromptWords, ui::Words, view};
+use zeroize::Zeroizing;
 
 /// Settings' choice for "One right answer lasts" (0 one use, 1 a minute, 2 five minutes).
 pub(super) fn check_lasts_choice(seconds: u32) -> i32 {
@@ -73,6 +76,10 @@ pub(super) enum Use {
     CopyField(i32),
     /// A code's setup key on its page.
     ShowSetupKey,
+    EditSetupKey,
+    ReplaceSetupKey(ItemId),
+    /// Open the current identity or bank account.
+    OpenSensitive,
     /// The editor's eye on an SSH key's private key.
     EditPrivateKey,
     /// The editor's eye on a hidden field (its place among the edited fields), and a hidden
@@ -93,6 +100,18 @@ impl Use {
                 | Self::CopyGenerated(_)
                 | Self::ShowEditField(_)
                 | Self::UnhideField(_)
+                | Self::EditSetupKey
+                | Self::ReplaceSetupKey(_)
+        )
+    }
+
+    fn fresh(self) -> bool {
+        matches!(
+            self,
+            Self::OpenSensitive
+                | Self::ShowSetupKey
+                | Self::EditSetupKey
+                | Self::ReplaceSetupKey(_)
         )
     }
 
@@ -115,7 +134,9 @@ impl Use {
             Self::ShowCode | Self::ShowCodeOf(_) => 13,
             Self::ShowField(_) => 14,
             Self::CopyField(_) => 15,
-            Self::ShowSetupKey => 16,
+            Self::ShowSetupKey | Self::EditSetupKey => 16,
+            Self::OpenSensitive => 19,
+            Self::ReplaceSetupKey(_) => 20,
             Self::EditPrivateKey => 17,
             Self::ShowEditField(_) => 250,
             Self::UnhideField(_) => 251,
@@ -184,16 +205,20 @@ fn dots(digits: usize) -> String {
 
 /// A use waiting for its check: what it is, the item open then, and the session it was asked
 /// in (a vault locked or opened since makes it nothing).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Waiting {
     act: Use,
     item: Option<ItemId>,
     session: u64,
+    visit: u64,
+    /// The check opens the closed item lock for the item page (its eye or copy), and with the
+    /// phone's check, stands for the lock's master password.
+    opens: bool,
 }
 
 /// The item lock's own check when it is typed (2 PIN, 3 password); `None` for one that asks
 /// the master password, or no item lock.
-fn typed_check(vault: &Vault) -> Option<i32> {
+pub(super) fn typed_check(vault: &Vault) -> Option<i32> {
     let guard = vault.item_guard();
     if !(guard.encrypts() || guard.is_legacy()) {
         return None;
@@ -225,6 +250,13 @@ impl Controller {
     /// What `act` asks first: a use of an SSH private key always asks (the phone's check, else
     /// the item lock's PIN or password), whatever the setting says.
     fn asks_for(&self, act: Use) -> Ask {
+        if act.fresh() {
+            if self.system().checks_person() == Some(true) {
+                return Ask::Phone;
+            }
+            let state = self.state.borrow();
+            return Ask::ItemLock(state.vault.as_ref().and_then(typed_check).unwrap_or(1));
+        }
         if !self.private_key_use(act) {
             return self.each_use_asks();
         }
@@ -300,6 +332,7 @@ impl Controller {
     pub(super) fn ask_first(&self, act: Use) {
         let asks = self.asks_for(act);
         if matches!(asks, Ask::Phone | Ask::ItemLock(_))
+            && !act.fresh()
             && !self.private_key_use(act)
             && self.check_still_counts()
         {
@@ -307,42 +340,11 @@ impl Controller {
         }
         match asks {
             Ask::Nothing => self.use_now(act),
-            Ask::Phone => {
-                self.wait_for_check(act);
-                let app = self.app();
-                let (kind, title) = {
-                    let state = self.state.borrow();
-                    let item = state
-                        .vault
-                        .as_ref()
-                        .zip(match act {
-                            Use::CopyCode(id) => Some(id),
-                            Use::ShowEditField(_) | Use::UnhideField(_) => state.editing,
-                            _ if act.on_item_page() => state.selected,
-                            _ => None,
-                        })
-                        .and_then(|(vault, id)| vault.get_item(&id).ok());
-                    (
-                        item.as_ref().map_or(0, |item| super::kind_index(item.kind)),
-                        item.map(|item| item.title.clone()).unwrap_or_default(),
-                    )
-                };
-                let words = PromptWords {
-                    title: app
-                        .global::<Words>()
-                        .invoke_use_title(act.words(), kind)
-                        .into(),
-                    detail: title,
-                    cancel: app.get_use_cancel().into(),
-                };
-                if let Err(detail) = self.system().check_person(&words) {
-                    self.state.borrow_mut().each_use = None;
-                    self.check_failed(&detail);
-                }
-            }
+            Ask::Phone => self.ask_phone(act, false),
             Ask::ItemLock(check) => {
                 self.wait_for_check(act);
                 let app = self.app();
+                app.set_use_closed(false);
                 app.set_use_check(check);
                 app.set_use_what(act.words());
                 app.invoke_ask(sheet::USE_CHECK);
@@ -355,6 +357,51 @@ impl Controller {
                     self.notify(notice::NO_SCREEN_LOCK, "");
                 }
             }
+        }
+    }
+
+    /// The phone's own check before `act` (a fingerprint, a face or the screen lock); with
+    /// `opens`, passing it also stands for the item lock's master password check.
+    fn ask_phone(&self, act: Use, opens: bool) {
+        if self.state.borrow().person_prompt_open {
+            return;
+        }
+        self.state.borrow_mut().person_prompt_open = true;
+        self.wait_for(act, opens);
+        let app = self.app();
+        let (kind, title) = {
+            let state = self.state.borrow();
+            let item = state
+                .vault
+                .as_ref()
+                .zip(match act {
+                    Use::CopyCode(id) | Use::ReplaceSetupKey(id) => Some(id),
+                    Use::ShowEditField(_) | Use::UnhideField(_) | Use::EditSetupKey => {
+                        state.editing
+                    }
+                    _ if act.on_item_page() => state.selected,
+                    _ => None,
+                })
+                .and_then(|(vault, id)| vault.get_item(&id).ok());
+            (
+                item.as_ref().map_or(0, |item| super::kind_index(item.kind)),
+                item.map(|item| item.title.clone()).unwrap_or_default(),
+            )
+        };
+        let words = PromptWords {
+            title: app
+                .global::<Words>()
+                .invoke_use_title(act.words(), kind)
+                .into(),
+            detail: title,
+            cancel: app.get_use_cancel().into(),
+        };
+        if let Err(detail) = self.system().check_person(&words) {
+            let mut state = self.state.borrow_mut();
+            state.each_use = None;
+            state.person_prompt_open = false;
+            drop(state);
+            self.check_failed(&detail);
         }
     }
 
@@ -392,26 +439,46 @@ impl Controller {
     }
 
     fn wait_for_check(&self, act: Use) {
+        self.wait_for(act, false);
+    }
+
+    fn wait_for(&self, act: Use, opens: bool) {
         let mut state = self.state.borrow_mut();
-        let item = if act.on_item_page() {
+        let item = if act == Use::EditSetupKey {
+            state.editing
+        } else if act.on_item_page() {
             state.selected
         } else {
             None
         };
         let session = state.session;
-        state.each_use = Some(Waiting { act, item, session });
+        let visit = state.detail_visit;
+        state.each_use = Some(Waiting {
+            act,
+            item,
+            session,
+            visit,
+            opens,
+        });
     }
 
     /// The shell's answer to [`crate::System::check_person`]: the person passed it, or why
     /// not ("" when cancelled, "no_lock" when the phone has no screen lock any more).
     pub fn person_checked(&self, answer: Result<(), String>) {
+        self.state.borrow_mut().person_prompt_open = false;
         let Some(waiting) = self.state.borrow_mut().each_use.take() else {
             return;
         };
         match answer {
             Ok(()) => {
                 if self.still_for(&waiting) {
-                    self.check_passed();
+                    if !waiting.act.fresh() {
+                        self.check_passed();
+                    }
+                    if waiting.opens {
+                        self.state.borrow_mut().master_checked = true;
+                        self.show_item();
+                    }
                     self.use_now(waiting.act);
                 }
             }
@@ -436,7 +503,19 @@ impl Controller {
         let state = self.state.borrow();
         state.vault.is_some()
             && state.session == waiting.session
-            && (!waiting.act.on_item_page() || state.selected == waiting.item)
+            && (!waiting.act.fresh() || state.detail_visit == waiting.visit)
+            && (!waiting.act.on_item_page()
+                || (state.selected == waiting.item
+                    && (!waiting.act.fresh() || self.app().get_page() == super::Page::Item)))
+            && match waiting.act {
+                Use::EditSetupKey => {
+                    state.editing == waiting.item && self.app().get_page() == super::Page::Editor
+                }
+                Use::ReplaceSetupKey(id) => {
+                    state.link_to == Some(id) && self.app().get_page() == super::Page::Editor
+                }
+                _ => true,
+            }
     }
 
     /// The item lock's PIN or password typed for one use, on a phone with no screen lock
@@ -449,6 +528,31 @@ impl Controller {
         let typed = self.secret(field::ITEM_CHECK);
         if typed.is_empty() {
             return self.set_error(error::WRONG_CHECK, "");
+        }
+        let waiting = self.state.borrow().each_use;
+        if waiting.is_none_or(|waiting| !self.still_for(&waiting)) {
+            return;
+        }
+        if self.app().get_use_check() == 1 {
+            return self.verify_item_master(typed, move |c, right| {
+                if !right {
+                    c.set_error(error::WRONG_CHECK, "");
+                    return;
+                }
+                let current = c.state.borrow_mut().each_use.take();
+                if let (Some(waiting), Some(current)) = (waiting, current)
+                    && current == waiting
+                    && c.still_for(&waiting)
+                {
+                    c.set_error(error::NONE, "");
+                    c.close_sheet(sheet::USE_CHECK);
+                    if waiting.opens {
+                        c.state.borrow_mut().master_checked = true;
+                        c.show_item();
+                    }
+                    c.use_now(waiting.act);
+                }
+            });
         }
         let was_open = self
             .state
@@ -470,7 +574,8 @@ impl Controller {
         // An item the lock covers stays open for the rest of its visit, as after "Show the
         // secrets" (a wrong try before this one closed it); for anything else the lock opened
         // only for this use.
-        let keeps_open = was_open || {
+        let opens = waiting.is_some_and(|waiting| waiting.opens);
+        let keeps_open = was_open || opens || {
             let state = self.state.borrow();
             state
                 .vault
@@ -483,7 +588,12 @@ impl Controller {
         if let Some(waiting) = waiting
             && self.still_for(&waiting)
         {
-            self.check_passed();
+            if !waiting.act.fresh() {
+                self.check_passed();
+            }
+            if waiting.opens {
+                self.show_item();
+            }
             self.use_now(waiting.act);
         }
         if !keeps_open {
@@ -542,6 +652,9 @@ impl Controller {
             Use::ShowField(index) => self.show_field_now(index),
             Use::CopyField(index) => self.copy_field_now(index),
             Use::ShowSetupKey => self.show_setup_key_now(),
+            Use::EditSetupKey => self.show_editor_setup(),
+            Use::ReplaceSetupKey(id) => self.replace_code_now(id),
+            Use::OpenSensitive => self.finish_sensitive_visit(),
             Use::EditPrivateKey => self.ssh_show_private_now(),
             Use::ShowEditField(index) => self.show_hidden_field_now(index),
             Use::UnhideField(index) => self.unhide_field_now(index),
@@ -553,7 +666,140 @@ impl Controller {
     pub(super) fn use_of_item(&self, act: Use) {
         if self.selected_item().is_some() {
             self.ask_first(act);
+        } else {
+            self.closed_use(act);
         }
+    }
+
+    /// A use of a secret on the page of an item whose secrets wait for the item lock, while the
+    /// item itself shows (its eye or copy; "Lock this item" and "Lock every item" show only the
+    /// lock's card instead). The lock's check comes first: the fingerprint where it opens the
+    /// lock on this phone, the phone's check for a master password lock, else the PIN, the
+    /// item password or the master password in the sheet. The use follows once it passed,
+    /// and the item stays open for the rest of its visit.
+    fn closed_use(&self, act: Use) {
+        let app = self.app();
+        if !act.on_item_page() || app.get_page() != super::Page::Item || app.get_d_whole() {
+            return;
+        }
+        let check = app.get_d_check();
+        if !(1..=3).contains(&check) {
+            return;
+        }
+        if check == 1 && self.system().checks_person() == Some(true) {
+            return self.ask_phone(act, true);
+        }
+        self.wait_for(act, true);
+        if check != 1 && self.open_lock_with_biometrics(act, check) {
+            return;
+        }
+        self.ask_lock_check(act, check);
+    }
+
+    /// The sheet that asks the item lock's own check for a closed item's use.
+    fn ask_lock_check(&self, act: Use, check: i32) {
+        let app = self.app();
+        app.set_use_closed(true);
+        app.set_use_check(check);
+        app.set_use_what(act.words());
+        app.invoke_ask(sheet::USE_CHECK);
+    }
+
+    /// Asks the fingerprint for the copy of the item lock's key this phone keeps (Settings,
+    /// Security, "Open locked items with the fingerprint too"); `false` when there is none.
+    fn open_lock_with_biometrics(&self, act: Use, check: i32) -> bool {
+        if !self.system().biometrics() || !matches!(self.state.borrow().bio, BioPending::None) {
+            return false;
+        }
+        let Some(id) = self
+            .state
+            .borrow()
+            .vault
+            .as_ref()
+            .filter(|vault| vault.item_guard().encrypts())
+            .map(Vault::id_hex)
+        else {
+            return false;
+        };
+        let Some(lock) = bio::read_item_lock(&self.folder(), &id) else {
+            return false;
+        };
+        let app = self.app();
+        let words = PromptWords {
+            title: app
+                .global::<Words>()
+                .invoke_use_title(act.words(), app.get_d_kind())
+                .into(),
+            detail: app.get_d_title().into(),
+            cancel: if check == 2 {
+                app.get_use_pin().into()
+            } else {
+                app.get_use_item_password().into()
+            },
+        };
+        self.state.borrow_mut().bio = BioPending::GuardOpening(id.clone());
+        if self
+            .system()
+            .open_with_biometrics(&bio::item_lock_alias(&id), &lock.hardware, &words)
+            .is_err()
+        {
+            self.state.borrow_mut().bio = BioPending::None;
+            return false;
+        }
+        true
+    }
+
+    /// The fingerprint's answer for the item lock (`BioPending::GuardOpening`): the lock opens
+    /// with the copy of its key kept here, and the use waiting for it follows. "Use the PIN",
+    /// a key that no longer opens the lock (the PIN changed since) or a failed prompt bring
+    /// the sheet that asks the PIN instead.
+    pub(super) fn lock_opened_by_biometrics(
+        &self,
+        id: &str,
+        secret: Result<Zeroizing<Vec<u8>>, String>,
+    ) {
+        let waiting = self.state.borrow().each_use;
+        let Some(waiting) = waiting.filter(|waiting| waiting.opens && self.still_for(waiting))
+        else {
+            return;
+        };
+        let opened = match secret {
+            Ok(secret) => {
+                let lock = bio::read_item_lock(&self.folder(), id);
+                let right = {
+                    let mut state = self.state.borrow_mut();
+                    let vault = state.vault.as_mut().filter(|vault| vault.id_hex() == id);
+                    lock.zip(vault).is_some_and(|(lock, vault)| {
+                        vault
+                            .unlock_secrets_with_device(&secret, &lock.sealed_guard)
+                            .unwrap_or(false)
+                    })
+                };
+                if !right {
+                    self.forget_lock_biometrics(id);
+                }
+                right
+            }
+            Err(detail) => {
+                if detail == "invalidated" {
+                    self.forget_lock_biometrics(id);
+                } else if !detail.is_empty() {
+                    self.notify(notice::CHECK_FAILED, &detail);
+                }
+                false
+            }
+        };
+        let check = self.app().get_d_check();
+        if !opened {
+            return self.ask_lock_check(waiting.act, check);
+        }
+        self.state.borrow_mut().each_use = None;
+        self.lock_opened();
+        if !waiting.act.fresh() {
+            self.check_passed();
+        }
+        self.show_item();
+        self.use_now(waiting.act);
     }
 
     /// A code on the Codes page, copied: asked first, unless it waits for the item lock.

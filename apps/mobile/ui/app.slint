@@ -7,14 +7,14 @@ import { Theme, Sketch, Secrets, Gesture, Clip, ShownChar } from "../../desktop/
 // The monospace font, built in (see Theme.mono-font): a phone has none of its own.
 import "../../desktop/ui/fonts/JetBrainsMono-Regular.ttf";
 import "../../desktop/ui/fonts/JetBrainsMono-SemiBold.ttf";
-import { Button, QuietButton, EyeButton, LineField, NotesField, NoteText, ShownText, SecretField, HiddenValue, Well, Check, Slider, Choice, ItemIcon, MarkStroke, Logo, Rule, Backdrop, Countdown } from "../../desktop/ui/widgets.slint";
+import { Button, QuietButton, EyeButton, LineField, NotesField, NoteText, ShownText, SecretField, HiddenValue, Well, Check, Slider, Choice, ItemIcon, MarkStroke, Logo, Rule, Backdrop, Countdown, IdentityVisibility } from "../../desktop/ui/widgets.slint";
 import { Glyph, FolderLook, FieldColors, BrandMark, IconLook } from "../../desktop/ui/icons.slint";
-import { StrengthMeter } from "../../desktop/ui/strength.slint";
+import { StrengthBars, StrengthMeter, PasswordCheck } from "../../desktop/ui/strength.slint";
 import { CardFace, MiniCardFace } from "../../desktop/ui/card.slint";
 import { BankHeader } from "../../desktop/ui/bank.slint";
-import { BankBlock, BankSlip, EditField, ExportCounts, MiniCard, Messages, SecurityLine } from "../../desktop/ui/model.slint";
+import { BankBlock, BankSlip, EditField, ExportCounts, MiniCard, Messages, SecurityLine, PasswordCheckResult, PasswordLeak } from "../../desktop/ui/model.slint";
 
-export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine, Messages }
+export { Theme, Sketch, Secrets, Clip, ShownChar, SecurityLine, Messages, PasswordCheckResult, PasswordLeak }
 
 // The phone opens a vault made on the computer; it never makes one.
 export enum Screen { start, unlock, vault, recover }
@@ -220,6 +220,7 @@ export global Words {
         if (code == 23) { return @tr("That file is too large: an item keeps files of up to 5 MB, and up to 10 of them."); }
         if (code == 24) { return @tr("Unlock with the phone didn't work ({}).", detail); }
         if (code == 25) { return @tr("That file can't be imported ({}).", detail); }
+        if (code == 234) { return @tr("Choose a protected Vault export (.vaultx)."); }
         if (code == 26) { return @tr("That isn't the file's password. Try again."); }
         if (code == 27 && detail == "signature") { return @tr("The update wasn't installed: it isn't signed like the app you have, so it may not be from the same maker."); }
         if (code == 27 && detail == "package") { return @tr("The update wasn't installed: the file isn't this app."); }
@@ -235,6 +236,8 @@ export global Words {
         if (code == 32) { return @tr("Some items are behind the item lock, and the export would leave their secrets out. Open one of them first (one right answer opens them all for a while), then export."); }
         if (code == 46) { return @tr("That password is too easy to guess to guard the file on its own: whoever gets the file can try guesses for as long as they like. Use a generated passphrase, or a longer password that isn't made of common words."); }
         if (code == 47) { return @tr("Too many failed tries in a row: wait until the countdown ends, then try again."); }
+        if (code == 48) { return @tr("A PIN is 4 to 8 digits, an item password at least 6 characters."); }
+        if (code == 49) { return @tr("The item lock is closed: type its current PIN or password too."); }
         if (code == 227) { return @tr("That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."); }
         if (code == 228) { return @tr("A bank code is three digits, such as 341."); }
         if (code == 229) { return @tr("That isn't a branch number: up to five digits, then maybe a dash and its check digit."); }
@@ -274,6 +277,7 @@ export global Words {
         if (kind == 18) { return @tr("Version {} is ready", arg); }
         if (kind == 19) { return @tr("Use the renewed vault key"); }
         if (kind == 21) { return @tr("Remove this phone's copy after 10 failed tries?"); }
+        if (kind == 24) { return @tr("Save the item lock?"); }
         if (kind == 23) { return @tr("Replace the code in “{}”?", arg); }
         if (kind == 250) { return arg == "" ? @tr("Remove this field?") : @tr("Remove the field “{}”?", arg); }
         if (kind == 251) { return arg == "" ? @tr("Show this field in clear?") : @tr("Show “{}” in clear?", arg); }
@@ -303,6 +307,7 @@ export global Words {
         if (kind == 250) { return @tr("Its name and value leave this item when you save it."); }
         if (kind == 251) { return @tr("It stops being hidden: its value shows on the item's page for anyone who looks at the screen, and copies without a check. The phone asks it's you first."); }
         if (kind == 21) { return @tr("After 10 failed tries in a row to unlock this vault here, this phone deletes its copy of the vault file, its unlock with the phone and the key in the phone's secure hardware behind it, the Secret Key kept on this phone, and this phone's sync key for the vault. Nothing is sent to your sync server: its copies stay, and your other devices keep the vault. To use it here again, join it again with an invite from another device."); }
+        if (kind == 24) { return @tr("Your master password confirms the change. Every device that syncs this vault takes the new item lock at its next sync."); }
         return "";
     }
     pure public function confirm-action(kind: int) -> string {
@@ -327,6 +332,7 @@ export global Words {
         if (kind == 18) { return @tr("Install"); }
         if (kind == 19) { return @tr("Use the new key"); }
         if (kind == 21) { return @tr("Turn it on"); }
+        if (kind == 24) { return @tr("Save"); }
         if (kind == 23) { return @tr("Replace"); }
         if (kind == 250) { return @tr("Remove"); }
         if (kind == 251) { return @tr("Show in clear"); }
@@ -356,6 +362,8 @@ export global Words {
         if (what == 5) { return @tr("Copy the card number"); }
         if (what == 6) { return @tr("Copy the security code"); }
         if (what == 18) { return @tr("Show the security code"); }
+        if (what == 19) { return @tr("Verify it's you to open this item"); }
+        if (what == 20) { return @tr("Replace the setup key"); }
         if (what == 7) { return @tr("Show the note"); }
         if (what == 8) { return @tr("Edit this item"); }
         if (what == 9) { return @tr("Show the file"); }
@@ -420,6 +428,10 @@ export global Words {
         if (code == 32) { return @tr("The copy from {} was not used. It may be an older copy put back, or come from a device that was removed. Settings, Sync says why.", arg); }
         if (code == 33 && arg == "") { return @tr("A copy from a device not in this vault's list couldn't be read."); }
         if (code == 33) { return @tr("The copy from {} couldn't be read. Settings, Sync says why.", arg); }
+        if (code == 34) { return @tr("Item lock saved."); }
+        if (code == 35) { return @tr("No password was found in a known leak."); }
+        if (code == 36) { return @tr("{} of your passwords turned up in a data breach. They are marked in the list: change them where you use them.", arg); }
+        if (code == 37) { return @tr("The leak check couldn't be made ({}).", arg); }
         if (code == 40) { return @tr("Only the first {} pages are shown: the rest would take too much of the phone's memory. Save the file to see all of it.", arg); }
         if (code == 41) { return @tr("This PDF's pages are too large to show here. Save the file to see it."); }
         return "";
@@ -2212,26 +2224,6 @@ component FieldLine inherits PageRow {
     }
 }
 
-// The password's strength in its row: four short bars (the word for screen readers).
-component StrengthBars inherits HorizontalLayout {
-    in property <int> level;
-    spacing: 3px;
-    padding-right: 6px;
-    accessible-role: AccessibleRole.text;
-    accessible-label: root.level >= 4 ? @tr("Strong") : root.level == 3 ? @tr("Good") : root.level == 2 ? @tr("Weak") : @tr("Very weak");
-    for i in 4: VerticalLayout {
-        alignment: center;
-        Rectangle {
-            width: 12px;
-            height: 4px;
-            border-radius: 2px;
-            background: i < root.level
-                ? (root.level >= 4 ? Theme.good : root.level >= 3 ? Theme.marker : Theme.seal)
-                : Theme.rule;
-        }
-    }
-}
-
 // The editor's box of one section: a small heading with its coloured icon, then its fields.
 component EditCard inherits Rectangle {
     in property <string> heading;
@@ -2799,6 +2791,10 @@ export component PhoneWindow inherits Window {
     // The item lock stands in front of this item's secrets: 0 no, 1 master password, 2 PIN,
     // 3 item password.
     in property <int> d-check;
+    // The whole item waits for that check ("Lock this item", "Lock every item", a bank's
+    // item): the page shows only its card. Otherwise the item shows, its secrets masked, and
+    // an eye or a copy asks the check first.
+    in property <bool> d-whole;
     // Its picture, folder, dates; a card's full number and security code while asked for;
     // a counter-based code.
     in property <int> d-brand;
@@ -2849,6 +2845,9 @@ export component PhoneWindow inherits Window {
     callback toggle-password();
     callback copy(int);                 // 0 username, 1 password, 2 code, 3 website, 4 public key, 7 notes
     callback unlock-item();
+    // Settings, Security: the item lock chosen there, saved after the master password (`ask(24)`).
+    callback save-guard();
+    callback request-item-access();
     // "Check this password": its strength (worked out here) and the leak check (asked of the
     // breach service on the tap): -1 asking, -2 no answer, 0 not found, else how many times.
     in property <bool> d-checked;
@@ -2896,10 +2895,13 @@ export component PhoneWindow inherits Window {
     in property <string> d-code-algorithm;
     in property <string> d-setup-key;
     in property <bool> d-asks;
-    in property <int> d-strength;
+    in property <int> d-strength-bits;
     callback toggle-field(int);
     callback copy-field(int);
     callback toggle-setup-key();
+    callback setup-key-confirmed(bool);
+    in property <bool> ed-setup-protected;
+    in property <bool> ed-setup-open;
     callback link-from-page();
 
     // The editor. Kinds as on the desktop: 0 login, 1 card, 2 note, 3 authenticator (a login
@@ -2958,6 +2960,9 @@ export component PhoneWindow inherits Window {
     in-out property <string> ed-expires;
     in-out property <bool> ed-reprompt;
     in-out property <bool> ed-no-browser;
+    // Critical (format v17, U100), and whether it is a bank's (critical whatever the box says).
+    in-out property <bool> ed-critical;
+    in property <bool> ed-critical-bank;
     in-out property <bool> ed-template;
     // A login's password as typed: how strong (0 bits = empty).
     in property <int> ed-bits;
@@ -2996,6 +3001,8 @@ export component PhoneWindow inherits Window {
     // An identity: its details in their places (identity::FIELDS), the hidden one being typed
     // (secure field 16), whose documents they are, the CEP being looked up.
     in property <[EditField]> ed-id-fields;
+    in property <[bool]> ed-id-concealed;
+    callback ed-id-conceal(int, bool);
     in property <int> ed-hidden-active: -1;
     in-out property <bool> ed-documents-br;
     // A bank account's Pix keys, one per line; a card's bank account and its search.
@@ -3131,6 +3138,21 @@ export component PhoneWindow inherits Window {
     property <bool> health-explained;
     callback health-opened();
     callback health-open(int);
+    in property <PasswordCheckResult> password-check-result;
+    in-out property <bool> password-check-open;
+    out property <bool> password-check-active: root.password-check-open && root.password-check-page;
+    property <bool> password-check-page: root.screen == Screen.vault && root.place == Place.settings
+        && root.settings-section == 7 && root.page == Page.none;
+    callback password-check-leaks();
+    callback password-check-clear();
+    public function hide-password-check() {
+        root.password-check-open = false;
+        if (Secrets.focused == 17) { Secrets.focused = -1; }
+        root.password-check-clear();
+    }
+    changed password-check-page => {
+        if (!root.password-check-page) { root.hide-password-check(); }
+    }
     // Folders: the vault's folders, and the one being edited (-2 none, -1 a new one).
     in property <[FolderRow]> folders;
     in-out property <int> folder-editing: -2;
@@ -3246,7 +3268,28 @@ export component PhoneWindow inherits Window {
     // no screen lock (`ask(20)`), and the use it is for (Words.use-title).
     in property <int> use-check: 2;
     in property <int> use-what;
+    // The sheet opens a closed item lock for that use (the item page's eye or copy), rather
+    // than standing in for a missing screen lock.
+    in property <bool> use-closed;
     callback use-checked();
+    out property <string> use-pin: @tr("Use the PIN");
+    out property <string> use-item-password: @tr("Use the item password");
+    out property <string> guard-bio-title: @tr("Open locked items with the fingerprint");
+    // Settings, Security: the item lock (the desktop's card). The check chosen (0 master
+    // password, 1 PIN, 2 another password) and the saved one, every secret and every item
+    // behind it, and the fingerprint as another way to open a PIN or password lock here.
+    in-out property <int> guard-check;
+    in property <int> guard-current-check;
+    in-out property <bool> guard-all;
+    in-out property <bool> guard-whole;
+    in-out property <bool> guard-bio;
+    // The vault locked by itself: the seconds left before it does (0 when not soon), and on
+    // the unlock screen, after how many minutes without use it did (0: it didn't).
+    in property <int> lock-in;
+    in property <int> locked-idle;
+    // Password health: every login checked for leaks now.
+    in property <bool> health-checking;
+    callback health-check-leaks();
     out property <string> use-cancel: @tr("Cancel");
     in-out property <bool> leak-watch;
     callback leak-watch-changed(bool);
@@ -3319,7 +3362,10 @@ export component PhoneWindow inherits Window {
     in-out property <bool> sync-backup-form;
     in-out property <string> sync-backup-invite;
     in-out property <string> sync-backup-address;
+    in-out property <string> sync-backup-pin;
     callback sync-join-backup();
+    callback sync-backup-link-edited(string);
+    callback sync-close-backup-form();
     callback sync-remove-backup();
     in-out property <int> lock-choice;  // 0: 1 minute, 1: 5 minutes, 2: 15 minutes
     in-out property <int> clipboard-choice;  // 0: 15 s, 1: 30 s, 2: 60 s
@@ -3419,7 +3465,9 @@ export component PhoneWindow inherits Window {
         if (kind == 12) { root.change-password(); }
         if (kind == 13) { root.unlock-item(); }
         if (kind == 20) { root.use-checked(); }
+        if (kind == 24) { root.save-guard(); }
         if (kind == 23) { root.replace-code(); }
+        if (kind == 252 || kind == 253) { root.setup-key-confirmed(kind == 253); }
         if (kind == 250 || kind == 251) { root.ed-field-confirmed(kind); }
     }
     // Closes the sheet without its action (Cancel, a tap outside, Back).
@@ -3431,10 +3479,16 @@ export component PhoneWindow inherits Window {
         if (kind != 0) { root.sheet-closed(kind); }
     }
     pure function asks-password(kind: int) -> bool {
-        return (kind >= 1 && kind <= 4) || (kind >= 6 && kind <= 8) || (kind >= 11 && kind <= 13) || kind == 16 || kind == 17 || kind == 19 || kind == 20 || kind == 21;
+        return (kind >= 1 && kind <= 4) || (kind >= 6 && kind <= 8) || (kind >= 11 && kind <= 13) || kind == 16 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 24;
     }
     // The secure fields of each sheet that asks for a password.
     property <SheetField> master-field: { field: 10, label: @tr("Your master password"), icon: "lock", error: root.error-code == 13 };
+    // The item lock's sheet (`ask(24)`): its current PIN or password while it is closed and the
+    // master password can't reset it, then the new one twice.
+    in property <bool> guard-needs-current;
+    property <SheetField> guard-current-field: { field: 2, label: root.guard-current-check == 1 ? @tr("Current PIN") : @tr("Current item password"), icon: "lock", error: root.error-code == 7 || root.error-code == 49 };
+    property <SheetField> guard-new-field: { field: 18, label: root.guard-check == 1 ? (root.guard-current-check == 1 ? @tr("New PIN, or empty to keep it") : @tr("New PIN, 4 to 8 digits")) : (root.guard-current-check == 2 ? @tr("New item password, or empty to keep it") : @tr("New item password")), icon: "pin", error: root.error-code == 14 || root.error-code == 48 };
+    property <SheetField> guard-again-field: { field: 19, label: @tr("Type it again"), icon: "pin", error: root.error-code == 14 };
     property <[SheetField]> sheet-fields: root.confirming == 6 || root.confirming == 8 || (root.confirming >= 1 && root.confirming <= 4) || root.confirming == 16 || root.confirming == 21 ? [root.master-field]
         : root.confirming == 7 ? [root.master-field, { field: 9, label: @tr("A password for the export"), icon: "key", error: root.error-code == 30 || root.error-code == 46 }]
         : root.confirming == 11 ? [{ field: 8, label: @tr("The file's password"), icon: "key", error: root.error-code == 26 }]
@@ -3444,7 +3498,11 @@ export component PhoneWindow inherits Window {
             { field: 7, label: @tr("Type it again"), icon: "key", error: root.error-code == 14 },
         ]
         : root.confirming == 13 ? [{ field: 2, label: root.d-check == 1 ? @tr("Master password") : root.d-check == 2 ? @tr("Item PIN") : @tr("Item password"), icon: "lock", error: root.error-code == 7 }]
-        : root.confirming == 20 ? [{ field: 2, label: root.use-check == 2 ? @tr("Item PIN") : @tr("Item password"), icon: "lock", error: root.error-code == 7 }]
+        : root.confirming == 20 ? [{ field: 2, label: root.use-check == 1 ? @tr("Master password") : root.use-check == 2 ? @tr("Item PIN") : @tr("Item password"), icon: "lock", error: root.error-code == 7 }]
+        : root.confirming == 24 && root.guard-check == 0 && !root.guard-needs-current ? [root.master-field]
+        : root.confirming == 24 && root.guard-check == 0 ? [root.master-field, root.guard-current-field]
+        : root.confirming == 24 && !root.guard-needs-current ? [root.master-field, root.guard-new-field, root.guard-again-field]
+        : root.confirming == 24 ? [root.master-field, root.guard-current-field, root.guard-new-field, root.guard-again-field]
         : root.confirming == 17 ? [{ field: 11, label: @tr("The key's passphrase"), icon: "key", error: root.error-code == 35 }]
         : root.confirming == 19 ? [
             { field: 1, label: @tr("New Secret Key"), icon: "key", error: root.error-code == 3 || root.error-code == 43 },
@@ -3837,6 +3895,13 @@ export component PhoneWindow inherits Window {
                             }
                         }
                         pick-touch := TouchArea { clicked => { root.choosing-vault = !root.choosing-vault; } }
+                    }
+                    // It locked by itself: why, until it opens again.
+                    if root.locked-idle > 0: Text {
+                        text: @tr("Locked after {n} minute without use." | "Locked after {n} minutes without use." % root.locked-idle);
+                        font-size: Theme.small;
+                        color: Theme.graphite;
+                        wrap: word-wrap;
                     }
                     if root.choosing-vault && !root.incoming: Rectangle {
                         border-radius: Theme.radius + 4px;
@@ -5130,6 +5195,51 @@ export component PhoneWindow inherits Window {
                                             }
                                         }
                                         if root.error-code == 24: ErrorLine { text: Words.error(root.error-code, root.error-detail); }
+                                        Section {
+                                            title: @tr("Item lock");
+                                            note: root.guard-check == 0 ? @tr("A second check before an open vault shows passwords, codes and hidden fields; names, usernames and websites stay visible. With the master password as the check nothing extra is encrypted.")
+                                                : root.guard-check == 1 ? @tr("Locked secrets are encrypted, and only the PIN opens them (or your fingerprint, where it is turned on below). If you forget both the PIN and your master password, they can't be recovered, not even with your emergency kit.")
+                                                : @tr("Locked secrets are encrypted, and only this password opens them (or your fingerprint, where it is turned on below). If you forget both it and your master password, they can't be recovered, not even with your emergency kit.");
+                                            VerticalLayout {
+                                                padding-top: 12px;
+                                                padding-bottom: 12px;
+                                                Choice {
+                                                    options: [@tr("Master password"), @tr("PIN"), @tr("Item password")];
+                                                    selected <=> root.guard-check;
+                                                }
+                                            }
+                                            RowRule { }
+                                            SetRow {
+                                                icon: "key";
+                                                text: @tr("Lock every secret");
+                                                detail: @tr("Passwords, codes and hidden fields of every item ask first");
+                                                switch: true;
+                                                checked <=> root.guard-all;
+                                            }
+                                            RowRule { }
+                                            SetRow {
+                                                icon: "lock";
+                                                text: @tr("Lock every item");
+                                                detail: @tr("Every item shows only its name until the check");
+                                                switch: true;
+                                                checked <=> root.guard-whole;
+                                            }
+                                            if root.guard-check != 0 && root.bio-available: RowRule { }
+                                            if root.guard-check != 0 && root.bio-available: SetRow {
+                                                icon: "fingerprint";
+                                                text: @tr("Open locked items with the fingerprint too");
+                                                detail: @tr("Asked first on this phone; the PIN or password stays the other way in");
+                                                switch: true;
+                                                checked <=> root.guard-bio;
+                                            }
+                                            RowRule { }
+                                            SetRow {
+                                                icon: "pin";
+                                                text: @tr("Save item lock");
+                                                chevron: true;
+                                                clicked => { root.ask(24); }
+                                            }
+                                        }
                                         // Only while the vault syncs: its copies live elsewhere too.
                                         Fold {
                                             open: root.can-remove-after;
@@ -5521,11 +5631,21 @@ export component PhoneWindow inherits Window {
                                             }
                                         }
                                         Section {
-                                            title: @tr("From another password manager");
-                                            note: @tr("Its export: a JSON or CSV file, a KeePass database (.kdbx), or this app's protected export (.vaultx); a file with a password asks for it. Logins already in the vault are skipped. Delete a plain export once it is imported.");
+                                            title: @tr("Import from a file");
+                                            note: @tr("A protected file asks for its own password. Logins already in the vault are skipped. Delete a plain export once it is imported.");
+                                            if root.can-pick-file: SetRow {
+                                                icon: "lock";
+                                                text: @tr("Vault (.vaultx)");
+                                                detail: @tr("Open a protected Vault export");
+                                                chevron: true;
+                                                enabled: !root.busy;
+                                                clicked => { root.pick-file(5); }
+                                            }
+                                            if root.can-pick-file: RowRule { }
                                             if root.can-pick-file: SetRow {
                                                 icon: "folder";
                                                 text: root.busy ? @tr("Importing…") : @tr("Choose a file to import");
+                                                detail: @tr("JSON, CSV, or a KeePass database (.kdbx)");
                                                 chevron: true;
                                                 enabled: !root.busy;
                                                 clicked => { root.pick-file(3); }
@@ -5551,7 +5671,7 @@ export component PhoneWindow inherits Window {
                                                 wrap: word-wrap;
                                             }
                                         }
-                                        if root.confirming == 0 && root.error-code == 25: ErrorLine {
+                                        if root.confirming == 0 && (root.error-code == 25 || root.error-code == 234): ErrorLine {
                                             text: Words.error(root.error-code, root.error-detail);
                                         }
                                 }
@@ -5968,23 +6088,40 @@ export component PhoneWindow inherits Window {
                                                     padding-bottom: 14px;
                                                     spacing: 10px;
                                                     Text {
-                                                        text: @tr("Paste an invite for it: the vaultsync: line from Add a device on a device that already uses it, or one from vault-server invite with its address below.");
+                                                        text: @tr("Paste the backup server's vaultsync: link, read its QR code, or type the details below.");
                                                         font-size: Theme.small;
                                                         color: Theme.graphite;
                                                         wrap: word-wrap;
                                                     }
+                                                    if root.can-scan: QuietButton {
+                                                        text: @tr("Scan the QR code");
+                                                        icon: "qr";
+                                                        outlined: true;
+                                                        enabled: !root.sync-busy;
+                                                        clicked => { root.scan-invite(5); }
+                                                    }
                                                     LineField {
-                                                        label: @tr("Invite");
+                                                        label: @tr("Invite or vaultsync: link");
                                                         placeholder: "vaultsync:1?server=…";
                                                         mono: true;
                                                         text <=> root.sync-backup-invite;
+                                                        edited(text) => { root.sync-backup-link-edited(text); }
                                                     }
                                                     LineField {
-                                                        label: @tr("Its address, for an invite from vault-server");
+                                                        label: @tr("Backup server address or vaultsync: link");
                                                         placeholder: "https://backup.example-net.ts.net";
                                                         mono: true;
                                                         text <=> root.sync-backup-address;
+                                                        edited(text) => { root.sync-backup-link-edited(text); }
                                                         accepted => { root.sync-join-backup(); }
+                                                    }
+                                                    LineField {
+                                                        label: @tr("Certificate pin (only for the server's own HTTPS)");
+                                                        mono: true;
+                                                        text <=> root.sync-backup-pin;
+                                                    }
+                                                    if root.error-code == 12 || root.error-code == 29: ErrorLine {
+                                                        text: Words.error(root.error-code, root.error-detail);
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 10px;
@@ -5992,7 +6129,8 @@ export component PhoneWindow inherits Window {
                                                             horizontal-stretch: 1;
                                                             text: @tr("Cancel");
                                                             outlined: true;
-                                                            clicked => { root.sync-backup-form = false; }
+                                                            enabled: !root.sync-busy;
+                                                            clicked => { root.sync-close-backup-form(); }
                                                         }
                                                         Button {
                                                             horizontal-stretch: 1;
@@ -6333,6 +6471,17 @@ export component PhoneWindow inherits Window {
                                             filter <=> root.health-filter;
                                             filtered(which) => { root.health-filtered(which); }
                                         }
+                                        PasswordCheck {
+                                            field: 17;
+                                            check-all-shown: true;
+                                            checking-all: root.health-checking;
+                                            check-all => { root.health-check-leaks(); }
+                                            result: root.password-check-result;
+                                            expanded <=> root.password-check-open;
+                                            hide => { root.hide-password-check(); }
+                                            check => { root.password-check-leaks(); }
+                                            clear => { root.password-check-clear(); }
+                                        }
                                         if root.health-rows.length == 0 && root.health-filter < 0: Text {
                                             text: root.health-logins == 0 ? @tr("No logins with a password yet.") : @tr("Nothing to fix: every password is strong, used once and not found in a leak the watch knows of.");
                                             font-size: Theme.body;
@@ -6655,7 +6804,7 @@ export component PhoneWindow inherits Window {
             if root.page == Page.item: VerticalLayout {
                 TopBar {
                     back: @tr("Back");
-                    action: root.d-check == 0 ? @tr("Edit") : "";
+                    action: root.d-check == 0 || !root.d-whole ? @tr("Edit") : "";
                     action-icon: "pencil";
                     went-back => { root.close-item(); }
                     acted => { root.edit-item(); }
@@ -6729,10 +6878,11 @@ export component PhoneWindow inherits Window {
                         }
                         // The item lock: what is behind it shows after its check, asked in the
                         // sheet (`ask(13)`).
-                        if root.d-check != 0: VerticalLayout {
+                        if root.d-check != 0 && root.d-whole: VerticalLayout {
                             spacing: 12px;
                             Text {
-                                text: root.d-check == 1 ? @tr("The secrets of this item are locked. Your master password shows them.")
+                                text: root.d-kind == 5 || root.d-kind == 6 ? @tr("Verify it's you to open this item.")
+                                    : root.d-check == 1 ? @tr("The secrets of this item are locked. Your master password shows them.")
                                     : root.d-check == 2 ? @tr("The secrets of this item are locked. The item PIN shows them.")
                                     : @tr("The secrets of this item are locked. The item password shows them.");
                                 font-size: Theme.body;
@@ -6741,7 +6891,7 @@ export component PhoneWindow inherits Window {
                             }
                             HorizontalLayout {
                                 alignment: start;
-                                Button { text: @tr("Show the secrets"); clicked => { root.ask(13); } }
+                                Button { text: root.d-kind == 5 || root.d-kind == 6 ? @tr("Unlock") : @tr("Show the secrets"); clicked => { root.request-item-access(); } }
                             }
                         }
 
@@ -6769,13 +6919,13 @@ export component PhoneWindow inherits Window {
                                     value: root.d-code;
                                     mono: true;
                                     large: true;
-                                    if !root.d-counter-based: Text {
+                                    if !root.d-counter-based && root.d-check == 0: Text {
                                         text: @tr("{} s", root.d-code-left);
                                         font-size: Theme.small;
                                         color: root.d-code-left <= 5 ? Theme.seal : Theme.graphite;
                                         vertical-alignment: center;
                                     }
-                                    if !root.d-counter-based: VerticalLayout {
+                                    if !root.d-counter-based && root.d-check == 0: VerticalLayout {
                                         alignment: center;
                                         padding-left: 8px;
                                         padding-right: 10px;
@@ -6797,6 +6947,7 @@ export component PhoneWindow inherits Window {
                                 value: root.d-setup-key;
                                 mono: true;
                                 hidden: root.d-setup-key == "";
+                                in-clear: root.d-setup-key != "";
                                 VerticalLayout {
                                     alignment: center;
                                     RowButton {
@@ -6823,7 +6974,7 @@ export component PhoneWindow inherits Window {
                                     RowButton { icon: "copy"; label: @tr("Copy the username"); clicked => { root.copy(0); } }
                                 }
                             }
-                            if root.d-kind == 1 && root.d-check == 0 && root.d-card != "": PageRow {
+                            if root.d-kind == 1 && (root.d-check == 0 || !root.d-whole) && root.d-card != "": PageRow {
                                 label: @tr("Card number");
                                 value: root.d-card;
                                 mono: true;
@@ -6873,13 +7024,13 @@ export component PhoneWindow inherits Window {
                                     }
                                 }
                             }
-                            if root.d-check == 0 && root.d-has-password: PageRow {
+                            if (root.d-check == 0 || !root.d-whole) && root.d-has-password: PageRow {
                                 label: root.d-kind == 1 ? @tr("PIN") : @tr("Password");
                                 icon: root.d-kind == 1 ? "" : "key";
                                 value: root.d-password;
                                 hidden: root.d-password == "";
                                 in-clear: root.d-password != "";
-                                if root.d-kind == 0 && root.d-strength > 0: StrengthBars { level: root.d-strength; }
+                                if root.d-kind == 0: StrengthBars { bits: root.d-strength-bits; }
                                 VerticalLayout {
                                     alignment: center;
                                     RowButton {
@@ -6895,7 +7046,7 @@ export component PhoneWindow inherits Window {
                                 }
                             }
                             // The one-time code: a tap copies it.
-                            if root.d-kind == 0 && root.d-check == 0 && root.d-has-code: PageRow {
+                            if root.d-kind == 0 && (root.d-check == 0 || !root.d-whole) && root.d-has-code: PageRow {
                                 taps: true;
                                 tapped => { root.copy(2); }
                                     label: root.d-counter-based ? @tr("One-time code (counter), tap to copy") : @tr("One-time code, tap to copy");
@@ -6903,13 +7054,13 @@ export component PhoneWindow inherits Window {
                                     value: root.d-code;
                                     mono: true;
                                     large: true;
-                                    if !root.d-counter-based: Text {
+                                    if !root.d-counter-based && root.d-check == 0: Text {
                                         text: @tr("{} s", root.d-code-left);
                                         font-size: Theme.small;
                                         color: root.d-code-left <= 5 ? Theme.seal : Theme.graphite;
                                         vertical-alignment: center;
                                     }
-                                    if !root.d-counter-based: VerticalLayout {
+                                    if !root.d-counter-based && root.d-check == 0: VerticalLayout {
                                         alignment: center;
                                         padding-left: 8px;
                                         padding-right: 10px;
@@ -7100,8 +7251,8 @@ export component PhoneWindow inherits Window {
 
                         // ---- a bank account: its statement header (a picture of it), then its
                         // rows in their groups, as every page lists them ----
-                        if root.d-kind == 6: BankHeader { icon: root.d-icon; has-icon: root.d-has-icon; slip: root.d-bank-slip; narrow: true; }
-                        if root.d-kind == 6: RowsCard {
+                        if root.d-kind == 6 && root.d-check == 0: BankHeader { icon: root.d-icon; has-icon: root.d-has-icon; slip: root.d-bank-slip; narrow: true; }
+                        if root.d-kind == 6 && root.d-check == 0: RowsCard {
                             title: @tr("Account");
                             icon: "bank";
                             if root.d-username != "": PageRow {
@@ -7203,7 +7354,7 @@ export component PhoneWindow inherits Window {
                         }
                         // Its cards, drawn as the cards page draws them; "Link a card" under
                         // them, the same size.
-                        if root.d-kind == 6: RowsCard {
+                        if root.d-kind == 6 && root.d-check == 0: RowsCard {
                             title: @tr("Cards on this account");
                             icon: "card";
                             VerticalLayout {
@@ -7612,7 +7763,10 @@ export component PhoneWindow inherits Window {
                         if root.ed-kind == 0 || root.ed-kind == 3: EditCard {
                             heading: root.ed-kind == 0 ? @tr("Two-step sign-in") : @tr("Setup key");
                             icon: "shield";
-                            HorizontalLayout {
+                            if root.ed-setup-protected && !root.ed-setup-open: HorizontalLayout {
+                                QuietButton { text: @tr("View or replace setup key"); icon: "eye"; clicked => { root.ask(253); } }
+                            }
+                            if !root.ed-setup-protected || root.ed-setup-open: HorizontalLayout {
                                 spacing: 6px;
                                 SecretField {
                                     horizontal-stretch: 1;
@@ -7627,7 +7781,7 @@ export component PhoneWindow inherits Window {
                                     ScanButton { clicked => { root.scan-otp(); } }
                                 }
                             }
-                            if root.ed-kind == 3 && root.can-scan: HorizontalLayout {
+                            if root.ed-kind == 3 && root.can-scan && (!root.ed-setup-protected || root.ed-setup-open): HorizontalLayout {
                                 QuietButton { horizontal-stretch: 1; text: @tr("Scan the QR"); icon: "qr"; outlined: true; clicked => { root.scan-otp(); } }
                             }
                             Text {
@@ -7911,6 +8065,12 @@ export component PhoneWindow inherits Window {
                         }
 
                         // ---- an identity: its details in their places ----
+                        if root.ed-kind == 5: IdentityVisibility {
+                            fields: root.ed-id-fields;
+                            concealed: root.ed-id-concealed;
+                            documents-br: root.ed-documents-br;
+                            changed(i, on) => { root.ed-id-conceal(i, on); }
+                        }
                         if root.ed-kind == 5 && root.ed-id-fields.length >= 35: EditCard {
                             heading: Messages.identity-section(1);
                             icon: "user";
@@ -8227,8 +8387,16 @@ export component PhoneWindow inherits Window {
                         // ---- its options ----
                         EditCard {
                             OptionRow { text: @tr("Favorite"); checked <=> root.ed-favorite; }
-                            OptionRow { text: @tr("Lock this item's secrets"); checked <=> root.ed-reprompt; }
-                            if root.ed-kind == 0 || root.ed-kind == 1 || root.ed-kind == 5 || root.ed-kind == 6: OptionRow { text: @tr("Keep out of autofill"); checked <=> root.ed-no-browser; }
+                            OptionRow { text: @tr("Lock this item"); checked <=> root.ed-reprompt; }
+                            if (root.ed-kind == 0 || root.ed-kind == 1 || root.ed-kind == 5 || root.ed-kind == 6) && !root.ed-critical-bank: OptionRow { text: @tr("Keep out of autofill and AI agents"); checked <=> root.ed-critical; }
+                            if root.ed-critical-bank: Text {
+                                min-height: 44px;
+                                text: @tr("Bank items are excluded from autofill and AI agents");
+                                font-size: Theme.body;
+                                color: Theme.graphite;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
                             if root.ed-kind != 3 && root.ed-kind != 4: OptionRow { text: @tr("Use as a template"); checked <=> root.ed-template; }
                         }
                         if root.error-code != 0: ErrorLine { text: Words.error(root.error-code, root.error-detail); }
@@ -8271,6 +8439,13 @@ export component PhoneWindow inherits Window {
                 }
             }
 
+            // The last seconds before the vault locks by itself: any use keeps it open.
+            if root.lock-in > 0 && root.notice-code == 0: Toast {
+                x: root.gutter;
+                width: parent.width - 2 * root.gutter;
+                y: parent.height - self.height - 12px - root.bottom-bar;
+                text: @tr("Locks in {} s without use. Touch the app to keep it open.", root.lock-in);
+            }
             if root.notice-code != 0: Toast {
                 x: root.gutter;
                 width: parent.width - 2 * root.gutter;
@@ -8500,9 +8675,16 @@ export component PhoneWindow inherits Window {
         height: root.height;
         inset-top: root.inset-top;
         inset-bottom: root.inset-bottom;
-        title: root.confirming == 20 ? Words.use-title(root.use-what, root.d-kind) : Words.confirm-title(root.confirming, root.confirm-arg);
-        text: root.confirming == 20
-            ? (root.use-check == 2 ? @tr("This phone has no screen lock, so the item PIN is asked each time instead.")
+        property <bool> setup: root.confirming == 252 || root.confirming == 253;
+        title: self.setup ? @tr("Show the setup key?") : root.confirming == 20 ? Words.use-title(root.use-what, root.d-kind) : Words.confirm-title(root.confirming, root.confirm-arg);
+        text: self.setup ? @tr("Anyone with this key can generate the same one-time codes. Verify it’s you to show it.")
+            : root.confirming == 20 && root.use-closed
+            ? (root.use-check == 1 ? @tr("Type your master password to see its secrets.")
+                : root.use-check == 2 ? @tr("Type the item PIN to see its secrets.")
+                : @tr("Type the item password to see its secrets."))
+            : root.confirming == 20
+            ? (root.use-check == 1 ? @tr("Type your master password to confirm it’s you.")
+                : root.use-check == 2 ? @tr("This phone has no screen lock, so the item PIN is asked each time instead.")
                 : @tr("This phone has no screen lock, so the item password is asked each time instead."))
             : root.confirming == 13
             ? (root.d-check == 1 ? @tr("Type your master password to see its secrets.")
@@ -8511,7 +8693,7 @@ export component PhoneWindow inherits Window {
             : Words.confirm-text(root.confirming, root.confirm-arg)
                 + (root.export-notes == "" ? "" : "\n\n" + root.export-notes)
                 + (root.export-notes != "" && root.export-recounted ? "\n\n" + @tr("This was counted again because the vault changed. Tap Export again to make the file.") : "");
-        action: root.confirming == 20 ? @tr("Confirm") : Words.confirm-action(root.confirming);
+        action: self.setup ? @tr("Continue") : root.confirming == 20 ? @tr("Confirm") : Words.confirm-action(root.confirming);
         danger: root.confirming <= 5 || root.confirming == 9 || root.confirming == 14 || root.confirming == 15 || root.confirming == 22 || root.confirming == 23 || root.confirming == 250;
         fields: root.sheet-fields;
         read-first: root.confirming >= 6 && root.confirming <= 8;
@@ -8524,7 +8706,8 @@ export component PhoneWindow inherits Window {
         keep => { root.keep-new-password(); }
         error: root.asks-password(root.confirming) && root.error-code != 0 ? Words.error(root.error-code, root.error-detail) : "";
         busy: root.busy;
-        busy-text: root.confirming == 11 ? @tr("Importing…")
+        busy-text: root.confirming == 24 ? @tr("Saving…")
+            : root.confirming == 11 ? @tr("Importing…")
             : root.confirming == 12 ? @tr("Changing…")
             : root.confirming >= 6 && root.confirming <= 8 ? @tr("Exporting…")
             : @tr("Checking…");

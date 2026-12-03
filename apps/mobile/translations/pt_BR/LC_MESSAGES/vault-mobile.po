@@ -103,6 +103,14 @@ msgid "That file can't be imported ({})."
 msgstr "Não foi possível importar este arquivo ({})."
 
 msgctxt "Words"
+msgid "Choose a protected Vault export (.vaultx)."
+msgstr "Escolha uma exportação protegida do Vault (.vaultx)."
+
+msgctxt "Messages"
+msgid "Choose a protected Vault export (.vaultx)."
+msgstr "Escolha uma exportação protegida do Vault (.vaultx)."
+
+msgctxt "Words"
 msgid "The update couldn't be fetched ({})."
 msgstr "Não foi possível baixar a atualização ({})."
 
@@ -677,8 +685,20 @@ msgid "A saved copy is read back and checked before the app calls it a backup. I
 msgstr "Uma cópia salva é lida de volta e conferida antes de o app chamá-la de backup. Ela só abre com sua senha mestra e chave secreta."
 
 msgctxt "PhoneWindow"
-msgid "From another password manager"
-msgstr "De outro gerenciador de senhas"
+msgid "Import from a file"
+msgstr "Importar de um arquivo"
+
+msgctxt "PhoneWindow"
+msgid "Vault (.vaultx)"
+msgstr "Vault (.vaultx)"
+
+msgctxt "PhoneWindow"
+msgid "Open a protected Vault export"
+msgstr "Abrir uma exportação protegida do Vault"
+
+msgctxt "PhoneWindow"
+msgid "JSON, CSV, or a KeePass database (.kdbx)"
+msgstr "JSON, CSV ou um banco de dados do KeePass (.kdbx)"
 
 msgctxt "PhoneWindow"
 msgid "Importing…"
@@ -1943,8 +1963,8 @@ msgid "Synced: {} changes came from your other devices."
 msgstr "Sincronizado: {} alterações vieram dos seus outros aparelhos."
 
 msgctxt "Messages"
-msgid "{} items were changed here and on another device. The newer version was kept, and the other password is in each item's history."
-msgstr "{} itens foram alterados aqui e em outro aparelho. A versão mais nova foi mantida, e a outra senha está no histórico de cada item."
+msgid "Combined changes from multiple devices on {} items."
+msgstr "Alterações de vários aparelhos foram combinadas em {} itens."
 
 msgctxt "Messages"
 msgid "{} items were changed here and on another device, behind the item lock. Open the item lock to keep both passwords; until then this computer keeps its own version."
@@ -2561,8 +2581,16 @@ msgid "Keeps syncing while one doesn't answer"
 msgstr "Continua sincronizando enquanto um não responde"
 
 msgctxt "PhoneWindow"
-msgid "Paste an invite for it: the vaultsync: line from Add a device on a device that already uses it, or one from vault-server invite with its address below."
-msgstr "Cole um convite para ele: a linha vaultsync: de Adicionar um aparelho em um aparelho que já o usa, ou uma de vault-server invite com o endereço dele abaixo."
+msgid "Paste the backup server's vaultsync: link, read its QR code, or type the details below."
+msgstr "Cole o link vaultsync: do servidor de backup, leia o QR code ou digite os dados abaixo."
+
+msgctxt "PhoneWindow"
+msgid "Backup server address or vaultsync: link"
+msgstr "Endereço do servidor de backup ou link vaultsync:"
+
+msgctxt "PhoneWindow"
+msgid "Invite or vaultsync: link"
+msgstr "Convite ou link vaultsync:"
 
 msgctxt "PhoneWindow"
 msgid "What changed"
@@ -2761,8 +2789,8 @@ msgid "Encrypted with a password you choose"
 msgstr "Criptografada com uma senha que você escolhe"
 
 msgctxt "PhoneWindow"
-msgid "Its export: a JSON or CSV file, a KeePass database (.kdbx), or this app's protected export (.vaultx); a file with a password asks for it. Logins already in the vault are skipped. Delete a plain export once it is imported."
-msgstr "A exportação dele: um arquivo JSON ou CSV, um banco do KeePass (.kdbx) ou a exportação protegida deste app (.vaultx); um arquivo com senha pede por ela. Logins que já estão no cofre são pulados. Apague uma exportação simples depois de importá-la."
+msgid "A protected file asks for its own password. Logins already in the vault are skipped. Delete a plain export once it is imported."
+msgstr "Um arquivo protegido pede a senha dele. Logins que já estão no cofre são pulados. Apague uma exportação simples depois de importá-la."
 
 msgctxt "PhoneWindow"
 msgid "The secrets of this item are locked. Your master password shows them."
@@ -5695,3 +5723,499 @@ msgstr "Isso não é um IBAN: os dígitos verificadores não batem. Confira com 
 msgctxt "Words"
 msgid "That isn't an account number: its digits, then maybe a dash and its check digit."
 msgstr "Isso não é uma conta: os dígitos dela, e talvez um traço e o dígito verificador."
+
+msgctxt "Messages"
+msgid "AI agents can't reach this app: {}"
+msgstr "Os agentes de IA não conseguem falar com este app: {}"
+
+msgctxt "Messages"
+msgid "{} is connected. Each sign-in it asks for is shown here first."
+msgstr "{} está conectado. Cada entrada que ele pedir aparece aqui antes."
+
+msgctxt "Messages"
+msgid "The AI agent is disconnected."
+msgstr "O agente de IA foi desconectado."
+
+msgctxt "Messages"
+msgid "The AI agent signed in with {}."
+msgstr "O agente de IA entrou com {}."
+
+msgctxt "Messages"
+msgid "An AI agent connected"
+msgstr "Um agente de IA se conectou"
+
+msgctxt "Messages"
+msgid "An AI agent's connection expired"
+msgstr "A conexão de um agente de IA expirou"
+
+msgctxt "Messages"
+msgid "An AI agent disconnected"
+msgstr "Um agente de IA se desconectou"
+
+msgctxt "Messages"
+msgid "The extension received a one-time code for an AI agent"
+msgstr "A extensão recebeu um código de uso único para um agente de IA"
+
+msgctxt "Messages"
+msgid "The extension received a login for an AI agent"
+msgstr "A extensão recebeu um login para um agente de IA"
+
+msgctxt "Messages"
+msgid "An AI agent's request was denied"
+msgstr "Um pedido de um agente de IA foi negado"
+
+msgctxt "Messages"
+msgid "An AI agent's request failed"
+msgstr "Um pedido de um agente de IA falhou"
+
+msgctxt "Messages"
+msgid "AI agent"
+msgstr "Agente de IA"
+
+msgctxt "Messages"
+msgid "Automatic saves were allowed for an AI agent"
+msgstr "Salvamentos automáticos foram permitidos para um agente de IA"
+
+msgctxt "Messages"
+msgid "Automatic fills were allowed for an AI agent"
+msgstr "Preenchimentos automáticos foram permitidos para um agente de IA"
+
+msgctxt "Messages"
+msgid "An AI agent requested a saved password update"
+msgstr "Um agente de IA solicitou a atualização de uma senha salva"
+
+msgctxt "Messages"
+msgid "An AI agent requested saving a login"
+msgstr "Um agente de IA solicitou o salvamento de um login"
+
+msgctxt "Messages"
+msgid "Vault couldn't print the kit ({})."
+msgstr "O Vault não conseguiu imprimir o kit ({})."
+
+msgctxt "Messages"
+msgid "Emergency kit sent to the Windows print queue."
+msgstr "Kit de emergência enviado para a fila de impressão do Windows."
+
+
+msgctxt "PasswordCheck"
+msgid "Check a password"
+msgstr "Verificar uma senha"
+
+msgctxt "PasswordCheck"
+msgid "Estimate its strength on this device without saving it to the vault."
+msgstr "Avalie a força neste aparelho sem salvar a senha no cofre."
+
+msgctxt "PasswordCheck"
+msgid "Password to check"
+msgstr "Senha para verificar"
+
+msgctxt "PasswordCheck"
+msgid "Very weak"
+msgstr "Muito fraca"
+
+msgctxt "PasswordCheck"
+msgid "Weak"
+msgstr "Fraca"
+
+msgctxt "PasswordCheck"
+msgid "Good"
+msgstr "Boa"
+
+msgctxt "PasswordCheck"
+msgid "Strong"
+msgstr "Forte"
+
+msgctxt "PasswordCheck"
+msgid "{n} character"
+msgid_plural "{n} characters"
+msgstr[0] "{n} caractere"
+msgstr[1] "{n} caracteres"
+
+msgctxt "PasswordCheck"
+msgid "Checking…"
+msgstr "Verificando…"
+
+msgctxt "PasswordCheck"
+msgid "Check for leaks"
+msgstr "Verificar vazamentos"
+
+msgctxt "PasswordCheck"
+msgid "Clear"
+msgstr "Limpar"
+
+msgctxt "PasswordCheck"
+msgid "No match in known breaches. New or unreported breaches may be missing."
+msgstr ""
+"Nenhuma ocorrência nos vazamentos conhecidos. Vazamentos recentes ou não "
+"divulgados podem ficar de fora."
+
+msgctxt "PasswordCheck"
+msgid "Found {n} time in known breaches. Change it wherever you use it."
+msgid_plural ""
+"Found {n} times in known breaches. Change it wherever you use it."
+msgstr[0] ""
+"Encontrada {n} vez em vazamentos conhecidos. Troque-a onde quer que você a "
+"use."
+msgstr[1] ""
+"Encontrada {n} vezes em vazamentos conhecidos. Troque-a onde quer que você a"
+" use."
+
+msgctxt "PasswordCheck"
+msgid "The leak check failed. Try again when you're online."
+msgstr "Falha ao consultar vazamentos. Tente novamente quando estiver online."
+
+msgctxt "PasswordCheck"
+msgid "Enter a password that fits in one line and uses at most 1,024 bytes."
+msgstr "Digite uma senha em uma única linha, com até 1.024 bytes."
+
+msgctxt "PasswordCheck"
+msgid ""
+"The leak check sends the first five characters of the password's hash to "
+"Have I Been Pwned."
+msgstr ""
+"A consulta envia os cinco primeiros caracteres do hash da senha ao Have I "
+"Been Pwned."
+
+
+msgctxt "Messages"
+msgid "An AI agent's list of passwords to change ended"
+msgstr "A lista de senhas para um agente de IA trocar terminou"
+
+msgctxt "Messages"
+msgid "An AI agent was allowed to change {} passwords"
+msgstr "Um agente de IA recebeu permissão para trocar {} senhas"
+
+msgctxt "Messages"
+msgid "A new password was sent to a site for an AI agent"
+msgstr "Uma senha nova foi enviada a um site para um agente de IA"
+
+msgctxt "Messages"
+msgid "An AI agent said a site took the new password"
+msgstr "Um agente de IA disse que um site aceitou a senha nova"
+
+msgctxt "Messages"
+msgid "An AI agent said a site refused the new password"
+msgstr "Um agente de IA disse que um site recusou a senha nova"
+
+msgctxt "Messages"
+msgid "An AI agent wasn't sure a site took the new password"
+msgstr "Um agente de IA não teve certeza de que um site aceitou a senha nova"
+
+msgctxt "Messages"
+msgid ""
+"This connection request has expired. Open the extension and connect again."
+msgstr "O pedido de conexão expirou. Abra a extensão e conecte novamente."
+
+msgctxt "Messages"
+msgid "The browser connections could not be saved. Try again."
+msgstr "Não foi possível salvar as conexões dos navegadores. Tente novamente."
+
+msgctxt "Messages"
+msgid ""
+"The master password session ({} hours) is over: type your master password "
+"this time. Windows Hello works again right after."
+msgstr ""
+"A sessão da senha mestra ({} horas) terminou: digite sua senha mestra desta "
+"vez. O Windows Hello volta a funcionar logo depois."
+
+msgctxt "Messages"
+msgid ""
+"This vault has 16 browser connections. Disconnect one in Settings before "
+"adding another."
+msgstr ""
+"Este cofre tem 16 conexões de navegador. Desconecte uma em Configurações "
+"antes de adicionar outra."
+
+msgctxt "Messages"
+msgid "Choose the browser that may access this folder."
+msgstr "Escolha o navegador que pode acessar esta pasta."
+
+msgctxt "Messages"
+msgid ""
+"The master password session ({} hours) ended, so the vault locked. Type your"
+" master password to open it; Windows Hello works again after that."
+msgstr ""
+"A sessão da senha mestra ({} horas) terminou, então o cofre foi trancado. "
+"Digite sua senha mestra para abri-lo; o Windows Hello volta a funcionar "
+"depois disso."
+
+#: ui/app.slint:352
+msgctxt "Words"
+msgid "Verify it's you to open this item"
+msgstr "Confirme sua identidade para abrir este item"
+
+#: ui/app.slint:353
+msgctxt "Words"
+msgid "Replace the setup key"
+msgstr "Substituir a chave de configuração"
+
+#: ui/app.slint:6755
+msgctxt "PhoneWindow"
+msgid "Verify it's you to open this item."
+msgstr "Confirme sua identidade para abrir este item."
+
+#: ui/app.slint:6765
+msgctxt "PhoneWindow"
+msgid "Unlock"
+msgstr "Desbloquear"
+
+#: ui/app.slint:7634
+msgctxt "PhoneWindow"
+msgid "View or replace setup key"
+msgstr "Ver ou substituir a chave de configuração"
+
+#: ui/app.slint:8531
+msgctxt "PhoneWindow"
+msgid "Show the setup key?"
+msgstr "Mostrar a chave de configuração?"
+
+#: ui/app.slint:8532
+msgctxt "PhoneWindow"
+msgid ""
+"Anyone with this key can generate the same one-time codes. Verify it’s you "
+"to show it."
+msgstr ""
+"Quem tiver esta chave poderá gerar os mesmos códigos de uso único. Confirme "
+"sua identidade para mostrá-la."
+
+#: ui/app.slint:8534
+msgctxt "PhoneWindow"
+msgid "Type your master password to confirm it’s you."
+msgstr "Digite sua senha mestra para confirmar sua identidade."
+
+#: ui/app.slint:8544
+msgctxt "PhoneWindow"
+msgid "Continue"
+msgstr "Continuar"
+
+#: ../desktop/ui/widgets.slint:1980
+msgctxt "IdentityVisibility"
+msgid "Fields to hide on the item page"
+msgstr "Campos a ocultar na página do item"
+
+#: ../desktop/ui/model.slint:728
+msgctxt "Messages"
+msgid ""
+"The pending login could not be applied. The saved login or the browser's "
+"permissions may have changed."
+msgstr ""
+"O login pendente não pôde ser aplicado. O login salvo ou as permissões do "
+"navegador podem ter mudado."
+
+#: ../desktop/ui/model.slint:729
+msgctxt "Messages"
+msgid ""
+"Choose a valid password or change the generator settings and try again."
+msgstr ""
+"Escolha uma senha válida ou mude as configurações do gerador e tente "
+"novamente."
+
+#: ../desktop/ui/model.slint:917
+msgctxt "Messages"
+msgid "A browser login is ready for review in Pending saves."
+msgstr ""
+"Um login do navegador está pronto para revisão em Salvamentos pendentes."
+
+#: ../desktop/ui/strength.slint:141
+msgctxt "PasswordCheck"
+msgid "Hide"
+msgstr "Ocultar"
+
+msgctxt "PhoneWindow"
+msgid "Critical: never filled while locked"
+msgstr "Crítico: nunca preenchido com o cofre trancado"
+
+msgctxt "PhoneWindow"
+msgid "Critical, as a bank's: never filled while locked"
+msgstr "Crítico, por ser de banco: nunca preenchido com o cofre trancado"
+
+msgctxt "Messages"
+msgid "Another program changed the file of logins saved while the vault was locked"
+msgstr "Outro programa alterou o arquivo dos logins salvos com o cofre trancado"
+
+msgctxt "Messages"
+msgid "Another program added logins saved while the vault was locked ({}): none changed a login"
+msgstr "Outro programa adicionou logins salvos com o cofre trancado ({}): nenhum alterou um login"
+
+msgctxt "Messages"
+msgid "Fills made while the vault was locked were marked as not yours ({}): the browser connections were removed"
+msgstr "Preenchimentos feitos com o cofre trancado foram marcados como não seus ({}): as conexões do navegador foram removidas"
+
+msgctxt "Messages"
+msgid "Another program changed the file of logins saved while the vault was locked, so it was made anew. Logins saved in it since the last unlock may be lost. Settings → Security → Security log has the line."
+msgstr "Outro programa alterou o arquivo dos logins salvos com o cofre trancado, então ele foi refeito. Logins salvos nele desde o último desbloqueio podem ter se perdido. A linha está em Configurações → Segurança → Registro de segurança."
+
+msgctxt "Messages"
+msgid "Logins saved while the vault was locked included {} that Vault didn't write: another program on this computer added them. None of them changed a saved login; any one added stands on its own. Settings → Security → Security log has the line."
+msgstr "Os logins salvos com o cofre trancado incluíam {} que o Vault não gravou: outro programa neste computador os adicionou. Nenhum deles alterou um login salvo; o que foi adicionado ficou como um login à parte. A linha está em Configurações → Segurança → Registro de segurança."
+
+msgctxt "PhoneWindow"
+msgid "Lock this item"
+msgstr "Bloquear este item"
+
+msgctxt "PhoneWindow"
+msgid "Keep out of autofill and AI agents"
+msgstr "Excluir do preenchimento automático e dos agentes de IA"
+
+msgctxt "PhoneWindow"
+msgid "Bank items are excluded from autofill and AI agents"
+msgstr "Itens bancários são excluídos do preenchimento automático e dos agentes de IA"
+
+msgctxt "StrengthMeter"
+msgid "· at least {} bits"
+msgstr "· pelo menos {} bits"
+
+msgctxt "HeaderNumber"
+msgid "Copy {}"
+msgstr "Copiar {}"
+
+msgctxt "BankHeader"
+msgid "Copy holder"
+msgstr "Copiar titular"
+
+msgctxt "Words"
+msgid "A PIN is 4 to 8 digits, an item password at least 6 characters."
+msgstr "Um PIN tem de 4 a 8 dígitos; uma senha do item, pelo menos 6 caracteres."
+
+msgctxt "Words"
+msgid "Save the item lock?"
+msgstr "Salvar a trava de itens?"
+
+msgctxt "Words"
+msgid "Your master password confirms the change. Every device that syncs this vault takes the new item lock at its next sync."
+msgstr "Sua senha mestra confirma a mudança. Cada dispositivo que sincroniza este cofre recebe a nova trava de itens na próxima sincronização."
+
+msgctxt "Words"
+msgid "Save"
+msgstr "Salvar"
+
+msgctxt "Words"
+msgid "Item lock saved."
+msgstr "Trava de itens salva."
+
+msgctxt "Words"
+msgid "No password was found in a known leak."
+msgstr "Nenhuma senha apareceu em um vazamento conhecido."
+
+msgctxt "Words"
+msgid "{} of your passwords turned up in a data breach. They are marked in the list: change them where you use them."
+msgstr "{} das suas senhas apareceram em um vazamento de dados. Elas estão marcadas na lista: troque-as onde você as usa."
+
+msgctxt "Words"
+msgid "The leak check couldn't be made ({})."
+msgstr "Não foi possível verificar os vazamentos ({})."
+
+msgctxt "PhoneWindow"
+msgid "Use the PIN"
+msgstr "Usar o PIN"
+
+msgctxt "PhoneWindow"
+msgid "Use the item password"
+msgstr "Usar a senha do item"
+
+msgctxt "PhoneWindow"
+msgid "Open locked items with the fingerprint"
+msgstr "Abrir itens trancados com a digital"
+
+msgctxt "PhoneWindow"
+msgid "New PIN, or empty to keep it"
+msgstr "Novo PIN, ou vazio para manter o atual"
+
+msgctxt "PhoneWindow"
+msgid "New PIN, 4 to 8 digits"
+msgstr "Novo PIN, de 4 a 8 dígitos"
+
+msgctxt "PhoneWindow"
+msgid "New item password, or empty to keep it"
+msgstr "Nova senha do item, ou vazio para manter a atual"
+
+msgctxt "PhoneWindow"
+msgid "New item password"
+msgstr "Nova senha do item"
+
+msgctxt "PhoneWindow"
+msgid "Locked after {n} minute without use."
+msgid_plural "Locked after {n} minutes without use."
+msgstr[0] "Trancado depois de {n} minuto sem uso."
+msgstr[1] "Trancado depois de {n} minutos sem uso."
+
+msgctxt "PhoneWindow"
+msgid "Item lock"
+msgstr "Trava de itens"
+
+msgctxt "PhoneWindow"
+msgid "A second check before an open vault shows passwords, codes and hidden fields; names, usernames and websites stay visible. With the master password as the check nothing extra is encrypted."
+msgstr "Uma segunda verificação antes que o cofre aberto mostre senhas, códigos e campos ocultos; nomes, usuários e sites continuam visíveis. Com a senha mestra como verificação, nada a mais é criptografado."
+
+msgctxt "PhoneWindow"
+msgid "Locked secrets are encrypted, and only the PIN opens them (or your fingerprint, where it is turned on below). If you forget both the PIN and your master password, they can't be recovered, not even with your emergency kit."
+msgstr "Os segredos trancados são criptografados, e só o PIN os abre (ou sua digital, se estiver ativada abaixo). Se você esquecer o PIN e a senha mestra, eles não podem ser recuperados, nem com o kit de emergência."
+
+msgctxt "PhoneWindow"
+msgid "Locked secrets are encrypted, and only this password opens them (or your fingerprint, where it is turned on below). If you forget both it and your master password, they can't be recovered, not even with your emergency kit."
+msgstr "Os segredos trancados são criptografados, e só esta senha os abre (ou sua digital, se estiver ativada abaixo). Se você esquecer esta senha e a senha mestra, eles não podem ser recuperados, nem com o kit de emergência."
+
+
+msgctxt "PhoneWindow"
+msgid "Lock every secret"
+msgstr "Bloquear todos os segredos"
+
+msgctxt "PhoneWindow"
+msgid "Passwords, codes and hidden fields of every item ask first"
+msgstr "Senhas, códigos e campos ocultos de todos os itens pedem a verificação antes"
+
+msgctxt "PhoneWindow"
+msgid "Lock every item"
+msgstr "Bloquear todos os itens"
+
+msgctxt "PhoneWindow"
+msgid "Every item shows only its name until the check"
+msgstr "Cada item mostra só o nome até a verificação"
+
+msgctxt "PhoneWindow"
+msgid "Open locked items with the fingerprint too"
+msgstr "Abrir itens trancados também com a digital"
+
+msgctxt "PhoneWindow"
+msgid "Asked first on this phone; the PIN or password stays the other way in"
+msgstr "Pedida primeiro neste celular; o PIN ou a senha continuam como a outra forma de abrir"
+
+msgctxt "PhoneWindow"
+msgid "Save item lock"
+msgstr "Salvar a trava de itens"
+
+msgctxt "PhoneWindow"
+msgid "Locks in {} s without use. Touch the app to keep it open."
+msgstr "Tranca em {} s sem uso. Toque no app para mantê-lo aberto."
+
+msgctxt "PhoneWindow"
+msgid "Saving…"
+msgstr "Salvando…"
+
+msgctxt "PasswordCheck"
+msgid "Check"
+msgstr "Verificar"
+
+msgctxt "Messages"
+msgid "This key's host, user or port can't make an ssh command. Edit the item: a host is a name or an IP address, a user has no spaces."
+msgstr "O host, o usuário ou a porta desta chave não formam um comando ssh. Edite o item: o host é um nome ou um endereço IP, e o usuário não tem espaços."
+
+msgctxt "Messages"
+msgid "Windows' OpenSSH client isn't installed. Add it in Settings → System → Optional features → OpenSSH Client, or copy the command."
+msgstr "O cliente OpenSSH do Windows não está instalado. Adicione-o em Configurações → Sistema → Recursos opcionais → Cliente OpenSSH, ou copie o comando."
+
+msgctxt "Messages"
+msgid "ssh didn't start: {}"
+msgstr "O ssh não iniciou: {}"
+
+msgctxt "Words"
+msgid "The item lock is closed: type its current PIN or password too."
+msgstr "A trava de itens está fechada: digite também o PIN ou a senha atual."
+
+msgctxt "PhoneWindow"
+msgid "Current PIN"
+msgstr "PIN atual"
+
+msgctxt "PhoneWindow"
+msgid "Current item password"
+msgstr "Senha do item atual"

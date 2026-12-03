@@ -57,7 +57,7 @@ impl Controller {
     /// the account it is linked to.
     pub(super) fn show_bank(&self, id: ItemId, item: &ItemData, open: bool) {
         let app = self.app();
-        let is_bank = item.kind == ItemKind::BankAccount;
+        let is_bank = item.kind == ItemKind::BankAccount && open;
         let shown = self.state.borrow().shown_fields.clone();
         // Its tile: its bank's monogram in its colour (the bank line icon when it isn't known).
         if is_bank {
@@ -177,7 +177,8 @@ impl Controller {
         app.set_d_card_account_line(
             account
                 .as_ref()
-                .map(|s| SharedString::from(s.card_hint.as_str()))
+                .and_then(|s| view::bank_look(&s.bank))
+                .map(|bank| SharedString::from(bank.name))
                 .unwrap_or_default(),
         );
         self.state.borrow_mut().card_account_page = account.map(|s| s.id);
@@ -202,6 +203,9 @@ impl Controller {
     /// "Link a card" on the account's page: the cards that match what is typed.
     pub(super) fn bank_link_search(&self, text: &str) {
         let words = text.trim().to_lowercase();
+        if self.selected_item().is_none() {
+            return;
+        }
         let mine = self.state.borrow().bank_cards.clone();
         let found: Vec<ItemSummary> = self
             .active_summaries()
@@ -304,7 +308,8 @@ impl Controller {
         app.set_ed_card_account_line(
             summary
                 .as_ref()
-                .map(|s| SharedString::from(s.card_hint.as_str()))
+                .and_then(|s| view::bank_look(&s.bank))
+                .map(|bank| SharedString::from(bank.name))
                 .unwrap_or_default(),
         );
         app.set_ed_card_account_rows(ModelRc::default());
@@ -320,8 +325,8 @@ impl Controller {
                 s.kind == ItemKind::BankAccount
                     && (words.is_empty()
                         || s.title.to_lowercase().contains(&words)
-                        || s.card_hint.to_lowercase().contains(&words)
-                        || s.username.to_lowercase().contains(&words))
+                        || view::bank_look(&s.bank)
+                            .is_some_and(|bank| bank.name.to_lowercase().contains(&words)))
             })
             .take(FOUND_ROWS)
             .collect();

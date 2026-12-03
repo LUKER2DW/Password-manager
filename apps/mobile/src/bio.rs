@@ -56,6 +56,43 @@ pub(crate) fn write(folder: &Path, vault_id: &str, bio: &BioUnlock) -> Result<()
     files::write_atomic(&path(folder, vault_id), &bytes).map_err(|e| e.to_string())
 }
 
+/// The item lock's fingerprint copy on this phone (`item-lock-<vault id>.json`, Settings,
+/// Security, "Open locked items with the fingerprint too"): the item lock's key sealed under a
+/// device secret (`Vault::seal_guard_for_device`, as Windows Hello's copy on the desktop), and
+/// that secret sealed by the phone's secure hardware under a key of its own
+/// ([`item_lock_alias`]). It is bound to the lock's PIN or password: once they change it opens
+/// nothing, and it goes.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ItemLockBio {
+    pub(crate) sealed_guard: Vec<u8>,
+    pub(crate) hardware: Vec<u8>,
+}
+
+/// The name of the hardware key behind a vault's item lock copy (the vault's own unlock uses
+/// the vault id alone).
+pub(crate) fn item_lock_alias(vault_id: &str) -> String {
+    format!("{vault_id}.item-lock")
+}
+
+pub(crate) fn item_lock_path(folder: &Path, vault_id: &str) -> PathBuf {
+    folder.join(format!("item-lock-{vault_id}.json"))
+}
+
+pub(crate) fn read_item_lock(folder: &Path, vault_id: &str) -> Option<ItemLockBio> {
+    files::read_any(&item_lock_path(folder, vault_id))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+pub(crate) fn write_item_lock(
+    folder: &Path,
+    vault_id: &str,
+    lock: &ItemLockBio,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(lock).map_err(|e| e.to_string())?;
+    files::write_atomic(&item_lock_path(folder, vault_id), &bytes).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

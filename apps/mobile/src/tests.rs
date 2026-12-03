@@ -1029,33 +1029,43 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     app.set_place(Place::Items);
     app.invoke_open_item(0);
     assert_eq!(app.get_d_check(), 2, "the PIN is asked for");
-    assert!(!app.get_d_has_password() && !app.get_d_has_code());
+    assert!(!app.get_d_whole(), "the item shows, its secrets masked");
+    assert!(app.get_d_has_password() && app.get_d_has_code());
+    assert_eq!(
+        (app.get_d_password().as_str(), app.get_d_code().as_str()),
+        ("", "••• •••")
+    );
     assert_eq!(
         app.get_d_username(),
         "octocat",
         "who the account is stays visible"
     );
-    app.invoke_toggle_password();
+    // The copy asks the PIN first, and copies nothing before it.
     app.set_notice_code(0);
     app.invoke_copy(1);
     assert_eq!(
-        (app.get_d_password().as_str(), app.get_notice_code()),
-        ("", 0),
-        "nothing shown, nothing copied"
+        (
+            app.get_confirming(),
+            app.get_use_check(),
+            app.get_use_closed(),
+            app.get_notice_code()
+        ),
+        (20, 2, true, 0),
+        "nothing copied yet"
     );
-    app.invoke_ask(13);
     type_secret(&app, 2, "0000");
-    app.invoke_confirmed(13);
+    app.invoke_confirmed(20);
     assert_eq!(
         (
             app.get_error_code(),
             app.get_d_check(),
             app.get_confirming()
         ),
-        (7, 2, 13)
+        (7, 2, 20)
     );
     type_secret(&app, 2, "4821");
-    app.invoke_confirmed(13);
+    app.invoke_confirmed(20);
+    assert_eq!(app.get_notice_code(), 1, "copied once the PIN was right");
     assert_eq!(
         (
             app.get_error_code(),
@@ -1063,7 +1073,7 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
             app.get_confirming()
         ),
         (0, 0, 0),
-        "shown, and the sheet closed"
+        "open, and the sheet closed"
     );
     assert!(app.get_d_has_password() && app.get_d_has_code());
     app.invoke_close_item();
@@ -1453,7 +1463,13 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
 
     // The protected export made above: its password, asked in the sheet; a wrong one is told
     // there and the file keeps waiting.
-    controller.picked_file(3, "vault-export.vaultx", protected_export);
+    controller.picked_file(
+        5,
+        "plain.vaultx",
+        b"name,url,username,password\nDemo,https://example.com,user,test\n".to_vec(),
+    );
+    assert_eq!((app.get_error_code(), app.get_confirming()), (234, 0));
+    controller.picked_file(5, "vault-export.vaultx", protected_export);
     assert_eq!(app.get_confirming(), 11);
     type_secret(&app, 8, "not the export password");
     app.invoke_confirmed(11);
@@ -1526,6 +1542,10 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
             .unwrap(),
     ];
     pc.add_item(&from_pc).unwrap();
+    let tile = image::RgbaImage::from_pixel(64, 64, image::Rgba([42, 120, 190, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    tile.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    assert!(pc.remember_website_icon("pc.example", png.into_inner()));
     pc_server.put(pc_id, &pc.to_bytes().unwrap()).unwrap();
     let link = pc_server
         .invite_link(&pc_server.invite().unwrap())
@@ -1575,6 +1595,18 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     assert_eq!(app.get_sync_place(), server.url.as_str());
     assert_eq!(app.get_total(), 3, "the computer's login came in");
     assert_eq!(app.get_notice_code(), 9);
+    app.invoke_website_icons_changed(true);
+    assert!(
+        app.get_items()
+            .iter()
+            .any(|row| row.title == "From the computer" && row.has_icon)
+    );
+    app.invoke_website_icons_changed(false);
+    assert!(
+        app.get_items()
+            .iter()
+            .any(|row| row.title == "From the computer" && !row.has_icon)
+    );
     // Its passkey shows on the phone, and stays through an edit there.
     let open_from_pc = || {
         let index = (0..app.get_items().row_count())
@@ -1680,11 +1712,37 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     let backup_invite = vault_server::admin_invite(other.data.path(), 1, None)
         .unwrap()
         .0;
-    app.set_sync_backup_invite(backup_invite.as_str().into());
-    app.set_sync_backup_address(other.url.as_str().into());
+    let link = vault_sync_wire::InviteLink {
+        server: format!("https://backup.example#pin={}", "ab".repeat(32)),
+        vault: String::new(),
+        invite: backup_invite,
+        backup: None,
+    };
+    app.set_sync_backup_form(true);
+    app.invoke_sync_backup_link_edited(link.to_text().as_str().into());
+    assert_eq!(app.get_sync_backup_address(), "https://backup.example");
+    assert_eq!(app.get_sync_backup_pin().as_str(), "ab".repeat(32));
+    assert_eq!(app.get_sync_backup_invite().as_str(), link.invite);
+    let wrong_vault = vault_sync_wire::InviteLink {
+        vault: "ff".repeat(16),
+        ..link.clone()
+    };
+    controller.code_scanned(crate::controller::scan::BACKUP, &wrong_vault.to_text());
+    assert_eq!(app.get_error_code(), 12);
+    assert_eq!(app.get_sync_backup_address(), "https://backup.example");
+    let local_link = vault_sync_wire::InviteLink {
+        server: other.url.clone(),
+        ..link
+    };
+    controller.code_scanned(crate::controller::scan::BACKUP, &local_link.to_text());
+    assert_eq!(app.get_error_code(), 0);
+    assert_eq!(app.get_sync_backup_address(), other.url.as_str());
+    assert_eq!(app.get_sync_backup_pin(), "");
+    assert_eq!(app.get_sync_backup(), "", "only joins after confirmation");
     app.invoke_sync_join_backup();
     assert_eq!(app.get_notice_code(), 18, "{}", app.get_sync_detail());
     assert_eq!(app.get_sync_backup(), other.url.as_str());
+    assert_eq!(app.get_sync_backup_invite(), "");
     app.invoke_sync_remove_backup();
     assert_eq!(app.get_sync_backup(), "");
     drop(other);
@@ -2089,6 +2147,106 @@ fn leaving_the_app_while_a_job_holds_the_vault_locks_it() {
     assert!(controller.file_to_save(-1).is_some());
 }
 
+#[test]
+fn an_unsaved_password_can_be_checked_without_changing_the_vault() {
+    use crate::ui::PasswordLeak;
+    use vault_core::health::BreachQuery;
+
+    const FIELD: i32 = 17;
+    const SAMPLE: &str = "  café test password  ";
+    let phone = Phone::open(|_, _| {});
+    let app = &phone.app;
+    let controller = &phone.controller;
+    let bytes = std::fs::read(&phone.path).unwrap();
+    controller.set_leak_batch(|_| panic!("the service requires a click with a password"));
+    app.set_place(Place::Settings);
+    app.set_settings_section(7);
+    slint::platform::update_timers_and_animations();
+    app.invoke_password_check_leaks();
+    assert!(!app.get_password_check_open());
+    type_secret(app, FIELD, "ignored while collapsed");
+    assert_eq!(length(app, FIELD as usize), 0);
+    app.set_password_check_open(true);
+    type_secret(app, FIELD, "qwerty");
+    assert!(app.get_password_check_result().bits < 50);
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+    type_secret(app, FIELD, SAMPLE);
+    controller.set_leak_batch(|queries| {
+        assert_eq!(queries.len(), 1);
+        assert_eq!(queries[0].1.prefix(), BreachQuery::new(SAMPLE).prefix());
+        Ok(vec![(queries[0].0, 21)])
+    });
+    app.invoke_password_check_leaks();
+    let result = app.get_password_check_result();
+    assert_eq!((result.leak, result.count), (PasswordLeak::Found, 21));
+    assert!(result.bits > 0 && result.crack_comparison > 0);
+    let secrets = app.global::<Secrets>();
+    assert!(
+        secrets
+            .get_shown()
+            .row_data(FIELD as usize)
+            .unwrap()
+            .is_empty()
+    );
+    secrets.invoke_toggle_shown(FIELD);
+    assert_eq!(
+        secrets.get_shown().row_data(FIELD as usize).unwrap(),
+        SAMPLE
+    );
+    secrets.invoke_move_caret(FIELD, 0);
+    assert_eq!(app.get_password_check_result().leak, PasswordLeak::Found);
+    secrets.invoke_insert(FIELD, "x".into());
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+    controller.set_leak_batch(|queries| Ok(vec![(queries[0].0, 0)]));
+    app.invoke_password_check_leaks();
+    assert_eq!(app.get_password_check_result().leak, PasswordLeak::Absent);
+    controller.set_leak_batch(|_| Err("service unavailable".into()));
+    app.invoke_password_check_leaks();
+    assert_eq!(app.get_password_check_result().leak, PasswordLeak::Failed);
+
+    app.invoke_hide_password_check();
+    slint::platform::update_timers_and_animations();
+    assert_eq!(length(app, FIELD as usize), 0);
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+    app.set_password_check_open(true);
+    type_secret(app, FIELD, "test password before leaving the app");
+    app.invoke_lock_on_leave_changed(false);
+    controller.left_app();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    assert!(!app.get_password_check_open());
+    assert_eq!(length(app, FIELD as usize), 0);
+    slint::platform::update_timers_and_animations();
+    app.set_password_check_open(true);
+    type_secret(app, FIELD, "test password before leaving health");
+    app.set_settings_section(-1);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(length(app, FIELD as usize), 0);
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+    app.set_settings_section(7);
+    assert!(!app.get_password_check_open());
+    app.set_password_check_open(true);
+    type_secret(app, FIELD, "test password before lock");
+    controller.lock();
+    assert_eq!(length(app, FIELD as usize), 0);
+    assert_eq!(
+        app.get_password_check_result().leak,
+        PasswordLeak::Unchecked
+    );
+    assert_eq!(std::fs::read(&phone.path).unwrap(), bytes);
+}
+
 /// The vault with an emergency kit's three parts, and a login.
 fn with_kit(parts: &RecoveryParts) -> impl FnOnce(&mut Vault, &SecretKey) + '_ {
     |vault, key| {
@@ -2387,6 +2545,138 @@ fn the_vault_icon_is_kept_in_the_vault_and_seen_while_locked() {
         serde_json::from_slice(&std::fs::read(&prefs_file).unwrap()).unwrap();
     assert!(prefs["vaults"][0].get("icon").is_none(), "left the list");
     assert_eq!(prefs["vaults"][0]["seen_icon"], "wifi:3:0");
+}
+
+/// The item lock on the phone as on the desktop: an item behind "Lock every secret" shows, its
+/// secrets masked, and its eye or copy asks first (the fingerprint where Settings turned it on
+/// for the lock, else the PIN); "Lock every item" shows only the lock's card. Settings saves
+/// the lock after the master password.
+#[test]
+fn locked_secrets_ask_on_their_eye_and_the_fingerprint_opens_them() {
+    const PIN: &str = "4821";
+    const NEW_PIN: &str = "135790";
+    let phone = Phone::open(|vault, _| {
+        vault
+            .set_item_guard(true, GuardCheck::Pin, Some(PIN), None)
+            .unwrap();
+        vault
+            .add_item(&ItemData::login(
+                "Sealed",
+                "me",
+                "sealed-test-password",
+                "sealed.example",
+            ))
+            .unwrap();
+    });
+    let app = &phone.app;
+    assert_eq!(
+        (
+            app.get_guard_check(),
+            app.get_guard_all(),
+            app.get_guard_whole()
+        ),
+        (1, true, false),
+        "Settings shows the vault's item lock"
+    );
+    phone.open_item("Sealed");
+    assert_eq!((app.get_d_check(), app.get_d_whole()), (2, false));
+    assert!(app.get_d_has_password(), "its row shows, masked");
+    assert_eq!(
+        (app.get_d_password().as_str(), app.get_d_username().as_str()),
+        ("", "me")
+    );
+
+    // No fingerprint here: the eye asks the PIN, then shows the password.
+    app.invoke_toggle_password();
+    assert_eq!((app.get_confirming(), app.get_use_check()), (20, 2));
+    type_secret(app, 2, PIN);
+    app.invoke_confirmed(20);
+    assert_eq!(
+        (app.get_confirming(), app.get_d_check()),
+        (0, 0),
+        "{}",
+        app.get_error_detail()
+    );
+    assert_eq!(app.get_d_password(), "sealed-test-password");
+    app.invoke_close_item();
+
+    // Settings: the fingerprint opens the lock too, asked once when it is saved.
+    let system = Rc::new(FakeSystem::default());
+    phone.controller.set_system(system.clone());
+    // The lock is closed and has no copy for the master password: its PIN is asked too
+    // (from now on the master password can replace a forgotten one).
+    app.set_guard_bio(true);
+    app.invoke_ask(24);
+    assert!(app.get_guard_needs_current());
+    type_secret(app, 10, PASSWORD);
+    app.invoke_confirmed(24);
+    assert_eq!(app.get_error_code(), 49, "the current PIN is needed");
+    type_secret(app, 10, PASSWORD);
+    type_secret(app, 2, PIN);
+    app.invoke_confirmed(24);
+    assert_eq!(app.get_notice_code(), 34, "{}", app.get_error_detail());
+    let secret = system.handed.borrow_mut().take().expect("a secret to seal");
+    phone.controller.biometric_sealed(Ok(flip(&secret)));
+    assert!(app.get_guard_bio());
+
+    // The eye asks the fingerprint, and the password shows without the PIN.
+    phone.open_item("Sealed");
+    assert_eq!(app.get_d_check(), 2, "closed again by the save");
+    app.invoke_toggle_password();
+    let sealed = system
+        .handed
+        .borrow_mut()
+        .take()
+        .expect("the fingerprint asked");
+    assert_eq!(app.get_confirming(), 0, "no PIN asked");
+    phone
+        .controller
+        .biometric_opened(Ok(Zeroizing::new(flip(&sealed))));
+    assert_eq!(app.get_d_password(), "sealed-test-password");
+    app.invoke_close_item();
+
+    // "Use the PIN" instead: the sheet asks for it.
+    app.invoke_lock_now();
+    phone.unlock(PASSWORD);
+    phone.open_item("Sealed");
+    app.invoke_copy(1);
+    assert!(system.handed.borrow_mut().take().is_some());
+    phone.controller.biometric_opened(Err(String::new()));
+    assert_eq!((app.get_confirming(), app.get_use_check()), (20, 2));
+    type_secret(app, 2, PIN);
+    app.invoke_confirmed(20);
+    assert_eq!(app.get_notice_code(), 1, "copied");
+    app.invoke_close_item();
+
+    // "Lock every item" and a new PIN: only the lock's card shows, and the fingerprint's
+    // copy, bound to the old PIN, goes.
+    app.set_guard_whole(true);
+    app.set_guard_bio(false);
+    app.invoke_ask(24);
+    assert!(
+        !app.get_guard_needs_current(),
+        "the master password opens it now"
+    );
+    type_secret(app, 10, PASSWORD);
+    type_secret(app, 18, NEW_PIN);
+    type_secret(app, 19, "135791");
+    app.invoke_confirmed(24);
+    assert_eq!(app.get_error_code(), 14, "typed differently");
+    type_secret(app, 10, PASSWORD);
+    type_secret(app, 18, NEW_PIN);
+    type_secret(app, 19, NEW_PIN);
+    app.invoke_confirmed(24);
+    assert_eq!(app.get_notice_code(), 34, "{}", app.get_error_detail());
+    assert!(!app.get_guard_bio());
+    phone.open_item("Sealed");
+    assert_eq!((app.get_d_check(), app.get_d_whole()), (2, true));
+    assert!(!app.get_d_has_password());
+    let mut file = phone.file();
+    assert!(file.settings().lock_every_item);
+    assert!(
+        file.unlock_secrets(NEW_PIN).unwrap(),
+        "the new PIN is in the file"
+    );
 }
 
 #[test]
@@ -4602,7 +4892,7 @@ fn a_hidden_detail_shows_and_copies_only_after_the_phones_check() {
     controller.set_system(system.clone());
     phone.open_item("Mail");
     assert!(
-        app.get_d_strength() >= 1,
+        app.get_d_strength_bits() >= 1,
         "the password's strength in its row"
     );
     let row = app.get_d_fields().row_data(0).unwrap();
@@ -4646,6 +4936,14 @@ fn cep_stand_in(cep: &str) -> Postal {
     })
 }
 
+fn unlock_detail_with_master(app: &PhoneWindow) {
+    assert_eq!(app.get_d_check(), 1);
+    app.invoke_request_item_access();
+    type_secret(app, 2, PASSWORD);
+    app.invoke_unlock_item();
+    assert_eq!(app.get_d_check(), 0, "{}", app.get_error_code());
+}
+
 #[test]
 fn an_identity_is_made_on_the_phone_its_cep_filling_only_empty_fields() {
     let phone = Phone::open(|_, _| {});
@@ -4678,14 +4976,18 @@ fn an_identity_is_made_on_the_phone_its_cep_filling_only_empty_fields() {
     app.invoke_save_item();
     assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
     assert_eq!(app.get_d_kind(), 5);
+    assert_eq!(app.get_d_check(), 1);
+    assert!(app.get_d_address().is_empty());
+    assert_eq!(app.get_d_documents().row_count(), 0);
+    unlock_detail_with_master(app);
     assert!(app.get_d_address().contains("Bela Vista"));
     let cpf = app.get_d_documents().row_data(0).unwrap();
-    assert_eq!((cpf.code, cpf.value.as_str()), (7, ""));
+    assert_eq!(cpf.code, 7);
+    assert!(cpf.secret && !cpf.shown && cpf.value.is_empty());
     app.invoke_toggle_field(cpf.index);
-    assert_eq!(
-        app.get_d_documents().row_data(0).unwrap().value,
-        "123.456.789-09"
-    );
+    let cpf = app.get_d_documents().row_data(0).unwrap();
+    assert!(cpf.shown);
+    assert_eq!((cpf.code, cpf.value.as_str()), (7, "123.456.789-09"));
     app.invoke_close_item();
     let items = items_of(&phone.file());
     let item = items.iter().find(|item| item.title == "Me").unwrap();
@@ -4700,6 +5002,45 @@ fn an_identity_is_made_on_the_phone_its_cep_filling_only_empty_fields() {
         .find(|f| f.name == identity::TAX_NUMBER)
         .unwrap();
     assert!(cpf.sensitive && cpf.value == "123.456.789-09");
+}
+
+#[test]
+fn sensitive_items_freshly_verify_even_when_a_recent_phone_check_counts() {
+    let phone = Phone::open(|vault, _| {
+        for item in [
+            ItemData::login("Mail", "user", "test password", "https://mail.invalid"),
+            vault_core::identity::new("Identity"),
+            vault_core::bank::new("Account", false),
+        ] {
+            vault.add_item(&item).unwrap();
+        }
+    });
+    let app = &phone.app;
+    let system = CheckingSystem::with_screen_lock(true);
+    phone.controller.set_system(system.clone());
+    app.invoke_ask_each_use_changed(true);
+    app.invoke_check_lasts_changed(2);
+    phone.open_item("Mail");
+    app.invoke_copy(1);
+    phone.controller.person_checked(Ok(()));
+    app.invoke_close_item();
+
+    for title in ["Identity", "Account", "Identity"] {
+        phone.open_item(title);
+        assert_eq!(app.get_d_check(), 4);
+        app.invoke_edit_item();
+        assert_eq!(app.get_page(), Page::Item);
+        let asked = system.asked();
+        app.invoke_request_item_access();
+        assert_eq!(system.asked(), asked + 1);
+        phone.controller.person_checked(Err(String::new()));
+        assert_eq!(app.get_d_check(), 4);
+        app.invoke_request_item_access();
+        assert_eq!(system.asked(), asked + 2);
+        phone.controller.person_checked(Ok(()));
+        assert_eq!(app.get_d_check(), 0);
+        app.invoke_close_item();
+    }
 }
 
 #[test]
@@ -4740,6 +5081,9 @@ fn a_bank_account_is_made_on_the_phone_and_a_card_linked_to_it() {
     app.invoke_save_item();
     assert_eq!(app.get_page(), Page::Item, "{}", app.get_error_detail());
     assert_eq!(app.get_d_kind(), 6);
+    assert!(app.get_d_check() > 0);
+    assert!(app.get_d_bank_slip().first.is_empty());
+    unlock_detail_with_master(app);
     assert_eq!(
         app.get_d_bank_account().row_data(0).unwrap().value,
         "Itaú Unibanco"
@@ -4884,7 +5228,30 @@ fn a_code_linked_to_a_login_goes_into_it_asking_before_it_replaces_one() {
     // A code on its own, linked from its page to a login that has one: asked first.
     phone.open_item("Chat");
     assert!(app.get_d_code_only());
+    app.invoke_toggle_setup_key();
+    assert_eq!(app.get_confirming(), 252);
+    app.invoke_confirmed(252);
+    type_secret(app, 2, PASSWORD);
+    app.invoke_use_checked();
+    assert_eq!(app.get_d_setup_key(), "GEZDGNBVGY3TQOJQ");
     app.invoke_link_from_page();
+    assert!(app.get_d_setup_key().is_empty());
+    assert!(app.get_ed_setup_protected() && !app.get_ed_setup_open());
+    app.global::<Secrets>().invoke_toggle_shown(15);
+    assert!(
+        app.global::<Secrets>()
+            .get_shown()
+            .row_data(15)
+            .unwrap()
+            .is_empty()
+    );
+    app.invoke_ask(253);
+    app.invoke_confirmed(253);
+    type_secret(app, 2, PASSWORD);
+    app.invoke_use_checked();
+    assert!(app.get_ed_setup_open());
+    app.global::<Secrets>().invoke_toggle_shown(15);
+    assert!(!app.get_ed_setup_open());
     assert_eq!(app.get_page(), Page::Editor);
     assert!(app.get_ed_link_open());
     app.invoke_ed_link_search_edited("mail".into());
@@ -4896,6 +5263,9 @@ fn a_code_linked_to_a_login_goes_into_it_asking_before_it_replaces_one() {
         "the login's own code: replace it?"
     );
     app.invoke_confirmed(23);
+    assert_eq!(app.get_confirming(), 20);
+    type_secret(app, 2, PASSWORD);
+    app.invoke_use_checked();
     assert_eq!(app.get_notice_code(), 221, "{}", app.get_error_detail());
     let items = items_of(&phone.file());
     let mail = items.iter().find(|i| i.title == "Mail").unwrap();
@@ -5099,6 +5469,7 @@ fn a_cards_and_an_identitys_own_details_stay_out_of_the_extra_fields() {
     app.invoke_close_item();
 
     phone.open_item("Me");
+    unlock_detail_with_master(app);
     app.invoke_edit_item();
     let from = usize::try_from(app.get_ed_extra_from()).unwrap();
     assert_eq!(from, vault_core::identity::FIELDS.len());

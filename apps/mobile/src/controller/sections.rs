@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use vault_core::{
     CustomField, ItemData, ItemId, ItemKind, ItemSummary, health, identity, ssh,
     totp::{Totp, TotpAlgorithm},
@@ -217,11 +217,11 @@ impl Controller {
             SharedString::new()
         });
         app.set_d_asks(self.each_use_asks() != super::Ask::Nothing);
-        app.set_d_strength(self.item_strength(item, id, open));
+        app.set_d_strength_bits(self.item_strength_bits(item, id, open));
     }
 
-    /// The login's password, weighed once per change: 1 very weak … 4 strong (0 none).
-    fn item_strength(&self, item: &ItemData, id: ItemId, open: bool) -> i32 {
+    /// The login's estimated bits of strength, weighed once per change.
+    fn item_strength_bits(&self, item: &ItemData, id: ItemId, open: bool) -> i32 {
         if !open || item.kind != ItemKind::Login || item.password.is_empty() {
             return 0;
         }
@@ -231,10 +231,9 @@ impl Controller {
         {
             return level;
         }
-        let strength = health::strength(&item.password, &[&item.title, &item.username]);
-        let level = i32::from(strength.score.clamp(1, 4));
-        self.state.borrow_mut().strength = Some((id, item.updated_at, level));
-        level
+        let bits = view::item_password_strength(item).bits as i32;
+        self.state.borrow_mut().strength = Some((id, item.updated_at, bits));
+        bits
     }
 
     /// A hidden detail's eye: shown after its check, or hidden again (never asked).
@@ -259,6 +258,9 @@ impl Controller {
     /// A detail's Copy: a plain one at once (it shows while the item is locked too), a hidden
     /// one after its check.
     pub(super) fn copy_field(&self, index: i32) {
+        if self.selected_detail_waits() {
+            return;
+        }
         let Ok(place) = usize::try_from(index) else {
             return;
         };
@@ -299,12 +301,59 @@ impl Controller {
             self.state.borrow_mut().show_setup_key = false;
             return self.show_item();
         }
-        self.use_of_item(Use::ShowSetupKey);
+        if self
+            .selected_item()
+            .is_some_and(|item| !item.totp.is_empty())
+        {
+            self.app().invoke_ask(super::sheet::SHOW_SETUP_KEY);
+        }
     }
 
     pub(super) fn show_setup_key_now(&self) {
-        self.state.borrow_mut().show_setup_key = true;
-        self.show_item();
+        if self.app().get_page() == super::Page::Item
+            && self
+                .selected_item()
+                .is_some_and(|item| !item.totp.is_empty())
+        {
+            self.state.borrow_mut().show_setup_key = true;
+            self.show_item();
+        }
+    }
+
+    pub(super) fn setup_key_confirmed(&self, edit: bool) {
+        let app = self.app();
+        if edit {
+            if app.get_page() == super::Page::Editor
+                && app.get_ed_setup_protected()
+                && self.state.borrow().editing.is_some()
+            {
+                self.ask_first(Use::EditSetupKey);
+            }
+        } else if app.get_page() == super::Page::Item
+            && self
+                .selected_item()
+                .is_some_and(|item| !item.totp.is_empty())
+        {
+            self.ask_first(Use::ShowSetupKey);
+        }
+    }
+
+    pub(super) fn can_change_editor_setup(&self) -> bool {
+        let app = self.app();
+        app.get_page() == super::Page::Editor
+            && (!app.get_ed_setup_protected() || app.get_ed_setup_open())
+    }
+
+    pub(super) fn show_editor_setup(&self) {
+        self.state.borrow_mut().showing[field::SETUP_KEY] = true;
+        self.publish_lengths();
+        self.app().set_ed_setup_open(true);
+    }
+
+    pub(super) fn hide_editor_setup(&self) {
+        self.app().set_ed_setup_open(false);
+        self.state.borrow_mut().showing[field::SETUP_KEY] = false;
+        self.publish_lengths();
     }
 
     /// An identity's address copied, as it is written on an envelope.
@@ -335,9 +384,13 @@ impl Controller {
         }
         let title = app.get_ed_title();
         let username = app.get_ed_username();
-        let strength = health::strength(&password, &[title.as_str(), username.as_str()]);
+        let website = app.get_ed_website();
+        let strength = health::strength(
+            &password,
+            &[title.as_str(), username.as_str(), website.as_str()],
+        );
         let (unit, amount) = view::crack_time(strength.bits);
-        app.set_ed_bits((strength.bits.round() as i32).max(1));
+        app.set_ed_bits((strength.bits as i32).max(1));
         app.set_ed_crack_unit(unit);
         app.set_ed_crack_amount(amount);
         app.set_ed_crack_comparison(view::crack_comparison(strength.bits));
@@ -458,6 +511,9 @@ impl Controller {
 
     /// A key read from a QR code by the phone's scanner goes into the setup key.
     pub(super) fn code_into_editor(&self, text: &str) {
+        if !self.can_change_editor_setup() {
+            return;
+        }
         self.set_setup_key(text);
         self.set_error(error::NONE, "");
     }
@@ -481,6 +537,10 @@ impl Controller {
             };
             state.id_layout = own;
         }
+        self.app().set_ed_id_concealed(ModelRc::new(VecModel::from(
+            item.map_or([false; identity::FIELDS.len()], identity::hidden_details)
+                .to_vec(),
+        )));
         self.app().set_ed_documents_br(
             item.is_some_and(|item| identity::get(item, identity::DOCUMENTS_OF) == "BR"),
         );
@@ -659,6 +719,7 @@ impl Controller {
             fields
         };
         item.custom_fields = fields;
+        identity::set_hidden_details(item, self.app().get_ed_id_concealed().iter());
         identity::set(
             item,
             identity::DOCUMENTS_OF,
@@ -847,11 +908,15 @@ impl Controller {
 
     /// A row of a list of items, as the item list shows it.
     pub(super) fn item_row(&self, item: &ItemSummary, leaked: bool) -> ItemRow {
-        let detail = [&item.username, &item.card_hint, &item.url]
-            .into_iter()
-            .find(|text| !text.is_empty())
-            .cloned()
-            .unwrap_or_default();
+        let detail = if view::needs_detail_check(item.kind) {
+            String::new()
+        } else {
+            [&item.username, &item.card_hint, &item.url]
+                .into_iter()
+                .find(|text| !text.is_empty())
+                .cloned()
+                .unwrap_or_default()
+        };
         let (glyph, glyph_color, glyph_bg) = super::icons::look_of(&item.icon_url);
         // A bank account: its bank's monogram in its colour.
         let bank = (item.kind == ItemKind::BankAccount)
@@ -1070,9 +1135,20 @@ impl Controller {
         self.notify(notice::CODE_LINKED, &login.title);
     }
 
-    /// The sheet said yes: the login's own code is replaced, and the save goes on.
+    /// Replacing another login's key needs a fresh check after confirmation.
     pub(super) fn replace_code_confirmed(&self) {
+        let target = self.state.borrow().link_to;
+        if let Some(id) = target {
+            self.ask_first(Use::ReplaceSetupKey(id));
+        }
+    }
+
+    pub(super) fn replace_code_now(&self, id: ItemId) {
+        if self.state.borrow().link_to != Some(id) {
+            return;
+        }
         self.state.borrow_mut().replace_code = true;
         self.save_item();
+        self.state.borrow_mut().replace_code = false;
     }
 }

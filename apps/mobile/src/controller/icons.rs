@@ -1,8 +1,7 @@
 //! Website icons on the phone, when turned on in Settings: the desktop's fetcher and cache
 //! (`vault_platform::website_icons`, where its privacy model is written down). Each saved
-//! site is asked once, directly, for its icon; what was found is kept in a file sealed with
-//! the vault's key, next to the phone's copy of the vault. In a browser (the web preview)
-//! there are none.
+//! site is asked directly if its icon isn't in the vault or the phone's sealed local cache.
+//! In a browser (the web preview) there are none.
 
 use slint::Image;
 
@@ -98,7 +97,8 @@ mod native {
             if let Some(image) = icons.images.get(&key) {
                 return Some(image.clone());
             }
-            let pixels = icons.cache.get(&key)?.to_vec();
+            let state = self.state.borrow();
+            let pixels = icons.cache.get_with_vault(&key, state.vault.as_ref())?;
             let image = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
                 &pixels,
                 icons::ICON_SIZE,
@@ -138,7 +138,7 @@ mod native {
             had_icons
         }
 
-        /// A verified form's site icon from the already loaded cache.
+        /// A verified form's site icon from the already loaded cache or the open vault.
         #[cfg(target_os = "android")]
         pub fn autofill_website_icon(&self, host: &str) -> Option<Vec<u8>> {
             let state = self.state.borrow();
@@ -149,15 +149,15 @@ mod native {
                 self.icons
                     .borrow()
                     .cache
-                    .get(&icons::cache_key(host))?
-                    .to_vec(),
+                    .get_with_vault(&icons::cache_key(host), Some(state.vault.as_ref()?))?
+                    .into_owned(),
             )
         }
 
         /// Asks the sites that have no icon yet, a few at a time, off the UI thread. Not
         /// while testing (`inline`): tests never go out to the network.
         pub(in crate::controller) fn fetch_icons(&self) {
-            let sites: Vec<(String, IconSource)> = {
+            let work = {
                 let state = self.state.borrow();
                 let Some(vault) = state.vault.as_ref() else {
                     return;
@@ -169,33 +169,24 @@ mod native {
                     return;
                 }
                 let icons = self.icons.borrow();
-                let mut sites: Vec<(String, IconSource)> = vault
-                    .summaries()
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|item| {
-                        let look = crate::view::bank_look(&item.bank);
-                        source(
-                            crate::view::bank_icon_site(&item.url, look.as_ref()),
-                            &item.icon_url,
-                        )
-                    })
-                    .map(|source| (source.key(), source))
-                    .filter(|(key, _)| icons.cache.needs_fetch(key))
-                    .collect();
-                sites.sort_by(|a, b| a.0.cmp(&b.0));
-                sites.dedup_by(|a, b| a.0 == b.0);
-                sites
+                let summaries = vault.summaries().unwrap_or_default();
+                let sources = summaries.iter().filter_map(|item| {
+                    let look = crate::view::bank_look(&item.bank);
+                    source(
+                        crate::view::bank_icon_site(&item.url, look.as_ref()),
+                        &item.icon_url,
+                    )
+                });
+                icons::VaultIconBatch::new(vault, &icons.cache, sources)
             };
-            if sites.is_empty() {
+            if work.is_empty() {
                 return;
             }
             let batch = Arc::new(());
             let pending = Arc::downgrade(&batch);
             self.icons.borrow_mut().fetching = Some(batch);
             std::thread::spawn(move || {
-                icons::fetch_many(
-                    sites,
+                let encoded = work.run(
                     || pending.strong_count() != 0,
                     |site, icon| {
                         let result = pending.clone();
@@ -215,8 +206,7 @@ mod native {
                     if pending.strong_count() != 0
                         && let Some(c) = CURRENT.with(|current| current.borrow().upgrade())
                     {
-                        c.icons.borrow_mut().fetching = None;
-                        c.save_icons();
+                        c.icons_done(encoded);
                     }
                 });
             });
@@ -234,6 +224,38 @@ mod native {
             if shows {
                 self.refresh_list();
             }
+        }
+
+        fn icons_done(&self, icons: Vec<(String, Vec<u8>)>) {
+            self.icons.borrow_mut().fetching = None;
+            self.save_icons();
+            if icons.is_empty() {
+                return;
+            }
+            let before = {
+                let mut state = self.state.borrow_mut();
+                let Some(vault) = state.vault.as_mut() else {
+                    return;
+                };
+                let before = vault.snapshot();
+                let changed = icons.into_iter().fold(false, |changed, (key, png)| {
+                    vault.remember_website_icon(&key, png) | changed
+                });
+                if !changed {
+                    return;
+                }
+                before
+            };
+            if self.save() {
+                self.invalidate_icon_images();
+                self.refresh_list();
+            } else if let Some(vault) = self.state.borrow_mut().vault.as_mut() {
+                vault.roll_back(before);
+            }
+        }
+
+        pub(in crate::controller) fn invalidate_icon_images(&self) {
+            self.icons.borrow_mut().images.clear();
         }
     }
 }

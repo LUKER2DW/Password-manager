@@ -25,6 +25,7 @@ mod pick {
     /// Recovery: a picture a recovery part was hidden in (the computer's "Keep a part in a
     /// picture").
     pub const PART_PICTURE: i32 = 4;
+    pub const PROTECTED_IMPORT: i32 = 5;
 }
 
 fn rows(files: &[Attachment], pdf: bool) -> ModelRc<FileRow> {
@@ -289,7 +290,9 @@ impl Controller {
                     Err(err) => self.set_error(error::UNREADABLE, &err.to_string()),
                 }
             }
-            pick::IMPORT => self.import_file(name, bytes),
+            pick::IMPORT | pick::PROTECTED_IMPORT => {
+                self.import_file(name, bytes, purpose == pick::PROTECTED_IMPORT);
+            }
             pick::PART_PICTURE => self.part_picture_picked(&bytes),
             _ => {}
         }

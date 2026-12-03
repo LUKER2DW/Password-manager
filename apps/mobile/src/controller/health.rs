@@ -1,14 +1,18 @@
 //! Settings → Password health: the desktop's check on the phone. Every login's password is
 //! rated (zxcvbn), compared with the others and dated, off the UI thread; the logins that
 //! need a look are listed, the worst first, with what is wrong in words (Words.health). A tap
-//! opens the login. Leaks come from the leak watch (watch.rs), never asked for here.
+//! opens the login. Its leak results come from the leak watch (watch.rs). A separate field
+//! checks an unsaved password on demand.
 
 use slint::{ModelRc, VecModel};
-use vault_core::{ItemId, health};
+use vault_core::{
+    ItemId,
+    health::{self, BreachQuery},
+};
 
-use super::{Controller, icons, initial, tint};
+use super::{Controller, field, icons, initial, tint};
 use crate::{
-    ui::{HealthRow, Page},
+    ui::{HealthRow, Page, PasswordCheckResult, PasswordLeak},
     view,
 };
 
@@ -16,6 +20,91 @@ use crate::{
 const YEAR: i64 = 365 * 24 * 3600;
 
 impl Controller {
+    pub(super) fn password_check_edited(&self) {
+        let result = {
+            let mut state = self.state.borrow_mut();
+            state.password_check_generation = state.password_check_generation.wrapping_add(1);
+            let strength = health::strength(state.secrets[field::PASSWORD_TO_CHECK].as_str(), &[]);
+            let (crack_unit, crack_amount) = view::crack_time(strength.bits);
+            PasswordCheckResult {
+                bits: strength.bits as i32,
+                crack_unit,
+                crack_amount,
+                crack_comparison: view::crack_comparison(strength.bits),
+                weakness: view::weakness_code(&strength),
+                ..Default::default()
+            }
+        };
+        self.app().set_password_check_result(result);
+    }
+
+    pub(super) fn clear_password_check(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.secrets[field::PASSWORD_TO_CHECK].clear();
+            state.carets[field::PASSWORD_TO_CHECK] = 0;
+            state.showing[field::PASSWORD_TO_CHECK] = false;
+        }
+        self.publish_lengths();
+        self.password_check_edited();
+    }
+
+    pub(super) fn reject_password_check_input(&self) {
+        self.clear_password_check();
+        self.app().set_password_check_result(PasswordCheckResult {
+            leak: PasswordLeak::InvalidInput,
+            ..Default::default()
+        });
+    }
+
+    pub(super) fn check_one_password(&self) {
+        let app = self.app();
+        let mut row = app.get_password_check_result();
+        if !app.get_password_check_active() || row.leak == PasswordLeak::Checking {
+            return;
+        }
+        let (generation, query, lookup) = {
+            let state = self.state.borrow();
+            let password = state.secrets[field::PASSWORD_TO_CHECK].as_str();
+            if password.is_empty() {
+                return;
+            }
+            (
+                state.password_check_generation,
+                BreachQuery::new(password),
+                state.leak_batch,
+            )
+        };
+        row.leak = PasswordLeak::Checking;
+        app.set_password_check_result(row);
+        self.run_quietly(
+            move || {
+                let count = lookup(&[(0, query)])
+                    .ok()
+                    .and_then(|found| found.first().map(|(_, count)| *count));
+                (generation, count)
+            },
+            Self::password_check_ready,
+        );
+    }
+
+    fn password_check_ready(&self, (generation, count): (u64, Option<u64>)) {
+        let app = self.app();
+        if generation != self.state.borrow().password_check_generation
+            || !app.get_password_check_active()
+        {
+            return;
+        }
+        let mut row = app.get_password_check_result();
+        row.leak = match count {
+            Some(0) => PasswordLeak::Absent,
+            Some(_) => PasswordLeak::Found,
+            None => PasswordLeak::Failed,
+        };
+        row.count = i32::try_from(count.unwrap_or(0)).unwrap_or(i32::MAX);
+        app.set_password_check_result(row);
+    }
+
     /// The health page opened (or the vault changed while it shows): checks every login.
     pub(super) fn refresh_health(&self) {
         let input = {
@@ -154,15 +243,27 @@ impl Controller {
 
     /// Opens the item `id` on its page (from the list, the health page or the codes).
     pub(super) fn open_item_id(&self, id: ItemId) {
+        self.clear_item_page();
+        self.app().set_page(Page::None);
         {
             let mut state = self.state.borrow_mut();
+            if std::mem::take(&mut state.detail_guard_only)
+                && let Some(vault) = state.vault.as_mut()
+            {
+                vault.lock_secrets();
+            }
+            state.detail_visit = state.detail_visit.wrapping_add(1);
+            state.detail_verified = None;
             state.selected = Some(id);
             state.show_password = false;
             state.show_card = false;
             state.show_card_code = false;
             state.show_note = false;
             state.each_use = None;
+            state.shown_fields.clear();
+            state.show_setup_key = false;
         }
+        self.clear_fields(&[field::ITEM_CHECK]);
         self.set_error(super::error::NONE, "");
         self.show_item();
         self.app().set_page(Page::Item);

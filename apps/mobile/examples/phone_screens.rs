@@ -298,6 +298,12 @@ fn main() {
     app.set_drawn_keyboard(false);
     app.set_can_pick_file(true);
     app.set_error_code(1);
+    app.set_locked_idle(5);
+    camera.shot(
+        "unlock-after-idle",
+        "Locked by itself: the unlock screen says after how long",
+    );
+    app.set_locked_idle(0);
     app.set_unlock_failed(6);
     app.set_unlock_wait(83);
     camera.shot(
@@ -382,6 +388,13 @@ fn main() {
     app.set_search("".into());
     app.invoke_search_changed("".into());
 
+    app.set_notice_code(0);
+    app.set_lock_in(14);
+    camera.shot(
+        "lock-countdown",
+        "The last 30 seconds before the vault locks by itself",
+    );
+    app.set_lock_in(0);
     app.invoke_open_item(2);
     camera.shot("item", "One login: every field, a tap copies");
     app.invoke_toggle_password();
@@ -401,6 +414,38 @@ fn main() {
     );
     app.set_confirming(0);
     app.invoke_sheet_closed(20);
+    // Secrets behind the item lock ("Lock every secret", set in Settings with a PIN): the item
+    // shows, its secrets masked, and the eye or a copy asks first (the fingerprint where it
+    // opens the lock, else the PIN).
+    let item_lock = |check: i32, all: bool, pin: &str| {
+        app.set_guard_check(check);
+        app.set_guard_all(all);
+        app.set_guard_whole(false);
+        app.set_guard_bio(false);
+        app.invoke_ask(24);
+        type_secret(&app, 10, PASSWORD);
+        type_secret(&app, 18, pin);
+        type_secret(&app, 19, pin);
+        app.invoke_confirmed(24);
+        assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+        app.set_notice_code(0);
+    };
+    app.invoke_close_item();
+    item_lock(1, true, "482193");
+    app.invoke_open_item(2);
+    camera.shot(
+        "item-secrets-locked",
+        "Secrets behind the item lock: the item shows, its secrets masked",
+    );
+    app.invoke_toggle_password();
+    camera.shot(
+        "item-secrets-pin",
+        "Its eye, without the fingerprint for the lock: the item PIN first",
+    );
+    app.set_confirming(0);
+    app.invoke_sheet_closed(20);
+    app.invoke_close_item();
+    item_lock(0, false, "");
     // A secure note, its text waiting for its button while every use asks (on a phone, the
     // fingerprint or screen lock is asked first).
     let note = (0..app.get_items().row_count())
@@ -611,8 +656,15 @@ fn main() {
     camera.shot_scrolled("editor-identity-end", "Work and notes, its options, Save");
     app.invoke_save_item();
     camera.shot(
+        "item-identity-locked",
+        "An identity waits for fresh verification",
+    );
+    app.invoke_request_item_access();
+    type_secret(&app, 2, PASSWORD);
+    app.invoke_unlock_item();
+    camera.shot(
         "item-identity",
-        "An identity: person, documents with their eyes",
+        "An identity: person and documents after verification",
     );
     camera.shot_scrolled("item-identity-end", "Contact, and the address in one block");
     app.invoke_close_item();
@@ -635,6 +687,9 @@ fn main() {
     );
     camera.shot_scrolled("editor-bank-end", "Type, Pix keys, passwords");
     app.invoke_save_item();
+    app.invoke_request_item_access();
+    type_secret(&app, 2, PASSWORD);
+    app.invoke_unlock_item();
     // The vault's card linked to it from its page.
     app.invoke_bank_link_search("".into());
     app.invoke_bank_card_link(0);
@@ -809,10 +864,14 @@ fn main() {
     ])));
     app.set_security_log_pages(2);
     app.set_check_lasts(1);
-    tall(&mut camera, 2.35);
+    app.set_guard_check(1);
+    app.set_guard_current_check(1);
+    app.set_guard_all(true);
+    app.set_guard_bio(true);
+    tall(&mut camera, 3.0);
     camera.shot(
         "settings-security",
-        "Security: fingerprint, every use asks, locking, screenshots, clipboard",
+        "Security: fingerprint, the item lock, every use asks, locking, screenshots, clipboard",
     );
     app.set_ask_each_use_state(1);
     camera.shot(
@@ -922,7 +981,7 @@ fn main() {
     );
     app.set_error_code(0);
     app.set_confirming(0);
-    app.set_import_name("passwords.kdbx".into());
+    app.set_import_name("vault-export.vaultx".into());
     app.invoke_ask(11);
     camera.shot(
         "settings-import-password",
@@ -982,6 +1041,16 @@ fn main() {
         "Sync: the whole page, how it works open",
     );
     app.set_sync_explained(false);
+    app.set_sync_backup_form(true);
+    app.set_sync_backup_address("https://backup.example-net.ts.net".into());
+    app.set_sync_backup_pin("ab".repeat(32).into());
+    app.set_sync_backup_invite("12".repeat(16).into());
+    tall(&mut camera, 2.2);
+    camera.shot(
+        "settings-sync-backup-form",
+        "Review the backup server invitation",
+    );
+    app.invoke_sync_close_backup_form();
     app.set_sync_removing(2);
     tall(&mut camera, 1.0);
     app.invoke_ask(3);
@@ -1044,6 +1113,17 @@ fn main() {
         "settings-health",
         "Password health: what needs a look, and why",
     );
+    app.set_password_check_open(true);
+    type_secret(&app, 17, "password123");
+    let mut check = app.get_password_check_result();
+    check.leak = vault_mobile::ui::PasswordLeak::Found;
+    check.count = 125;
+    app.set_password_check_result(check);
+    camera.shot(
+        "settings-health-one-password",
+        "Password health: a check of one unsaved password",
+    );
+    app.invoke_hide_password_check();
     app.set_health_filter(1);
     app.invoke_health_filtered(1);
     camera.shot(
