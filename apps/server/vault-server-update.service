@@ -1,0 +1,17 @@
+[Unit]
+Description=Apply a verified Vault Server Docker release
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/vault-server-update.conf
+Environment=PATH=/usr/local/libexec/vault-update-bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 /usr/local/libexec/vault-server-update.py --mode ${VAULT_UPDATE_MODE} --port ${VAULT_UPDATE_PORT}
+TimeoutStartSec=20min
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
