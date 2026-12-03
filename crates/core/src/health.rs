@@ -18,8 +18,8 @@ use crate::{
 };
 
 /// Longer passwords are scored on their first characters only (the estimator slows down
-/// quickly with length); such a password is strong anyway.
-const MAX_SCORED_CHARS: usize = 64;
+/// quickly with length). Repeated or predictable input remains subject to pattern detection.
+const MAX_SCORED_CHARS: usize = 100;
 /// A password not changed for this long is reported as old.
 pub const OLD_AFTER_SECONDS: i64 = 365 * 24 * 60 * 60;
 
@@ -155,6 +155,47 @@ pub enum Advice {
     OneTimeCodes(&'static str),
     /// The site takes passkeys and the login has none.
     Passkeys(&'static str),
+    /// An email or account login (Google, Microsoft, Apple, an email provider: whoever holds
+    /// it resets the other passwords) not marked critical (format v17, U100).
+    Critical,
+}
+
+/// The sites whose account resets the others: email providers and the big account hubs.
+/// A login for one of them, or under one, is suggested as critical.
+const ACCOUNT_HUBS: &[&str] = &[
+    "google.com",
+    "gmail.com",
+    "live.com",
+    "outlook.com",
+    "hotmail.com",
+    "microsoft.com",
+    "microsoftonline.com",
+    "apple.com",
+    "icloud.com",
+    "yahoo.com",
+    "aol.com",
+    "proton.me",
+    "protonmail.com",
+    "tuta.com",
+    "tutanota.com",
+    "fastmail.com",
+    "zoho.com",
+    "gmx.com",
+    "gmx.net",
+    "yandex.com",
+    "uol.com.br",
+    "bol.com.br",
+    "terra.com.br",
+];
+
+/// Whether `url` is one of [`ACCOUNT_HUBS`], or a site under one.
+pub fn is_account_hub(url: &str) -> bool {
+    site_lists::host_of(url).is_some_and(|host| {
+        ACCOUNT_HUBS.iter().any(|hub| {
+            host.strip_suffix(hub)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        })
+    })
 }
 
 /// Health of every login with a password, plus expired cards, the items whose expiry date
@@ -191,6 +232,9 @@ impl HealthReport {
 fn advise(id: ItemId, item: &ItemData, advice: &mut Vec<(ItemId, Advice)>) {
     if let Some(url) = item.urls.iter().find(|url| site_lists::without_https(url)) {
         advice.push((id, Advice::NoHttps(url.clone())));
+    }
+    if !item.is_critical() && item.urls.iter().any(|url| is_account_hub(url)) {
+        advice.push((id, Advice::Critical));
     }
     if item.is_locked() {
         return;
@@ -388,6 +432,14 @@ mod tests {
     use crate::{KdfParams, SecretKey};
 
     #[test]
+    fn estimates_above_64_bits_keep_distinguishing_random_looking_passwords() {
+        let a = strength("7!kLqp3j%9bZ&x2vU24$(Y6pBw", &[]).bits;
+        let b = strength("7!kLqp3j%9bZ&x2vU24$(Y6pBw?F5+Tv9kD7Fe&LKs", &[]).bits;
+        assert!(b > a && a > 64.0);
+        assert!(strength(&"ab".repeat(45), &[]).bits < 64.0);
+    }
+
+    #[test]
     fn strength_of_common_and_random_passwords() {
         let weak = strength("password1", &[]);
         assert!(weak.is_weak());
@@ -521,6 +573,40 @@ mod tests {
             "it keeps its codes already"
         );
         assert!(of(ids[4]).contains(&&Advice::Passkeys(keys_page)));
+        assert!(
+            ids[..5]
+                .iter()
+                .all(|id| !of(*id).contains(&&Advice::Critical))
+        );
+    }
+
+    /// U100: an email or account login is suggested as critical until it is marked; a bank's
+    /// is critical anyway.
+    #[test]
+    fn an_account_login_is_suggested_as_critical() {
+        let mut vault = Vault::create(
+            "pw",
+            &crate::SecretKey::generate().unwrap(),
+            None,
+            crate::KdfParams::minimum().unwrap(),
+        )
+        .unwrap();
+        let mail = ItemData::login("Gmail", "me", "pw-1", "https://accounts.google.com/");
+        let mut marked = ItemData::login("Outlook", "me", "pw-2", "https://outlook.live.com");
+        marked.critical = true;
+        let lookalike = ItemData::login("Not mail", "me", "pw-3", "https://notgmail.com");
+        let ids: Vec<ItemId> = [&mail, &marked, &lookalike]
+            .iter()
+            .map(|item| vault.add_item(item).unwrap())
+            .collect();
+        let report = audit(&vault, 1_900_000_000, (1, 2030)).unwrap();
+        let suggested: Vec<ItemId> = report
+            .advice
+            .iter()
+            .filter(|(_, advice)| *advice == Advice::Critical)
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(suggested, [ids[0]]);
     }
 
     #[test]

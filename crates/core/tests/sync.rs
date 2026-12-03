@@ -74,6 +74,41 @@ fn now() -> i64 {
     i64::try_from(since.as_secs()).unwrap()
 }
 
+#[test]
+fn website_icons_fold_across_three_devices_with_the_same_limit_and_winners() {
+    let (mut devices, _, _) = devices(3);
+    assert!(!devices[0].vault.remember_website_icon(
+        "oversize.example",
+        vec![0; vault_core::MAX_WEBSITE_ICON_BYTES + 1],
+    ));
+    for (device, copy) in devices.iter_mut().enumerate() {
+        assert!(
+            copy.vault
+                .remember_website_icon("shared.example", vec![device as u8 + 1])
+        );
+        for at in 0..100 {
+            let site = format!("{device}-{at}.example");
+            assert!(copy.vault.remember_website_icon(&site, vec![at as u8]));
+        }
+    }
+    exchange(&mut devices);
+    let mut total = 0;
+    let keys = std::iter::once("shared.example".to_owned())
+        .chain((0..3).flat_map(|device| (0..100).map(move |at| format!("{device}-{at}.example"))));
+    for key in keys {
+        let first = devices[0].vault.website_icon(&key);
+        for device in &devices[1..] {
+            assert_eq!(device.vault.website_icon(&key), first, "{key}");
+        }
+        total += usize::from(first.is_some());
+    }
+    assert_eq!(total, 256);
+    assert!(matches!(
+        devices[0].vault.website_icon("shared.example"),
+        Some([1..=3])
+    ));
+}
+
 fn set_password(vault: &mut Vault, id: &ItemId, password: &str) {
     let mut item = vault.get_item(id).unwrap();
     item.password = password.into();
@@ -112,6 +147,126 @@ fn contents(vault: &Vault) -> Vec<(ItemId, String, String, Vec<String>)> {
         .collect();
     items.sort_by_key(|item| item.0);
     items
+}
+
+#[test]
+fn a_later_edit_to_another_field_does_not_undo_a_password_change() {
+    let (mut d, id, key) = devices(3);
+    let mut username = d[0].vault.get_item(&id).unwrap();
+    username.username = "desktop-user".into();
+    username.updated_at += 3;
+    d[0].vault.update_item(&id, &username).unwrap();
+    let mut notes = d[1].vault.get_item(&id).unwrap();
+    notes.notes = "phone note".into();
+    notes.updated_at += 9;
+    d[1].vault.update_item(&id, &notes).unwrap();
+    notes.title = "New title".into();
+    notes.updated_at += 1;
+    d[1].vault.update_item(&id, &notes).unwrap();
+    let mut password = d[2].vault.get_item(&id).unwrap();
+    password.password = "tablet-test-password".into();
+    password.updated_at += 1;
+    d[2].vault.update_item(&id, &password).unwrap();
+
+    let phone = d[1].copy();
+    let tablet = d[2].copy();
+    d[0].take(&phone);
+    let saved = d[0].copy();
+    d[0].vault = open(&saved, &key, PASSWORD).unwrap();
+    d[0].take(&tablet);
+    let combined = d[0].vault.get_item(&id).unwrap();
+    assert_eq!(combined.title, "New title");
+    assert_eq!(combined.username, "desktop-user");
+    assert_eq!(combined.notes, "phone note");
+    assert_eq!(combined.password, "tablet-test-password");
+
+    exchange(&mut d);
+    for device in d {
+        assert_eq!(device.vault.get_item(&id).unwrap(), combined);
+    }
+}
+
+#[test]
+fn a_same_field_conflict_keeps_the_losing_value_in_version_history() {
+    let (mut d, id, _) = devices(2);
+    for device in &mut d {
+        let mut settings = device.vault.settings().clone();
+        settings.history_limit = 1;
+        device.vault.set_settings(settings).unwrap();
+    }
+    let mut left = d[0].vault.get_item(&id).unwrap();
+    let mut right = d[1].vault.get_item(&id).unwrap();
+    left.username = "earlier username".into();
+    left.updated_at = now() + 60;
+    right.username = "later username".into();
+    right.updated_at = left.updated_at + 1;
+    d[0].vault.update_item(&id, &left).unwrap();
+    d[1].vault.update_item(&id, &right).unwrap();
+    exchange(&mut d);
+    for device in d {
+        let item = device.vault.get_item(&id).unwrap();
+        assert_eq!(item.username, right.username);
+        assert!(
+            item.versions
+                .iter()
+                .any(|old| old.item.username == left.username)
+        );
+    }
+}
+
+#[test]
+fn a_type_conversion_never_pulls_fields_from_the_old_type() {
+    let (mut d, id, _) = devices(2);
+    let mut converted = d[0].vault.get_item(&id).unwrap();
+    converted.kind = vault_core::ItemKind::SecureNote;
+    converted.username.clear();
+    converted.password.clear();
+    converted.urls.clear();
+    converted.notes = "converted note".into();
+    d[0].vault.update_item(&id, &converted).unwrap();
+
+    let mut login = d[1].vault.get_item(&id).unwrap();
+    login.title = "Title from the other device".into();
+    login.password = "race-test-password".into();
+    login.updated_at += 2;
+    d[1].vault.update_item(&id, &login).unwrap();
+
+    exchange(&mut d);
+    for device in d {
+        let item = device.vault.get_item(&id).unwrap();
+        assert_eq!(item.kind, vault_core::ItemKind::SecureNote);
+        assert_eq!(item.title, login.title);
+        assert_eq!(item.notes, converted.notes);
+        assert!(item.password.is_empty() && item.urls.is_empty());
+    }
+}
+
+#[test]
+fn a_visible_edit_to_a_locked_item_merges_after_the_guard_opens() {
+    let (mut d, id, _) = devices(2);
+    d[0].vault
+        .set_item_guard(true, GuardCheck::Pin, Some("4821"), None)
+        .unwrap();
+    let guarded = d[0].copy();
+    assert!(d[1].take(&guarded).guard_changed);
+    assert!(d[1].vault.unlock_secrets("4821").unwrap());
+    set_password(&mut d[1].vault, &id, "guarded-sync-test-password");
+
+    d[0].vault.lock_secrets();
+    let mut renamed = d[0].vault.get_item(&id).unwrap();
+    renamed.title = "Renamed while locked".into();
+    assert!(renamed.is_locked());
+    d[0].vault.update_item(&id, &renamed).unwrap();
+    let changed = d[1].copy();
+    assert_eq!(d[0].take(&changed).waiting_for_lock, 1);
+    assert!(d[0].vault.get_item(&id).unwrap().is_locked());
+    assert!(d[0].vault.unlock_secrets("4821").unwrap());
+    assert_eq!(d[0].take(&changed).conflicts, [id]);
+    let merged = d[0].vault.get_item(&id).unwrap();
+    assert_eq!(merged.title, renamed.title);
+    assert_eq!(merged.password, "guarded-sync-test-password");
+    d[0].vault.lock_secrets();
+    assert!(d[0].vault.get_item(&id).unwrap().is_locked());
 }
 
 #[test]
@@ -904,6 +1059,48 @@ fn apply(vault: &mut Vault, op: &Op) -> Option<(ItemId, String)> {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn item_fields_converge_through_three_different_merge_orders(
+        edits in prop::collection::vec((0..3usize, 0..3usize), 1..10),
+    ) {
+        let (mut devices, id, secret_key) = devices(3);
+        let base = devices[0].vault.get_item(&id).unwrap();
+        let mut expected = [base.username.clone(), base.notes.clone(), base.password.clone()];
+        let mut ranks = [(0, 0); 3];
+        let mut revisions = [1; 3];
+        for (index, (device, field)) in edits.into_iter().enumerate() {
+            let vault = &mut devices[device].vault;
+            let mut item = vault.get_item(&id).unwrap();
+            let value = format!("edit-{index}");
+            match field {
+                0 => item.username.clone_from(&value),
+                1 => item.notes.clone_from(&value),
+                _ => item.password.clone_from(&value),
+            }
+            item.updated_at = base.updated_at + i64::try_from(index).unwrap() + 1;
+            vault.update_item(&id, &item).unwrap();
+            revisions[device] += 1;
+            let rank = (revisions[device], item.updated_at);
+            if rank > ranks[field] {
+                ranks[field] = rank;
+                expected[field] = value;
+            }
+        }
+        let copies: Vec<_> = devices.iter_mut().map(Device::copy).collect();
+        for (i, device) in devices.iter_mut().enumerate() {
+            device.take(&copies[(i + 1) % 3]);
+            let persisted = device.copy();
+            device.vault = open(&persisted, &secret_key, PASSWORD).unwrap();
+            device.take(&copies[(i + 2) % 3]);
+        }
+        exchange(&mut devices);
+        let first = devices[0].vault.get_item(&id).unwrap();
+        prop_assert_eq!([&first.username, &first.notes, &first.password], expected.each_ref());
+        for device in devices.iter().skip(1) {
+            prop_assert_eq!(&device.vault.get_item(&id).unwrap(), &first);
+        }
+    }
 
     /// Whatever three devices do offline, after the copies have gone round they all hold
     /// the same items, and no password typed into an item that is still there was lost: it

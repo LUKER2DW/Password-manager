@@ -50,6 +50,8 @@ pub mod ssh;
 pub mod storage;
 pub mod sync;
 pub mod totp;
+mod website_icons;
+pub use website_icons::{MAX_WEBSITE_ICON_BYTES, MAX_WEBSITE_ICONS};
 
 pub mod card;
 pub use error::Error;

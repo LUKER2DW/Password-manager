@@ -36,14 +36,18 @@ pub(crate) const MAGIC: &[u8; 8] = b"PMVAULT\0";
 /// v13 = the order of the Authenticator's codes in the vault settings, so it follows the vault
 /// to every device;
 /// v14 = bank accounts, an item kind of their own (`ItemKind::BankAccount`, after the others:
-/// the layout is v13's, but an older app could not read such an item).
-pub(crate) const FORMAT_VERSION: u16 = 14;
+/// the layout is v13's, but an older app could not read such an item);
+/// v15 = website icons in the sealed body;
+/// v16 = per-field edit ordering in the sealed body;
+/// v17 = a critical mark per item (`ItemData::critical`, last in the item layout; the body is
+/// v16's); v18 adds the whole-item lock policy at the end of the body.
+pub(crate) const FORMAT_VERSION: u16 = 18;
 /// Last version whose header has Argon2id parameters only.
 const LAST_ARGON2_ONLY_VERSION: u16 = 5;
 /// Last version whose header has no recovery parts.
 const LAST_HEADER_WITHOUT_PARTS: u16 = 7;
 /// Last version that changed the item layout: items of older files are re-encrypted on open.
-pub(crate) const ITEM_LAYOUT_VERSION: u16 = 11;
+pub(crate) const ITEM_LAYOUT_VERSION: u16 = 17;
 /// Oldest version this build still reads (and upgrades on the next save).
 pub(crate) const OLDEST_READABLE_VERSION: u16 = 0;
 const ENVELOPE_PREFIX: usize = 8 + 2 + 4;
@@ -174,6 +178,26 @@ pub(crate) struct ItemRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct VaultBody {
+    pub(crate) previous: VaultBodyV17,
+    pub(crate) lock_every_item: bool,
+    pub(crate) display: Vec<(ItemId, crate::vault::DisplayHints)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VaultBodyV17 {
+    pub(crate) previous: VaultBodyV15,
+    pub(crate) field_clocks: Vec<(ItemId, crate::vault::fields::Clocks)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VaultBodyV15 {
+    pub(crate) vault: VaultBodyV14,
+    pub(crate) website_icons: crate::website_icons::WebsiteIcons,
+}
+
+/// The body through v14 (and the unchanged prefix of v15).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VaultBodyV14 {
     pub(crate) revision: u64,
     pub(crate) items: Vec<ItemRecord>,
     pub(crate) folders: Vec<Folder>,

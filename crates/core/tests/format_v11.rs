@@ -326,7 +326,7 @@ fn the_v11_fixture_is_upgraded_on_save() {
     };
     let mut vault = Vault::open(&bytes, unlock()).unwrap();
     let saved = vault.to_bytes().unwrap();
-    assert_eq!(&saved[8..10], &14u16.to_le_bytes());
+    assert_eq!(&saved[8..10], &vault_core::FORMAT_VERSION.to_le_bytes());
     let mut reopened = Vault::open(&saved, unlock()).unwrap();
     // The settings keep their name and history limit, and the vault has no icon yet.
     let settings = reopened.settings().clone();

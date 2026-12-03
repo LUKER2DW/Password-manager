@@ -236,7 +236,7 @@ fn the_v10_fixture_is_upgraded_on_save() {
     };
     let mut vault = Vault::open(&bytes, unlock()).unwrap();
     let saved = vault.to_bytes().unwrap();
-    assert_eq!(&saved[8..10], &14u16.to_le_bytes());
+    assert_eq!(&saved[8..10], &vault_core::FORMAT_VERSION.to_le_bytes());
     let mut reopened = Vault::open(&saved, unlock()).unwrap();
     assert_eq!(
         reopened.item_ids().count(),

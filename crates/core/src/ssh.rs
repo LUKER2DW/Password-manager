@@ -53,6 +53,40 @@ pub fn command(user: &str, host: &str, port: &str) -> String {
     command
 }
 
+/// The arguments `ssh` takes to connect to `host` as `user` (`-p` only for a port other than
+/// 22), for starting it directly, never through a shell: `None` without a host, or when a part
+/// could be read as something else (an option, a second argument, a shell's word). A host is
+/// a name or an IP address (IPv6 in brackets or not); a user has no spaces, `@` or leading `-`.
+pub fn connect_args(user: &str, host: &str, port: &str) -> Option<Vec<String>> {
+    let (user, host, port) = (user.trim(), host.trim(), port.trim());
+    let host_ok = !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']'));
+    let user_ok = user.len() <= 64
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '$'));
+    if !host_ok || !user_ok {
+        return None;
+    }
+    let mut args = Vec::new();
+    if !port.is_empty() && port != "22" {
+        port.parse::<u16>().ok().filter(|&p| p > 0)?;
+        args.push("-p".to_owned());
+        args.push(port.to_owned());
+    }
+    args.push(if user.is_empty() {
+        host.to_owned()
+    } else {
+        format!("{user}@{host}")
+    });
+    Some(args)
+}
+
 /// The most work a passphrase may ask for (bcrypt rounds): `ssh-keygen` uses 16 and people
 /// raise it to a few hundred. A key that asks for more is refused rather than left to freeze
 /// the app.
@@ -820,6 +854,34 @@ mod tests {
         );
         assert_eq!(command("", "example.org", ""), "ssh example.org");
         assert_eq!(command("root", "  ", "22"), "");
+    }
+
+    /// Connect starts `ssh` itself: nothing in the item becomes an option, a second argument
+    /// or a shell's word.
+    #[test]
+    fn connect_takes_only_a_plain_host_user_and_port() {
+        assert_eq!(
+            connect_args("root", "192.168.100.1", "22").unwrap(),
+            ["root@192.168.100.1"]
+        );
+        assert_eq!(
+            connect_args(" me ", "example.org", "2222").unwrap(),
+            ["-p", "2222", "me@example.org"]
+        );
+        assert_eq!(connect_args("", "[::1]", "").unwrap(), ["[::1]"]);
+        for (user, host, port) in [
+            ("root", "", "22"),
+            ("root", "-oProxyCommand=calc", ""),
+            ("-oProxyCommand=calc", "example.org", ""),
+            ("root", "example.org & calc", ""),
+            ("ro ot", "example.org", ""),
+            ("a@b", "example.org", ""),
+            ("root", "example.org", "22 -v"),
+            ("root", "example.org", "0"),
+            ("root", "example.org", "70000"),
+        ] {
+            assert_eq!(connect_args(user, host, port), None, "{user} {host} {port}");
+        }
     }
 
     // Keys made for these tests only (`ssh-keygen` and `openssl`), never used anywhere.

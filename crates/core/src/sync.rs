@@ -388,8 +388,8 @@ pub struct MergeReport {
     pub updated: usize,
     /// Items deleted on the other device.
     pub removed: usize,
-    /// Items changed on both devices: the newer version was kept, and the other password
-    /// went into its history. Their ids, to point the person at them.
+    /// Items whose concurrent edits were combined. Earlier values are kept in their history
+    /// subject to the history limits. Their ids, to point the person at them.
     pub conflicts: Vec<ItemId>,
     /// Items changed on both devices that can't be folded while the item lock is closed: this
     /// copy keeps its own version until the lock is opened and the merge runs again.
@@ -399,6 +399,8 @@ pub struct MergeReport {
     pub unlock_changed: bool,
     /// The other copy brought a newer item lock.
     pub guard_changed: bool,
+    /// The sealed website icons changed.
+    pub website_icons_changed: bool,
     /// Folders, their order, the vault's settings or its devices changed.
     pub other_changed: bool,
 }
@@ -410,6 +412,7 @@ impl MergeReport {
             || !self.conflicts.is_empty()
             || self.unlock_changed
             || self.guard_changed
+            || self.website_icons_changed
             || self.other_changed
     }
 }

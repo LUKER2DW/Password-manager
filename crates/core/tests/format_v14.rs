@@ -346,6 +346,22 @@ fn reads_the_committed_v14_fixture() {
 }
 
 #[test]
+fn saving_the_v14_fixture_upgrades_to_v15_with_no_website_icons() {
+    let bytes = std::fs::read(fixture_dir().join("vault-v14.bin")).unwrap();
+    let (key, _) = credentials();
+    let unlock = || Unlock::Password {
+        password: PASSWORD,
+        secret_key: &key,
+    };
+    let saved = Vault::open(&bytes, unlock()).unwrap().to_bytes().unwrap();
+    assert_eq!(&saved[8..10], &vault_core::FORMAT_VERSION.to_le_bytes());
+    let reopened = Vault::open(&saved, unlock()).unwrap();
+    assert_eq!(reopened.website_icon("fixture.example"), None);
+    assert_eq!(reopened.settings().name, VAULT_NAME);
+    assert_eq!(reopened.item_ids().count(), 7);
+}
+
+#[test]
 fn the_fixture_merges_with_a_copy_from_its_other_device() {
     let bytes = std::fs::read(fixture_dir().join("vault-v14.bin")).unwrap();
     let (secret_key, _) = credentials();
@@ -425,6 +441,7 @@ fn generate_fixture() {
             icon: VAULT_ICON.0.into(),
             icon_color: VAULT_ICON.1,
             icon_background: VAULT_ICON.2,
+            lock_every_item: false,
             code_order: Vec::new(),
         })
         .unwrap();

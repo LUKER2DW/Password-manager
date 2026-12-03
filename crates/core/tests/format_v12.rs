@@ -349,7 +349,7 @@ fn the_v12_fixture_is_upgraded_on_save() {
     };
     let mut vault = Vault::open(&bytes, unlock()).unwrap();
     let saved = vault.to_bytes().unwrap();
-    assert_eq!(&saved[8..10], &14u16.to_le_bytes());
+    assert_eq!(&saved[8..10], &vault_core::FORMAT_VERSION.to_le_bytes());
     let mut reopened = Vault::open(&saved, unlock()).unwrap();
     // The settings keep their name, history limit and icon; the codes have no order yet.
     let settings = reopened.settings().clone();
@@ -413,6 +413,7 @@ fn generate_fixture() {
             icon: VAULT_ICON.0.into(),
             icon_color: VAULT_ICON.1,
             icon_background: VAULT_ICON.2,
+            lock_every_item: false,
             code_order: Vec::new(),
         })
         .unwrap();

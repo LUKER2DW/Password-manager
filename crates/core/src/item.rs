@@ -303,6 +303,10 @@ impl fmt::Debug for PasswordChange {
 /// device. (Format v2.)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultSettings {
+    /// Require verification for a complete item view. Serialized at the end of the v18
+    /// body so the authenticated v13-v17 settings prefix remains readable.
+    #[serde(skip)]
+    pub lock_every_item: bool,
     /// Shown in the app instead of the file name when not empty.
     pub name: String,
     /// Old passwords kept per item (0 = keep none).
@@ -344,6 +348,7 @@ impl VaultSettings {
 impl Default for VaultSettings {
     fn default() -> Self {
         Self {
+            lock_every_item: false,
             name: String::new(),
             history_limit: Self::DEFAULT_HISTORY_LIMIT,
             icon: String::new(),
@@ -367,6 +372,7 @@ pub(crate) struct VaultSettingsV12 {
 impl VaultSettingsV12 {
     pub(crate) fn upgrade(self) -> VaultSettings {
         VaultSettings {
+            lock_every_item: false,
             name: self.name,
             history_limit: self.history_limit,
             icon: self.icon,
@@ -387,6 +393,7 @@ pub(crate) struct VaultSettingsV11 {
 impl VaultSettingsV11 {
     pub(crate) fn upgrade(self) -> VaultSettings {
         VaultSettings {
+            lock_every_item: false,
             name: self.name,
             history_limit: self.history_limit,
             ..VaultSettings::default()
@@ -547,6 +554,12 @@ pub struct ItemData {
     /// Earlier versions, oldest first (see [`crate::Vault::update_item`]); empty while the item
     /// is locked. (Format v11.)
     pub versions: Vec<ItemVersion>,
+    /// Marked critical: never filled while the vault is locked, never given to an AI agent,
+    /// and every use from the browser asks the person. A bank's item is critical whatever this
+    /// says ([`ItemData::is_critical`]). (Format v17; last, so an item of the layout before
+    /// never reads as this one.)
+    #[zeroize(skip)]
+    pub critical: bool,
 }
 
 /// An item as it was before a change (format v11): the whole item but its own versions,
@@ -599,6 +612,22 @@ pub(crate) struct ItemSecrets {
     versions: Vec<ItemVersion>,
 }
 
+/// Sealed secrets as written from format v11 to v16: their earlier versions in the item layout
+/// of those formats ([`ItemDataV11`], before the critical mark). Read as they are found, like
+/// [`ItemSecretsV6`].
+#[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub(crate) struct ItemSecretsV16 {
+    password: String,
+    totp: String,
+    notes: String,
+    fields: Vec<String>,
+    recovery_codes: Vec<RecoveryCode>,
+    password_history: Vec<PasswordChange>,
+    attachments: Vec<Attachment>,
+    passkey_keys: Vec<Vec<u8>>,
+    versions: Vec<ItemVersionV11>,
+}
+
 /// Sealed secrets as written in format v10 (before the item's versions). Read as they are
 /// found, like [`ItemSecretsV6`].
 #[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -639,11 +668,30 @@ pub(crate) struct ItemSecretsV6 {
 }
 
 impl ItemSecrets {
-    /// Reads sealed secrets in the current layout, the one before versions (v10), the one
-    /// before passkeys (v9), or the one before attachments (v6 to v8).
+    /// Reads sealed secrets in the current layout, the one before the critical mark (v11 to
+    /// v16: their versions in that item layout), the one before versions (v10), the one before
+    /// passkeys (v9), or the one before attachments (v6 to v8). A v16 layout without versions
+    /// is the current one byte for byte; with versions it never reads as the current one (each
+    /// version would lack its last field).
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
         if let Ok(secrets) = crate::format::decode_exact::<Self>(bytes) {
             return Ok(secrets);
+        }
+        if let Ok(mut old) = crate::format::decode_exact::<ItemSecretsV16>(bytes) {
+            return Ok(Self {
+                password: std::mem::take(&mut old.password),
+                totp: std::mem::take(&mut old.totp),
+                notes: std::mem::take(&mut old.notes),
+                fields: std::mem::take(&mut old.fields),
+                recovery_codes: std::mem::take(&mut old.recovery_codes),
+                password_history: std::mem::take(&mut old.password_history),
+                attachments: std::mem::take(&mut old.attachments),
+                passkey_keys: std::mem::take(&mut old.passkey_keys),
+                versions: std::mem::take(&mut old.versions)
+                    .into_iter()
+                    .map(ItemVersionV11::upgrade)
+                    .collect(),
+            });
         }
         if let Ok(mut old) = crate::format::decode_exact::<ItemSecretsV10>(bytes) {
             return Ok(Self {
@@ -836,7 +884,15 @@ impl ItemData {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
+    }
+
+    /// Critical (format v17): marked so, or a bank's item ([`crate::bank::is_bank_item`]),
+    /// which always is. Never filled while the vault is locked, never given to an AI agent,
+    /// and every use from the browser asks the person.
+    pub fn is_critical(&self) -> bool {
+        self.no_browser || self.critical || crate::bank::is_bank_item(self)
     }
 
     /// When the current password was set, falling back to when the item was created.
@@ -923,6 +979,7 @@ impl ItemData {
         item.icon_url.clone_from(&self.icon_url);
         item.reprompt = self.reprompt;
         item.no_browser = self.no_browser;
+        item.critical = self.critical;
         if self.kind != ItemKind::SecureNote {
             item.notes.clone_from(&self.notes);
         }
@@ -993,6 +1050,7 @@ impl ItemData {
         self.expires_at = version.expires_at;
         self.template = version.template;
         self.no_browser = version.no_browser;
+        self.critical = version.critical;
     }
 }
 
@@ -1057,6 +1115,7 @@ impl fmt::Debug for ItemData {
             .field("template", &self.template)
             .field("no_browser", &self.no_browser)
             .field("versions", &self.versions.len())
+            .field("critical", &self.critical)
             .finish()
     }
 }
@@ -1110,6 +1169,7 @@ impl ItemDataV0 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
     }
 }
@@ -1166,6 +1226,7 @@ impl ItemDataV1 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
     }
 }
@@ -1224,6 +1285,7 @@ impl ItemDataV2 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
     }
 }
@@ -1283,6 +1345,7 @@ impl ItemDataV3 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
     }
 }
@@ -1344,6 +1407,7 @@ impl ItemDataV5 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
     }
 }
@@ -1407,6 +1471,7 @@ impl ItemDataV8 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
     }
 }
@@ -1472,6 +1537,7 @@ impl ItemDataV9 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
         }
     }
 }
@@ -1538,6 +1604,106 @@ impl ItemDataV10 {
             template: false,
             no_browser: false,
             versions: Vec::new(),
+            critical: false,
+        }
+    }
+}
+
+/// Item data as stored from format v11 to v16 (before the critical mark), its earlier versions
+/// in that same layout. Read-only: such vaults are upgraded when opened.
+#[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub(crate) struct ItemDataV11 {
+    #[zeroize(skip)]
+    pub(crate) kind: ItemKind,
+    pub(crate) title: String,
+    pub(crate) username: String,
+    pub(crate) password: String,
+    pub(crate) urls: Vec<String>,
+    pub(crate) notes: String,
+    pub(crate) totp: String,
+    pub(crate) favorite: bool,
+    pub(crate) custom_fields: Vec<CustomField>,
+    pub(crate) created_at: i64,
+    pub(crate) updated_at: i64,
+    #[zeroize(skip)]
+    pub(crate) folder: Option<FolderId>,
+    pub(crate) recovery_codes: Vec<RecoveryCode>,
+    pub(crate) password_history: Vec<PasswordChange>,
+    pub(crate) password_changed_at: i64,
+    pub(crate) icon_url: String,
+    #[zeroize(skip)]
+    pub(crate) reprompt: bool,
+    #[zeroize(skip)]
+    pub(crate) sealed: Option<SealedSecrets>,
+    pub(crate) attachments: Vec<Attachment>,
+    pub(crate) passkeys: Vec<Passkey>,
+    pub(crate) tags: Vec<String>,
+    #[zeroize(skip)]
+    pub(crate) expires_at: i64,
+    #[zeroize(skip)]
+    pub(crate) trashed_at: i64,
+    #[zeroize(skip)]
+    pub(crate) archived: bool,
+    #[zeroize(skip)]
+    pub(crate) template: bool,
+    #[zeroize(skip)]
+    pub(crate) no_browser: bool,
+    pub(crate) versions: Vec<ItemVersionV11>,
+}
+
+/// An earlier version as formats v11 to v16 kept it.
+#[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub(crate) struct ItemVersionV11 {
+    #[zeroize(skip)]
+    pub(crate) saved_at: i64,
+    pub(crate) item: ItemDataV11,
+}
+
+impl ItemVersionV11 {
+    fn upgrade(mut self) -> ItemVersion {
+        ItemVersion {
+            saved_at: self.saved_at,
+            item: std::mem::take(&mut self.item).upgrade(),
+        }
+    }
+}
+
+impl ItemDataV11 {
+    /// Moves the fields into the current item layout, not critical; sealed secrets stay
+    /// sealed as they are (read in the v16 layout when the guard opens).
+    pub(crate) fn upgrade(mut self) -> ItemData {
+        ItemData {
+            kind: self.kind,
+            title: std::mem::take(&mut self.title),
+            username: std::mem::take(&mut self.username),
+            password: std::mem::take(&mut self.password),
+            urls: std::mem::take(&mut self.urls),
+            notes: std::mem::take(&mut self.notes),
+            totp: std::mem::take(&mut self.totp),
+            favorite: self.favorite,
+            custom_fields: std::mem::take(&mut self.custom_fields),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            folder: self.folder,
+            recovery_codes: std::mem::take(&mut self.recovery_codes),
+            password_history: std::mem::take(&mut self.password_history),
+            password_changed_at: self.password_changed_at,
+            icon_url: std::mem::take(&mut self.icon_url),
+            reprompt: self.reprompt,
+            sealed: self.sealed.take(),
+            attachments: std::mem::take(&mut self.attachments),
+            passkeys: std::mem::take(&mut self.passkeys),
+            tags: std::mem::take(&mut self.tags),
+            expires_at: self.expires_at,
+            trashed_at: self.trashed_at,
+            archived: self.archived,
+            template: self.template,
+            no_browser: self.no_browser,
+            versions: std::mem::take(&mut self.versions)
+                .into_iter()
+                .map(ItemVersionV11::upgrade)
+                .collect(),
+            critical: false,
         }
     }
 }
@@ -1600,6 +1766,9 @@ pub struct ItemSummary {
     /// How many earlier versions it keeps (0 while the item is locked).
     #[zeroize(skip)]
     pub versions: usize,
+    /// Critical, marked or as a bank's ([`ItemData::is_critical`]).
+    #[zeroize(skip)]
+    pub critical: bool,
     /// The packages of the Android apps among its addresses (`crate::app_address`).
     pub apps: Vec<String>,
     /// Signed app addresses used by the phone to look up installed icons.
@@ -1687,6 +1856,7 @@ impl ItemSummary {
             template: data.template,
             no_browser: data.no_browser,
             versions: data.versions.len(),
+            critical: data.is_critical(),
             apps: crate::app_address::packages(&data.urls),
             signed_apps: data
                 .urls
@@ -1718,6 +1888,44 @@ pub(crate) fn unix_now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A guarded item's secrets stay sealed in the layout they were written in until the item
+    /// lock opens: those of formats v11 to v16, with versions in the item layout before the
+    /// critical mark, are read as such, never as the current layout.
+    #[test]
+    fn sealed_secrets_of_format_v16_keep_their_versions() {
+        // (`ZeroizeOnDrop` types take no struct-update syntax.)
+        let version = |title: &str| {
+            let mut version = ItemVersionV11::default();
+            version.saved_at = 1_764_000_000;
+            version.item.kind = ItemKind::Login;
+            version.item.title = title.to_owned();
+            version.item.username = "me".to_owned();
+            version.item.no_browser = true;
+            version
+        };
+        let mut old = ItemSecretsV16::default();
+        old.password = "pw".to_owned();
+        old.versions = vec![version("first"), version("second")];
+        let bytes = crate::format::encode_secret(&old).unwrap();
+        assert!(crate::format::decode_exact::<ItemSecrets>(&bytes).is_err());
+        let read = ItemSecrets::decode(&bytes).unwrap();
+        let titles: Vec<&str> = read
+            .versions
+            .iter()
+            .map(|v| v.item.title.as_str())
+            .collect();
+        assert_eq!(titles, ["first", "second"]);
+        assert!(
+            read.versions
+                .iter()
+                .all(|v| v.item.no_browser && !v.item.critical)
+        );
+        assert_eq!(read.password, "pw");
+        // Without versions the two layouts are the same bytes.
+        let empty = crate::format::encode_secret(&ItemSecretsV16::default()).unwrap();
+        assert!(crate::format::decode_exact::<ItemSecrets>(&empty).is_ok());
+    }
 
     #[test]
     fn item_id_hex_round_trip() {

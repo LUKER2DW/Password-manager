@@ -1,6 +1,6 @@
 //! The unlocked vault: open, modify, and serialize (spec: VAULT_FORMAT.md).
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use zeroize::Zeroizing;
 
@@ -10,20 +10,22 @@ use crate::{
     format::{
         self, ItemRecord, KeySlot, PartsSlot, SlotKind, VaultBody, VaultBodyV0, VaultBodyV1,
         VaultBodyV2, VaultBodyV3, VaultBodyV4, VaultBodyV5, VaultBodyV6, VaultBodyV10,
-        VaultBodyV11, VaultBodyV12, VaultHeader,
+        VaultBodyV11, VaultBodyV12, VaultBodyV14, VaultBodyV15, VaultBodyV17, VaultHeader,
     },
     guard::{GuardKeySlots, GuardOpened, GuardSlot, WrappedGuardKey},
     item::{
         FolderBrowser, FolderV1, FolderV3, FolderV10, ItemDataV0, ItemDataV1, ItemDataV2,
-        ItemDataV3, ItemDataV5, ItemDataV8, ItemDataV9, ItemDataV10, ItemSecrets, ItemVersion,
-        PasswordChange, SealedSecrets,
+        ItemDataV3, ItemDataV5, ItemDataV8, ItemDataV9, ItemDataV10, ItemDataV11, ItemSecrets,
+        ItemVersion, PasswordChange, SealedSecrets,
     },
     keys::{self, Keyfile, VaultKey},
     memory::ShieldedKey,
     padding,
     sync::{DeviceId, Gone, SyncDevice, SyncState, guard_key_id, record_digest},
+    website_icons::WebsiteIcons,
 };
 
+pub(crate) mod fields;
 mod merge;
 
 /// A time for a change to something merged by "newest wins": now, but never earlier than the
@@ -98,6 +100,27 @@ pub struct VaultInfo {
     pub unlock_id: [u8; 16],
 }
 
+/// Non-secret display metadata inside the encrypted body. The digest binds it to the
+/// exact item record, including when a locked copy is merged from another device.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DisplayHints {
+    record: [u8; 32],
+    pub period: Option<u64>,
+    pub password_length: u32,
+    field_lengths: Vec<u32>,
+}
+
+impl DisplayHints {
+    pub fn field_length(&self, index: usize) -> Option<u32> {
+        self.field_lengths.get(index).copied()
+    }
+}
+
+fn display_digest(data: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(data).into()
+}
+
 /// An unlocked vault. Items stay encrypted in memory; each one is decrypted only when asked for.
 pub struct Vault {
     header: VaultHeader,
@@ -112,6 +135,9 @@ pub struct Vault {
     guard_key: Option<ShieldedKey>,
     /// What sync needs (format v7).
     sync: SyncState,
+    website_icons: WebsiteIcons,
+    display: BTreeMap<ItemId, DisplayHints>,
+    field_clocks: BTreeMap<ItemId, fields::Clocks>,
     /// A newer item lock with another key, from another device's copy, that this copy can't
     /// take yet: in memory only (see `merge::IncomingGuard`).
     incoming_guard: Option<merge::IncomingGuard>,
@@ -127,6 +153,8 @@ pub struct VaultSnapshot {
     settings: VaultSettings,
     guard: ItemGuard,
     sync: SyncState,
+    website_icons: WebsiteIcons,
+    field_clocks: BTreeMap<ItemId, fields::Clocks>,
 }
 
 /// What [`Vault::renew_key`] hands back.
@@ -220,6 +248,9 @@ impl Vault {
             guard_key: None,
             incoming_guard: None,
             sync: SyncState::default(),
+            website_icons: WebsiteIcons::default(),
+            display: BTreeMap::new(),
+            field_clocks: BTreeMap::new(),
         };
         let slot = vault.password_slot(password, secret_key, None, &vault.header.kdf)?;
         vault.header.slots.push(slot);
@@ -356,10 +387,14 @@ impl Vault {
         let body_key = vault_key.subkey(SUBKEY_BODY, &header.vault_id);
         let padded = aead::open(&body_key, parsed.body, &body_aad(parsed.header_bytes))?;
         let plain = padding::unpad(&padded)?;
-        let body: VaultBody = match parsed.version {
+        let mut website_icons = WebsiteIcons::default();
+        let mut clock_rows = Vec::new();
+        let mut display = Vec::new();
+        let mut lock_every_item = false;
+        let mut body: VaultBodyV14 = match parsed.version {
             0 => {
                 let old: VaultBodyV0 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: Vec::new(),
@@ -370,7 +405,7 @@ impl Vault {
             }
             1 => {
                 let old: VaultBodyV1 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV1::upgrade).collect(),
@@ -381,7 +416,7 @@ impl Vault {
             }
             2 => {
                 let old: VaultBodyV2 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV1::upgrade).collect(),
@@ -392,7 +427,7 @@ impl Vault {
             }
             3 => {
                 let old: VaultBodyV3 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV3::upgrade).collect(),
@@ -403,7 +438,7 @@ impl Vault {
             }
             4 => {
                 let old: VaultBodyV4 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
@@ -414,7 +449,7 @@ impl Vault {
             }
             5 => {
                 let old: VaultBodyV5 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
@@ -425,7 +460,7 @@ impl Vault {
             }
             6 => {
                 let old: VaultBodyV6 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
@@ -436,7 +471,7 @@ impl Vault {
             }
             7..=10 => {
                 let old: VaultBodyV10 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders.into_iter().map(FolderV10::upgrade).collect(),
@@ -447,7 +482,7 @@ impl Vault {
             }
             11 => {
                 let old: VaultBodyV11 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders,
@@ -458,7 +493,7 @@ impl Vault {
             }
             12 => {
                 let old: VaultBodyV12 = format::decode_exact(plain)?;
-                VaultBody {
+                VaultBodyV14 {
                     revision: old.revision,
                     items: old.items,
                     folders: old.folders,
@@ -467,12 +502,45 @@ impl Vault {
                     sync: old.sync,
                 }
             }
-            _ => format::decode_exact(plain)?,
+            13..=14 => format::decode_exact(plain)?,
+            15 => {
+                let decoded: VaultBodyV15 = format::decode_exact(plain)?;
+                website_icons = decoded.website_icons;
+                website_icons.validate()?;
+                decoded.vault
+            }
+            16..=18 => {
+                let decoded: VaultBodyV17 = if parsed.version == 18 {
+                    let current: VaultBody = format::decode_exact(plain)?;
+                    display = current.display;
+                    lock_every_item = current.lock_every_item;
+                    current.previous
+                } else {
+                    format::decode_exact(plain)?
+                };
+                website_icons = decoded.previous.website_icons;
+                website_icons.validate()?;
+                clock_rows = decoded.field_clocks;
+                decoded.previous.vault
+            }
+            _ => return Err(Error::UnsupportedVersion(parsed.version)),
         };
+        body.settings.lock_every_item = lock_every_item;
         body.guard.validate()?;
 
         let mut ids: Vec<ItemId> = body.items.iter().map(|record| record.id).collect();
         ids.sort_unstable();
+        if display.len() > ids.len()
+            || display.windows(2).any(|w| w[0].0 >= w[1].0)
+            || display.iter().any(|(id, h)| {
+                ids.binary_search(id).is_err()
+                    || h.period == Some(0)
+                    || h.password_length > 1_048_576
+                    || h.field_lengths.iter().any(|n| *n > 1_048_576)
+            })
+        {
+            return Err(Error::Malformed);
+        }
         let mut folder_ids: Vec<FolderId> = body.folders.iter().map(|f| f.id).collect();
         folder_ids.sort_unstable();
         if ids.windows(2).any(|pair| pair[0] == pair[1])
@@ -480,6 +548,19 @@ impl Vault {
         {
             return Err(Error::Malformed);
         }
+        let field_clocks = if clock_rows.is_empty() {
+            BTreeMap::new()
+        } else {
+            let revisions: BTreeMap<_, _> = body.items.iter().map(|r| (r.id, r.revision)).collect();
+            if clock_rows.windows(2).any(|rows| rows[0].0 >= rows[1].0)
+                || clock_rows
+                    .iter()
+                    .any(|(id, clocks)| revisions.get(id).is_none_or(|&rev| !clocks.valid(rev)))
+            {
+                return Err(Error::Malformed);
+            }
+            clock_rows.into_iter().collect()
+        };
 
         let mut vault = Self {
             header: parsed.header,
@@ -492,6 +573,9 @@ impl Vault {
             guard_key: None,
             incoming_guard: None,
             sync: body.sync,
+            website_icons,
+            display: display.into_iter().collect(),
+            field_clocks,
         };
         if parsed.version < format::ITEM_LAYOUT_VERSION {
             vault.upgrade_items(parsed.version)?;
@@ -515,6 +599,7 @@ impl Vault {
                 6..=8 => format::decode_exact::<ItemDataV8>(plain)?.upgrade(),
                 9 => format::decode_exact::<ItemDataV9>(plain)?.upgrade(),
                 10 => format::decode_exact::<ItemDataV10>(plain)?.upgrade(),
+                11..=16 => format::decode_exact::<ItemDataV11>(plain)?.upgrade(),
                 _ => return Err(Error::Malformed),
             };
             let (id, revision) = (self.items[index].id, self.items[index].revision);
@@ -790,8 +875,53 @@ impl Vault {
             .map_or([0; 8], |key| guard_key_id(key.open().as_ref()));
     }
 
+    /// Details safe to show with the guard closed, when this record has been seen open.
+    pub fn display_hints(&self, id: &ItemId) -> Option<&DisplayHints> {
+        let hints = self.display.get(id)?;
+        let record = self.items.iter().find(|record| record.id == *id)?;
+        (hints.record == display_digest(&record.data)).then_some(hints)
+    }
+
+    fn refresh_display_hints(&mut self) {
+        if !self.guard.encrypts() {
+            self.display.clear();
+            return;
+        }
+        let mut hints = BTreeMap::new();
+        for record in &self.items {
+            let digest = display_digest(&record.data);
+            if let Some(previous) = self.display.get(&record.id).filter(|h| h.record == digest) {
+                hints.insert(record.id, previous.clone());
+                continue;
+            }
+            let Ok(item) = self.open_item(record) else {
+                continue;
+            };
+            if item.is_locked() || !self.guards(&item) {
+                continue;
+            }
+            let count = |s: &str| s.chars().take(1_048_576).count() as u32;
+            hints.insert(
+                record.id,
+                DisplayHints {
+                    record: digest,
+                    period: crate::totp::Totp::parse(&item.totp)
+                        .ok()
+                        .filter(|t| !t.is_counter_based())
+                        .map(|t| t.period()),
+                    password_length: count(&item.password),
+                    field_lengths: item.custom_fields.iter().map(|f| count(&f.value)).collect(),
+                },
+            );
+        }
+        self.display = hints;
+    }
+
     /// Closes guarded secrets again: the guard key leaves memory.
     pub fn lock_secrets(&mut self) {
+        if self.guard_key.is_some() {
+            self.refresh_display_hints();
+        }
         self.guard_key = None;
         if let Some(incoming) = self.incoming_guard.as_mut() {
             incoming.key = None;
@@ -812,7 +942,7 @@ impl Vault {
 
     /// Whether this item's secrets wait for the guard's check.
     pub fn guards(&self, item: &ItemData) -> bool {
-        self.guard.all_items || item.reprompt
+        self.guard.all_items || self.settings.lock_every_item || item.reprompt
     }
 
     // ---- folders ----
@@ -932,7 +1062,7 @@ impl Vault {
     /// item is kept out of the browser, when its folder keeps it out or keeps it to another
     /// pairing, or when it is not in use ([`ItemData::is_active`]).
     pub fn reaches_browser(&self, item: &ItemData, pairing: Option<[u8; 8]>) -> bool {
-        if !item.is_active() || item.no_browser {
+        if !item.is_active() || item.is_critical() {
             return false;
         }
         let folder = item
@@ -1008,21 +1138,57 @@ impl Vault {
         self.purge_trash(crate::item::unix_now())?;
         self.sync.prune(crate::item::unix_now());
         let header_bytes = format::encode_header(&self.header)?;
-        let body = VaultBody {
-            revision: next_revision,
-            items: self.items.clone(),
-            folders: self.folders.clone(),
-            settings: self.settings.clone(),
-            guard: self.guard.clone(),
-            sync: self.sync.clone(),
+        self.refresh_display_hints();
+        let body = VaultBodyV17 {
+            previous: VaultBodyV15 {
+                vault: VaultBodyV14 {
+                    revision: next_revision,
+                    items: self.items.clone(),
+                    folders: self.folders.clone(),
+                    settings: self.settings.clone(),
+                    guard: self.guard.clone(),
+                    sync: self.sync.clone(),
+                },
+                website_icons: self.website_icons.clone(),
+            },
+            field_clocks: self
+                .field_clocks
+                .iter()
+                .map(|(&id, clocks)| (id, clocks.clone()))
+                .collect(),
         };
-        let encoded = postcard::to_allocvec(&body).map_err(|_| Error::Malformed)?;
+        let body = VaultBody {
+            previous: body,
+            lock_every_item: self.settings.lock_every_item,
+            display: self
+                .display
+                .iter()
+                .map(|(id, h)| (*id, h.clone()))
+                .collect(),
+        };
+        let encoded = format::encode_secret(&body)?;
         let padded = padding::pad(&encoded, padding::body_bucket)?;
         let body_key = self.vault_key.subkey(SUBKEY_BODY, &self.header.vault_id);
         let sealed = aead::seal(&body_key, &padded, &body_aad(&header_bytes))?;
         let bytes = format::assemble(&header_bytes, &sealed)?;
         self.revision = next_revision;
         Ok(bytes)
+    }
+
+    /// The stored PNG for a website icon cache key, if the vault has it.
+    pub fn website_icon(&self, key: &str) -> Option<&[u8]> {
+        self.website_icons.get(key)
+    }
+
+    /// Keeps a locally downloaded icon in the sealed body, subject to the vault's bounds.
+    /// An existing entry takes precedence over copies from the local cache.
+    pub fn remember_website_icon(&mut self, key: &str, png: Vec<u8>) -> bool {
+        self.website_icons.remember(key, png)
+    }
+
+    /// Whether a missing icon can enter the vault's bounded set.
+    pub fn can_remember_website_icon(&self, key: &str) -> bool {
+        self.website_icons.can_remember(key)
     }
 
     /// Encrypts data that belongs to this vault but is kept outside the vault file on this
@@ -1205,7 +1371,7 @@ impl Vault {
             );
             let data = self.open_item(record)?;
             let record = self.store_item(id, revision, &data)?;
-            self.replace_record(index, record);
+            self.replace_record(index, record, data.updated_at);
             sealed += 1;
         }
         Ok(sealed)
@@ -1247,15 +1413,15 @@ impl Vault {
         let mut old = self.open_item(&self.items[index])?;
         let mut data = data.clone();
         if data.is_locked() {
-            // Its passkeys' keys stay sealed in their order: one can't be added or removed
-            // until the item is open.
-            if !data.same_passkeys(&old) {
+            // Its sealed data belongs to this item type and its passkeys' current order.
+            // Both can change once the edit starts with the full contents.
+            if data.kind != old.kind || !data.same_passkeys(&old) {
                 return Err(Error::SecretsLocked);
             }
             if old.is_locked() {
                 data.sealed.clone_from(&old.sealed);
                 let record = self.seal_item(*id, revision, &data)?;
-                self.replace_record(index, record);
+                self.replace_item(index, record, &old, &data);
                 return Ok(());
             }
             // Read while locked, written after the secrets were opened: they are unchanged.
@@ -1264,7 +1430,7 @@ impl Vault {
             data.put_secrets(old.take_secrets())?;
             self.keep_version(&before, &mut data);
             let record = self.store_item(*id, revision, &data)?;
-            self.replace_record(index, record);
+            self.replace_item(index, record, &before, &data);
             return Ok(());
         }
         if old.is_locked() {
@@ -1294,7 +1460,7 @@ impl Vault {
         } else {
             self.store_item(*id, revision, &data)?
         };
-        self.replace_record(index, record);
+        self.replace_item(index, record, &old, &data);
         Ok(())
     }
 
@@ -1391,9 +1557,21 @@ impl Vault {
 
     /// Puts a new version of item `index` in place, remembering the one it replaces: sync
     /// tells a later edit from a concurrent one by it.
-    fn replace_record(&mut self, index: usize, record: ItemRecord) {
+    fn replace_record(&mut self, index: usize, record: ItemRecord, at: i64) {
         let old = std::mem::replace(&mut self.items[index], record);
+        self.field_clocks
+            .entry(old.id)
+            .or_insert_with(|| fields::Clocks::baseline(old.revision, at));
         self.sync.descend(old.id, record_digest(&old.data));
+    }
+
+    fn replace_item(&mut self, index: usize, record: ItemRecord, old: &ItemData, new: &ItemData) {
+        let previous = &self.items[index];
+        self.field_clocks
+            .entry(record.id)
+            .or_insert_with(|| fields::Clocks::baseline(previous.revision, old.updated_at))
+            .edit(&record, old, new);
+        self.replace_record(index, record, old.updated_at);
     }
 
     /// Forgets an item's earlier passwords.
@@ -1412,7 +1590,7 @@ impl Vault {
             .checked_add(1)
             .ok_or(Error::Malformed)?;
         let record = self.store_item(*id, revision, &item)?;
-        self.replace_record(index, record);
+        self.replace_record(index, record, item.updated_at);
         Ok(())
     }
 
@@ -1424,6 +1602,7 @@ impl Vault {
         let mut versions = vec![record_digest(&record.data)];
         versions.extend(self.sync.lineage(id).iter().copied());
         self.sync.forget_item(id);
+        self.field_clocks.remove(id);
         // Kept as a tombstone, so a copy on another device that still has this version (or an
         // older one) doesn't bring it back when the two are merged; a version made since, on
         // another device, is kept (SYNC.md §4.2).
@@ -1483,6 +1662,8 @@ impl Vault {
             settings: self.settings.clone(),
             guard: self.guard.clone(),
             sync: self.sync.clone(),
+            website_icons: self.website_icons.clone(),
+            field_clocks: self.field_clocks.clone(),
         }
     }
 
@@ -1497,6 +1678,8 @@ impl Vault {
             settings,
             guard,
             sync,
+            website_icons,
+            field_clocks,
         } = snapshot;
         self.header = header;
         self.revision = revision;
@@ -1508,6 +1691,8 @@ impl Vault {
         }
         self.guard = guard;
         self.sync = sync;
+        self.website_icons = website_icons;
+        self.field_clocks = field_clocks;
     }
 
     /// Re-protects the vault with a new master password and/or Secret Key, KDF cost and

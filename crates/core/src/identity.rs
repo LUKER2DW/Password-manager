@@ -46,6 +46,8 @@ pub const COMPANY_TAX_NUMBER: &str = "Company tax number";
 /// apps label and lay out the details. One of the identity's own fields, but not a detail
 /// offered in [`FIELDS`].
 pub const DOCUMENTS_OF: &str = "Documents of";
+/// Presentation preferences stored as a normal custom field for vault format compatibility.
+pub const HIDDEN_DETAILS: &str = "Identity details hidden on page";
 
 /// The details an identity offers, in the order shown, and whether each is hidden. Document
 /// numbers are hidden, so the item lock covers them.
@@ -95,9 +97,41 @@ pub const FIELDS: [(&str, bool); 35] = [
 /// Whether `name` is one of an identity's own fields (ignoring case).
 pub fn is_reserved(name: &str) -> bool {
     name.eq_ignore_ascii_case(DOCUMENTS_OF)
+        || name.eq_ignore_ascii_case(HIDDEN_DETAILS)
         || FIELDS
             .iter()
             .any(|(field, _)| field.eq_ignore_ascii_case(name))
+}
+
+/// Which built-in fields the person asked to keep masked on the item page.
+pub fn hidden_details(item: &ItemData) -> [bool; FIELDS.len()] {
+    let names = get(item, HIDDEN_DETAILS);
+    FIELDS.map(|(name, document)| {
+        names.lines().any(|line| line == name)
+            || (!document
+                && item
+                    .custom_fields
+                    .iter()
+                    .any(|field| field.name.eq_ignore_ascii_case(name) && field.sensitive))
+    })
+}
+
+/// Store the selected names. Document numbers still keep their storage protection.
+pub fn set_hidden_details(item: &mut ItemData, hidden: impl IntoIterator<Item = bool>) {
+    let mut names = Vec::new();
+    for (&(name, document), hidden) in FIELDS.iter().zip(hidden) {
+        if let Some(field) = item
+            .custom_fields
+            .iter_mut()
+            .find(|field| field.name.eq_ignore_ascii_case(name))
+        {
+            field.sensitive = document || hidden;
+            if hidden && !field.value.is_empty() {
+                names.push(name);
+            }
+        }
+    }
+    set(item, HIDDEN_DETAILS, &names.join("\n"));
 }
 
 /// A new identity named `title`, with every detail offered and empty.

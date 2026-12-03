@@ -452,6 +452,34 @@ pub fn bank_of(item: &ItemData) -> Option<Bank> {
     }
 }
 
+/// The bank whose website `url` is: its host is the domain the bundled lists give for a bank,
+/// or is under it (`www.itau.com.br`, `internetbanking.caixa.gov.br`).
+pub fn bank_of_site(url: &str) -> Option<Bank> {
+    let host = crate::site_lists::host_of(url)?;
+    [BANKS_BR, BANKS_BIC].into_iter().find_map(|list| {
+        list.lines().find_map(|line| {
+            let domain = line.split('\t').nth(3)?.trim();
+            let under = host
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
+            (!domain.is_empty() && under)
+                .then(|| find(list, line.split('\t').next()?))
+                .flatten()
+        })
+    })
+}
+
+/// Whether `item` is a bank's: a bank account (it keeps the internet banking password), or a
+/// login for a bank's website ([`bank_of_site`]). Such an item is always critical
+/// ([`ItemData::is_critical`]).
+pub fn is_bank_item(item: &ItemData) -> bool {
+    match item.kind {
+        ItemKind::BankAccount => true,
+        ItemKind::Login => item.urls.iter().any(|url| bank_of_site(url).is_some()),
+        _ => false,
+    }
+}
+
 /// The two letters that stand for a bank: the first letters of the first two words of its
 /// name, leaving out joining words and single letters ("S.A."), and "Banco" or "Bank" too when
 /// two other words remain ("Banco do Brasil" BB, "Deutsche Bank" DB, "Itaú Unibanco" IU); a

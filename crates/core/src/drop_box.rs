@@ -11,16 +11,27 @@
 //!   Hello) and still can't read back what it wrote.
 //! - Each entry carries the vault's id and is padded like an item, so entries can't be moved to
 //!   another vault and their size says little about the password.
-//! - The public key isn't authenticated while locked (nothing secret is available then): a
-//!   program running as the user could swap it and read later saves. Such a program already
-//!   sees the password where it is typed, in the browser; the threat model says so.
+//! - The desktop app tags each entry it writes ([`EntryTagKey`]: HMAC-SHA-256 under a random
+//!   key sealed with the vault key next to the private key). It takes that key, and the public
+//!   key, from the open vault at an unlock and keeps them in its memory for the rest of its run
+//!   (the key shield), so a program that writes the file itself can neither swap the public
+//!   key the app seals to nor add an entry that passes for the app's: at the next unlock an
+//!   entry without a valid tag never changes a login (CRYPTO.md §3.5).
 
 use crypto_box::{PublicKey, SecretKey as BoxSecret, aead::OsRng};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use crate::{Error, FormerKey, Result, Vault, padding};
+use crate::{Error, FormerKey, Result, Vault, aead, memory::ShieldedKey, padding, random};
 
 const PURPOSE: &str = "browser-drop-box";
+/// What the tag key is sealed under, apart from the private key's purpose.
+const TAG_PURPOSE: &str = "browser-drop-box/tag";
+/// What an entry's tag covers first, before the vault's id and the entry.
+const TAG_LABEL: &[u8] = b"vault-v0/browser-drop-box/entry/";
+/// Bytes of an entry's tag.
+pub const TAG_LEN: usize = 32;
 /// Bytes of a public key.
 pub const PUBLIC_KEY_LEN: usize = 32;
 
@@ -123,10 +134,98 @@ pub fn seal_entry(
         .map_err(|_| Error::Rng)
 }
 
+/// The key the desktop app tags the entries it writes with (CRYPTO.md §3.5): random, sealed
+/// with the vault key in the drop file, and kept by the app (under the key shield) from an
+/// unlock to the end of its run. A program that can write the file but not read the app's
+/// memory or open the vault can't make an entry that verifies. Wiped when dropped.
+pub struct EntryTagKey(ShieldedKey);
+
+impl std::fmt::Debug for EntryTagKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EntryTagKey(<redacted>)")
+    }
+}
+
+impl EntryTagKey {
+    /// A new random key, taken in by the key shield at once.
+    pub fn generate() -> Result<Self> {
+        Ok(Self(ShieldedKey::new(random::secret_array::<
+            { aead::KEY_LEN },
+        >()?)))
+    }
+
+    /// The key sealed with the vault key, to keep in the drop file.
+    pub fn seal_with(&self, vault: &Vault) -> Result<Vec<u8>> {
+        vault.seal_local(TAG_PURPOSE, self.0.open().as_slice())
+    }
+
+    /// The key kept by [`EntryTagKey::seal_with`].
+    pub fn open_with(vault: &Vault, sealed: &[u8]) -> Result<Self> {
+        let bytes = vault.open_local(TAG_PURPOSE, sealed)?;
+        let array: [u8; aead::KEY_LEN] =
+            bytes.as_slice().try_into().map_err(|_| Error::Malformed)?;
+        Ok(Self(ShieldedKey::new(Zeroizing::new(array))))
+    }
+
+    /// The key [`EntryTagKey::seal_with`] sealed under `former` (the vault key before a
+    /// renewal), sealed again under the vault's key now; the key itself stays.
+    pub fn reseal_with(vault: &Vault, former: &FormerKey, sealed: &[u8]) -> Result<Vec<u8>> {
+        vault.reseal_local(former, TAG_PURPOSE, sealed)
+    }
+
+    fn mac(&self, vault_id: &str, entry: &[u8]) -> Hmac<Sha256> {
+        let key = self.0.open();
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key.as_slice())
+            .expect("HMAC accepts any key length");
+        mac.update(TAG_LABEL);
+        mac.update(vault_id.as_bytes());
+        mac.update(b"/");
+        mac.update(entry);
+        mac
+    }
+
+    /// The tag of `entry` (as [`seal_entry`] made it) for vault `vault_id` (its hex id).
+    pub fn tag(&self, vault_id: &str, entry: &[u8]) -> [u8; TAG_LEN] {
+        self.mac(vault_id, entry).finalize().into_bytes().into()
+    }
+
+    /// Whether `tag` is this key's tag of `entry` for vault `vault_id` (compared in constant
+    /// time).
+    pub fn verify(&self, vault_id: &str, entry: &[u8], tag: &[u8; TAG_LEN]) -> bool {
+        self.mac(vault_id, entry).verify_slice(tag).is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{KdfParams, SecretKey};
+
+    #[test]
+    fn only_the_apps_tag_key_tags_an_entry() {
+        let vault = new_vault();
+        let key = EntryTagKey::generate().unwrap();
+        let sealed = key.seal_with(&vault).unwrap();
+        let id = vault.id_hex();
+        let entry = b"an entry".to_vec();
+        let tag = key.tag(&id, &entry);
+        // Kept sealed with the vault key, and the same key once opened.
+        let opened = EntryTagKey::open_with(&vault, &sealed).unwrap();
+        assert!(opened.verify(&id, &entry, &tag));
+        // Another entry, another vault, another key, a changed tag: refused.
+        assert!(!opened.verify(&id, b"an entrx", &tag));
+        assert!(!opened.verify(&new_vault().id_hex(), &entry, &tag));
+        assert!(!EntryTagKey::generate().unwrap().verify(&id, &entry, &tag));
+        let mut bad = tag;
+        bad[0] ^= 1;
+        assert!(!opened.verify(&id, &entry, &bad));
+        // Neither the drop box's private key nor another vault opens as it.
+        assert!(EntryTagKey::open_with(&new_vault(), &sealed).is_err());
+        let private = DropBoxKey::generate().unwrap().seal_with(&vault).unwrap();
+        assert!(EntryTagKey::open_with(&vault, &private).is_err());
+        assert!(DropBoxKey::open_with(&vault, &sealed).is_err());
+        assert_eq!(format!("{key:?}"), "EntryTagKey(<redacted>)");
+    }
 
     fn new_vault() -> Vault {
         Vault::create(

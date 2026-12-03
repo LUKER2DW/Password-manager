@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
-use super::{Vault, secrets_aad};
+use super::{Vault, fields::Clocks, secrets_aad};
 use crate::{
     Error, Folder, FolderId, GuardCheck, ItemData, ItemGuard, ItemId, Result, aead,
     format::{self, ItemRecord},
@@ -180,26 +180,12 @@ struct Side<'a> {
     digest: [u8; 8],
     /// The versions this one was made from.
     lineage: Vec<[u8; 8]>,
+    clocks: Clocks,
 }
 
 impl Side<'_> {
     fn readable(&self) -> bool {
         self.data.sealed.is_none()
-    }
-
-    /// Which of two concurrent versions is newer: revision, then the time of the change, then
-    /// the contents without the password history and earlier versions (so every device picks
-    /// the same one, and a version that only gained history ranks as the one it came from).
-    fn rank(&self) -> Result<(u64, i64, [u8; 32])> {
-        let mut plain = self.data.clone();
-        plain.password_history.clear();
-        plain.versions.clear();
-        let bytes = format::encode_secret(&plain)?;
-        Ok((
-            self.record.revision,
-            self.data.updated_at,
-            Sha256::digest(bytes.as_slice()).into(),
-        ))
     }
 }
 
@@ -208,8 +194,8 @@ impl Vault {
     /// this one. Nothing here is decided by the other copy alone: it is opened with this
     /// vault's own key, and must be newer than anything `seen` from the device that wrote it.
     ///
-    /// - Items are matched by id. The newer of two versions wins; when both were changed, the
-    ///   other password goes into the winner's history (see [`MergeReport::conflicts`]).
+    /// - Items are matched by id. Concurrent edits are folded per field, with earlier
+    ///   values kept in history (see [`MergeReport::conflicts`]).
     /// - A deletion on either side is a tombstone: an item missing from one copy is never
     ///   taken as deleted, and an item changed after it was deleted elsewhere is kept.
     /// - The master password and the item lock follow the copy where they changed last.
@@ -299,6 +285,7 @@ impl Vault {
             self.guard.clone(),
             self.guard_key.clone(),
             self.sync.clone(),
+            self.field_clocks.clone(),
             self.incoming_guard.clone(),
         );
         match self.fold(&theirs) {
@@ -318,6 +305,7 @@ impl Vault {
                     self.guard,
                     self.guard_key,
                     self.sync,
+                    self.field_clocks,
                     self.incoming_guard,
                 ) = snapshot;
                 if matches!(err, Error::SecretsLocked) {
@@ -377,16 +365,31 @@ impl Vault {
         let theirs_settings = (
             theirs.sync.settings_changed_at,
             postcard::to_allocvec(&theirs.settings).map_err(|_| Error::Malformed)?,
+            theirs.settings.lock_every_item,
         );
         let ours_settings = (
             self.sync.settings_changed_at,
             postcard::to_allocvec(&self.settings).map_err(|_| Error::Malformed)?,
+            self.settings.lock_every_item,
         );
         if theirs_settings > ours_settings {
             self.settings = theirs.settings.clone();
             self.sync.settings_changed_at = theirs.sync.settings_changed_at;
             report.other_changed = true;
         }
+        // A matching record may still be sealed on this device. Carry its non-secret
+        // display facts from the peer without opening its item lock.
+        for (id, hints) in &theirs.display {
+            if theirs.display_hints(id).is_some()
+                && self.display_hints(id).is_none()
+                && self
+                    .position(id)
+                    .is_some_and(|i| super::display_digest(&self.items[i].data) == hints.record)
+            {
+                self.display.insert(*id, hints.clone());
+            }
+        }
+        report.website_icons_changed = self.website_icons.fold(&theirs.website_icons);
         self.sync.prune(crate::item::unix_now());
         Ok(report)
     }
@@ -484,7 +487,7 @@ impl Vault {
             for (index, data) in reopened {
                 let record = &self.items[index];
                 let record = self.store_item(record.id, record.revision, &data)?;
-                self.replace_record(index, record);
+                self.replace_record(index, record, data.updated_at);
             }
         }
         report.guard_changed = true;
@@ -516,11 +519,25 @@ impl Vault {
         for id in ids {
             let ours = ours_by_id
                 .get(&id)
-                .map(|record| self.side(record, false, self.sync.lineage(&id)))
+                .map(|record| {
+                    self.side(
+                        record,
+                        false,
+                        self.sync.lineage(&id),
+                        self.field_clocks.get(&id),
+                    )
+                })
                 .transpose()?;
             let other = theirs_by_id
                 .get(&id)
-                .map(|record| self.side(record, foreign, theirs.sync.lineage(&id)))
+                .map(|record| {
+                    self.side(
+                        record,
+                        foreign,
+                        theirs.sync.lineage(&id),
+                        theirs.field_clocks.get(&id),
+                    )
+                })
                 .transpose()?;
             let deleted = self.sync.tombstone(Gone::Item, id.as_bytes());
             // A deletion from format v11 on names the versions it removed; an older one removes
@@ -537,6 +554,7 @@ impl Vault {
                 (Some(ours), None) => {
                     if buried(&ours) {
                         self.sync.forget_item(&id);
+                        self.field_clocks.remove(&id);
                         report.removed += 1;
                     } else {
                         merged.push(ours.record.clone());
@@ -554,6 +572,7 @@ impl Vault {
                         continue;
                     }
                     self.sync.set_lineage(id, other.lineage.clone());
+                    self.field_clocks.insert(id, other.clocks);
                     merged.push(other.record.clone());
                     report.added += 1;
                     continue;
@@ -561,12 +580,15 @@ impl Vault {
                 (Some(ours), Some(other)) => (ours, other),
                 (None, None) => continue,
             };
-            if buried(&ours) && buried(&other) {
+            let ours_buried = buried(&ours);
+            let theirs_buried = buried(&other);
+            if ours_buried && theirs_buried {
                 self.sync.forget_item(&id);
+                self.field_clocks.remove(&id);
                 report.removed += 1;
                 continue;
             }
-            if ours.digest == other.digest {
+            if ours.digest == other.digest && ours.clocks == other.clocks {
                 merged.push(ours.record.clone());
                 continue;
             }
@@ -574,12 +596,14 @@ impl Vault {
             // One made from the other: the later one, as it is.
             let theirs_later = other.lineage.contains(&ours.digest);
             let ours_later = ours.lineage.contains(&other.digest);
-            if theirs_later != ours_later {
-                if theirs_later && ((other.sealed && foreign) || unseals) {
+            if ours_buried || theirs_buried || theirs_later != ours_later {
+                let take_theirs = ours_buried || (!theirs_buried && theirs_later);
+                if take_theirs && ((other.sealed && foreign) || unseals) {
                     report.waiting_for_lock += 1;
                     merged.push(ours.record.clone());
-                } else if theirs_later {
+                } else if take_theirs {
                     self.sync.set_lineage(id, other.lineage.clone());
+                    self.field_clocks.insert(id, other.clocks);
                     merged.push(other.record.clone());
                     report.updated += 1;
                 } else {
@@ -594,25 +618,16 @@ impl Vault {
                 merged.push(ours.record.clone());
                 continue;
             }
-            // Someone still using the item counts more than someone deleting it: of a version in
-            // the trash and one out of it, the one out of it wins (SYNC.md §4.3).
-            let ours_wins = match (ours.data.trashed_at == 0, other.data.trashed_at == 0) {
-                (true, false) => true,
-                (false, true) => false,
-                _ => ours.rank()? >= other.rank()?,
-            };
-            let (winner, loser) = if ours_wins {
-                (&ours, &other)
-            } else {
-                (&other, &ours)
-            };
-            let result = self
-                .keep_both(&winner.data, &loser.data)?
-                .unwrap_or_else(|| winner.data.clone());
+            let (mut result, mut clocks) =
+                ours.clocks.merge(&other.clocks, &ours.data, &other.data)?;
+            self.fold_history(&mut result, &mut clocks, [&ours, &other])?;
+            let revision = ours.record.revision.max(other.record.revision);
             let mut lineage = vec![ours.digest, other.digest];
             lineage.extend(ours.lineage.iter().chain(&other.lineage).copied());
             lineage.dedup();
-            let same_as = |side: &Side<'_>| side.data == result;
+            let same_as = |side: &Side<'_>| {
+                side.data == result && side.clocks == clocks && side.record.revision == revision
+            };
             let record = match (same_as(&ours), same_as(&other)) {
                 // Two versions with the same contents (each device folded the same edits
                 // on its own): every device keeps the one with the smaller digest.
@@ -630,9 +645,7 @@ impl Vault {
                 }
                 (false, false) => {
                     report.conflicts.push(id);
-                    // Ranked as the winner was, so a third device's edit compares with it
-                    // as it would have with the winner.
-                    self.restore(id, winner.record.revision, &result)?
+                    self.restore(id, revision, &result)?
                 }
             };
             let kept = record_digest(&record.data);
@@ -644,6 +657,7 @@ impl Vault {
                 first
             });
             self.sync.set_lineage(id, lineage);
+            self.field_clocks.insert(id, clocks);
             merged.push(record);
         }
         self.items = merged;
@@ -655,6 +669,7 @@ impl Vault {
         record: &'a ItemRecord,
         foreign: bool,
         lineage: &[[u8; 8]],
+        clocks: Option<&Clocks>,
     ) -> Result<Side<'a>> {
         let stored = self.open_visible(record)?;
         let sealed = stored.sealed.is_some();
@@ -664,6 +679,9 @@ impl Vault {
             self.open_item(record)?
         };
         Ok(Side {
+            clocks: clocks
+                .cloned()
+                .unwrap_or_else(|| Clocks::baseline(record.revision, data.updated_at)),
             record,
             data,
             sealed,
@@ -678,98 +696,85 @@ impl Vault {
         format::decode_exact(padding::unpad(&padded)?)
     }
 
-    /// The winner with what the loser has that it doesn't: the loser's passwords in its
-    /// history, and the loser itself (with its earlier versions) among its versions. `None`
-    /// when there is nothing to add.
-    fn keep_both(&self, winner: &ItemData, loser: &ItemData) -> Result<Option<ItemData>> {
-        let passwords = self.keep_both_passwords(winner, loser);
-        let versions = self.keep_both_versions(winner, loser)?;
-        if passwords.is_none() && versions.is_none() {
-            return Ok(None);
-        }
-        let mut folded = passwords.unwrap_or_else(|| winner.clone());
-        if let Some(versions) = versions {
-            folded.versions = versions;
-        }
-        Ok(Some(folded))
-    }
-
-    /// The winner's versions with the loser's and the loser itself, oldest first, the same
-    /// contents once, cut to the history limit. `None` when that is what the winner has.
-    fn keep_both_versions(
+    /// Union the branches' histories and keep original edits. A synthetic result is
+    /// never added as another version, so a relay doesn't create its own history entry.
+    fn fold_history(
         &self,
-        winner: &ItemData,
-        loser: &ItemData,
-    ) -> Result<Option<Vec<ItemVersion>>> {
-        let mut all: Vec<ItemVersion> = winner.versions.clone();
-        let mut add = |version: ItemVersion| {
-            if !all.iter().any(|known| known.item == version.item) {
-                all.push(version);
+        result: &mut ItemData,
+        clocks: &mut Clocks,
+        sides: [&Side<'_>; 2],
+    ) -> Result<()> {
+        let mut passwords: Vec<PasswordChange> = Vec::new();
+        let mut versions: Vec<ItemVersion> = Vec::new();
+        let differs = sides.iter().any(|side| result.contents_differ(&side.data));
+        for side in sides {
+            passwords.extend(side.data.password_history.iter().cloned());
+            if !side.data.password.is_empty() && side.data.password != result.password {
+                passwords.push(PasswordChange {
+                    password: side.data.password.clone(),
+                    replaced_at: side
+                        .data
+                        .password_changed_at
+                        .max(side.clocks.password_time()),
+                });
             }
-        };
-        for version in &loser.versions {
-            add(version.clone());
+            versions.extend(side.data.versions.iter().cloned());
+            if differs && !side.clocks.folded {
+                versions.push(ItemVersion {
+                    saved_at: side.data.updated_at,
+                    item: side.data.as_version(),
+                });
+            }
         }
-        if winner.contents_differ(loser) {
-            add(ItemVersion {
-                saved_at: loser.updated_at,
-                item: loser.as_version(),
-            });
+        clocks.folded = differs || sides.iter().all(|side| side.clocks.folded);
+        let limit = usize::from(self.settings.history_limit);
+        passwords.sort_by(|a, b| (b.replaced_at, &b.password).cmp(&(a.replaced_at, &a.password)));
+        result.password_history.clear();
+        for password in passwords {
+            if !result
+                .password_history
+                .iter()
+                .any(|old| old.password == password.password)
+            {
+                result.password_history.push(password);
+                if result.password_history.len() == limit.max(1) {
+                    break;
+                }
+            }
         }
-        if all.len() == winner.versions.len() {
-            return Ok(None);
-        }
-        let mut keyed = all
+        result.password_history.reverse();
+
+        let mut keyed = versions
             .into_iter()
             .map(|version| {
                 Ok((
+                    result.contents_differ(&version.item),
                     version.saved_at,
                     format::encode_secret(&version.item)?,
                     version,
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        keyed.sort_by(|a, b| (a.0, a.1.as_slice()).cmp(&(b.0, b.1.as_slice())));
-        let mut versions: Vec<ItemVersion> = keyed.into_iter().map(|(_, _, v)| v).collect();
-        let limit = usize::from(self.settings.history_limit);
-        let excess = versions.len().saturating_sub(limit);
-        versions.drain(..excess);
-        if versions == winner.versions {
-            return Ok(None);
-        }
-        Ok(Some(versions))
-    }
-
-    /// The winner with the loser's password added to its history, when the loser had one the
-    /// winner doesn't know. `None` when there is nothing to add.
-    fn keep_both_passwords(&self, winner: &ItemData, loser: &ItemData) -> Option<ItemData> {
-        let mut history: Vec<PasswordChange> = winner.password_history.clone();
-        let known = |history: &[PasswordChange], password: &str| {
-            password.is_empty()
-                || password == winner.password
-                || history.iter().any(|h| h.password == password)
-        };
-        for old in &loser.password_history {
-            if !known(&history, &old.password) {
-                history.push(old.clone());
+        // A copy of the current contents can identify an original edit for another fold.
+        // It should never take the only slot from a version the person can restore.
+        keyed.sort_by(|a, b| (b.0, b.1, b.2.as_slice()).cmp(&(a.0, a.1, a.2.as_slice())));
+        let mut selected: Vec<_> = Vec::with_capacity(limit.min(keyed.len()));
+        for (_, at, bytes, version) in keyed {
+            if selected.len() == limit {
+                break;
+            }
+            if !selected.iter().any(|(_, _, known): &(_, _, ItemVersion)| {
+                !known.item.contents_differ(&version.item)
+            }) {
+                selected.push((at, bytes, version));
             }
         }
-        if !known(&history, &loser.password) {
-            history.push(PasswordChange {
-                password: loser.password.clone(),
-                replaced_at: loser.password_changed_at.max(loser.updated_at),
-            });
-        }
-        if history.len() == winner.password_history.len() {
-            return None;
-        }
-        history.sort_by(|a, b| (a.replaced_at, &a.password).cmp(&(b.replaced_at, &b.password)));
-        let limit = usize::from(self.settings.history_limit).max(1);
-        let excess = history.len().saturating_sub(limit);
-        history.drain(..excess);
-        let mut folded = winner.clone();
-        folded.password_history = history;
-        Some(folded)
+        selected.sort_by(|a, b| (a.0, a.1.as_slice()).cmp(&(b.0, b.1.as_slice())));
+        result.versions = selected
+            .into_iter()
+            .map(|(_, _, version)| version)
+            .collect();
+        Ok(())
     }
 
     /// Stores an item read in full, sealed under the item lock when the lock covers it and its
