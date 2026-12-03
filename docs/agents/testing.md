@@ -5,8 +5,12 @@
 
 - `crates/core/tests/format_v*.rs` — known-answer tests: each committed fixture in
   `crates/core/tests/fixtures/` must keep opening forever. Never regenerate an old fixture.
+- Website icons: the v15 fixture checks the sealed table, `crates/core/tests/sync.rs` checks
+  bounded convergence across three devices, and the desktop and phone flows display an
+  icon brought by sync. `vault_platform::website_icons` tests cover the local fallback.
 - `crates/core/tests/vault.rs`, `robustness.rs` — tampering, swapping, rollback, downgrade,
-  malformed input. `sync.rs` — the merge, with a property test over three devices;
+  malformed input. `sync.rs` covers the merge, including separate fields, conflicting values,
+  and three devices with different merge orders and a reload between copies.
   `hostile_copies.rs` — copies a hostile sync place could hand over (every byte altered,
   every length cut, garbage, another vault's, rollbacks, forks, another device's name), each
   refused with the vault left exactly as it was; `recovery_parts.rs` — the kit's three parts;
@@ -65,7 +69,7 @@ The APK and the browser build have their own scripts, `apps/mobile-android/build
 The extension's tests:
 
 ```bash
-node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs apps/extension/test/popup.test.mjs apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs
+node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs apps/extension/test/popup.test.mjs apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs apps/extension/test/agent-jobs.test.mjs
 ```
 
 ## What `tools/ci-local.ps1` and CI check

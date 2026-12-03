@@ -41,7 +41,7 @@ What follows from it:
 
 | Command | What it does |
 |---|---|
-| `vault` / `vault ui [--mouse]` | The full-screen interface (§5) |
+| `vault` / `vault ui [--no-mouse]` | The full-screen interface (§5) |
 | `vault init` | Create a vault and print its emergency kit |
 | `vault info [--json]` | The vault file's public facts (no unlock): hash settings, recovery, keyfile, how this device keeps the Secret Key |
 | `vault list [search] [--json]` (`ls`) | The items in use, by title; nothing secret |
@@ -55,6 +55,7 @@ What follows from it:
 | `vault run [--env NAME=vault://…] [--env-file FILE] [--no-masking] -- program args…` | Start a program with secrets in its environment, masked in its output (§3) |
 | `vault inject [--in FILE] [--out FILE]` | Fill a template's `{{ vault://<item>/<field> }}` (§3) |
 | `vault git-credential get` | Git's credential helper (the desktop app answers) |
+| `vault-mcp [--skill \| --install-skill FOLDER]` | A program of its own, not a `vault` subcommand: the MCP server add-on an AI agent uses to have the desktop app sign it in to sites, never seeing a secret (§3.2) |
 | `vault unlock [--timeout MINUTES] [--read-only]` / `vault lock` / `vault status [--json]` | The session (§4.4) |
 | `vault remember [--sealed-file]` / `vault forget` | Keep or remove the Secret Key on this device (§4.3) |
 | `vault passwd`, `renew-key`, `recover`, `kit`, `part-picture`, `keyfile` | The master password, the vault key, recovery and the kit |
@@ -129,6 +130,115 @@ vault read "vault://Server/Root token"
   `code`, `otp`, `url`, `website`, `notes`) can't be given to a new or renamed field, and one
   call changes a field once. Changes apply as removed, renamed, set, then hidden or shown; any
   that can't (a field that isn't there, a name taken) leaves the item as it was.
+
+### 3.2 AI agents: `vault-mcp` (an add-on)
+
+An AI agent that drives your browser (Claude Code with Claude in Chrome, Codex) can have the
+open desktop app sign it in to sites without ever getting a password, a one-time code or a
+username. `vault-mcp.exe` is an MCP server on standard input and output (Windows, the desktop
+app running). It is a program of its own, not part of `vault.exe`: it holds no vault code (it
+can't open a vault or read a Secret Key) and is installed only when you choose it, as the
+installer's **MCP server for AI agents** add-on (off by default; run the installer again to
+add or remove it). The portable zip carries it; delete it there if you don't want it.
+
+```sh
+claude mcp add vault -- "C:\Program Files\Vault\vault-mcp.exe"       # Claude Code
+"C:\Program Files\Vault\vault-mcp.exe" --install-skill ~/.claude/skills/vault-sign-in
+"C:\Program Files\Vault\vault-mcp.exe" --skill                       # print that skill
+```
+
+How the two ends know each other:
+
+- the app answers only `vault-mcp.exe` in its own folder (`C:\Program Files\Vault` when
+  installed, where only an administrator can put a file), and `vault-mcp.exe` talks only to
+  the `vault-desktop.exe` of its own folder: a program that took the pipe's name first, or
+  one elsewhere that calls itself so, gets nothing;
+- once the programs are signed (docs/CODE_SIGNING.md), each one also checks that the other is
+  signed by the very certificate it is signed by (`vault_platform::signature`); a signature
+  that doesn't verify is refused even now;
+- everything between them is encrypted and bound to the connection: a key agreed by ECDH
+  P-256 when connecting, the eight-character code you compare in the app and the agent (a
+  program in between gets two different codes), each request and answer sealed with
+  AES-256-GCM and its counter accepted once;
+- `vault-mcp` takes from the agent one JSON message per line, 64 KiB at most, and for each
+  tool only the arguments it lists (with their longest length, no control characters):
+  anything else is refused before the app is asked.
+
+Turn on Settings → Security → **AI agents** in the app and confirm with your master password.
+The paired extension detects an approved MCP session through its local link. Its
+**"Keep agent mode on for this browser"** option also works with older desktop builds. Then:
+
+1. `vault_connect`: the agent shows a code; the app shows the same code, the program and the
+   program that started it. Compare them and connect with your master password. The
+   connection lasts 15 minutes from approval without renewal, until you disconnect it (Settings → Security), three
+   refusals in a row, a switch to another vault, or the app closes. Locking the same vault
+   preserves the connection and cancels pending requests.
+2. `vault_has_login {site}`: yes or no and how many, nothing else.
+3. `vault_sign_in {url, tab_id?, reason?}` and `vault_fill_code {url, …}`: the app shows the
+   site, the agent's reason and the logins saved for that site; you pick one and approve
+   with Windows Hello or the check shown in the dialog. For an unguarded login, the vault's
+   Windows Hello enrollment can verify your presence. A locked item's own check is still
+   required. The browser extension fills the tab of
+   that site and sends a form only when its destinations use the exact approved HTTPS origin.
+   For fields outside a form, you finish submitting the page. The extension clears what it
+   filled, and the agent hears how it went.
+4. `vault_status {wait?}`, `vault_disconnect`.
+
+**Changing passwords for you.** With an agent connected, Password health in the app offers
+"Let … change these": pick leaked, weak or reused logins (a login behind the item lock is
+never offered) and allow the list for 1, 2, 4 or 8 hours with your master password. Then:
+
+- `vault_rotation_list`: each login's id, site, change-password page and status (`todo`,
+  `pending`, `changed`, `failed`, `unsure`), nothing else;
+- `vault_sign_in {url, id?}` on those logins asks nothing (`id` picks one when the site has
+  several);
+- `vault_change_password {id, url, tab_id?}`: review, edit or regenerate the suggested
+  password in Vault. On approval the app **saves it in
+  the login as "Pending password" (a hidden field) before anything is typed**, and the
+  extension types the current and the new one into that site's change form and sends it.
+  Asking again types the same pending password;
+- `vault_confirm_change {id, result}`: `changed` makes the pending password the login's (the
+  old one stays in its history), `failed` drops it, `unsure` leaves both for you.
+  Changing or dropping it requires the extension to have reported filling that same
+  item version during the active rotation. Otherwise Vault keeps both for review.
+
+The list ends at its time, on Stop (Password health), when the agent disconnects, when the
+master password session ends, or when the app closes. Every tool that asks the app also
+returns `structuredContent`: the app's answer, which has no field for a secret, described by
+the tool's `outputSchema`.
+
+`vault_generate_password {url, tab_id?}` opens the desktop generator for the HTTPS page.
+Approve the password to fill its new-password fields. The person submits the page.
+
+In browser agent mode, the extension forwards submitted forms to the open Vault over its
+paired connection. Vault keeps eligible Save and Update offers in a sealed local file for
+that vault. Review them from the bell (Pending saves), including after closing the tab.
+`vault_review_save {url, tab_id?}` opens this review or applies an eligible matching offer
+when automatic saves are enabled. The tool takes a site and optional browser tab ID.
+Automatic fills and automatic saves are separate opt-in permissions in
+Security. Each requires confirmation with the master password and expires with the
+connection or on lock. Automatic saves apply eligible offers received since that connection
+was approved and since the last lock. Older offers wait for desktop review. The normal
+desktop review still handles guarded items and offers that need a check. An update
+keeps the old password in the vault's history. Restoring it affects the saved copy only.
+
+Settings → Security → Security log records approved connections, disconnections and expiry,
+credentials handed to the extension, and requests denied in the app or unable to finish.
+Entries contain the agent's name and, for fills, the site's origin. No credential,
+connection code, or request reason is recorded.
+The MCP server does not create a session log. Closing its input also requests a disconnect.
+On disconnect, lock or replacement of the
+session, the extension clears still-filled fields for its own jobs. The page also has a
+cleanup timer for an interrupted connection. The MCP client may keep the tool transcript
+and the browser may keep its own history. Vault has no control over those records.
+The extension fills native forms for agent jobs only when they use POST and their form and
+submit buttons send to the approved HTTPS origin. A rotation also refuses a form that
+names another account.
+
+Every message is sealed with a key agreed at connecting (the extension's pairing), kept in
+memory by `vault-mcp` and the app only. What the agent can't be kept from: reading a field
+with a script in the moment before the form leaves, and acting with your account once signed
+in. See THREAT_MODEL.md ("Sign-ins an AI agent asks for").
 
 ## 4. Unlocking
 
@@ -247,11 +357,21 @@ seconds draining, the generator, the password health summary, sync now, lock.
   may ask for the item lock) and wipes its lines before coming back.
 - It locks after this device's idle minutes (the apps' auto-lock, 10 unless changed); a copy
   leaves the clipboard after this device's seconds, and at once on quit or lock.
+- The item lock's answer lasts as long as this device's "one right answer lasts" (as in the
+  desktop app), for the items it covers. Three things ask again whatever is already open: a
+  login marked "item locked" and a bank's item, at each visit (a look or a copy within that
+  visit doesn't ask again), and an SSH key's private key, at each look or copy.
 - Typed secrets are never echoed: the unlock screen shows a dot per character. It asks for the
   Secret Key (or the sealed file's passphrase, or a second recovery part) only when the vault
   needs it.
-- Keyboard first; `--mouse` lets the wheel scroll (it takes the terminal's own text selection,
-  so it is off by default). It adapts to the terminal's size (two panes from 90 columns, one
+- The wheel and arrow keys move between fields. Page Up and Page Down scroll a wrapped
+  field or move five fields, and Home and End select the first or last field. Mouse support
+  is on by default. Use `--no-mouse` for the terminal's native selection.
+- Bank items start a fresh verified visit. Marked items and the whole-item setting require verification before showing details. A secret-only lock prompts on reveal or copy. Other guarded actions
+  follow the device's per-vault interval (one use, one minute or five minutes). In the
+  item prompt, type the configured PIN or password, or press Enter on an empty field for
+  enrolled Windows Hello. Timed access expires even while the item is on screen.
+- It adapts to the terminal's size (two panes from 90 columns, one
   below, a notice under 40 × 10), uses the terminal's own colours with one accent, and none at
   all when `NO_COLOR` is set.
 

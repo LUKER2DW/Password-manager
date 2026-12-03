@@ -246,11 +246,15 @@ challenge after verifying the user (as in §3.1, with a key of its own), and
 KEK_guard_device = HKDF-SHA-256(ikm = device_secret, salt = vault_id, info = "vault-v0/kek/guard-device")
 sealed = seal(KEK_guard_device, guard_key,
               aad = "vault-v0/guard-device" ‖ vault_id ‖ SHA-256(wrapped check slot))
+at_rest = seal_local("item-lock-hello", sealed)                  (vault-key subkey, §6)
 ```
 
-is kept on the device (`item-lock-<vault id>.bin`), never in the vault file. A new PIN or
-password changes the check slot and so revokes it. Unlike a short PIN, this key cannot be
-guessed offline: the chip holds it and limits tries.
+`at_rest` is kept on the device (`item-lock-<vault id>.bin`), never in the vault file; the item
+lock is opened only in an open vault, which reads it with its key. A new PIN or password
+changes the check slot and so revokes it. Unlike a short PIN, this key cannot be guessed
+offline: the chip holds it and limits tries. Renewing the vault key seals `at_rest` again under
+the new key (`quick_unlock::renewed`; the guard key doesn't change). A file of an earlier
+version (`sealed` alone) is sealed this way the next time the open vault reads it.
 
 The browser extension's key, and how its requests are signed and sealed, are in §3.9.
 
@@ -315,62 +319,87 @@ device_secret = TPM signature (RSA-2048, PKCS#1 v1.5, SHA-256 — deterministic)
 KEK_device    = HKDF-SHA-256(ikm = device_secret, salt = vault_id, info = "vault-v0/kek/device")
 device_unlock = seal(KEK_device, vault_key, AAD_device)
 AAD_device    = "vault-v0/device" ‖ vault_id ‖ SHA-256(password slot's wrapped_vault_key)
+at_rest       = seal_local("quick-unlock", device_unlock)           (vault-key subkey, §6)
 ```
+
+- The file holds `at_rest`, never `device_unlock` alone: it opens only with the vault key. The
+  app reads it when the vault opens (the master password, a recovery, a new vault) and keeps
+  `device_unlock` in its own memory for the rest of that run (`quick_unlock::load`); Windows
+  Hello opens the vault with that copy only. So Windows Hello opens a vault only after the
+  master password did in the same run of the app, and the device secret together with every
+  file on the disk opens nothing (U99). A file of an earlier version (`device_unlock` alone)
+  is sealed this way at the next unlock, and its backup removed.
 
 - `device_secret` is never stored; the private key never leaves the TPM and signs only after
   Windows Hello verifies the user (face, fingerprint or Windows PIN, with the TPM's
-  anti-hammering). Device secrets shorter than 32 bytes are refused.
+  anti-hammering). Device secrets shorter than 32 bytes are refused. On a computer without a
+  TPM, Windows Hello keeps the key in software: a copy of the disk allows offline guesses of
+  the Windows PIN, which `at_rest` makes worth nothing without the running app's memory. The
+  app says so under the setting when it keeps the Secret Key without a chip (§2.2.1; U93).
 - Binding to the password slot means **changing the master password revokes every device
   unlock** — including one made on another device, once the changed file arrives.
 - Renewing the vault key (§3.8) revokes it too: `device_unlock` holds the former vault key,
   and the new password slot no longer matches its AAD. The app deletes it (Windows Hello is
   off until the person turns it on again).
-- Every 14 days the master password is required once. The date of the last password unlock is
+- The master password session: Windows Hello opens the vault only within the session's hours
+  (12 by default, 1 to 24, `quick_unlock::session_ends`) after the master password last opened
+  it on this computer; the phone asks every 14 days. The date of the last password unlock is
   device-local data sealed with the vault key (`local/last-password-unlock`, see §6), so it can't
-  be moved forward without the vault key; missing or future dates count as expired.
+  be moved forward without the vault key; missing or future dates count as expired. The same
+  session bounds filling while locked (§3.4) and an AI agent's connection; its end, kept in the
+  app's memory, locks the vault and drops what is filled while locked.
+- The device secret is the TPM key's signature of a fixed challenge: the same each time, so a
+  secret captured once (a prompt approved for malware) stays valid until Windows Hello is set
+  up again. What it opens is only `device_unlock`, which no file holds in the clear: a program
+  would also need the running app's memory (closed to other programs of the person,
+  `process::protect_memory`) while that run lasts (THREAT_MODEL, "What a Windows Hello answer
+  is worth").
+- Where Windows Hello only verifies the person (the extension's window, every use asking, a
+  fill while the vault is locked, an AI agent's request), the app signs a fresh random
+  challenge (`"vault-v0/windows-hello/presence/" ‖ 32 random bytes`,
+  `DeviceVerifier::verify`) and drops the signature: the answer opens nothing, and the fixed
+  device secret isn't made for it.
 
 ### 3.4 Filling from the browser while the vault is locked
 
-Kept **outside** the vault file, per vault, in `<app dir>/browser-locked-v2-<vault id>.bin`,
-only while the setting is on and the item lock opens with Windows Hello
-(`vault_core::locked_fill`):
+Kept **in the desktop app's memory only**, never on disk, per run of the app, while the setting
+is on and this computer has a Windows Hello key of the vault (`vault_core::locked_fill`,
+`controller/locked_fill.rs`):
 
 ```
-K               = 32 random bytes (the blob's key)
-G, G_pub        = an X25519 key pair (GuardedFillKey) for logins behind the item lock
-device_secret   = the item lock's Windows Hello secret (§3.2: TPM signature after verification)
-KEK_locked      = HKDF-SHA-256(ikm = device_secret, salt = vault_id_hex,
-                               info = "vault-v0/kek/locked-fill")
-key_by_device   = seal(KEK_locked, K, "vault-v0/locked-fill/key/" ‖ vault_id_hex)
-key_by_vault    = seal_local("browser-locked-fill", K)          (vault-key subkey, §6)
-guarded_key_by_device = seal(KEK_locked, G, "vault-v0/locked-fill/guarded-key/" ‖ vault_id_hex)
-guarded_public_by_vault = seal_local("browser-locked-fill-public", G_pub)
-passwords       = seal(K, pad(postcard([(item_id_hex, password)…])),
-                       "vault-v0/locked-fill/passwords/" ‖ vault_id_hex)
-                  (logins outside the item lock only)
-stamp           = SHA-256("vault-v0/item-stamp/" ‖ item_id ‖ revision_le ‖ item record bytes)
-guarded         = [(item_id_hex, stamp, sealed_box(G_pub, P ‖ pad(password)))…]
-                  P = "vault-v0/locked-fill/guarded/" ‖ vault_id_hex ‖ "/" ‖ item_id_hex ‖ "/" ‖ stamp
-                  (logins behind an item lock that encrypts, §3.3; libsodium sealed box as §3.5)
-logins          = DPAPI(postcard([(id, title, username, urls, fillable, stamp)…]))  (current user)
+K, K_guarded = 32 random bytes each, made in this run, kept by the key shield (§ memory:
+               CryptProtectMemory), never written anywhere
+stamp        = SHA-256("vault-v0/item-stamp/" ‖ item_id ‖ revision_le ‖ item record bytes)
+entry        = seal(K or K_guarded, pad(password),
+                    "vault-v0/locked-fill/entry/" ‖ vault_id_hex ‖ "/" ‖ item_id_hex ‖ "/" ‖ stamp)
+               K_guarded for a login the item lock covers, K for the others
+listed       = [(id, title, username, urls, stamp, guarded, entry)…]   (in memory)
 ```
 
-- The locked app opens `key_by_device` or `guarded_key_by_device` only with Windows Hello,
-  once per request, and hands out one password. Nothing typed opens them: a PIN could be
-  guessed offline against a copied file, a TPM-backed signature can't (each try needs the
-  person and the chip's anti-hammering).
-- The vault key opens `K` (to keep `passwords` current without asking), never `G`: a locked
-  login's password is sealed to `G_pub`, so the vault key alone (malware reading an open vault
-  from memory) can't read it from this file either. The item lock keeps its meaning here.
-- A locked login's password is sealed for one version of the login (`stamp`). While the item
-  lock is closed the open app carries an entry over only when the login's stamp is unchanged;
-  a login changed meanwhile (a sync from another device moving it to another website, say)
-  is listed as not fillable until the item lock opens in the app, never filled with the old
-  password on the new website. The locked app checks the entry's stamp against the listed
-  login's before opening it.
-- Saving the item lock makes `K` and `G` anew; turning Windows Hello or the setting off deletes
-  the file. The file of earlier versions (`browser-locked-<vault id>.bin`, whose `key_by_vault`
-  opened every password) is deleted with its backup whenever the index is read or written.
+- Taken from the open vault, asking nothing: when it opens, after each save, when the item
+  lock opens or closes, and when it locks. Dropped when the master password session ends,
+  before Windows sleeps, hibernates or signs out (memory may be written to the hibernation
+  file, as for the vault's keys), when the setting or Windows Hello is turned off, and when the
+  app stops. So it exists only after the vault was opened in this run.
+- The locked app hands out one password per Windows Hello answer, within the master password
+  session and 10 an hour. Windows Hello is asked as the person's presence (a fresh challenge,
+  §3.1), only for a request a password would be given for
+  (`vault_browser::locked::wants_password`: a fill on the login's own origin, a password shown
+  or copied in the extension's window). Nothing typed in the browser opens anything here.
+- A login behind the item lock is handed out only when the key the person passed Windows Hello
+  with is one the item lock itself takes on this computer: its own key (§3.2) for a PIN or
+  password, the quick unlock key for the master password. Never with less than the open vault
+  asks; without such a key it is listed as waiting for the app.
+- A login behind a closed item lock that encrypts can't be read by the open app: its entry
+  taken earlier in the run is kept only while the login's stamp is unchanged; a login changed
+  meanwhile (a sync from another device moving it to another website, say) is not fillable
+  until the item lock opens here again, never filled with the old password on the new website.
+- What is kept out of the browser, or kept to one browser (§3.9), archived, in the trash or a
+  template, is never taken.
+- Before this, the passwords were kept in a file (`browser-locked-v2-<vault id>.bin`, and
+  `browser-locked-<vault id>.bin` before it) under a key wrapped by the device secret of §3.1:
+  one Windows Hello answer caught for another program opened it for good. The app deletes both,
+  with their backups, whenever the vault opens.
 - The extension's connection key is kept a second time, DPAPI-protected
   (`browser-pairing-<vault id>.dpapi`), so the locked app can check requests.
 
@@ -415,27 +444,48 @@ an unlock while the browser extension setting is on (`vault_core::drop_box`):
 
 ```
 sk, pk      = X25519 key pair (sk = 32 random bytes)
+T           = 32 random bytes                                     (the tag key)
 sealed_key  = seal_local("browser-drop-box", sk)                 (vault-key subkey, §6)
-entry       = crypto_box_seal(pk, vault_id_hex ‖ pad(postcard(url, title, username, password)))
-file        = postcard(pk, sealed_key, [entry…])
+sealed_tag  = seal_local("browser-drop-box/tag", T)
+entry       = crypto_box_seal(pk, vault_id_hex ‖ pad(postcard(url, title, username, password,
+                                                               saved_at)))
+tag         = HMAC-SHA-256(T, "vault-v0/browser-drop-box/entry/" ‖ vault_id_hex ‖ "/" ‖ entry)
+file        = "VDROP" 00 02 00 ‖ postcard(pk, sealed_key, sealed_tag, [(entry, Some(tag))…])
 ```
 
-- The locked app appends an entry for each login saved from the browser, with `pk` alone: it
-  asks for nothing and cannot read back what it wrote. At most 200 entries wait.
+- At an unlock the desktop app opens `sk` and `T` and keeps `pk` (from `sk`, not the file)
+  and `T` (under the key shield) in memory for the rest of its run. The locked app appends an
+  entry for each login saved from the browser, sealed to that `pk` and tagged with that `T`:
+  it asks for nothing and cannot read back what it wrote. Without an unlock in this run it
+  keeps nothing (the browser hears "locked"). At most 200 entries wait. `saved_at` is the Unix
+  time of the save.
+- Earlier versions wrote `postcard(pk, sealed_key, [entry…])` with entries of four fields and no
+  tag. Such a file is read, its entries taken as untagged, and written in the new layout with
+  a new `T` at the next unlock.
 - The phone does the same for logins Android's autofill saves while the vault is locked, in
   `autofill-drop-<vault id>.json` next to the vault (JSON instead of postcard, same keys and
   sealing). An app's entry also carries the app's earlier signers and, when the website its
   fields named listed the app at the save (Digital Asset Links), that site: after the unlock,
   once the site's list says so again, the app's login is offered that site's login
   (MOBILE.md). An entry without them is read as before.
-- At the next unlock the app opens `sealed_key`, then each entry (checking the vault id
-  prefix), adds the logins that aren't there yet as items (§3.2 for the item lock) and empties
-  the list. A key that doesn't open (another vault, damage) replaces the file.
+- At the next unlock the app opens `sealed_key` and `sealed_tag`, then each entry (checking
+  the vault id prefix). An entry whose tag verifies (constant-time) is the app's: taken in
+  `saved_at` order, it adds a login, or gives the login for its site and username its password
+  (the old one to the history; §3.2 for the item lock) only when `saved_at` is after that
+  login's password was set, so an older entry put back changes nothing. Any other entry (no
+  tag, a wrong one, no `T`) never changes a login: it is added as a login of its own unless the
+  vault has that very login, and dropped when it doesn't open. Then the list is emptied (the
+  app's entries waiting for the item lock stay). A key that doesn't open (another vault,
+  damage) replaces the file. Entries without the right tag in a file that has `sealed_tag`,
+  a `pk` in the file that isn't `sk`'s, a `sealed_tag` or `sealed_key` that doesn't open: each
+  is someone else's writing, said in the security log (`DROP_FOREIGN`, §3.11) and to the
+  person (an earlier version's untagged entries are not).
 - A renewed vault key (§3.8) seals `sealed_key` again; `sk` and `pk` stay, so the entries
   waiting still open.
-- `pk` is not authenticated while locked: nothing secret is available then. A program running
-  as the user could swap it and read later entries; it would already see those passwords
-  where they are typed (THREAT_MODEL.md).
+- A program running as the user can write the file, but without `T` (sealed with the vault
+  key, and in the app's memory closed to other programs) its entries change no login, and a
+  `pk` it puts in the file is never sealed to. It can still delete the file. The phone's
+  file has no tag yet: Android keeps other apps out of the app's own storage.
 
 ### 3.6 Recovery parts (format v8)
 
@@ -592,15 +642,17 @@ records the ones it stopped using only when it renews or takes a renewed key.
 
 **Device-local data.** What a device sealed outside the file with `seal_local` under the former
 key (§6: the generator's history, the extension's connection key, the website icon cache, the
-leak watch, the drop box's `sealed_key`, the locked-fill index's `key_by_vault` and
-`guarded_public_by_vault`) is opened once with the former key (`FormerKey::open_local`, the
+leak watch, the drop box's `sealed_key`, the item lock's Windows Hello file `at_rest` of §3.2)
+is opened once with the former key (`FormerKey::open_local`, the
 same `subkey("local/" ‖ purpose)` and AAD) and sealed again under `vault_key'`
 (`Vault::reseal_local`). A file's `.bak`, still under the former key, is deleted. The date of
 the last password unlock is written anew. Then the former key is dropped and wiped
 (`FormerKey` zeroizes on drop). Device unlocks (§3.1, §3.1.1) can't be sealed again without the
 person: they are deleted. The `vault` command seals the desktop app's whole-file ones again
-too, and refuses to renew or take a key while the app keeps a drop box or a locked-fill index
-for the vault (files only the app reads): those are renewed from the app.
+too (the item lock's Windows Hello file among them), deletes what earlier versions kept for
+filling while locked, and refuses to renew or take a key while the app keeps a drop box for
+the vault (a file only the app reads): that is renewed from the app. What is filled while
+locked lives in the app's memory under keys of its own run (§3.4), not under the vault key.
 
 **Writing it.** The renewed file is written only over the bytes read before (AGENTS.md §4.1,
 rule 7), and kept only together with `secret_key'` in the OS credential store. When storing the
@@ -637,7 +689,9 @@ the extension (`crates/browser/src/pairing.rs`, `apps/extension/link.js`):
    for a version of `MIN_EXTENSION_VERSION` or later (`crates/browser/src/protocol.rs`), and
    answers anything else plain `{"type":"error","code":"outdated_extension","minimum":…}`.
 2. The app makes an ephemeral key pair and answers its public key `A`.
-3. The extension sends `E`; the app refuses it unless it matches `commit`.
+3. The extension sends `E`. The app accepts it only if it matches `commit`. If the offer
+   includes `browser_names: true`, the extension may also send a browser label in `pair_key`.
+   The label is displayed for the person comparing the code and identifies no principal.
 4. Both compute
    ```
    K    = HKDF-SHA-256(ikm = ECDH(E, A) x-coordinate, salt = E ‖ A, info = "vault-browser/pairing")
@@ -691,17 +745,26 @@ and nothing is derived from it. A folder kept to one browser (format v11,
 `FolderBrowser::Only`) stores it in the vault, so only the extension holding that `K` reaches
 the folder's items; a pairing made again has another id.
 
-The app keeps `K` sealed with the vault (`subkey("local/browser-pairing")`, §6) and a copy under
-DPAPI for filling while locked (§3.4); the extension keeps it as a non-extractable WebCrypto
-key. That key object is still written to the browser's profile, so a program that copies the
-profile takes it (THREAT_MODEL.md).
+The app keeps up to 16 connection keys for each vault on this computer. The list is sealed
+with the vault (`subkey("local/browser-pairing")`, §6), with a DPAPI copy for requests while
+locked (§3.4). The list starts with `VBP1` and the 32 ASCII hex digits of the vault ID, then
+one record per connection containing a one-byte browser label and the 32-byte `K`. A legacy
+32-byte key can still be read and keeps its pairing ID. When a connection is revoked, the
+app removes the locked copy before saving the new list and then rebuilds the copy.
+
+The app opens sealed requests only with keys belonging to the active vault. An authenticated
+`status` gives its `vault_id`. Plain status reveals only whether the vault is locked. The
+extension keeps one confirmed non-extractable WebCrypto key per vault ID and a separate key
+waiting for approval. IndexedDB persists those objects in the extension's origin. WebCrypto
+refuses to export the key bytes. Protection of the serialized object on disk depends on the
+browser. The desktop's locked copy uses DPAPI in the signed-in user's context. [Threat model](../THREAT_MODEL.md)
 
 ### 3.10 The emergency kit's PDF files (not part of the vault file)
 
-Every PDF the app makes of a kit that holds keys is protected by a password: the kit printed
-from the app (a temporary PDF the viewer opens, wiped when the vault locks), "Save as PDF"
-(the Secret Key's page), "Save each part apart" (a PDF for each recovery part) and
-`vault kit --pdf`. The PDF is for printing and may sit on the computer for a while; the
+The app protects PDF files that hold kit keys with a password: "Save as PDF"
+(the Secret Key's page), the separate recovery-part PDFs, `vault kit --pdf`, and the temporary
+file used by the external viewer fallback. Windows printing renders the PDF in memory and
+sends the page images to the Windows print queue. A saved PDF may sit on the computer for a while; the
 password means that a copy of it (taken by malware, synced by a folder, left in Downloads),
 or the file opened by someone while the person is away from the computer, shows nothing. The
 paper is the kit: the password is not printed on it, and it is not meant for recovering. A
@@ -1109,7 +1172,7 @@ public key = base64("Ed" ‖ key id ‖ Ed25519 public key)          (the second
 The trusted comment is exactly `vault-release v<version>`. A manifest is taken only when:
 `manifest.json` is at most 16 KiB and the signature 1 KiB; the signature's key id is one of the
 keys the apps carry (`RELEASE_KEYS`: a primary and a backup; while one pair hands over to the
-next, both pairs, as in 0.6.2, docs/CODE_SIGNING.md) and both Ed25519 signatures
+next, both pairs, as in 0.7.0, docs/CODE_SIGNING.md) and both Ed25519 signatures
 verify under it (`minisign-verify`, which refuses an `s` not below the group order and the
 identity point; signatures made the old way, without the prehash, are refused); the manifest
 then reads strictly (schema 1, project `vault`, a version of three numbers, lowercase hex
@@ -1127,7 +1190,7 @@ environment, never its command line. The release workflow signs with the primary
 gets the sealed key and its password only after the maintainer's approval, and checks the
 signature against `RELEASE_KEYS` with the apps' own code before anything is published.
 
-The APK itself is signed with the app's Android key (APK Signature Scheme v2 and v3; from 0.6.3
+The APK itself is signed with the app's Android key (APK Signature Scheme v2 and v3; from 0.7.1
 on, scheme v3 alone with a proof-of-rotation lineage from the first key to the second, the
 first without the rollback capability). Before handing an update to Android's installer the
 phone requires the package to be this app and newer, and its signers to be the installed app's

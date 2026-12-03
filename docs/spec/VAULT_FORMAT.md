@@ -1,6 +1,6 @@
-# Vault File Format — v14
+# Vault File Format — v18
 
-> Status: **draft v14**, not stable. v0–v13 files are still read and upgraded to v14 on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
+> Status: **draft v18**, not stable. v0–v17 files are still read and upgraded on the next save. Cryptographic operations are defined in [CRYPTO.md](CRYPTO.md).
 > Structures are serialized with [postcard](https://postcard.jamesmunns.com/wire-format) 1.x
 > (stable wire format). Integers in the file envelope are little-endian.
 
@@ -9,7 +9,7 @@
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 8 | magic `"PMVAULT\0"` |
-| 8 | 2 | `format_version` (u16) = `12` (`0`–`11` are read and upgraded) |
+| 8 | 2 | `format_version` (u16) = `18` (`0`–`17` are read and upgraded) |
 | 10 | 4 | `header_len` (u32) |
 | 14 | `header_len` | `header` (postcard `VaultHeader`) |
 | … | 4 | `body_len` (u32) |
@@ -79,6 +79,35 @@ struct VaultBody {
     settings: VaultSettings, // v2; absent before
     guard: ItemGuard,        // v5; absent before
     sync: SyncState,         // v7; absent before (defaults: never synced)
+    website_icons: Vec<WebsiteIcon>, // v15; absent before
+    field_clocks: Vec<([u8; 16], FieldClocks)>, // v16; absent before, ordered by item ID
+    lock_every_item: bool,                   // v18; false in older files
+    display: Vec<([u8; 16], DisplayHints)>,   // v18; ordered by item ID
+}
+
+struct DisplayHints {
+    record: [u8; 32],          // SHA-256 of the encrypted item record's data
+    period: Option<u64>,       // seconds for a time-based code; None for HOTP or missing
+    password_length: u32,      // Unicode characters, capped at 1,048,576
+    field_lengths: Vec<u32>,   // by custom-field position, with the same cap
+}
+
+struct WebsiteIcon {
+    key: [u8; 32],          // SHA-256 of the platform's UTF-8 icon cache key
+    fetched_at: i64,       // Unix seconds recorded when entering the sealed table
+    png: Vec<u8>,         // 64 × 64 RGBA or 32 × 32 RGBA PNG, up to 8 KiB
+}
+
+struct FieldClocks {
+    schema: FieldStamp,
+    stamps: [FieldStamp; 21],
+    folded: bool,
+}
+
+struct FieldStamp {
+    revision: u64,
+    at: i64,            // Unix seconds of the edit
+    edit: [u8; 8],      // encrypted record digest, or zero for an untracked record
 }
 
 struct SyncState {           // what merging copies from several devices needs (SYNC.md)
@@ -211,6 +240,10 @@ struct ItemData {
     no_browser: bool,                      // v11: the browser extension never gets it
     versions: Vec<ItemVersion>,            // v11: earlier versions, oldest first, at most
                                            //      `history_limit`; empty while sealed
+    critical: bool,                        // v17: excluded from the browser and agents,
+                                           //      also when the no_browser bit is set;
+                                           //      last, so a v11–v16 item
+                                           //      never reads as this layout
 }
 
 struct ItemVersion {         // v11: the item as it was before a change
@@ -278,7 +311,7 @@ A v0 file has no `folders` in the body and its items end after `updated_at`; a v
 items after `password_changed_at`; a v3 file's folders end after `color`; v3 and v4 items end
 after `icon_url`. When an older file is opened, every item is decrypted with its old layout and
 re-encrypted with the current layout in memory (same ids and revisions, new item keys); the next
-save writes a v14 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
+save writes a v18 file. v5 items end after `reprompt`; a v0–v5 header holds a bare `KdfParams`.
 A v0–v6 body has no `sync`; it is read as never synced (no writer, no tombstones, revisions
 at 0). The item layout is unchanged in v7. A v0–v7 header ends after `slots` (no `parts`); the
 body and items are unchanged in v8. Such a vault keeps its Recovery Key until a new emergency
@@ -299,6 +332,51 @@ listed by title); nothing else changes in v13. v14 changes no layout: it adds a 
 not read. So a v13 file is read as it is, and the first save writes v14; from then on apps of
 0.6.0 or older refuse the file as one from the future, and their devices stop syncing that
 vault until they update (SYNC.md: a copy they cannot open is never merged).
+
+**Website icons (v15).** The table follows the v14 body fields and is covered by the body's
+authenticated encryption. It holds up to 256 entries, each with 1 to 8192 bytes of PNG data,
+sorted by strictly increasing `key`. Readers check the table's order, uniqueness and bounds.
+The apps also check PNG dimensions and decoding limits before displaying an icon. An older
+body opens with an empty table. The item, folder, header and settings layouts are unchanged.
+Devices using an older format need to upgrade before they can sync v15 copies.
+
+**Field clocks (v16).** The table adds metadata to the encrypted body. The per-item
+encryption, header, and history formats stay the same. Rows are optional, unique, and ordered
+by item ID. Unknown IDs and stamps with a revision greater than their item record are
+malformed.
+
+The 21 stamps are for title, username, password with its change date, URLs, notes, TOTP,
+favourite, custom fields, creation date, folder, recovery codes, icon URL, item lock flag,
+attachments, passkeys, tags, expiry, trash, archive, template and browser exclusion (with the
+critical mark from v17), in that order. The schema stamp records a change of item type. The `folded` flag marks a current
+record assembled by sync, so forwarding it cannot add that combination to history as a new
+edit. A missing row uses the record revision and change time for all its fields. Opening a
+v15 file starts with an empty table. All devices in a sync group need v16 support and must
+save their upgraded copies before they can exchange them. [Sync rules](SYNC.md#43-two-devices-changed-the-same-item)
+
+**Whole-item lock (v18).** The v17 body is followed by a postcard boolean,
+`lock_every_item`, then a sorted vector of (item ID, display hints). Each hint holds
+the SHA-256 digest of the encrypted record data, an optional TOTP period, the password
+length and a vector of custom-field lengths in Unicode characters (u32). Only a hint
+matching the exact record is used. The digits, setup key and field values remain sealed. Older files open with it off. This is a vault setting and syncs
+with the other settings. Item records and sealed secrets retain their v17 layout.
+When enabled, the item guard covers every item. The desktop presents only its title
+before verification. The existing item guard's `all_items` setting covers secrets
+in every item independently. A per-item `reprompt` requests a whole-item lock.
+Devices must understand v18 before syncing newly saved vaults.
+
+**Critical (v17).** Items gain `critical`, the last field of `ItemData` (an `ItemVersion`'s
+item too). v11–v16 items end after `versions` and are re-encrypted in the v17 layout on open,
+not critical; their versions are upgraded with them. Sealed secrets stay sealed as they are:
+a v11–v16 `ItemSecrets` holds its versions in the v11 item layout and is read as such when
+the guard opens (with no versions the two layouts are the same bytes; with versions the v11
+one never decodes as v17, each version lacking its last field). The body is v16's: the
+browser exclusion's stamp (the 21st) covers `no_browser` and `critical` together, so the
+field clocks keep their layout. The browser and agent exclusion is the union of the existing
+`no_browser` and `critical` bits and the built-in bank rule. Either older bit excludes
+the item while open and while locked. The editor writes both bits for an explicit
+choice, which older readers also recognize as browser exclusion. Bank accounts and
+logins for a listed bank are always excluded.
 
 **Bank accounts (v14).** A `BankAccount` item keeps its details as custom fields with fixed
 names (`vault_core::bank`). The holder is in `username` and the online banking password
@@ -353,8 +431,8 @@ and every secret left empty (`ItemData::from_template`).
 and listed on Password health when it is past or within 30 days.
 
 **Kept out of the browser (v11).** An item with `no_browser`, or in a folder whose `browser` is
-`Never`, is never named or sent to the extension (`vault_browser::service`, the locked-fill
-file). A folder with `Only(id)` reaches only the extension paired with that id; another
+`Never`, is never named or sent to the extension (`vault_browser::service`, what the app keeps
+for filling while locked). A folder with `Only(id)` reaches only the extension paired with that id; another
 pairing, on this computer or another, doesn't get its items (THREAT_MODEL §3, S18; the
 pairing id is CRYPTO.md §3.9).
 

@@ -15,18 +15,19 @@ password's review, the export's floor), `syncing.rs` (sync on
 the phone, updates from the server), `settings.rs` (vaults on the phone, fingerprint unlock,
 import, "Check this password"), `filling.rs` (autofill and quick-unlock account labels kept in memory),
 `attachments.rs` (files and SSH keys), `preview.rs` (previews of attached pictures, text and
-PDFs), `icons.rs` (verified Android app icons, website icons from the sealed local cache, and the preset
+PDFs), `icons.rs` (verified Android app icons, website icons from the sealed vault and local cache, and the preset
 `glyph:` icons), `each_use.rs` (every use of a
 secret asks the phone's check first: a fingerprint, a face or the screen lock, else the item
-lock's PIN; an SSH private key asks every time), `sections.rs` (the item page's details,
+lock's PIN; an SSH private key asks every time, and protected detail visits and setup-key access require a fresh check; on an item whose secrets wait for the item lock, the eye or copy asks the lock first: the fingerprint's copy of its key, else its PIN or password), `sections.rs` (the item page's details,
 an identity's and an SSH key's sections, the setup key and its live code, the CEP look-up, a
 code linked to a login), `extra_fields.rs` (the editor's extra fields: added, renamed,
 hidden, removed; a hidden one typed in the secure field), `folders.rs`, `health.rs`
-(password health), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
+(password health and the unsaved-password check), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
 for other apps from the open vault), `security.rs` (the security log on the phone). `prefs.rs` is the
-phone's own settings file, `bio.rs` a vault's fingerprint unlock file, `autofill.rs` which
-logins belong to the app or site asking (and the drop box for logins saved while locked,
-the one-time code offered to a code's field), `asset_links.rs` whether a site lists an app for
+phone's own settings file, `bio.rs` a vault's fingerprint unlock file and the item lock's fingerprint copy (`item-lock-<vault id>.json`, its own hardware key; Settings → Security → Item lock, saved by `settings.rs`), `autofill.rs` which
+logins belong to the app or site asking, including signed app addresses from password exports.
+It also handles logins saved while locked and the one-time code offered to a code's field.
+`asset_links.rs` checks whether a site lists an app for
 its sign-ins (Digital Asset Links, kept a day or an hour),
 `passkeys.rs` which passkeys answer a browser's page or an app through Android's Credential
 Manager and what they answer, and

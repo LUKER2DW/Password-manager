@@ -19,3 +19,8 @@ swapped in, exit code 75 for the service manager; never inside a container).
 Released as binaries and as an image on ghcr.io (`release.Dockerfile`). Tests:
 `cargo test -p vault-server` runs a real server with two devices. Setup:
 [docs/SERVER.md](../../docs/SERVER.md); Docker files next to the code.
+
+`apps/server/update-release.py` applies verified Docker releases from the host. It uses the
+signed release manifest, the image's build attestation and the packaged server's digest.
+The systemd timer is opt-in and schedules the same checker for Compose or a managed
+Sentinela service.

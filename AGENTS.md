@@ -32,6 +32,7 @@ app (the server); a crate never depends on an app.
 ```
 apps/
   cli/             vault-cli: the `vault` command-line client
+  mcp/             vault-mcp: the MCP server add-on AI agents use (no vault code, own program)
   desktop/         vault-desktop: the Slint desktop app (ui/ is vault-desktop-ui)
   mobile/          vault-mobile: the phone app's screens and controller (Android first)
   mobile-android/  vault-mobile-android: the phone app as an APK (cargo + Gradle, Java activity)
@@ -76,7 +77,7 @@ imports it; none in `apps/extension`, whose files all ship); other agents open i
 | `crates/core`: keys, bytes on disk, items, vault, merge, TOTP, passkeys (with `docs/spec/`) | [core.md](docs/agents/core.md) |
 | `crates/platform`: OS integration, credential store, TPM, sync targets, updates; per-device settings (`device.rs`) | [platform.md](docs/agents/platform.md) |
 | `crates/import`: importers and exports, a new source or format | [import.md](docs/agents/import.md) |
-| `apps/cli`: the `vault` command, its agent, the TUI | [cli.md](docs/agents/cli.md) |
+| `apps/cli`: the `vault` command, its agent, the TUI; `apps/mcp`: the MCP server add-on | [cli.md](docs/agents/cli.md) |
 | `crates/browser`, `apps/extension` (and the extension's own rules) | [browser-extension.md](docs/agents/browser-extension.md) |
 | `apps/desktop`: a screen (`ui/*.slint`, then its handler in `controller.rs` / `controller/features.rs`), a message (`ui/model.slint`, `Messages`), a new item field, page or icon | [desktop.md](docs/agents/desktop.md) |
 | `apps/mobile`, `apps/mobile-android`, `apps/mobile-web` | [mobile.md](docs/agents/mobile.md) |
@@ -112,8 +113,8 @@ cargo clippy -p vault-mobile-web --target wasm32-unknown-unknown --locked -- -D 
 ```
 
 All four must pass before a commit; clippy runs with `-D warnings`. `cargo deny check
-advisories` must pass too: a dependency with a known vulnerability is updated (or replaced), not
-ignored. `tools/ci-local.ps1` runs what CI (`ci.yml`, `security.yml`) runs that a push could
+advisories licenses` must pass too: a dependency with a known vulnerability is updated (or
+replaced), not ignored, and one under a licence `deny.toml` doesn't allow is not taken. `tools/ci-local.ps1` runs what CI (`ci.yml`, `security.yml`) runs that a push could
 break; `-Tests` adds the tests, `-Linux` the Linux jobs in Docker. A key or password a test
 needs is made for it and kept in a test path that `.gitleaks.toml` and
 `.github/secret_scanning.yml` allow (`tests/`, `tests.rs`, `crates/core/testdata/`). Scanner
@@ -179,8 +180,9 @@ The extension's tests, fuzzing, and the APK and browser builds: [testing.md](doc
 9. **Fail closed.** Unknown format versions, KDF parameters outside the floor/ceiling, duplicate
    ids, and any AEAD failure are errors, never fallbacks.
 10. **The browser extension** holds no secrets and keeps its own rules (UI in pages only as its
-    own frame, nothing in pages while an agent drives the browser, no new permission without a
-    threat-model note, passwords made and decided on by the app):
+    own frame, nothing in pages while an agent drives the browser, an agent's sign-ins only as
+    the person approved them in the app and never a secret back to the agent, no new
+    permission without a threat-model note, passwords made and decided on by the app):
     [browser-extension.md](docs/agents/browser-extension.md).
 
 ### 4.2 Project rules

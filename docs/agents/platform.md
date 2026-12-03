@@ -17,14 +17,17 @@ every block it frees (`wiping_alloc.rs`),
 the leak check and the leak watch's sealed memory (`leak_check.rs`), a Brazilian address
 found from its CEP on a click (`postal_code.rs`, ViaCEP), a website's Digital Asset Links file fetched for the phone (`asset_links.rs`), a site's certificate checked against Windows'
 trust store before the extension fills there (`site_check.rs`),
-Windows Hello quick unlock (`quick_unlock.rs`), the master password typed away from the
+Windows Hello quick unlock (`quick_unlock.rs`; its files sealed at rest with the vault key, so
+Windows Hello opens a vault only after the master password did in the same run; `verify` for a
+presence check with a fresh challenge; the master password session's end, `session_ends`,
+from the sealed date of the last master password unlock), the master password typed away from the
 normal desktop (`secure_desktop.rs`: Windows' own secure screen where its policy puts the
 credential prompt there, `secure_desktop/credential_prompt.rs`, else a desktop of the app's
 own closed to other programs, `secure_desktop/own_desktop.rs`), RSA SSH keys made by Windows'
 CNG (`ssh_keys.rs`), the security log of each vault on this device
 (`security_log.rs`, sealed to a key only the open vault reads), DPAPI (`dpapi.rs`), keyfiles on disk
 (`keyfile.rs`), the person's language (`locale.rs`), installed browsers and the default one (`browsers.rs`), the
-extension's local pipe and host registration (`browser_link.rs`), the SSH agent's protocol and
+extension's local pipe and host registration (`browser_link.rs`; also the AI agents' pipe, whose caller and the program that started it are named, `serve_one_from_client`), the SSH agent's protocol and
 pipe (`ssh_agent.rs`), auto-type into the window behind the app (`autotype.rs`, `SendInput`
 behind a `Desktop` trait), a hardware key asked through `webauthn.dll` behind a trait with a
 stand-in (`hardware_key.rs`; designed, only the API version read so far), the extension's own folder
@@ -33,8 +36,11 @@ files come from: a GitHub release's zip read strictly, a folder of the person's,
 built into the app (`extension_source.rs`), the
 emergency kit PDF
 (`kit_pdf.rs`, with a QR code for each key; a kit saved as a file is encrypted by the PDF's own
-AES-256 password protection, `kit_pdf/protect.rs`), a recovery part hidden in a picture (`part_picture.rs`), opt-in website icons
-fetched directly from each site with a sealed cache (`website_icons.rs`: asked as a browser
+AES-256 password protection, `kit_pdf/protect.rs`; `kit_print.rs` renders the kit with Windows'
+PDF renderer in memory and sends it to the chosen printer), a recovery part hidden in a picture
+(`part_picture.rs`), opt-in website icons
+fetched directly from each site and compressed for the sealed vault, with a sealed local
+fallback (`website_icons.rs`: asked as a browser
 asks and again plainly, `website_icons/client.rs`; the page and manifest read in `page.rs`,
 pictures in `picture.rs`, Simple Icons' bundled marks for sites that give none in `marks.rs`
 and `data/brand-marks.txt`; measured by hand with `examples/icon_survey.rs`), the `.vault` file
@@ -48,11 +54,16 @@ secure wiping (`files.rs`), app paths (`paths.rs`), the apps' updates from GitHu
 (`updates.rs`: the release list, taken only with its manifest signed, and the phone's package
 and the extension's zip checked against that manifest; `self_update.rs`: the desktop app's
 program downloaded, checked against that manifest and swapped in place of the running one,
-undone if that fails; `os_notice.rs`: a notification of Windows' own, counts only), how this copy runs
-(`install_mode.rs`: installed, portable with its `data\` folder and a folder per computer, or loose),
+undone if that fails; `os_notice.rs`: Windows notifications for leaks and updates, and a browser-use banner with a local icon in `os_notice/browser.rs`), how this copy runs
+(`install_mode.rs`: installed, portable with its `data\` folder and a folder per computer, or loose;
+the add-ons the installer recorded or that lie next to the app, and the MCP server and the app
+recognising each other by their folder), whose Authenticode signature a program carries and
+whether a peer is signed as this program is (`signature.rs`, no network),
 what the app and the update service say (`update_service.rs`: fixed commands over a pipe owned by
 SYSTEM, the machine-wide choices, the protected download folder), sync targets and one sync
 round (`sync.rs`: the folder target, fetch, merge, this device joining the vault;
 `sync/server.rs` the sync server client, `sync/webdav.rs` WebDAV, `sync/http.rs` which
 addresses are allowed). The server key and the WebDAV password live in the credential store
 (`secret_store.rs`), the place in device state (`SyncTo`).
+
+For an installed Windows copy, `paths::new_vault_directory` honors the per-user Documents/Vaults installer preference. Device state stays in the app directory.

@@ -7,7 +7,8 @@ and in docs/PRIVACY.md (what each app sends).
 
 5. **No network in `core`.** Network use anywhere is opt-in and per action: website icons
    (setting, off by default), the leak check (button; k-anonymous, 5 hex chars of SHA-1,
-   padded) and the leak watch (the same check once a day; setting, off by default), an icon
+   padded, for saved logins or a password typed into Password health) and the leak watch
+   (the same check once a day; setting, off by default), an icon
    site or picture link chosen for an item or folder, a Brazilian CEP looked up on a click
    (`vault_platform::postal_code`, the eight digits only), a website's Digital Asset Links
    file when an app on the phone asks to fill a login or use a passkey for that site (one
@@ -27,7 +28,10 @@ and in docs/PRIVACY.md (what each app sends).
    signed manifest lists (`vault_platform::extension_source`). Every updater fails closed: a
    release counts only with its manifest signed by one of `RELEASE_KEYS`
    (`vault_sync_wire::releases`), and a sync server following
-   the releases (`--app-updates`, its owner's choice; `apps/server/src/updates.rs`). Nothing is sent to a
+   the releases (`--app-updates`, its owner's choice; `apps/server/src/updates.rs`).
+   The optional Docker host timer reads the public release manifest and image attestations
+   from GitHub and pulls the verified image from GHCR (`apps/server/update-release.py`).
+   Nothing is sent to a
    third-party service for icons. Links handed to the OS to open are `http(s)` only
    (`vault_platform::browsers::web_link`). The browser extension's link is local only (a
    named pipe), off by default.

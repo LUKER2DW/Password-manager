@@ -270,8 +270,7 @@ has that key can make updates, so it never goes near the server.
 - **Updates of the server, in Docker:** `docker compose -f apps/server/compose.yaml pull`,
   then `docker compose -f apps/server/compose.yaml up -d` (or, building from source:
   `git pull`, then `up -d --build`). With `--app-updates` the log says when a newer one is
-  out. A container never swaps its own program: a tool that pulls new images (Watchtower,
-  for one) keeps it current by itself.
+  out. An operator can opt in to the host-side timer described below.
 - **Updates of the server, as a program** (the Linux or Windows program of a release, run by
   systemd or as a Windows service): `vault-server update` takes the newest release's program
   for this platform now; `serve --self-update` (`VAULT_SERVER_SELF_UPDATE=true`) does it by
@@ -281,6 +280,39 @@ has that key can make updates, so it never goes near the server.
   one's place (kept beside it as `vault-server.old`). Under `--self-update` the server then
   stops with exit code 75, so the service manager starts the new one: with systemd, give the
   unit `Restart=always`. A program of your own build is replaced by the release's.
+
+### Scheduled Docker updates
+
+Use `apps/server/update-release.py` for an existing running instance of the release image.
+It checks the stable GitHub release, verifies its signed manifest with Minisign, and verifies
+the OCI image index with GitHub's build attestation. It pulls by digest and compares the
+program in the image with the signed binary's size and SHA-256 before starting it. It reuses
+the installed Compose configuration and data mount. A failed deploy or health check triggers
+an attempt to redeploy the former image. The same healthy version does not restart.
+
+The included units expect Python 3, Docker Compose, Minisign and a GitHub CLI with
+`gh attestation verify --bundle`. The public release attestations require no login. Install
+the script as `/usr/local/libexec/vault-server-update.py` and the `.service` and `.timer`
+under `/etc/systemd/system`. The units also search
+`/usr/local/libexec/vault-update-bin` for the verifier programs. Create
+`/etc/vault-server-update.conf` with these settings for a regular Compose instance using
+`/opt/vault-server/compose.yaml`.
+
+```ini
+VAULT_UPDATE_MODE=compose
+VAULT_UPDATE_PORT=8750
+```
+
+For a managed Sentinela service, select `VAULT_UPDATE_MODE=sentinela` and its assigned
+loopback port. Install Sentinela's `deploy-service-image.py` as
+`/usr/local/libexec/deploy-service-image.py`. It expects one image-only service, already
+pinned by digest, in the protected project's `compose.yaml` written as JSON.
+
+After setting up the unit, run `sudo systemctl daemon-reload` and
+`sudo systemctl start vault-server-update.service` to apply or verify the current release.
+Enable the daily timer with `sudo systemctl enable --now vault-server-update.timer`.
+Check the last result with `journalctl -u vault-server-update.service` and the next
+run with `systemctl list-timers vault-server-update.timer`.
 
 ## Limits it enforces
 

@@ -6,7 +6,73 @@ never use the apps with real passwords yet.
 
 ## [Unreleased]
 
+### Added
+- **AI agents can sign in for you without seeing a password.** An agent that drives your
+  browser (Claude Code with Claude in Chrome, Codex) asks the app through `vault-mcp.exe`, the
+  new MCP server: a program of its own with no vault code in it, installed only when you
+  choose it, and answered by the app only from the app's own folder. You connect it once with the code it shows and your
+  master password; then each sign-in is shown in the app with the site and its logins, you
+  pick one and approve with Windows Hello, and the browser extension fills the page, sends
+  the form and clears what it filled. The agent only hears how it went, and whether the vault
+  has a login for a site. Off by default: Settings → Security → AI agents, and "An AI agent or
+  a program is using this browser" in the extension. `vault-mcp --install-skill` gives the
+  agent its instructions. Connections last up to 15 minutes. The Security log records agent
+  activity, and separate master-password confirmations can allow automatic fills or saves
+  until the vault locks or the connection ends. `vault_review_save` uses the extension's
+  existing Save or Update offer.
+- **Let an AI agent change your weak passwords.** On Password health, with an agent
+  connected, "Let … change these" picks the leaked, weak and reused logins (never one behind
+  the item lock); you allow the list for 1 to 8 hours with your master password. The agent
+  signs in to those sites and changes their passwords without asking each time: the app makes
+  each new password and **saves it in the login as pending before it is typed**, so an
+  interrupted run never loses one, and the login keeps its password until the agent says the
+  site took the new one (the old one stays in its history). Stop it any time on Password
+  health. The agent sees only each login's id, site and progress.
+
+- **Choose the add-ons when you install.** The installer's Add-ons page offers the browser
+  extension's link (on), the `vault` command (on) and the MCP server for AI agents (off); run
+  it again to add or remove one. An add-on left out stays off in the app, which says how to
+  add it.
+- **The item lock on the phone, as on the computer.** Settings → Security → Item lock chooses
+  the check (master password, PIN or another password), "Lock every secret", "Lock every item"
+  and a new PIN, saved with your master password. A login behind the lock now shows on its
+  page with its password and code masked; the eye or the copy asks first, with your
+  fingerprint where "Open locked items with the fingerprint too" is on (a copy of the lock's
+  key that only the phone's secure hardware releases), else the PIN. Only "Lock this item",
+  "Lock every item" and bank items still show just the lock's card.
+- **Phone: Password health checks every password on a tap.** "Check" looks all saved
+  passwords up in the breach service now (beside "Check a password"), even with the daily
+  watch off.
+- **Phone: the vault says when it is about to lock by itself.** The last 30 seconds count
+  down at the bottom of the screen, and the unlock screen says after how many minutes
+  without use it locked.
+
 ### Security
+- **The master password session.** Windows Hello now stands in for your master password for
+  a few hours after you type it (12 by default, 1 to 24, Settings → Security), instead of
+  days. When the session ends the vault locks, an AI agent is disconnected, and Windows Hello
+  and filling while locked wait for the master password. Filling while the vault is locked
+  also stops after 10 passwords or codes in an hour, and after the app restarts until you
+  open the vault once.
+- **Windows Hello can no longer become a second way into the vault.** Its answer is the same
+  every time, so a program that got one Windows Hello prompt approved could keep it and, with
+  the files on your disk, open the vault without the master password or the Secret Key. Now the
+  files Windows Hello opens are locked with the vault itself: after the app starts, the master
+  password comes first (once), then Windows Hello works for the rest of the session. The
+  "ask at start" option is gone, since this is always so.
+- **Filling while the vault is locked keeps nothing on disk.** The passwords the extension may
+  fill are kept, encrypted, in the app's memory from the moment you open the vault (no setup
+  prompt any more), and are gone when the session ends, when Windows sleeps or when the app
+  closes. Each one still asks for Windows Hello, which is no longer asked at all for a request
+  the app would refuse. A login behind the item lock is filled only with the item lock's own
+  Windows Hello: before, Windows Hello for unlocking the vault filled a PIN-locked login too.
+- **A program on your computer can no longer change a saved password through the browser's
+  drop box.** Logins the browser saves while the vault is locked wait in a file until you open
+  the vault; any program could add to that file and, at the next unlock, replace the password
+  of a login you have. Now the app vouches for each login it puts there with a key only the
+  open vault and the app's memory hold: anything else in the file is at most added as a login
+  of its own, never a change to one, and a password saved there never replaces one set later.
+  Saving while locked works once the vault was opened since the app started.
 - **New signing keys, taken over in two steps.** This version trusts a second pair of release
   keys besides the first, and the phone app accepts an update signed by a new certificate when
   the old one vouches for it (Android's proof of key rotation). It is still signed by the first

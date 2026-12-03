@@ -69,8 +69,9 @@ Keyfile [optional] ────────────────────�
     (`crates/platform/src/quick_unlock.rs`, CRYPTO.md §3.1).
   - Android ⬜: Keystore/StrongBox + `BiometricPrompt` Class 3.
   - Any platform ⬜: YubiKey touch (`hmac-secret`).
-  - Policy: the master password is asked every 14 days; changing it revokes every device
-    unlock; failed attempts are rate-limited by Windows Hello / the TPM itself.
+  - Policy: Windows Hello stands in for the master password only within the master password
+    session (12 hours by default, 1 to 24) after it was last typed; the phone asks every 14
+    days; changing it revokes every device unlock; failed attempts are rate-limited by Windows Hello / the TPM itself.
 - **Secure desktop** (Windows, opt-in): the master password typed in a native window on a
   desktop of the app's own, out of reach of the normal desktop's keyboard hooks and screen
   capture (`crates/platform/src/secure_desktop.rs`, THREAT_MODEL §3).
@@ -99,7 +100,7 @@ Keyfile [optional] ────────────────────�
 | Password hashing | **Argon2id** | Calibrated per device, with a hard floor and ceiling; scrypt and PBKDF2-SHA-256 by choice, marked weaker |
 | Subkey derivation | **HKDF-SHA-256** | Domain separation by label |
 | Encryption | **XChaCha20-Poly1305**, made key-committing | A fresh key and commitment per message from HKDF over a random 192-bit nonce |
-| Browser drop box | libsodium sealed box (X25519) | Only for logins saved while the vault is locked |
+| Browser drop box | libsodium sealed box (X25519), each entry tagged with HMAC-SHA-256 | Only for logins saved while the vault is locked; the tag key is sealed with the vault key and kept in the app's memory from an unlock, so another program's entries change no login (CRYPTO.md §3.5) |
 | Security log | libsodium sealed box (X25519), a key pair of its own | Each entry written with the public key (also while locked), read only with the open vault (CRYPTO.md §3.11) |
 | Sync server requests | **Ed25519** signatures | One key per device and vault; no password reaches the server |
 | Releases | **Ed25519** in minisign's format (`minisign-verify`) | Every release's `manifest.json` (each file's size and SHA-256) signed in the release workflow after the maintainer's approval; every updater checks it against the embedded keys (CRYPTO.md §9) |
@@ -147,10 +148,13 @@ with HPKE and a hybrid X25519 + ML-KEM-768 KEM against "harvest now, decrypt lat
   generator and a form for a new login. The app announces each fill.
 - Copying from the extension is done by the app (`copy` request): the value never reaches the
   browser, and the clipboard copy is kept out of Windows clipboard history.
-- With the vault locked the app still answers, from a file kept for the extension
-  (`vault_core::locked_fill`, `vault_browser::locked`): logins are listed, and one password
-  leaves after Windows Hello. Saving, generating and one-time codes wait for the vault to be
-  unlocked. See CRYPTO.md §3.4; logins saved meanwhile go to a drop box (§3.5).
+- With the vault locked the app still answers, from what it kept in its own memory since the
+  vault was opened in this run (`vault_core::locked_fill`, `vault_browser::locked`; nothing on
+  disk): logins are listed, and one password leaves per Windows Hello answer, within the master
+  password session; a login behind the item lock only with the item lock's own Windows Hello.
+  Gone when the session ends, Windows sleeps or the app stops. One-time codes, passkeys and
+  cards wait for the vault to be unlocked. See CRYPTO.md §3.4; logins saved meanwhile go to a
+  drop box (§3.5).
 - Exact origin matching (scheme + host + port), decided by the app with the WHATWG URL rules
   (`crates/browser/src/origin.rs`); the top frame only; no filling over plain HTTP. A password
   leaves the app only for the one login picked, and only for a page of its origin.

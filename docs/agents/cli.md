@@ -7,6 +7,14 @@
 read | clip | totp | add | edit | rm | generate | run | inject | git-credential | unlock | lock |
 status | remember | forget | passwd | renew-key | recover | kit | part-picture | keyfile |
 import | sync | completions` (docs/CLI.md has them all, the exit codes and the security notes).
+**`apps/mcp`** is `vault-mcp`, a program of its own (the installer's add-on): the MCP server
+AI agents use to have the open desktop app sign them in or change the passwords the person
+picked (`src/server.rs`: JSON-RPC on standard input and output, one line of 64 KiB at most,
+each tool's arguments checked against its list; the app's sealed protocol on its AI agents'
+pipe, `vault_browser::agents`, talking only to the `vault-desktop.exe` of its own folder and
+signed as it is; no tool answers a secret), and `skill/SKILL.md` the skill it prints
+(`--skill`) or installs (`--install-skill`), compiled in. It depends on `vault-browser` and
+`vault-platform` only: no vault code. Its tests: `cargo test -p vault-mcp`.
 Windows and Linux (x64, arm64). `src/reader.rs` decides where reads come from: the open
 desktop app (Windows, `src/through_app.rs`, each use approved there), the agent, else the vault
 opened here once; `src/secrets.rs` is `read`, `clip`, `run` (references in the environment and
@@ -19,7 +27,7 @@ timeout, reads and `add`/`edit`/`rm` to the trash unless `--read-only`); `src/se
 (`vault remember --sealed-file`); `src/session.rs` the unlock with every check, `src/prompt.rs`
 the hidden prompts (and the answers the interface collected), `src/exit.rs` the exit codes.
 `src/tui/` is the interface (ratatui + crossterm): `state.rs` what it shows and what keys do,
-`draw.rs` the drawing, `mod.rs` the loop (alternate screen wiped on quit, lock and crash, idle
+`item_access.rs` the TUI item check and its per-vault time limit, `draw.rs` the drawing and field viewport, `mod.rs` the loop (alternate screen wiped on quit, lock and crash, idle
 lock, clipboard cleared), `tests.rs` its logic and snapshots of its screens (`TestBackend`).
 `sync --take-new-key` takes a vault key renewed on another device; `kit --pdf` saves the kit
 protected by its PDF password, `kit --pdf-password` shows that password. Same vault and device

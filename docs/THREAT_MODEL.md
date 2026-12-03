@@ -239,7 +239,8 @@ Moving passwords out of the browser into a well-designed vault already removes m
 On top of that:
 
 **Vault locked (A7)**
-- Nothing in plaintext on disk; no password cache.
+- Nothing in plaintext on disk; no password cache on disk (what the extension fills while the
+  vault is locked lives in the running app's memory only, sealed; below).
 - A keylogger may capture the master password, **but it cannot open the vault on its own**: it
   also needs the Secret Key (protected by the OS) and, if configured, the hardware key with a
   physical touch.
@@ -264,12 +265,65 @@ On top of that:
     profile.
 - Quick unlock (Windows Hello / biometrics) avoids typing the master password day to day, which
   reduces keylogger exposure. What it does and doesn't protect:
-  - The file it keeps (`quick-unlock-*.bin`) is useless when copied: it needs this PC's TPM.
+  - The file it keeps (`quick-unlock-*.bin`) is useless when copied: it is sealed with the vault
+    key itself, and what it holds needs this PC's TPM besides. The app reads it when the
+    master password opens the vault and keeps its content in memory for that run only, so
+    Windows Hello opens the vault only after the master password did since the app started
+    (CRYPTO.md §3.1; U99). The item lock's Windows Hello file (`item-lock-*.bin`) is sealed
+    the same way.
   - Malware running as the user *can* ask Windows Hello for the same signature, but Windows then
     shows its prompt and the user must pass it; an unexpected Hello prompt is a warning sign.
   - **Anyone who knows the Windows PIN can open the vault on this PC.** The TPM limits guesses,
-    the master password is still required every 14 days, and changing the master password
-    revokes it. Users who share or reuse their PIN should leave quick unlock off.
+    the master password session bounds it (below), and changing the master password revokes
+    it. Users who share or reuse their PIN should leave quick unlock off.
+  - **The master password session** (Settings → Security, 12 hours by default, 1 to 24;
+    `quick_unlock::session_ends`, `controller/master_session.rs`): Windows Hello stands in for
+    the master password only for that long after the master password last opened the vault
+    on this computer (the date is sealed with the vault key, so another vault's file or a
+    program without the key can't move it). When it ends, every path asks for the master
+    password again: an open vault locks, an AI agent's connection (and its list of passwords
+    to change) ends, Windows Hello's unlock is refused, and nothing is filled while locked.
+    Filling while locked also needs the vault opened in this run of the app (never right
+    after a restart, nor after Windows slept, until it is opened again) and hands out at most
+    10 passwords an hour.
+  - **What a Windows Hello answer is worth** (reviewed 2026-12, fixed in U99): the device
+    secret is the signature of a fixed challenge by a TPM key (`KeyCredentialManager`, RSA
+    PKCS#1 v1.5, deterministic), the same every time. Malware running as the person can open
+    that credential by name and raise the prompt itself; if the person approves a prompt they
+    didn't expect, it gets a secret that stays valid until quick unlock is turned off. Before
+    U99 that secret, with the files on the disk, opened the vault key (`quick-unlock-*.bin`)
+    and the passwords kept for filling while locked (`browser-locked-v2-*.bin`) offline, for
+    good: a second way in that skipped both the master password and the Secret Key. Now
+    nothing on disk opens with it: both Windows Hello files are sealed with the vault key, and
+    what is filled while locked lives in the app's memory only (CRYPTO.md §3.1, §3.2, §3.4).
+    A caught secret is worth something only together with the running app's memory, which
+    other programs of the person can't read (`process::protect_memory`), and only during that
+    run. Where Windows Hello only verifies the person (the extension's window, every use
+    asking, a fill while locked, an AI agent's request), the app signs a fresh random
+    challenge and the fixed secret isn't made at all. Still true: the prompt doesn't say who
+    asked, so an unexpected Windows Hello prompt is a warning sign; a program that gets one
+    approved for the app's own credential can't use it, but a program running as the person
+    can also wait for the master password to be typed (a keylogger) and ask the TPM for the
+    Secret Key without a prompt, as before. DPAPI (the extension's connection key) and
+    `CryptProtectMemory` don't stop code running as the person; they stop other users and a
+    copied disk.
+  - **Filling while the vault is locked** (Settings → Browser extension, on by default): the
+    passwords of the logins the extension may get are kept in the app's memory, each sealed
+    under a key of this run that the key shield keeps, taken from the open vault when it opens
+    and kept current; nothing is written to disk. Each password leaves after Windows Hello
+    (the person's presence, a fresh challenge), only for the login's own site or the
+    extension's window, one per answer, 10 an hour, within the master password session.
+    Windows Hello isn't even asked for a request the app would refuse (another site's login,
+    a certificate Windows refused). A login behind the item lock is handed out only with the
+    key the item lock itself takes here (its own Windows Hello for a PIN or password, the
+    quick unlock key for the master password): before U99 the quick unlock key opened them
+    too, which let someone who knows the Windows PIN fill or show a PIN-locked login while
+    the vault was locked, though the open vault asked for the PIN. It all goes when the
+    session ends, before Windows sleeps, hibernates or signs out (memory may reach the
+    hibernation file), when the setting or Windows Hello is turned off, and when the app
+    stops. Residual risk: while it lasts, names, usernames and websites of those logins are
+    in the app's memory, and a program that runs code inside the app (an administrator)
+    could take the passwords too, as it could take the vault key of an open vault.
 
 **Vault unlocked (A8)**: shrink the window and the attack surface.
 - Aggressive auto-lock: after 1–60 minutes without interaction and, on by default, when
@@ -443,13 +497,18 @@ On top of that:
   its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), the browser included. The check would
   stop no one it is meant for, and the host is a relay that reads nothing: the sealed link is
   what keeps a host in between from reading or forging anything.
-  Known limit: a program already running as the same Windows user can copy the browser's
-  stored data, pairing key included, and then ask like the extension does. It gets nothing
-  while the vault is locked. By default (Settings → Browser extension, "Ask … every time")
+  Known limit: the extension keeps a non-extractable WebCrypto key in its origin's
+  IndexedDB. Websites cannot read it, and WebCrypto does not export its bytes. The desktop's
+  copy for use while locked is protected by the Windows user's DPAPI. Malware already
+  running as that user can use that protection in the same user context. A valid pairing
+  can ask the running app for the operations allowed for that vault, including eligible
+  fills while locked after a fresh Windows Hello check. By default (Settings → Browser extension, "Ask … every time")
   every password, one-time code, fill, copy and passkey asks for Windows Hello or the item
   lock's PIN or password in that very request, so the copied key alone gets titles,
   usernames and sites, not secrets: Windows Hello's prompt can't be answered by a program,
-  and a PIN typed in the extension's window is counted with the app's wrong tries. Turned
+  and a PIN typed in the extension's window is counted with the app's wrong tries. After a
+  successful Windows Hello request a Windows notification identifies the action, account
+  and site. The person can recognize an unexpected use after it has been authorized. Turned
   off, it gets every login outside the item lock while the vault is unlocked (each one shows a
   notice in the app). The same program could already read an unlocked vault's memory (S3
   closes the easy way to), so the link adds no new reach; asking every time keeps the link
@@ -481,7 +540,8 @@ On top of that:
   devtools can still ask them for a site it names, which is why the item lock (on by default)
   asks again for each locked login. Opening the window is one use: showing or copying a
   locked login's secret there asks again, as in the app. While the vault is locked the window
-  opens only with Windows Hello, and only where logins are kept for filling while locked;
+  opens only with Windows Hello (the person's presence, a fresh challenge), and only where
+  logins are kept for filling while locked in this run, within the master password session;
   otherwise it says the vault is locked (the generator still works). Limits: the token can be
   read from the browser's session storage by code running as the extension (devtools of an
   unpacked extension) while it lasts; the app ends it at the lock.
@@ -543,7 +603,8 @@ On top of that:
   data into fake shops and helped fill phishing pages). So while the browser says a program
   drives it (`navigator.webdriver`: WebDriver, Marionette and BiDi, a headless browser, Chrome
   started with `--enable-automation`, `--remote-debugging-pipe` or `--remote-debugging-port=0`),
-  or the person turns on "An AI agent or a program is using this browser" in the extension's
+  or the paired app has an approved MCP session, or the person turns on
+  "Keep agent mode on for this browser" in the extension's
   window, nothing is shown in pages: no card under fields, no save card, no passkeys in a
   field's suggestions (`apps/extension/agent.js`). The extension's window still fills, saves
   and copies with its usual checks, and Vault's passkey window still answers a site's
@@ -554,6 +615,99 @@ On top of that:
   claim), and an agent can hide `navigator.webdriver` (a fixed debugging port, a flag that
   turns it off, an extension driving the browser through `chrome.debugger`): the person's
   choice covers those. An agent can still use the extension's own window like a person.
+  **Sign-ins an AI agent asks for** (M11 U92, `vault_browser::agents`): an agent the person
+  runs (Claude Code, Codex) may have Vault sign it in without getting any secret. It asks
+  through `vault-mcp.exe`, the MCP server add-on (a program of its own, chosen at install,
+  off by default; it holds no vault code: compromised, it can't open a vault or read a Secret
+  Key), on a pipe of the person's own, which the app opens only while the add-on is there and
+  Settings → Security → "AI agents" is on (off by default). The two recognise each other: the
+  app answers only the `vault-mcp.exe` of its own folder (Program Files when installed, which
+  only an administrator writes) and `vault-mcp.exe` talks only to the `vault-desktop.exe` of
+  its own, so a program that takes the pipe's name first, or calls itself so from elsewhere,
+  is ignored; once the programs are signed, each also requires the other signed by its own
+  certificate (`vault_platform::signature`, no network; a signature that doesn't verify is
+  refused already). A portable copy's folder is the person's to write, so there the folder
+  rule is only as strong as that folder. From the agent, `vault-mcp` takes one JSON message
+  per line, 64 KiB at most, and for each tool only its listed arguments, bounded in length and
+  without control characters. Enabling the setting requires confirmation with the master
+  password. Disabling it closes the listener and revokes the connection immediately.
+  Connecting is the extension's key agreement (`pairing.rs`): both
+  ends show the same eight-character code, and the person connects only after comparing the
+  code the agent shows with the app's (which names the program and the program that started
+  it) and typing the master password. The connection key lives in `vault-mcp`'s memory and the
+  app's only, every request and answer is sealed with it and each counter accepted once, and
+  the connection is scoped to the vault whose master password was verified. It ends 15 minutes
+  from approval without renewal, on Disconnect, after three refusals in a row, when switching vaults, or when the app
+  stops. Locking the same vault keeps the connection and cancels pending fills. Each sign-in
+  is shown in the app (the agent's name and reason, the page's site and its non-default port,
+  the logins saved for that exact origin, never
+  one kept out of the browser or under a "never fill" rule) and approved with Windows Hello,
+  else what the item lock takes. The vault's Hello enrollment can confirm presence for
+  an unguarded login and never opens the item lock. By default each fill has its own approval.
+  The person may explicitly enable automatic fills or automatic saves for the current
+  connection with separate master-password confirmations. Both end on lock or revocation.
+  Automatic fills require a unique eligible unguarded login. An automatic update uses an
+  existing extension offer with the matching origin, username and item stamp. Guarded items
+  keep their own check. In agent mode the extension forwards submitted login forms through
+  the paired channel. The desktop app chooses the target, keeps an offer with the vault's
+  local encryption key, and rechecks the pairing, site rule, account and item version on
+  approval. The queue is local to this device and survives tab closure. An offer records a
+  submission, which can have failed on the site. The Windows notification carries a count.
+  Guarded logins are excluded from new offers to avoid keeping a second copy outside the
+  item lock.
+  The MCP accepts no login values and can only request review of an existing offer.
+  `vault_generate_password` asks the person to review a password on the desktop. It is saved
+  to the sealed generator history before it fills the approved origin's new-password fields.
+  The person submits the form. The local
+  security log records the agent's name, the approved origin for a fill, credentials handed
+  to the extension by type, failed or denied requests and explicit connection lifecycle events.
+  It omits credential values, connection codes and free-text reasons. The extension picks
+  up an approved fill in agent mode. With compatible apps the worker can observe the job
+  before claiming it, so a paired browser claims it only when it finds the matching tab.
+  It gets the login only for that tab's origin and only
+  once. The app rechecks the active connection, the open vault, the site's fill rule and the
+  item's browser and folder restrictions immediately before handing over a credential.
+  The extension checks form destinations and methods, including submit overrides, before
+  filling and before sending. Agent forms must use POST on the exact approved HTTPS origin
+  so credentials are not placed in URLs. A rotation refuses a different account entered on
+  the form. The approved site can handle form
+  events in its scripts or redirect a submission. With certificate checking on, agent jobs
+  also wait for a trusted Windows certificate result before releasing any password or code.
+  The person submits fields outside a form.
+  The extension clears what it filled a few seconds later, and at once if the page turns the
+  password field into text. It also clears fills belonging to a session it sees close, lock
+  or get replaced. The MCP server writes no session log. A client can keep transcripts and
+  a site or browser can keep its own records. The agent hears what happened (`submitted`,
+  `denied`, `no_login`) and whether the vault has logins for a site and how many: the answer
+  type has no field for a secret. Limits, said in the app and in the agent's skill
+  (`apps/mcp/skill/SKILL.md`): another program of the person's can start its own `vault-mcp`,
+  but it needs the master password to connect (with a code that then differs from the agent's)
+  and Windows Hello for each fill; an agent that runs scripts in the page can read a field in
+  the moment between the fill and the form leaving (and a one-time code field is a text
+  field); and once signed in, the agent acts with the person's account. Nothing about the
+  login (title, username) reaches the agent, so a page's prompt injection can make it ask, but
+  not learn, and the person sees each request.
+  **Passwords an agent changes** (U92, the rotation list): the person picks logins on Password
+  health (leaked, weak or reused passwords; never a login behind the item lock, nor one
+  without an HTTPS website) and allows the connected agent to change them for 1, 2, 4 or 8
+  hours with the master password, never past the master password session. Within that list
+  and time only, the agent's sign-ins on those logins are not asked about each time (still
+  only the login's own origin, through a form that sends there), and it may ask for a change:
+  the app suggests the new password using the bundled site's rules. The person can edit or
+  regenerate it. Approval **saves it in the
+  login as a pending password before anything is typed** (refusing when the file can't be
+  written, so nothing typed is missing from the vault), and the extension types the current
+  and the new one into that origin's change form. The login's password stays as it was until
+  the extension has reported filling that exact item version and the agent says the site
+  took the new one. The old one goes into its history. A retry
+  types the same pending password; a failure drops it (it stays in the generated passwords'
+  history); "unsure" leaves both for the person. The agent learns only each login's id, site
+  and status. What this trusts: the agent's word that the site changed the password (both
+  passwords stay in the item, so a wrong word costs a look, not an account), and the person's
+  choice of which logins and for how long. A prompt injection on a site of the list can make
+  the agent sign in or change that login's password, not another's; Stop (Password health),
+  Disconnect, the lock of the session or closing the app end it at once. The security log
+  records the list allowed and ended, each change sent and how it was settled.
 - **The `privacy` permission** (extension 0.3) is used for one browser setting only: Chrome's
   "Offer to save passwords and passkeys", turned off while the person leaves saving to Vault
   (the default, changed in the extension's Settings; Chrome's own settings show that the
@@ -586,8 +740,8 @@ On top of that:
   for the password's 5-character SHA-1 prefix, padded, as the leak check does; each prefix's
   answer stays in memory a few minutes. The editor does the same once typing pauses, so a
   prefix of a password still being typed may be asked.
-- **Icons in the extension's window**: handed over by the app as `data:` PNGs from its sealed
-  cache, only while Website icons is on; the window's policy allows `data:` images for this
+- **Icons in the extension's window**: handed over by the app as `data:` PNGs from the open
+  vault or its sealed local cache, only while Website icons is on; the window's policy allows `data:` images for this
   (`img-src 'self' data:`), no script or network source.
 - **The Signal API** (F23): what a page says of passkeys is only noted; nothing is removed or
   renamed until the person chooses on the item's page, and only passkeys of the site the page
@@ -671,17 +825,22 @@ On top of that:
   extension and any browser. A copy loaded from anywhere else (the project's folder, the
   release's zip) is not watched. Unpacked extensions get none of the stores' review or signature
   checks; the extension in the stores (F12) will.
-- **What a stolen pairing reaches** (M10 S18): the extension's connection key lives in the
-  browser's profile, so a program that copies the profile can ask the open app what the
-  extension may ask. Three limits keep that small. The extension's window lists only the open
+- **What a stolen pairing reaches** (M10 S18): a local program with a usable copy of an
+  approved connection key can make the requests that pairing may make. Three limits keep that small. The extension's window lists only the open
   site's logins (`vault`, with the page's address), unless the person lets it list the whole
   vault (Settings → Browser extension, off by default): the copied key learns no more than the
   sites it asks about, by name. An item can be kept out of the browser, and so can a folder
   (format v11, `ItemData::no_browser`, `FolderBrowser::Never`): the extension never gets it,
-  not listed, filled, compared, nor written to the file for filling while locked. A folder can
-  be kept to one browser (`FolderBrowser::Only`, the pairing's id, CRYPTO.md §3.9): a pairing
-  made again, on this computer or another, doesn't reach it, and the locked-fill file never
+  not listed, filled, compared, nor kept for filling while locked. A folder can be kept to one
+  browser (`FolderBrowser::Only`, the pairing's id, CRYPTO.md §3.9): a pairing made again, on
+  this computer or another, doesn't reach it, and what is kept for filling while locked never
   holds it. Items in the trash, archived items and templates never reach the browser either.
+  The browser and AI agents exclude items carrying either historical exclusion mark and
+  all bank accounts and listed bank logins, even with the vault open and a recent check.
+  Each browser profile is approved separately for each vault. The app only accepts keys of
+  the active vault, including while locked. Window tokens and recent verification belong to
+  a single connection and end when the app locks or switches vaults. Removing one browser
+  revokes that connection from both the open vault and the locked copy.
   What this doesn't cover: a program running as the person while the vault is open can still
   ask, with that key, for the logins of any site it names, and use what the person allows.
 - **The vault command asking the open app** (F29: `vault run`, `vault inject`,
@@ -983,21 +1142,39 @@ On top of that:
   at the next unlock (for a site and username already saved, it updates that login, the old
   password going to its history; behind the closed item lock it waits in the file until the
   lock opens: nothing the browser was told is kept is dropped unread). Nothing is asked for (no PIN, no Windows Hello) and the locked app can't
-  read back what it wrote, so the file reveals nothing to someone who copies it. A program
-  running as the same user could replace the public key and read later saves; it would
-  already see those passwords in the browser as they are typed.
-- **Filling while the vault is locked** (setting, on by default; needs the item lock's
-  Windows Hello): the passwords of logins sit in a file of their own, under a key that only
-  Windows Hello opens (TPM signature after the person is verified), so a locked vault can fill
-  one login at a time with the person's face, fingerprint or Windows PIN. The item lock's PIN
-  does not open it: a copied file could be tried against every PIN offline, a TPM-backed
-  signature can't. The password of a login behind the item lock is sealed to a key only that
-  Windows Hello secret opens, so the vault's own key is not a way round it, and each entry is
-  bound to the version of the login it was sealed for: a login that changed since fills
-  nothing until the vault is opened again. What changes: names, usernames and websites of logins are readable to
-  malware running as the same Windows user (DPAPI), as are the extension's connection key
-  and the browser's own data; passwords still need Windows Hello. Turning the setting off
-  deletes the file.
+  read back what it wrote, so the file reveals nothing to someone who copies it. The app tags
+  each entry (HMAC-SHA-256) with a key sealed with the vault key, and seals and tags with the
+  public key and tag key it took from the open vault in this run (kept in its memory, closed
+  to other programs): a program running as the same user that writes the file itself can't
+  swap the public key the app seals to, and what it adds never changes a login (an entry
+  without the app's tag is added as a login of its own at most). An entry of the app's is
+  never applied over a password set after it was saved, so an older drop file put back
+  changes nothing. Before an unlock in this run the app keeps nothing (the browser hears
+  "locked"). The unlock tells the person, and writes in the security log, when it finds
+  entries without the app's tag or the file's keys changed. Still possible for such a program:
+  deleting the file (the saves are lost), and, with the extension's connection key from the
+  browser's data, saving through the app as the extension does.
+- **Filling while the vault is locked** (setting, on by default; needs Windows Hello): the
+  passwords of the logins it may fill (never a critical one, U100: marked so, or a bank's;
+  the phone's autofill fills none while locked either) are taken from the open vault and kept in the app's
+  memory only (CRYPTO.md §3.4), each encrypted under a random key of this run held by the key
+  shield and bound to its vault, its login and the version of the login; nothing of it is
+  written to disk. Windows Hello is asked as the person's presence, with a fresh challenge,
+  for each password, and only for a request that would give one; its fixed answer opens
+  nothing. A login behind the item lock is handed out only with the item lock's own Windows
+  Hello (never with the quick unlock's). Only within the master password session (above), at
+  most 10 passwords or codes an hour; dropped when the session ends, before Windows sleeps or
+  the user signs out, when the setting or Windows Hello is turned off, and when the app ends;
+  after the app starts again nothing until the vault is opened with the master password.
+  What changes: the app's memory holds those passwords encrypted while locked (closed to other
+  programs of the user, `process::protect_memory`); the extension's connection key (DPAPI)
+  and the browser's own data stay readable to malware running as the same Windows user, which
+  could ask for a named site's logins and raise the app's own Windows Hello prompt. Two things
+  make a successful request visible (U99 3, 5). Windows can show a notification after the
+  verified request succeeds, with the account, site and action. It supplies no advance
+  context for the Hello prompt and cannot undo an approved fill. The next unlock names the
+  fills made while locked since the unlock before, with "Wasn't me", which removes every browser
+  connection (a copied key gets nothing more) and names the passwords to change.
 - **Requests are checked against replay** by counter: the sender's clock in ms × 1000 plus a
   random part; each counter is accepted once and only within two minutes of the app's clock.
   The extension never forgets its connection key by itself; it offers to connect again only
@@ -1031,25 +1208,30 @@ On top of that:
   running as administrator (UIPI): nothing is typed there, and the app can't tell.
 
 **Files with secrets outside the vault** (each a deliberate, visible choice):
-- Printed emergency kit: the temporary PDF lives in `<app dir>/print` and is overwritten and
-  deleted on lock, on exit and at the next start; a kit with keys in it is protected by the
-  kit's PDF password (below), which the viewer asks for before it shows or prints it. A kit
-  saved with "Save as PDF" holds the
+- Windows printing: Vault renders the kit in memory and sends page images directly to the
+  chosen printer's queue under a generic job name. Vault creates no temporary PDF and opens
+  no viewer. The Windows spooler, the driver, a print server or the printer may retain the job
+  or its pages. A virtual PDF printer can write the pages to a file under its own settings.
+  Choosing blank boxes keeps recovery keys out of the print job. Existing
+  entries from earlier prints can still be in the viewer's history or Windows Recent Items.
+  Vault cleans its old `<app dir>/print` files on lock, exit and start. The external viewer
+  fallback on other platforms uses that folder and protects filled PDFs with the kit password.
+  A kit saved with "Save as PDF" holds the
   Secret Key only: infostealers sweep PDFs from Documents and the Desktop, and the three
   recovery parts together open the vault without the master password. The parts go on paper,
-  or each to a PDF of its own with "Save each part apart", in different folders (the app
+  or each to a PDF of its own, in different folders (the app
   refuses a folder another part went to). Neither is written to a folder a cloud copies away
   (OneDrive, its backed-up Documents and Desktop included, Dropbox, Google Drive, iCloud
   Drive: `files::cloud_folder`). A saved file is then the user's. A filled kit also carries the Secret Key and each recovery part as a QR code
   (black squares in the PDF, no picture), for the phone's scanner: whoever can photograph a
   page could already read the same key printed above its code. A kit with empty boxes, to be
   filled by hand, has no codes.
-- **The kit's PDF files are protected by a password**: the printed kit's temporary PDF, "Save
-  as PDF", "Save each part apart" and `vault kit --pdf` are encrypted with AES-256 by the PDF's
+- **The kit's PDF files are protected by a password**: the filled viewer fallback, "Save
+  as PDF", separate recovery-part PDFs and `vault kit --pdf` are encrypted with AES-256 by the PDF's
   own standard encryption (revision 6, which every viewer opens; CRYPTO.md §3.10). The PDF is
   for printing and may sit on the computer for a while; the paper is the kit. The password is
   four words the app derives from the vault key, the Secret Key and the kit, never stores and
-  never prints, and shows on the kit page next to the print and save actions: dots until shown
+  never prints, and shows on the kit page next to the save actions: dots until shown
   for 15 seconds, copyable, and behind the item lock's check (PIN, password, master password or
   Windows Hello) when one is in use, as the kit's keys are (`vault kit --pdf-password` after the
   master password). What it stops: a copy of the file (taken by an infostealer, synced by a
@@ -1243,7 +1425,9 @@ a banking password nor a saved card security code.
    HTTPS, on the site's own port. A site whose certificate isn't trusted (self-signed, as on
    routers and NAS boxes, expired, or for another name) gives no picture: the app only checks
    that it answers without the certificate check, uses nothing it sends, and shows a globe with
-   a warning mark. Every image taken (SVG included, drawn without fetching anything it links
+   a warning mark. A synced icon records the other device's successful fetch. A local
+   certificate warning takes precedence over it, and filling still checks the site's
+   certificate according to this device's settings. Every image taken (SVG included, drawn without fetching anything it links
    to) is size-limited and decoded by pure-Rust decoders. A site on the internet can't steer
    the fetch into the local network (A11). The leak check follows no redirect.
    Updates: the desktop app and the phone ask GitHub for the newest release every hour while

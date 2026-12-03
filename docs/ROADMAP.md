@@ -10,12 +10,12 @@
 
 | App | State |
 |---|---|
-| Desktop (Windows) | ✅ Alpha: every feature below, in English and (in part) Brazilian Portuguese |
+| Desktop (Windows) | ✅ Alpha: English and Brazilian Portuguese |
 | Browser extension (Chrome, Edge, Firefox) | ✅ Alpha: loaded unpacked (a temporary add-on in Firefox); not in a store yet |
 | Android | ✅ Alpha: an APK you build and install yourself; updates from your own server |
 | Sync server | ✅ Alpha: Docker, behind Tailscale or with its own HTTPS |
-| CLI (`vault`) | 🚧 Works for the basics, behind the apps (see Phase 1) |
-| Linux | ⬜ Not built or tested yet, except the server (see Phase 6) |
+| CLI (`vault`) | ✅ Windows and Linux, including a full-screen interface. App parity remains open (see Phase 1). |
+| Desktop (Linux) | ⬜ Platform integration and testing remain open (see Phase 6) |
 | Web preview of the phone app | ✅ A demo in a browser page with a made-up vault, not a real client |
 
 ## Phase 0: Research and specification ✅
@@ -38,8 +38,8 @@
   `part-picture`, `forget`, `keyfile`, `import` and `sync` (folder, server, WebDAV, invites,
   devices, taking a renewed vault key). It does not yet: make or show SSH key items and attached files, manage folders
   beyond putting an item in one, export, check password health or leaks, set the item lock
-  or the unlock protection, or use Windows Hello. Locked items stay locked in it. It was
-  only tried on Windows.
+  or the unlock protection, or use Windows Hello. Locked items stay locked in it. The CLI's
+  session, automation and Linux work are tracked in M12 of the implementation plan.
 
 ## Phase 2: Windows desktop app ✅
 - ✅ Native UI with its own title bar, translations, auto-lock, secure clipboard,
@@ -49,7 +49,8 @@
 - ✅ Import from browsers and managers; export (plain or sealed under a password)
 - ✅ Logins, cards, secure notes, SSH keys, one-time codes, passkeys, attached files
 - ✅ Health page with a k-anonymous leak check and an optional daily leak watch
-- 🚧 Brazilian Portuguese (the phone is complete, the desktop is not); ⬜ accessibility pass
+- ✅ Brazilian Portuguese on desktop and phone
+- ⬜ Accessibility pass
 
 ## Phase 3: Browser extension 🚧
 - ✅ Chromium (Chrome, Edge) with Native Messaging to the desktop app
@@ -66,28 +67,25 @@
 - ✅ Adding a device with an invite (a link and a QR code, also drawn in the server's
   terminal); removing a lost one; a removed device can join again as a new one
 - ✅ Rollback and fork detection per device, both passwords kept on a conflict
-- ⬜ Malicious-server test suite, direct PC ↔ phone sync on the same Wi-Fi
+- ✅ Hostile sync tests for copies, HTTP targets, and the CLI round (S14 in the implementation plan)
+- ⬜ Direct PC ↔ phone sync on the same Wi-Fi
 
 ## Phase 5: Android ✅
 - ✅ Slint Android app with the same design, the Keystore-backed credential store, the
   system's file picker, sync
 - ✅ Fingerprint unlock (Class 3, StrongBox where the phone has it), Autofill Service,
   screenshots and the recent apps view kept out, updates from the person's own server
-- 🚧 Parity with the desktop (custom fields, nested folders shown as a tree)
+- ✅ Custom fields and nested folders on the phone. A folder tree on the desktop remains open.
 - ✅ Passkeys in the phone's browsers and apps (Credential Manager, Android 14+); ⬜ passwords
   through it (autofill serves them)
 
 ## Phase 6: Advanced features ⬜
-- **Linux.** The core, import, sync and the server are written without Windows in mind,
-  and the server already runs on Linux in its Docker image. The desktop app and the CLI
-  have never been built there: they need the credential store through Secret Service (the
-  `keyring` crate supports it), a local link for the extension in place of the Windows named
-  pipe, and an answer for what Windows gives them today (capture exclusion, clipboard
-  history exclusion, Windows Hello, DPAPI for browser import and the `.vault` file type).
-  Until that work is done and tested, Linux is unsupported.
+- **Linux desktop.** The CLI uses Secret Service, and the server runs in its Docker image.
+  The desktop app still needs integration and testing for the browser link, capture and
+  clipboard protections, device unlock, browser import and file associations.
 - **Secure sharing** of passwords and files: links with the key in the URL fragment, expiry
   and view limits, and user-to-user sharing with post-quantum hybrid HPKE
-- SSH agent
+- ✅ SSH agent on Windows (F9)
 - macOS (after Linux)
 - More translations
 

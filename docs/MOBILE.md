@@ -473,7 +473,8 @@ What is in this first build (M7.1):
   a vault is open, the package taken only as the release lists it) or from the vault server
   (docs/SERVER.md, "Updates of the phone app"); Settings → About and updates chooses, and
   turns the looks on their own off.
-- **Import** of another manager's export, and **Check this password** (strength, leak check)
+- **Import** of another manager's export or a protected Vault export (choose **Vault (.vaultx)**
+  and enter the file's password). **Check this password** (strength, leak check)
   on the item page. **The leak watch** (Security, off until turned on): every login checked
   once a day while open; a new leak is told and marked in the list.
 

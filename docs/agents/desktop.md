@@ -8,28 +8,35 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | File | Role |
 |---|---|
 | `src/controller.rs` | Wires every callback, background jobs, timers, state |
-| `src/controller/features.rs` | Generator, password history, health, leak check, import review, vault settings, unlock protection (hash method and level) |
+| `src/controller/features.rs` | Generator, password history, health, vault-wide and unsaved-password leak checks, import review, vault settings, unlock protection (hash method and level) |
 | `src/controller/folders.rs` | Folder dialog (create, settings, picture preview, delete) and reordering |
-| `src/controller/protection.rs` | Keyfile (unlock, set, remove) and the item lock (PIN, password or master password before secrets show) |
+| `src/controller/protection.rs` | Keyfile (unlock, set, remove), the item lock, and fresh checks for identity and bank-account detail visits |
+| `src/controller/secret_action.rs` | Item checks at reveal or copy, bound to the selected revision or generated password. |
 | `src/controller/browser.rs` | The browser extension's link: listens on the pipe, answers from the open vault |
+| `src/controller/browser/pairings.rs` | The active vault's browser connections, legacy key migration and the DPAPI copy used while locked |
+| `src/controller/browser/hello_ask.rs` | After a browser request succeeds with Windows Hello, a native notification names the action, account and site without bringing the app forward |
 | `src/controller/extension.rs` | The extension: its files built into the app (`build.rs`), a newer release's taken when the app looks for updates, or the person's folder; Settings → Browser extension → Add to a browser; the folder kept as written while the link runs; the version the `status` and `logins` answers name |
 | `src/controller/generated.rs` | History of generated passwords (sealed per vault on this computer) |
-| `src/controller/drop_box.rs` | Logins the browser saved while the vault was locked, added at the next unlock |
+| `src/controller/drop_box.rs` | Logins the browser saved while the vault was locked, added at the next unlock: sealed to the public key and tagged with the key taken from the open vault in this run (in memory, `Keeping`); an untagged entry never changes a login, an older one never overrides a newer password; someone else's entries or keys in the file are told and logged |
 | `src/controller/syncing.rs` | Sync through a folder, the server or WebDAV: Settings → Sync (join, add a device with a QR code, remove one), rounds at unlock, after saves, every 5 minutes, on the server's news and on demand (the target read and written off the UI thread) |
-| `src/controller/locked_fill.rs` | Filling from the browser while the vault is locked |
+| `src/controller/locked_fill.rs` | Filling from the browser while the vault is locked: kept in memory only (taken from the open vault, dropped at the session's end, before sleep and when turned off), one password per Windows Hello presence check, locked logins only with the item lock's own Windows Hello; at the next unlock, the fills made while locked in a card with "Wasn't me" (every browser connection removed) |
 | `src/controller/attachments.rs` | Files attached to items and SSH key items in the editor and on the item page |
 | `src/controller/ssh_agent.rs` | The SSH agent: Settings → Security, its pipe (and Set it up for me: `SSH_AUTH_SOCK` for its own pipe, undone on request), every signature approved in a dialog ("don't ask again" 5 minutes for one key and program), the item lock respected |
 | `src/controller/autotype.rs` | Auto-type: the window behind the app, its title and a 3-second countdown, then username, Tab and password (never Enter) while that window has the keyboard |
 | `src/controller/cli_link.rs` | The `vault` command's requests (`run`, `inject`, `git-credential`): heard while Settings allows it, each shown and answered only once allowed |
+| `src/controller/ai_agents.rs` | AI agents (`vault-mcp`, Settings → Security → AI agents): the local listener is enabled with the master password, 15-minute connections need separate approval, individual sign-in approvals, separate session permissions for automatic fills and saves, and the extension's existing Save/Update offers (`agent_job`, `agent_fill`, `agent_save`, `agent_done`) |
+| `src/controller/pending_saves.rs` | The MCP add-on's local browser Save/Update queue, sealed per vault and reviewed from the desktop bell. The app chooses the target and rechecks the original item version, site rules and browser pairing at approval. |
+| `src/controller/ai_agents/rotation.rs` | The rotation list, the editable desktop generator review for agent jobs, `change_password` (the approved password saved as pending before the extension types it), `confirm_change`, Stop |
+| `src/controller/master_session.rs` | The master password session (Settings → Security, 12 hours by default): its end from the sealed date of the last master password unlock, the vault locked and the agent disconnected then, filling while locked only within it and 10 times an hour |
 | `src/controller/health_ignored.rs` | Password health's ignored warnings, kept per vault on this computer in a file sealed with the vault key |
 | `src/controller/watch.rs` | The leak watch: every login checked once a day while open, new leaks told and shown on Password health |
 | `src/controller/passwords.rs` | A new password's review: the one-factor floor's warnings, the breach check of a new master password, the protected export's refusal (`ui/review.slint`) |
 | `src/controller/attempts.rs` | Unlock attempts: counted in the device state, the wait enforced and counted down, told once at the next unlock |
-| `src/controller/editor.rs` | The editor's sections: the setup key (secret field 22) and its live code, a QR code read into it (the clipboard's picture or a file), an identity's own details in their places and the CEP looked up off the UI thread (a stand-in in tests), an SSH key's host and port and its private key shown in its field to edit, an authenticator linked to a login (its code goes into the login) |
+| `src/controller/editor.rs` | The editor's sections: the setup key (secret field 22) and its live code, the fresh check for a saved key, a QR code read into it (the clipboard's picture or a file), an identity's own details in their places and the CEP looked up off the UI thread (a stand-in in tests), an SSH key's host and port and its private key shown in its field to edit, Connect on its page (Windows' own `ssh.exe` by its full path in a console of its own, the arguments checked by `ssh::connect_args`, no shell), an authenticator linked to a login (its code goes into the login) |
 | `src/controller/each_use.rs` | Every use asks: how long one right answer to the item lock lasts on this computer (one use, 1 or 5 minutes; device state), the lock closed again after a look, a copy or an auto-type, the wait after wrong answers (kept in the device state, counted down) and their lines in the security log |
 | `src/controller/capture.rs` | Screen capture (kept out unless Settings allows it, and out again while a secret shows) and the window leaving the screen (secrets hidden, eyes closed, a frame drawn first; covered for the secure desktop) |
 | `src/controller/updates.rs` | Updates: GitHub's newest release, looked for every hour (Settings → About → Look for updates by itself) and on Check for updates; a newer one installs itself (Install updates by itself, or Install now: `vault_platform::self_update`), each step shown in the title bar and About, then Restart now or Later |
-| `src/controller/distribution.rs` | How this copy runs (`vault_platform::install_mode`): an installed one asks the update service (`vault_platform::update_service`: status, Check, Install now, the computer's two switches, Close and install), a portable one installs only on a click, keeps its registrations per computer (the browser link, `.vault` files on a switch) and is told once what that means, a loose one is told once of the installer; what's new after an update (the alert, Windows' notification, the card) |
+| `src/controller/distribution.rs` | How this copy runs (`vault_platform::install_mode`): an installed one asks the update service (`vault_platform::update_service`: status, Check, Install now, the computer's two switches, Close and install), a portable one installs only on a click, keeps its registrations per computer (the browser link, `.vault` files on a switch) and is told once what that means, a loose one is told once of the installer; Settings → About shows installed add-ons and opens the installer download page; what's new after an update (the alert, Windows' notification, the card) |
 | `src/controller/toolbar.rs` | The title bar's toolbar: the sidebar hidden or shown (device setting), search from anywhere (Ctrl+F), the vault's name and its icon (in the vault since format v12, last seen per file in device state for the vault menu while locked; an older per-computer icon moved into the vault at the first unlock), the alerts (marked as read for a week, by count, in device state) and Windows' own notification of new leaks |
 | `src/controller/security.rs` | The security log (what is recorded, Settings → Security → Security log) and the unlock screen's secure desktop |
 | `src/controller/site_rules.rs` | Settings → Browser extension → Site rules |
@@ -41,7 +48,7 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `src/i18n.rs` | The app's language: picks a compiled-in catalogue from `translations/` |
 | `src/controller/navigation.rs` | Back/forward history, mouse buttons 4/5 and keyboard shortcuts (raw window events), the shortcuts from any program (`apply_hotkeys`), hiding what is shown when the window loses the focus |
 | `src/view.rs` | Pure presentation rules (unit-tested): filters, tints, crack times, dates |
-| `src/qr.rs` | A QR code read from a picture file (Authenticator → From a QR picture…; `rqrr`) |
+| `src/qr.rs` | QR codes read from images (`rqrr`), including authenticator keys and backup server invitations |
 | `src/sketch.rs` | Hand-drawn strokes generated in Rust |
 | `src/tests.rs` | Headless end-to-end test of the whole app |
 | `examples/screenshots.rs` | Renders every screen to PNG for visual review |
@@ -51,11 +58,11 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `ui/widgets.slint` | Buttons, fields (`LineField`, `NotesField`, the secure `SecretField`), a secret shown in clear (`ShownText`), a note or a plain value on the item page (`NoteText`, `PlainText`), dropdown, slider… |
 | `ui/icons.slint` | Field icons (Lucide), card network marks, import source icons |
 | `ui/dialogs.slint` | Dialogs over the whole window (`Modal`, `FolderDialog`, `PartsUsedDialog`, `ConfirmDialog`) |
-| `ui/strength.slint` | The strength meter (shared with the phone) |
+| `ui/strength.slint` | The strength meter and the unsaved-password check, shared with the phone |
 | `ui/card.slint` | A payment card drawn as one, front and back (shared with the phone) |
 | `ui/tray.slint` | The notification area's menu window |
 | `ui/whats_new.slint` | Each version's notes (`WhatsNew.releases`, through `@tr()`), the What's new card and the one-time "how this copy runs" notice |
-| `installer/vault.iss` | The Inno Setup installer (per-machine, the update service, the uninstaller) |
+| `installer/vault.iss` | The Inno Setup installer (per-machine, the update service, the uninstaller), separate add-on and shortcut pages, and a keep-or-change upgrade. It stops the update service and closes desktop, native host, CLI and MCP processes matched by their installed path before replacing files. |
 | `portable/README.txt` | The portable zip's README |
 | `ui/welcome.slint`, `vault.slint`, `pages.slint`, `kit.slint`, `app.slint` | Screens; right-click menus live in `app.slint` |
 | `ui/brand/` | The logo, the lock screen's scene and the open vault's texture |

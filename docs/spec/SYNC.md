@@ -72,7 +72,7 @@ Sync target (folder, WebDAV collection or server)
 - **Whole files, not item records.** Each file is an ordinary vault file (VAULT_FORMAT.md):
   the body layer hides how many items there are, their sizes and ids. Storing items one by
   one would let the target count logins and see which one changed. A vault is small
-  (kilobytes to a few MB; pictures stay in the per-device cache), so whole files cost little.
+  (kilobytes to a few MB; the v15 website icon table is at most 2 MiB of PNG payloads), so whole files cost little.
 - The files carry the same key slots as the vault itself. A copy on the target is exactly as
   useless without the master password **and** the Secret Key as the file on disk (A1).
 
@@ -149,36 +149,37 @@ an item back. Asking such a device to start again from another copy is not built
 
 ### 4.3 Two devices changed the same item
 
-Both versions are read in full (with the item lock open when they are sealed).
+Both versions are read in full. With format v16 the app combines the fields that were
+edited independently. Each edit stamps just the fields it changes. The order of a field
+is the item revision at that edit, its change time, then the digest of the encrypted
+record. Two untracked values with equal stamps are ordered by their serialized field bytes.
+The merged record keeps the maximum item revision and change time. It carries forward the
+chosen field stamps without advancing them.
 
-- "Newer" is a total order, so every device reaches the same result in any order:
-  `(revision, updated_at, SHA-256 of the item's contents without its password history and
-  versions)`.
-  The newer one wins.
-- One exception (v11): of a version in the trash and one out of it, the one out of it wins,
-  whatever their rank. Someone still using an item matters more than someone deleting it; it
-  can be deleted again.
-- Every password of the other version that the winner doesn't know (its password and its
-  history) is added to the winner's `password_history`, oldest first, cut to
-  `history_limit`. From v11 the other version itself (without its files and passkeys) is kept
-  in the winner's `versions`, with the other's versions, oldest first, cut to `history_limit`:
-  nothing of an edit made on either device is lost, and it can be restored. The result keeps the winner's revision and change time, so it ranks as the
-  winner did: a third device's concurrent edit compares with it exactly as with the winner.
-- Two devices that folded the same edits each made their own record with the same contents.
-  When two versions have equal contents, every device keeps the one with the smaller digest.
-- The lineage of the result lists both versions, so neither comes back as "concurrent".
-- `MergeReport.conflicts` lists the ids, so the app can show "Changed on two devices: kept the
-  newer version" with a link to each.
-- **The item lock is closed and a version is sealed:** the passwords can't be read, so this
-  copy keeps its own version and counts it in `MergeReport.waiting_for_lock`. The app asks
-  for the PIN and merges the same copy again (`SeenRevisions` accepts a copy it has seen once
-  more). Nothing is lost while it waits: each device still has its own version. An item that
-  was edited more than 8 times on one device between two syncs looks concurrent too. It is
-  then folded, which is harmless, or waits for the lock.
+- A password travels with the date it was set. Lists such as websites, files, passkeys,
+  tags and custom fields are each a single field, so their order and deletions are kept.
+  A type conversion replaces the kind-specific fields together. Titles, folders, tags
+  and other shared properties can still merge independently.
+- A concurrent edit outside the trash keeps the item out of the trash. Sequential trash
+  and restore actions follow lineage as before. A surviving edit does not pick up fields
+  from a record covered by a deletion tombstone.
+- Earlier passwords and original edited versions are combined with the previous history.
+  Entries are deduplicated, sorted and trimmed to the configured limits. At least one
+  losing password can be kept on conflict. Versions omit attachments and passkeys as
+  before. An intermediate sync result is never added as an original edit by the next
+  device.
+- The lineage includes both versions. With identical data and clocks, devices choose the
+  smaller record digest. `MergeReport.conflicts` lists the items whose edits were combined.
+- If a version is sealed and its item lock is closed, the merge waits and reports
+  `MergeReport.waiting_for_lock`. The same copy can be tried again after unlocking the item
+  lock. Each device retains its version while it waits.
 
-Tested as a property: whatever three devices do offline (add, edit, delete), after their
-copies have gone round they hold the same items, and every password typed into an item that
-is still there is its password or in its history.
+Untracked records use the item revision and change time for all fields. This covers older
+files and items without tracked edits. Editions from older versions that did not record
+field clocks cannot always be split into individual edits retroactively.
+
+The tests vary three devices' offline edits, merge orders and save/reopen boundaries.
+They check both field convergence and the preservation of earlier values in history.
 
 ### 4.4 The rest of the body
 
@@ -187,6 +188,7 @@ is still there is its password or in its history.
 | Folders | By id, newer wins by `(folder_times, bytes)`, folder tombstones. An item whose folder is gone keeps the dangling id and shows under no folder |
 | Folder order | The whole list, newer `order_changed_at` wins; folders missing from it go to the end |
 | Settings (`name`, `history_limit`, the vault's icon and its colours) | Newer `settings_changed_at` wins |
+| Website icons (v15) | Union by cache key digest. For the same digest, later `fetched_at` wins, then the lexicographically greater PNG bytes. At capacity, keep the 256 lowest key digests. |
 | Item lock (`guard`) | Newer `guard_revision` wins (see §4.5) |
 | Key slots (master password, keyfile, recovery) | Newer `unlock_revision` wins (see §4.5) |
 | Drop box key (CRYPTO.md §3.5) | Per vault, kept as is (it never changes after creation) |
@@ -523,6 +525,11 @@ once when a place stops answering and once when it is back, and the Sync setting
 which one is down. Add a device puts an invite for the backup into the same `vaultsync:`
 line (`&backup=<url>&backup_invite=<invite>`), so a new device joins both; apps that don't
 know these parameters join the main one.
+
+To enroll an already synced device at a backup server, open Add a backup server and paste
+the invitation from that server or read its QR code. The apps fill the address, certificate
+pin and invitation locally. Enrollment starts after confirmation. The fields may also be
+entered separately.
 
 ## 6. Format v7
 

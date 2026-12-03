@@ -75,8 +75,10 @@ Rules:
   SHA-256 pinned in a test)
 - ✅ Import (`crates/import`, `vault import`): Bitwarden JSON, KeePass KDBX 3/4 (+ key file),
   CSV from Chrome/Edge/Firefox/Bitwarden; duplicate skipping, `--dry-run`, `--delete-source`
-- ⬜ Import of attachments (KeePass) and folders/tags (needs tags in the item model)
-- ⬜ Printable emergency kit (PDF) — terminal version done
+- ✅ KeePass import keeps attachments, entry tags and groups as folders. KDBX export writes
+  native tags and preserves the exact list in `vault.item` when a tag contains a delimiter.
+  Tags that exceed Vault's limits are counted in the import warnings.
+- ✅ Printable emergency kit (PDF): `vault kit --pdf` saves it protected by its PDF password
 - **Done when:** a vault can be fully managed from the terminal ✅; import tests use fixtures ✅.
 
 ### M4 — Desktop app (Windows first) 🚧 (`apps/desktop`, design in [DESIGN.md](DESIGN.md))
@@ -106,14 +108,21 @@ Rules:
   overwritten: the save is refused with an explanation until it matches again
 - ✅ Import & export page: Bitwarden/KeePass/CSV import with preview, duplicate skipping and
   wiping of the plain-text file; encrypted backup copy; unencrypted export after a password check
-- ✅ Emergency kit page and printable PDF (hand-written, standard fonts; print copies wiped on lock)
+- ✅ Protected export import on desktop and Android. Choose Vault (.vaultx) and enter the
+  export's password. The apps identify the format by content before asking for the password.
+- ✅ Emergency kit page, encrypted PDF export and Windows printing from memory with the system
+  printer dialog. Old temporary print copies are still cleaned up on lock, exit and start.
 - ✅ Performance: optimized dependencies in dev builds, summaries decrypted once per change,
   Windows Hello availability checked off the UI thread
 - ✅ Auto-lock, screen-capture blocking, every UI string through `@tr()`
 - ✅ Headless end-to-end test of the whole app flow (Slint testing backend)
 - ✅ Visual review with off-screen screenshots; dark theme by default (light available)
-- ✅ Item icons (opt-in website icons cached encrypted, type glyphs, initials) and "(?)" hints
+- ✅ Item icons (opt-in website icons, type glyphs, initials) and "(?)" hints
   that say what to type in each field
+- ✅ Website icons travel with the encrypted vault (v15). Desktop and Android reuse a
+  synced image or a sealed local download before asking the website. Up to 256 icons and
+  8 KiB per PNG are kept in the vault. The sealed local cache keeps extra downloads and
+  per-device fetch results.
 - ✅ Leak watch (desktop and phone, off until turned on): every login's password checked once
   a day while the vault is open (k-anonymous), counts kept sealed per vault on the device,
   a password found in more breaches than before told at once (Password health on the
@@ -125,13 +134,19 @@ Rules:
   password change, master password every 14 days (tested with a fake verifier; the real prompt
   needs a manual check)
 - ⬜ YubiKey (FIDO2 `hmac-secret`) slot; optional "master password after every restart"
-- 🚧 `pt-BR` translation (started: tray menu, auto-lock countdown, language setting; see M4.x)
+- ✅ Brazilian Portuguese catalogue for the desktop interface (see M4.x)
 - ✅ Password history (format v2): the old password is kept when it changes, shown with its
   date, revealed and copied on request, cleared on request; how many are kept is a vault setting
 - ✅ Password health page: strength (zxcvbn) with the reason a password is weak, reused
   passwords, passwords over a year old, expired cards, a score; leak check against Have I Been
   Pwned on request with k-anonymity (5 hex characters of the SHA-1 leave the device, padded
   answers)
+- ✅ Sync by field (format v16). Concurrent changes to different fields of one item are
+  combined. A competing value is kept in history, and a merge forwards field clocks so
+  three devices can fold the edits in different orders.
+- ✅ Check one unsaved password in Password health on desktop and Android. Show the estimated
+  strength and feedback on the device. Run a breach lookup only on request and clear the
+  password and result when leaving the page or locking the vault.
 - ✅ Strength while typing in the editor; strength, reuse and age on the item page
 - ✅ Generator: A–Z, a–z, 0–9, symbols, extended ASCII (Latin-1), "also use" and "never use"
   characters, 4–128 characters; passphrases of 3–20 words with word case (lower, UPPER, Title,
@@ -208,7 +223,7 @@ Rules:
   release app registers the file type for this user at start (`file_types.rs`); ⬜ a second
   copy started by a double-click hands the file to the one already running; ⬜ `.vaultx`
   opening the import
-- ✅ Attachments (format v9, see M7); ⬜ tags; passkeys
+- ✅ Attachments (format v9, see M7), tags (F8) and passkeys
 - **Done when:** daily use on Windows is possible with a test vault.
 
 ### M4.x — Polish (November 2026)
@@ -223,7 +238,7 @@ Rules:
 - ✅ Website icons: the site's own port, SVG icons, web app manifests, links relative to the
   page; a site whose certificate isn't trusted (self-signed…) shows a globe with a warning
   mark instead of its own picture
-- ✅ Website icons found for far more sites (0.6.2; measured with the hand-run
+- ✅ Website icons found for far more sites (0.7.0; measured with the hand-run
   `crates/platform/examples/icon_survey.rs` on 159 well-known sites): asked as a browser asks
   (Chrome's User-Agent, `en-US`, `Sec-Fetch-*`; asked again plainly where that got an
   answer without an icon, for the sites that refuse a browser's User-Agent without a browser's
@@ -246,8 +261,9 @@ Rules:
   vault is locked is sealed to the drop box (CRYPTO.md §3.5) and added at the next unlock
 - ✅ Tray menu: thin and text-only; the card under a field: arrow with a visible rim, no item
   name next to the username, no dark box behind it on pages with another colour scheme
-- 🚧 Translations: catalogues compiled in (`apps/desktop/translations/`), language chosen in
-  Settings → Appearance or from Windows, template of every text; Brazilian Portuguese started
+- ✅ Translations: catalogues compiled in (`apps/desktop/translations/`), language chosen in
+  Settings → Appearance or from Windows. The Brazilian Portuguese catalogue covers every
+  current entry in the desktop template, including the plural SSH approval queue notice.
 
 ### M5 — Browser extension 🚧 (`apps/extension/`, `crates/browser`)
 - ✅ Native Messaging host relaying to the desktop app over a per-user named pipe; both ends
@@ -382,12 +398,12 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   Android backend) with the system keyboard for secret fields (stand-ins only, MOBILE.md
   §7.2), setup from the sync server on the start screen, the Keystore-backed credential
   store and the system clipboard over JNI; tried on a phone; Back; ⬜ bundled fonts
-- 🚧 M7.2 Phone storage: ✅ the activity's Java side (`VaultActivity`, built into the APK
+- ✅ M7.2 Phone storage: the activity's Java side (`VaultActivity`, built into the APK
   by Gradle) with the system's file picker: the start screen opens a
   `.vault` file (offline; sync turned on later) or sets up from the server, "Bring a newer
   copy" takes a file, "Save a copy" saves a backup that is read back and checked; the
-  launcher icon; ✅ Keystore-backed credential store, sensitive clipboard; ⬜ "open with"
-  for `.vault` files, `FLAG_SECURE`: MOBILE.md §6.3
+  launcher icon, Keystore-backed credential store, sensitive clipboard, "open with" for
+  `.vault` files (U40), and `FLAG_SECURE`: MOBILE.md §6.3
 - ✅ Changing the master password on the phone (checked against the file, saved, synced)
 - ✅ A backup sync place (SYNC.md §5.4): read and written every round with the main one; while
   one is down the round goes on through the other and is tried every minute; the newest copy
@@ -514,7 +530,7 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   back, "New login with it", the history of copied passwords (sealed, masked, used ones hidden)
 - ✅ M7.4 Autofill Service (exact site or app, a fingerprint or the phone's lock before every
   fill, a strong password suggested, "Save to Vault?" with a drop box while locked);
-  ⬜ tried on a device
+  ⬜ reported as failing on Android, investigation and device verification tracked in U94
 - ✅ M7.5 Passkeys through the Credential Manager (Android 14+, `VaultCredentialService`,
   `PasskeyActivity`, `vault_mobile::passkeys`): sign-in and new passkeys for the browsers
   known by their release certificates (the page's origin, given by Android to the browsers
@@ -533,14 +549,14 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   in the web preview); `cargo test -p vault-mobile i18n` checks that none is missing
 - 🚧 M7.7 Parity with the desktop: ✅ cards, authenticator items, SSH keys, files, Portuguese,
   folders, password health, import, export (master password again, refused while items are
-  locked), the phone's preset item icons drawn and chosen on the desktop; ⬜ custom fields, a
-  Portuguese word list; ⬜ counter-based codes with Next on the desktop; ⬜ folders inside
+  locked), custom fields (U23), the phone's preset item icons drawn and chosen on the desktop;
+  ⬜ a Portuguese word list; ⬜ counter-based codes with Next on the desktop; ⬜ folders inside
   folders shown as a tree on the desktop
 
 ### M8 — Advanced ⬜
 - Secure sharing (Send-style links, HPKE hybrid X25519 + ML-KEM-768)
-- SSH agent; Linux (the desktop app and the CLI never built there yet: Secret Service, a
-  local link for the extension, capture and clipboard rules; ROADMAP.md Phase 6)
+- ✅ SSH agent (F9) and the Linux CLI (M12). Linux desktop still needs a local link for the
+  extension and platform support for capture and clipboard rules (ROADMAP.md Phase 6).
 - The CLI brought level with the apps: SSH keys, attached files, folders, export, health,
   item lock settings
 
@@ -607,14 +623,14 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   (`-Ccontrol-flow-guard` in `.cargo/config.toml`, passed on to the C that cc compiles), so the
   tests run under it; the release checks ASLR, DEP and the guard in each exe
   (`apps/desktop/check-exe.ps1`). ⬜ Authenticode signing of the exes.
-- 🚧 Workflows that fail less and a key rotation (0.6.2). Done: release.yml builds the APK
+- 🚧 Workflows that fail less and a key rotation (0.7.0). Done: release.yml builds the APK
   unsigned and signs it in one job, "Sign and publish", the only one with the `release`
   environment (one approval instead of two): `apps/mobile-android/sign-apk.ps1` signs it (with a
   committed proof-of-rotation lineage when there is one) and checks its certificate, its
   lineage and that a phone on the release before takes it; every run tries the same signing
   with throwaway keys, both ways; a `gh` error in the version check fails the run instead of
   skipping the release; a key change sooner than 7 days after the release that carried it is
-  warned of. `RELEASE_KEYS` lists the second manifest pair beside the first (0.6.2 is still
+  warned of. `RELEASE_KEYS` lists the second manifest pair beside the first (0.7.0 is still
   signed by the first primary); the phone takes an update whose signing history holds its own
   certificate (`SignerCheck.java`, tested on a JDK in CI); `tools/release/rotate-apk-key.ps1`
   makes the lineage offline. CI: the phone's resources and Java compiled on every push,
@@ -623,10 +639,10 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   on main through a day of pushes), its review comments' script tested and tightened
   (dereferences aren't comments, annotations and attributes are passed over); cargo-deny as a
   pinned binary on the repository's toolchain; one cache for the fuzz targets;
-  `tools/ci-local.ps1` runs the same checks before a push. Left: 0.6.3 signed by the second keys
-  (docs/CODE_SIGNING.md, "The 0.6.2 rotation": the lineage, `RELEASE_CERTIFICATE`, the first
-  pair out of `RELEASE_KEYS`, the secrets swapped), at least 7 days after 0.6.2; a device test of
-  an update from a 0.6.2 build to a rotated one.
+  `tools/ci-local.ps1` runs the same checks before a push. Left: 0.7.1 signed by the second keys
+  (docs/CODE_SIGNING.md, "The 0.7.0 rotation": the lineage, `RELEASE_CERTIFICATE`, the first
+  pair out of `RELEASE_KEYS`, the secrets swapped), at least 7 days after 0.7.0; a device test of
+  an update from a 0.7.0 build to a rotated one.
 
 ### M10 — Second review: hardening first, then features ⬜
 
@@ -652,8 +668,10 @@ committed by area. Items marked (owner) need the maintainer's own accounts or ke
   also in the native-host mode and the CLI (`process.rs`). A child-process test checks that
   another program of the same user can't read the protected process.
 - ✅ S4. Emergency kit: the saved PDF holds the Secret Key only; recovery parts each in a
-  PDF of its own ("Save each part apart", on the Kit page and in onboarding), never two in one
+  PDF of its own ("Save A, B and C as separate PDFs", on the Kit page and in onboarding), never two in one
   folder; neither in a folder a cloud copies away (`files::cloud_folder`).
+  Both screens can save part C in a PNG. When the option to exclude it is on, the print and
+  separate PDFs leave it out and the separate save action names parts A and B.
 - ✅ S5. Extension: nothing offered, filled, saved or signed in a sandboxed (opaque-origin)
   document: the scripts compare the document's own origin with its address's, the worker
   ignores a page message whose browser-given origin isn't the tab's, the card shows nothing
@@ -689,6 +707,10 @@ committed by area. Items marked (owner) need the maintainer's own accounts or ke
   with S25: they are refused, and the code is gone from the app (`Pending::handed_over`,
   `PairingKey::verify`, the dialog's typed code); their tests are refusal tests now. Not done:
   the host checking that its parent process is a browser with a valid Authenticode signature.
+  Each browser profile can connect to multiple vaults. The app accepts only keys for the
+  active vault, and Settings can revoke each connection separately. Window tokens are scoped
+  to a connection and expire on a vault switch. The extension sends multi-step requests
+  only to the connection where they began.
   Chrome and Edge start the host through `cmd.exe` (`COMSPEC`, Chromium's
   `launch_context_win.cc`), so the parent is the command prompt and the browser the one above
   it, found by process ids that can be reused; and any program of the same user can start the
@@ -948,13 +970,13 @@ committed by area. Items marked (owner) need the maintainer's own accounts or ke
   Headless tests: on by default, each use asks again, a refusal shows and copies nothing, a
   code back to dots once it runs out or the item is left, the Codes page per row, off asks
   nothing, no screen lock with and without an item PIN.
-- ✅ S32. The emergency kit's PDFs protected by a password (CRYPTO.md §3.10): the printed
-  kit's temporary PDF, "Save as PDF", "Save each part apart" (Kit page and onboarding) and
+- ✅ S32. The emergency kit's PDFs protected by a password (CRYPTO.md §3.10): "Save as PDF",
+  separate parts (Kit page and onboarding), the viewer fallback's filled temporary PDF, and
   `vault kit --pdf` are encrypted with the PDF standard security handler, revision 6 (AES-256;
   `kit_pdf/protect.rs`, by hand on `aes`, `cbc` and `sha2`); saved files are read back before
   they are called done. The password is four EFF words, derived, never stored or printed
   (`Vault::kit_pdf_password`: `subkey("kit-pdf")`, the Secret Key and the kit's id), opening
-  with or without the spaces; the Kit page shows it next to the print and save actions (dots
+  with or without the spaces; the Kit page shows it next to the save actions (dots
   until shown for 15 seconds, Copy), and the keys and the password wait for the item lock's
   check when one is in use; `vault kit --pdf-password` shows it alone. Known-answer vectors
   computed apart (Python's `cryptography` for the password, pypdf's revision 6 code for the
@@ -1077,7 +1099,8 @@ committed by area. Items marked (owner) need the maintainer's own accounts or ke
   passkey manager API, what it needs (package identity, a COM server, Windows' credential
   list), what is reused (`vault_core::passkey`, the Android provider's flow) and the risks;
   no code until it can be tried on Windows 11.
-- ⬜ F15. Linux, macOS, and the CLI level with the apps.
+- 🚧 F15. Desktop on Linux and macOS, and the CLI level with the apps. The Linux CLI and its
+  own milestone are done (M12). Feature parity with the apps remains open (M8).
 - ✅ F16. Per-site rules: never offer to save, never show the card, never fill, no passkeys
   (`vault_browser::rules`), for a host and the hosts under it, the most specific winning.
   Kept per device in `state.json` (`device::SiteRule`), not in the vault: no format change in
@@ -1173,6 +1196,27 @@ says nothing about refused copies (S14's leftover).
 
 ### M11 — The maintainer's second test round 🚧
 
+- Vault Health opens the unsaved-password form on request and clears it when hidden.
+  The form uses the generator's detailed strength meter.
+  Compact indicators use the same bit thresholds. The password stays on the device
+  for strength estimation and is masked again when the field is cleared.
+- Identity and bank-account details require a fresh check on each visit on desktop and
+  Android. The item-lock interval does not authorize this visit. Identity documents
+  are visible after the check unless marked hidden in the editor. These display
+  preferences use existing custom-field storage and do not change the vault format.
+- Showing or replacing a saved authenticator setup key requires confirmation and a
+  fresh check. An editor buffers the key securely and opens its field only after the
+  check. The one-time codes remain available through the usual item and Codes pages.
+- A locked payment card shows the unlock controls in place of its details. The card
+  number, security code, and PIN each use their own reveal state in the details.
+  Desktop detail rows align values by the widest translated label in their group.
+- Android has the desktop's item lock settings (check, every secret, every item, a new PIN,
+  saved after the master password). An item whose secrets wait for the lock shows with them
+  masked, and the eye or copy asks the fingerprint (a copy of the lock's key under a hardware
+  key of its own, made when saved) or the PIN; only whole-item locks show the lock's card.
+  Password health checks every password on request, and the idle lock counts down its last
+  30 seconds and says on the unlock screen why it locked.
+
 What the maintainer found using the desktop app and the APK (November 2026), and the item page
 and editor layouts chosen from mock-ups (login page in one card with the strength inside the
 password's row; every editor in sections under a large icon tile).
@@ -1203,11 +1247,11 @@ password's row; every editor in sections under a large icon tile).
 - ✅ U13. Authenticator → Paste a QR picture, or Ctrl+V on the page: a screenshot of the
   site's QR code in the clipboard becomes a code (a transfer code goes to the import review);
   Ctrl+V takes only a picture with no text, so pasting text into a field is untouched.
-- 🚧 U14. Identities with Brazil's documents and address: the details (CPF, RG with issuer,
+- ✅ U14. Identities with Brazil's documents and address: the details (CPF, RG with issuer,
   state and date, CNH with category and expiry, voter ID with zone and section, PIS/NIT, CNS,
   passport expiry, mobile, street number, complement, neighbourhood, job title, CNPJ) and the
-  address filled in from the CEP on a click (ViaCEP, the eight digits only) are done; the
-  editor comes with U18.
+  address filled in from the CEP on a click (ViaCEP, the eight digits only), with the editor
+  in U18.
 - ✅ U15. Set OpenSSH to use the vault's agent in one click: when Windows' own agent holds
   OpenSSH's pipe, Settings → Security → SSH agent → Set it up for me sets this user's
   `SSH_AUTH_SOCK` to the app's pipe (new terminals use it), and Undo takes it away only while
@@ -1647,11 +1691,229 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   digits, and the shapes of an RG, a CNH and a passport number, for the fills that follow
   (`vault_core::identity`). Fixture `vault-v14.bin`; v13's upgraded on save (tests).
 
-- U90. Personal autofill in the extension and on Android. A document or bank selection
+- 🚧 U90. Personal autofill in the extension and on Android. A document or bank selection
   identifies one field. The desktop enforces verification before returning its value. The
   phone confirms the recipient with the system prompt and rechecks the selected item.
-  Addresses include the house number, complement, neighbourhood and mobile number.
-
+  Addresses include the house number, complement, neighbourhood and mobile number. The test
+  forms and Android provider still need a run on a device with a test vault.
+- ✅ U91. "Change on the site" only where the bundled list names the site's change-password page.
+  The Security page's rows (`has_site` in `controller/features.rs`) and the item page
+  (`detail_can_change`) both use `change_page_listed`. The desktop test checks that an unlisted
+  site (github.com) has no button in either place.
+- 🚧 U92. AI agents sign in through the app without seeing a secret (`vault-mcp`,
+  `vault_browser::agents`). ✅ Phase 1: Settings → Security → AI agents, below SSH agent
+  (off by default, enabled only after confirming with the master password);
+  `vault-mcp` (MCP over stdio, `vault_connect`, `vault_status`, `vault_has_login` (yes or no
+  and how many), `vault_sign_in`, `vault_fill_code`, `vault_disconnect`) and its skill
+  (`--skill`, `--install-skill`); connecting with the extension's key agreement, the same code
+  on both ends and the master password, the program and the one that started it shown; the
+  connection in memory for the approved vault, 15 minutes from approval without renewal, ended by Disconnect, three
+  refusals in a row, switching vaults or the app closing (a lock keeps it). Each sign-in shows
+  the site, its non-default port, the reason and the site's logins and icons. The person
+  approves with Windows Hello (including presence verification for unguarded logins),
+  else the item lock's check. The local security log includes MCP connections, expiry,
+  disconnections and credential handoffs, denials and failures for requests in the app. The
+  extension picks up the approved fill while "An AI agent… is using this browser" is on,
+  finds the site's tab, fills, sends the same form even if focus moves, and clears the fields
+  it filled (`agent-jobs.js`, `sendFilled`). The app rechecks current site, item and folder
+  restrictions before handing over a credential. Form actions and submit overrides must
+  use the approved HTTPS origin before filling and before sending. The person submits
+  fields outside a form.
+  Tests: the protocol, the app's whole flow (connect, refuse, fill, code, three refusals),
+  `vault-mcp` against a stand-in app, and the extension's tab choice and sending.
+  ✅ Windows desktop and Chrome for Testing on the local HTTPS test site: extension pairing,
+  the MCP connection and account count, password and TOTP submitted through the extension,
+  and the site confirmed the sign-in. Both requests passed with the test vault's master
+  password, and again with Windows Hello after enrolling the test vault's item lock. Locking
+  kept the MCP connection but blocked lookups. Disconnect blocked further requests. The
+  app's certificate check was disabled for the disposable vault's self-signed local site.
+  The follow-up Chrome retest confirmed the 15-minute connection and separate Hello
+  approvals for the login and TOTP using the vault's Hello enrollment on an unguarded login.
+  ✅ The extension's own Save and Update confirmations were checked in Chrome for Testing.
+  A form with `current-password` and `new-password` marks offers the new password when its
+  confirmation agrees. The test site's new password was stored only after Update, and both
+  the vault and a fresh sign-in matched it.
+  `vault_review_save` routes an existing Save or Update offer to the extension's confirmation.
+  Automatic fills and automatic saves are separate opt-ins tied to the connected session.
+  Each requires a confirmation and the master password, and revokes on lock as well as at
+  the end of the connection. Automatic fills require a unique eligible login outside the
+  item lock. Automatic writes use the current offer, recipient and the item's version,
+  through the existing browser save transaction. Updates keep the old password in history.
+  ✅ Retested `vault_review_save` in Chrome for Testing against the local HTTPS site. Without
+  automatic-save permission it opened the extension's Save offer, and the vault stayed
+  unchanged until confirmation. With permission it saved a new login once and updated a
+  stamped offer for an existing login. Both changes were read back from disk. The site also
+  accepted the updated password on a fresh sign-in. Disconnect refused further requests.
+  🚧 Phase 2: ✅ `vault_change_password` with an app-generated password (the bundled list's
+  rules for the site, `resources::generator_options`), saved in the login as a pending
+  password (a hidden field) before the extension types it, a retry typing the same one, and
+  `vault_confirm_change` (`changed`, `failed`, `unsure`) settling it; the extension's
+  `fillChange` (current, new and confirmation fields, length checked, the form's destinations
+  on the approved origin). Every tool that asks the app returns `structuredContent` (the
+  app's answer, which has no field for a secret) described by an `outputSchema`, and the text
+  as before. ⬜ `vault_new_login` (a sign-up with an app-made password, saved first the same
+  way).
+  Comparison for this phase:
+  Bitwarden uses a local native unlock dialog and offers direct
+  vault management. 1Password for Agents shows the requesting agent and the item before
+  browser autofill. Keeper Secrets Manager scopes access to a configured application.
+  [Bitwarden MCP](https://github.com/bitwarden/mcp-server) ·
+  [1Password for Agents](https://support.1password.com/1password-claude/) ·
+  [Keeper Secrets Manager MCP](https://github.com/Keeper-Security/keeper-mcp-golang-docker) ·
+  [MCP tool result schemas](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
+  ✅ Phase 3: the rotation list. Password health → "Let <agent> change these": the rows'
+  leaked, weak and reused logins with an HTTPS website and outside the item lock, picked with
+  checkboxes, allowed for 1, 2, 4 or 8 hours with the master password (never past the master
+  password session). Within it the agent's sign-ins on those logins aren't asked about
+  (`vault_sign_in` takes the login's `id` when the site has several), `vault_rotation_list`
+  gives each one's id, site, change page and status, and the connection lasts as long as the
+  list. Stop on Password health, Disconnect, the session's end or closing the app end it. The
+  security log records the list allowed and ended and each change sent and settled. Tests:
+  the whole flow in the app (pending saved before typing, retry, confirm, item lock left out,
+  Stop), `vault-mcp`'s tools, the extension's `fillChange`.
+   The item page settles `unsure` logins. In the visible Chrome for Testing run, two
+   fixture accounts were rotated and signed in with their new passwords.
+   A completed-list summary on Password health remains open.
+   Desktop review (MCP add-on): the paired extension forwards submitted forms in agent
+   mode. The open vault keeps them in a sealed per-vault queue on this device. Its bell
+   opens Pending saves as a table of sites, usernames and masked passwords, with a
+   show/hide control on each row, individual approval and discard, and
+   links to unresolved rotations. Normal extension Save and Update remain available
+   when the browser is not in agent mode. `vault_generate_password` and a first
+   `vault_change_password` offer an editable password with the editor's generator
+   controls and strength meter.
+   Approval sends the password only to the paired extension for the approved HTTPS
+   origin. A generation request leaves submission to the person; rotation saves its
+   approved password as pending before the extension can submit.
+   Agent-side fills wait for the enabled certificate check. Automatic saves use
+   offers recorded in the current unlocked connection, and rotation confirmation
+   requires a fill receipt for the same item version. The browser clears unedited
+   fields from agent jobs when it detects the session end, lock or replacement.
+   The paired extension detects an approved MCP session, hides its page cards for
+   that session, and claims a job only after finding a matching local tab. Its manual
+   switch keeps agent mode on between sessions.
+- 🚧 U99. Filling while locked and Windows Hello's fixed secret (formerly the second U92). The
+  device secret is the same each time (a signature over the fixed challenge
+  `vault-v0/windows-hello/<vault id>`): captured once (a spoofed prompt approved), it opened
+  `quick-unlock-<id>.bin` (the vault key) and `browser-locked-v2-<id>.bin` offline until
+  Windows Hello was enrolled again, and without the item lock on Windows Hello the quick unlock
+  key also opened the locked logins kept for the extension (a PIN-locked login filled or shown
+  with Windows Hello alone while the vault was locked).
+  ✅ Done 2026-12 (the security review of the extension and filling while locked, the
+  maintainer's choices): `quick-unlock-<id>.bin` and `item-lock-<id>.bin` sealed at rest with
+  the vault key, read when the vault opens and kept in memory for the run, so Windows Hello
+  opens a vault only after the master password did since the app started (replacing the
+  "ask at start" setting; older files sealed at the next unlock); filling while locked kept in
+  memory only (no file, no setup prompt), dropped at the session's end and before Windows
+  sleeps, hibernates or signs out; Windows Hello asked as presence with a fresh challenge
+  wherever it only verifies the person (`DeviceVerifier::verify`), and only for a request a
+  password would be given for; a login behind the item lock filled while locked only with the
+  key the item lock takes; the CLI's renewal deletes the old files and reseals the item lock's.
+  CRYPTO.md §3.1, §3.2, §3.4 and THREAT_MODEL ("What a Windows Hello answer is worth",
+  "Filling while the vault is locked") say how.
+  1. ~~A Windows Hello key of its own for filling while locked (`<vault id>-fill`), apart from
+     the vault's and the item lock's.~~ Not needed: no Windows Hello secret opens it any more.
+  2. ✅ A time limit: the master password session (Settings → Security, 12 hours by default,
+     1 to 24, replacing "ask for the master password every N days"): Windows Hello's unlock,
+     filling while locked and the AI agent's connection only within it; at its end the vault
+     locks and the agent is disconnected; never after the app starts again until the vault
+     is opened (`controller/master_session.rs`). ✅ A sign-out of Windows ending it (and a
+     sleep or hibernation, for filling while locked).
+  3. ✅ A rate limit: 10 passwords or codes an hour while locked, then a full unlock.
+     ✅ At the next unlock, a card names the fills made while locked since the unlock before
+     (the security log's lines) with "That was me" and "Wasn't me"; "Wasn't me" removes every
+     browser connection (a copied connection key gets nothing more), writes a line
+     (`LOCKED_FILLS_DISOWNED`) and names the logins whose passwords to change
+     (`locked_fill.rs`).
+  4. ✅ Per login, "Never fill while the vault is locked": the critical tier (U100), always for
+     bank logins, suggested for the main email and account logins.
+  5. ✅ The browser goes straight to Windows Hello. After successful verification and a
+     successful request, Windows shows the action, account and site with its cached icon or
+     Vault's logo. Notification delivery is independent of the reply and of the main window.
+  6. ~~One password per Windows Hello through an NCrypt Passport key.~~ No longer needed for
+     filling while locked (memory only, one password per answer); still a possible hardening
+     of quick unlock within a run (a decrypt-only key instead of the fixed signature).
+  THREAT_MODEL and CRYPTO.md §3 updated with each step.
+- ✅ U103. The drop box's entries vouched for (the 2026-12 review's F5): any program of the
+  person's could append an entry to `browser-drop-<id>.bin` (its public key is in the file)
+  and, at the next unlock, replace the password of a saved login. Now the desktop app tags
+  each entry it writes (HMAC-SHA-256 under a key sealed with the vault key, taken with the
+  public key from the open vault at an unlock and kept in memory for the run): an untagged
+  entry is a login of its own at most, an entry of the app's never overrides a password set
+  after it was saved, and a public key swapped in the file is never sealed to. Without an
+  unlock in this run nothing is kept while locked. Older files are read once (entries as
+  untagged) and written anew. The phone's `autofill-drop-<id>.json` (in the app's own
+  storage) is unchanged. CRYPTO.md §3.5, THREAT_MODEL. ✅ An unlock that finds entries without
+  the app's tag, or the file's keys changed, says so and writes a line in the security log
+  (`DROP_FOREIGN`).
+- ⬜ U93. Security review of the device-bound secrets, for an agent to research and plan before
+  the proposed changes in U99 are built. The agent reads the code and
+  the specs, checks each finding below in the code, looks for others in the same area,
+  researches how others do it (1Password, Bitwarden, KeePassXC, Windows Hello for Business,
+  the platform docs), and writes a plan for the maintainer: each problem, its severity
+  against THREAT_MODEL's attackers, options with costs, a recommendation and the questions to
+  decide. Nothing is built until the maintainer has chosen; the chosen steps become U items.
+  Findings so far (unconfirmed where marked "?"):
+  - The locked-fill device secret is a signature over a fixed challenge
+    (`quick_unlock.rs`, `challenge`): static, valid until Windows Hello is enrolled again.
+  - One Windows Hello opens the whole locked-fill file in the app's memory, not one password.
+  - `controller/locked_fill.rs` falls back to the quick unlock's key when the item lock isn't
+    on Windows Hello, while THREAT_MODEL says filling while locked needs the item lock's
+    Windows Hello: code and model disagree? Then one captured secret opens both the
+    locked-fill file and the vault's quick unlock.
+  - Windows Hello's prompt doesn't say who asked or for what: a prompt raised by malware
+    (same user, `KeyCredentialManager::OpenAsync` by the credential's name) looks the same.
+    Can another program of the user open our credentials by name?
+  - Without a TPM, are Windows Hello keys software keys? Then the "offline PIN guessing is
+    impossible" claim doesn't hold; the app should say so (Settings → Security) or refuse.
+    ✅ Said under "Unlock with Windows Hello" when the app keeps the Secret Key without a
+    chip; since U99 a copy of the disk opens nothing with it (CRYPTO.md §3.1).
+  - Biometrics without Enhanced Sign-in Security can be tampered with by an administrator
+    (2025 research): worth telling the person whether ESS is on?
+  - While locked, logins' names, usernames and websites (DPAPI), the extension's connection
+    key (DPAPI) and the drop box's public key (unauthenticated) are within reach of malware
+    running as the user (documented in THREAT_MODEL; is anything better possible, e.g. the
+    TPM for the connection key?).
+  - Memory: `process::protect_memory` keeps other programs of the user out, except the one
+    that started the app, an administrator and window hooks; the key shield
+    (`CryptProtectMemory`) doesn't stop code inside the process. Check what still leaves
+    secrets in clear (Slint strings, the clipboard, Skia, UI Automation) and how long.
+  - The agent mode being designed (browser agents asking the app to fill) adds requests
+    from programs: its connection, approvals and limits belong in the same review.
+  Reviewed 2026-12 (THREAT_MODEL "What a Windows Hello answer is worth"): the static secret
+  and the open-by-name prompt are confirmed by reading `quick_unlock.rs` (a fixed challenge,
+  RSA PKCS#1 v1.5, an unpackaged app's credential named after the vault id); the master
+  password session and the hourly limit (U99 2, 3) bound what the app hands out, the NCrypt
+  key per purpose (U99 6) is what removes the reusable secret.
+- ✅ U100. A "critical" tier per login, above the item lock. Decided 2026-12-02 (the
+  maintainer): never filled while the vault is locked (desktop extension and Android
+  autofill), never offered to an AI agent nor on its rotation list, and with the vault open
+  every use from the browser asks Windows Hello (or the item lock's check) even with "Ask
+  every time" off or a right answer still lasting; exports keep it. A bank's login (a website
+  of a bank in the bundled lists) and a bank account are always critical; others are marked
+  in the editor (desktop and phone), and Password health suggests the email and account
+  logins (Google, Microsoft, Apple, email providers: `health::Advice::Critical`). Format v17
+  (`ItemData::critical`, last in the item layout, sharing the browser exclusion's field
+  clock; VAULT_FORMAT.md); the item lock (a key of its own) stays the cryptographic tier.
+- ✅ U102. Add-ons, chosen when installing (2026-12): the installer's Add-ons page offers the
+  browser extension's link (on by default, recorded under `HKLM\Software\Vault\Addons`), the
+  `vault` command (on) and the MCP server for AI agents (off). The MCP server is a program of
+  its own (`apps/mcp`, `vault-mcp.exe`, moved out of `vault mcp`): no vault code, so an agent
+  starts a process that can't open a vault. The app answers only the `vault-mcp.exe` of its
+  own folder and `vault-mcp.exe` talks only to the `vault-desktop.exe` of its own; each also
+  checks the other's Authenticode signer against its own (`vault_platform::signature`,
+  effective once the programs are signed; a signature that doesn't verify is refused now).
+  `vault-mcp` takes one line of 64 KiB at most and only each tool's listed arguments. An
+  add-on left out stays off in the app (Settings says how to add it); the rotation list comes
+  with the MCP server. Settings → About lists the installed add-ons and links to the
+  installer for changing them. The portable zip carries every add-on. ⬜ The same signer check for the
+  `vault` command's link and the browser's native host; a check of the installer on a
+  machine (`iscc`, then each add-on on and off).
+- ⬜ U101. One place for every session and client: Settings → Security listing the browser
+  connections, the AI agent (and its list), the `vault` command's agent, the SSH agent's
+  "don't ask again" and the master password session, each with its end and a Stop, and an
+  "End everything and lock" (also in the tray menu and as a shortcut). Proposed in the
+  2026-12 security review; most pieces exist on their own pages.
 - 🚧 U94. Android autofill reported as failing. Reproduce on a device with a test vault in
   native apps and browsers. Record the Android version, keyboard, selected provider and where
   the flow stops: suggestions in the keyboard or dropdown, account selection, confirmation,
@@ -1673,6 +1935,34 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   website icons brand suggestions, with the Vault icon as a fallback. Password generation is
   offered in new-password fields.
   Follow the [Android test procedure](MOBILE.md#setting-up-and-checking-android-autofill).
+- ⬜ U95. Review the browser extension with the desktop vault locked. Map what the app and
+  extension allow while the vault is open or locked and while the app is closed or the
+  extension is disconnected. Cover login discovery and metadata, password fill and copy,
+  one-time codes, passkeys, cards, identities and the save/update queue. Check the toolbar
+  window, suggestions under fields, native messaging and agent mode. Compare the observed
+  behavior with [THREAT_MODEL.md](THREAT_MODEL.md) §3 and list findings with evidence, impact
+  and proposed fixes. Coordinate with U93 for the Windows Hello keys and on-disk data.
+- ⬜ U96. Harden browser autofill across lock transitions. Use U95 to decide which approvals
+  and requests should expire when the vault locks, the app disconnects, the Windows session
+  locks or the destination changes. Evaluate a one-use approval scoped to the selected
+  login and the intended tab, document and origin, with the destination checked again
+  before filling. Review what is retained in the toolbar, in-page suggestions and pending
+  requests. Add regression tests for stale approvals, same-origin navigation, tab changes,
+  frames, reconnects and agent requests that overlap a lock. Verify the approved flows in
+  Chrome, Edge and Firefox with a test vault.
+- ⬜ U97. Design controls for using the extension with the vault locked. Evaluate a mode that
+  requires unlocking the app, a mode that offers fill only from the toolbar, and a per-site
+  or per-login policy for fills while locked. Compare how much account information each
+  mode shows before verification and what feedback the user gets when filling is blocked
+  or a save is queued. Use the review in U95 and the earlier locked-fill proposal to decide
+  defaults and whether the controls belong in the desktop app or the extension.
+- ⬜ U98. Research browser-extension features and propose a shortlist. Compare the current
+  extension and roadmap with the official documentation for 1Password, Bitwarden, KeePassXC
+  and the browsers' built-in managers. Look for gaps in everyday use, privacy and recovery.
+  Candidates include resuming a fill after unlocking with an explicit confirmation,
+  reviewing and removing pending saves, and local diagnostics for autofill conflicts or
+  pairing failures. For each proposal, record the user problem, what Vault already does,
+  the required permissions, security trade-offs and a suggested priority.
 
 ### M12 — The `vault` command, complete ✅ (`apps/cli`, [docs/CLI.md](CLI.md))
 
@@ -1726,6 +2016,27 @@ interface.
 - ✅ C11. `tests/cli.rs` runs on Linux too (CI's `linux-cli` job), with the tests' own
   credential folder.
 
+## Order for the remaining work
+
+1. Start with counter-based codes on desktop (M7.7), the five-character code option and
+   Android transfer QR imports (F20). Then handle the
+   desktop folder tree, file associations, and interface accessibility (M4, M7.7).
+2. Check browser and Android flows with test vaults. Diagnose Android autofill (U94),
+   verify the implemented provider changes (U63, U67–U75, U90), and exercise the extension
+   in Chrome, Edge and Firefox (M5, S24, F5, U92). Verify the portable and installed copies
+   and the release executable's memory protections separately (U49–U51, S14).
+3. Review the extension's lock states and device-bound secrets (U95, U93), then work
+   through lock transitions, user controls and Windows Hello hardening (U96, U97, U99).
+   Compare extension features before selecting the next additions (U98).
+4. Implement offline leak checks (M4), Android fonts, a Portuguese word list and Credential
+   Manager passwords (M7), then CLI parity and desktop ports (M8, F15). Implement sync while
+   locked and over LAN or cloud drives (M6), hardware keys, sharing, and the Windows passkey
+   provider (F6, F13, F14) according to their platform dependencies. Revisit the remaining
+   agent flows (U92) after reviewing the extension's approval and lock states.
+5. Complete signing and store listings (M5, M9, S15, F12), the remaining release and device
+   checks (M7, M9, U49–U51), and the external audit (M9) as their accounts and environments
+   become available.
+
 ## Engineering practices
 
 - Tests: unit + known-answer vectors + property tests (`proptest`) + fuzzing (`cargo-fuzz`).
@@ -1735,7 +2046,12 @@ interface.
   the server's Docker image), `security.yml` (cargo-deny every push and every day, gitleaks
   over the history, zizmor, dependency review on pull requests), `codeql.yml`, `scorecard.yml`,
   `fuzz.yml` (every fuzz target five minutes a day, a finding kept as the run's artifact);
-  Dependabot for cargo, actions, Gradle and Docker. ⬜ licences in cargo-deny.
+  Dependabot for cargo, actions, Gradle and Docker. ✅ Licences in cargo-deny: every
+  dependency's licence one of `deny.toml`'s, all compatible with the GPL.
 - Every change to the file format bumps the format version; old versions are rejected unless an
   explicit migration exists.
 - Commit messages and code in English.
+
+The Windows installer has separate add-on and shortcut pages and keeps previous choices on upgrade. It stops the update service and closes the installed desktop, native host, CLI and MCP before replacing files. It asks the desktop to close first, then stops it if it remains in the notification area. The TUI verifies protected item visits and uses a scrolling field view for long items.
+
+Format v18 adds a whole-item lock policy alongside secret checks. Browser and AI exclusions use both previous flags. The Windows installer can provision a private Documents/Vaults folder and includes a local maintenance installer.
