@@ -8138,6 +8138,7 @@ dependencies = [
  "rpassword",
  "serde",
  "serde_json",
+ "subtle",
  "tempfile",
  "tokio",
  "vault-core",
@@ -8246,6 +8247,17 @@ dependencies = [
  "thiserror 2.0.21",
  "vault-core",
  "zeroize",
+]
+
+[[package]]
+name = "vault-mcp"
+version = "0.6.1"
+dependencies = [
+ "anyhow",
+ "embed-resource",
+ "serde_json",
+ "vault-browser",
+ "vault-platform",
 ]
 
 [[package]]
@@ -9845,8 +9857,6 @@ dependencies = [
 [[package]]
 name = "zxcvbn"
 version = "3.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9eaee90f4a795d1eb4ba6c51e1c1721d4784d550e8efa7b2600f29c867365e0"
 dependencies = [
  "chrono",
  "derive_builder",

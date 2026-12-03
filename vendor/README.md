@@ -20,3 +20,7 @@ app's own code. A Slint update needs the copy made again, with the change:
 `vendor/update-slint-android.ps1 -Version <version>` (its comment has the steps). Until then
 cargo would quietly build the published crate instead of this one: `apps/mobile`'s tests fail
 when the lock file doesn't take this copy, or when the copy lacks the flag.
+
+## zxcvbn 3.1.1 (MIT)
+
+The optimizer in `src/scoring.rs` compares floating-point guess counts. This keeps the pattern search and its logarithmic strength estimate working beyond the upstream u64 saturation point. The public integer count remains saturated for compatibility. The app bounds input length before scoring.

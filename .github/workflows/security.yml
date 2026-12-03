@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   advisories:
-    name: Dependency advisories (cargo-deny)
+    name: Dependency advisories and licences (cargo-deny)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -35,7 +35,8 @@ jobs:
           persist-credentials: false
       # cargo-deny's own release, pinned by version and SHA-256, run with the repository's
       # toolchain (the action's container has none of rust-toolchain.toml's); the same one
-      # tools/ci-local.ps1 runs. deny.toml: every advisory fails, none is ignored.
+      # tools/ci-local.ps1 runs. deny.toml: every advisory fails unless listed with its reason,
+      # and every licence must be one deny.toml allows.
       - name: Install cargo-deny
         run: |
           archive="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
@@ -45,8 +46,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" --strip-components=1
       - name: Toolchain
         run: rustup show active-toolchain
-      - name: Advisories
-        run: '"$RUNNER_TEMP/cargo-deny" --locked check advisories'
+      - name: Advisories and licences
+        run: '"$RUNNER_TEMP/cargo-deny" --locked check advisories licenses'
 
   secrets:
     name: Secrets in the history (gitleaks)

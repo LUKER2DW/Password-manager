@@ -9,6 +9,7 @@ members = [
     "crates/sync-wire",
     # Apps
     "apps/cli",
+    "apps/mcp",
     "apps/desktop",
     "apps/desktop/ui",
     "apps/mobile",
@@ -28,6 +29,8 @@ exclude = ["fuzz", "vendor"]
 # (vendor/update-slint-android.ps1); apps/mobile's tests fail while it isn't.
 [patch.crates-io]
 i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
+# zxcvbn with its optimizer comparing floating-point guess counts past u64 (vendor/README.md).
+zxcvbn = { path = "vendor/zxcvbn" }
 
 [workspace.package]
 edition = "2024"

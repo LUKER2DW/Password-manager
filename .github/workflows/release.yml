@@ -20,7 +20,7 @@
 # they carry (vault_sync_wire::releases::RELEASE_KEYS).
 #
 # To release (AGENTS.md §4.3): bump the version in apps/mobile/Cargo.toml,
-# apps/mobile-android/Cargo.toml, apps/desktop/Cargo.toml, apps/cli/Cargo.toml,
+# apps/mobile-android/Cargo.toml, apps/desktop/Cargo.toml, apps/cli/Cargo.toml, apps/mcp/Cargo.toml,
 # apps/server/Cargo.toml, apps/updater/Cargo.toml and apps/extension/manifest.json (the run
 # refuses them unequal), add the phone's notes (apps/mobile/ui/app.slint), the desktop's
 # (apps/desktop/ui/whats_new.slint) and the CHANGELOG.md section, push to main and approve the
@@ -113,7 +113,7 @@ jobs:
             echo "::error file=apps/mobile-android/Cargo.toml::No version"
             exit 1
           fi
-          for file in apps/mobile/Cargo.toml apps/desktop/Cargo.toml apps/cli/Cargo.toml apps/server/Cargo.toml apps/updater/Cargo.toml; do
+          for file in apps/mobile/Cargo.toml apps/desktop/Cargo.toml apps/cli/Cargo.toml apps/mcp/Cargo.toml apps/server/Cargo.toml apps/updater/Cargo.toml; do
             if [ "$(crate_version "$file")" != "$version" ]; then
               echo "::error file=$file::Its version is not $version, as in apps/mobile-android/Cargo.toml"
               exit 1
@@ -276,7 +276,7 @@ jobs:
       - name: Toolchain
         run: rustup show active-toolchain
       - name: Build
-        run: cargo build --release --locked -p vault-desktop -p vault-cli -p vault-server -p vault-updater
+        run: cargo build --release --locked -p vault-desktop -p vault-cli -p vault-mcp -p vault-server -p vault-updater
       # ASLR, DEP, Control Flow Guard and DLLs from System32 only (.cargo/config.toml) in every
       # exe, or nothing ships.
       # And the version information (apps/windows-version-info.rs). -Authenticode joins once the
@@ -287,7 +287,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: >-
           apps/desktop/check-exe.ps1
-          -Exe target/release/vault-desktop.exe, target/release/vault.exe, target/release/vault-server.exe, target/release/vault-updater.exe
+          -Exe target/release/vault-desktop.exe, target/release/vault.exe, target/release/vault-mcp.exe, target/release/vault-server.exe, target/release/vault-updater.exe
           -Version $env:VERSION
       # Inno Setup, pinned by version and SHA-256 (the runner image carries one too, at
       # whatever version the image has), installed into a folder of the job's own.
@@ -320,12 +320,16 @@ jobs:
           $bin = Resolve-Path target/release
           $out = New-Item -ItemType Directory -Force target/installer
           Push-Location apps/desktop/installer
-          & $env:ISCC /Q "/DVersion=$env:VERSION" "/DBin=$bin" "/DOut=$($out.FullName)" vault.iss
+          $maintenance = New-Item -Type Directory -Force (Join-Path $out.FullName "maintenance")
+          & $env:ISCC /Q "/DVersion=$env:VERSION" "/DBin=$bin" "/DOut=$($maintenance.FullName)" vault.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:ISCC /Q "/DVersion=$env:VERSION" "/DBin=$bin" "/DOut=$($out.FullName)" "/DMaintenanceSetup=$($maintenance.FullName)/Vault-Setup-$env:VERSION.exe" vault.iss
           $code = $LASTEXITCODE
           Pop-Location
           if ($code -ne 0) { exit 1 }
           Get-Item "target/installer/Vault-Setup-$env:VERSION.exe"
-      # The portable zip: a folder Vault with both programs, the `portable` marker and its README.
+      # The portable zip: a folder Vault with the app and its add-ons' programs (the `vault`
+      # command, the MCP server), the `portable` marker and its README.
       - name: Portable zip
         shell: pwsh
         env:
@@ -335,6 +339,7 @@ jobs:
           $dir = New-Item -ItemType Directory -Force (Join-Path $root "Vault")
           Copy-Item target/release/vault-desktop.exe $dir
           Copy-Item target/release/vault.exe $dir
+          Copy-Item target/release/vault-mcp.exe $dir
           Copy-Item apps/desktop/portable/README.txt $dir
           New-Item -ItemType File -Force (Join-Path $dir "portable") | Out-Null
           New-Item -ItemType Directory -Force out | Out-Null
@@ -344,7 +349,7 @@ jobs:
           $names = $zip.Entries | ForEach-Object FullName | Sort-Object
           $zip.Dispose()
           $names
-          $want = @("Vault/README.txt", "Vault/portable", "Vault/vault-desktop.exe", "Vault/vault.exe")
+          $want = @("Vault/README.txt", "Vault/portable", "Vault/vault-desktop.exe", "Vault/vault-mcp.exe", "Vault/vault.exe")
           if (Compare-Object ($names -replace '\\', '/') $want) {
             Write-Output "::error::The portable zip doesn't hold what it should"
             exit 1
@@ -360,6 +365,7 @@ jobs:
           Copy-Item "target/installer/Vault-Setup-$env:VERSION.exe" out/
           Copy-Item target/release/vault-desktop.exe out/vault-desktop.exe
           Copy-Item target/release/vault.exe out/vault.exe
+          Copy-Item target/release/vault-mcp.exe out/vault-mcp.exe
           Copy-Item target/release/vault-server.exe out/vault-server-windows-x64.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -718,6 +724,7 @@ jobs:
           - **Browser extension (Chrome, Edge, Firefox):** \`vault-extension-$VERSION.zip\` (Chrome, Edge and the other Chromium browsers). Turn the link on in the desktop app first (Settings → Browser extension). Chrome and Edge: unzip it, open \`chrome://extensions\`, turn on Developer mode, choose *Load unpacked*. Firefox 153+: \`vault-extension-firefox-$VERSION.zip\`: open \`about:debugging#/runtime/this-firefox\`, choose *Load Temporary Add-on…* and pick that zip (it stays until Firefox closes; not signed by Mozilla yet).
           - **Sync server:** the image \`$image:$VERSION\` (amd64, arm64), or the program \`vault-server-linux-x64\`, \`vault-server-linux-arm64\`, \`vault-server-windows-x64.exe\`. With \`--app-updates $GITHUB_REPOSITORY\` (as in \`apps/server/compose.yaml\`) it hands each new phone app to your phones by itself.
           - **Command line:** \`vault.exe\` (Windows x64; the installer offers it and PATH), \`vault-cli-linux-x64\`, \`vault-cli-linux-arm64\` (glibc 2.35+; \`chmod +x\`, then put it on PATH as \`vault\`). Run \`vault\` alone for its full-screen interface; docs/CLI.md says the rest.
+          - **MCP server for AI agents:** \`vault-mcp.exe\` (Windows x64; an add-on of the installer, off by default, and in the portable zip). The app answers it only from its own folder; docs/CLI.md says how to connect an agent.
 
           Each file's SHA-256 is listed next to it below, and in \`manifest.json\`, signed with the project's manifest key (\`manifest.json.minisig\`): the apps take an update only with that signature. \`minisign -Vm manifest.json -P <key>\` checks it, with a key from docs/CODE_SIGNING.md. \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` checks a file was built here, from commit $GITHUB_SHA.
           EOF

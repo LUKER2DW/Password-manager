@@ -93,3 +93,7 @@ path = "fuzz_targets/part_picture.rs"
 test = false
 doc = false
 bench = false
+
+# zxcvbn as the workspace builds it (vendor/README.md).
+[patch.crates-io]
+zxcvbn = { path = "../vendor/zxcvbn" }

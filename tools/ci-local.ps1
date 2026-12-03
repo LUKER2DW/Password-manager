@@ -102,7 +102,7 @@ try {
         if (-not $python) { Skip "Python isn't installed"; return }
         & $python -m unittest discover -s .github/codeql -p "test_*.py"; Assert-Exit "suppress.py's tests"
     }
-    Invoke-Check "Dependency advisories (cargo-deny $denyVersion)" {
+    Invoke-Check "Dependency advisories and licences (cargo-deny $denyVersion)" {
         $dir = Join-Path $root "target\ci-tools\cargo-deny-$denyVersion"
         $exe = Join-Path $dir "cargo-deny.exe"
         if (-not (Test-Path $exe)) {
@@ -121,7 +121,7 @@ try {
             Assert-Exit "tar"
             Remove-Item -Force $archive
         }
-        & $exe --locked check advisories; Assert-Exit "cargo deny check advisories"
+        & $exe --locked check advisories licenses; Assert-Exit "cargo deny check advisories licenses"
     }
     Invoke-Check "Workflows (actionlint)" {
         if (-not (Get-Command actionlint -ErrorAction SilentlyContinue)) {

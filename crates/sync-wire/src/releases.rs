@@ -35,15 +35,15 @@ pub const REPOSITORY: &str = "LUKER2DW/Password-manager";
 /// own, signed by a key the apps already take (docs/CODE_SIGNING.md); the test
 /// `the_trusted_keys_are_the_ones_pinned` names them by id, so none changes by accident.
 ///
-/// 0.6.2 hands over to a new pair: it lists both pairs and is still signed by the first
-/// primary, so the apps that take it trust the new pair from then on; from 0.6.3 on the new
+/// 0.7.0 hands over to a new pair: it lists both pairs and is still signed by the first
+/// primary, so the apps that take it trust the new pair from then on; from 0.7.1 on the new
 /// primary signs, and the first pair leaves this list.
 pub const RELEASE_KEYS: [&str; 4] = [
-    // Primary (from 0.6.3 on), key id EB423350E50276A7.
+    // Primary (from 0.7.1 on), key id EB423350E50276A7.
     "RWSndgLlUDNC6ypkHYrU6huKvBIjB1NkqPrNZAxeq8lqD5oFT7IiFAAl",
-    // Backup (from 0.6.3 on), key id 85CB38EE8FBA9218.
+    // Backup (from 0.7.1 on), key id 85CB38EE8FBA9218.
     "RWQYkrqP7jjLhUn84WMsy9J3MR35vNcbUkWTCkss8Lx3G2fnMO9KOKet",
-    // First primary, which signs 0.6.2 and earlier, key id E176CCB6F6ED2D5E.
+    // First primary, which signs 0.7.0 and earlier, key id E176CCB6F6ED2D5E.
     "RWReLe32tsx24bYUvenBoZVNm003L9xbTNGaaXtyh5kDyZpELASGbiQ2",
     // First backup, key id D1206EC499792B97.
     "RWSXK3mZxG4g0UHPMFIxmn8I8dgQY79re11UuU/brRlNNIkGS7O6GyNM",
