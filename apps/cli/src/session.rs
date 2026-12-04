@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use vault_core::{Error as CoreError, Keyfile, SecretKey, Unlock, Vault, storage};
 use vault_platform::{
     DeviceState, RollbackStatus, VersionStatus,
@@ -301,18 +301,15 @@ impl Session {
         }
 
         let mut file_hash = storage::fingerprint(&bytes);
-        if used_parts {
-            // Recovery parts work once: the two just typed stop working. That is written
-            // first, and only over the file they were checked against, before this device
-            // keeps the Secret Key they brought back: a device that kept it would never ask
-            // for the parts again, and they would go on working. With no keyring here,
-            // nothing is kept.
+        if used_parts && store {
             let mut kept = None;
             file_hash = retire_parts(path, &mut vault, &bytes, || {
-                if store {
-                    secret_store::store(&info.id_hex, &secret_key)?;
-                    kept = Some(secret_store::kept(&info.id_hex)?);
-                }
+                secret_store::store(&info.id_hex, &secret_key)?;
+                anyhow::ensure!(
+                    secret_store::load(&info.id_hex)?.as_ref() == Some(&secret_key),
+                    "the recovered Secret Key could not be read back"
+                );
+                kept = Some(secret_store::kept(&info.id_hex)?);
                 Ok(())
             })?;
             state.record_revision(&info.id_hex, vault.revision());
@@ -323,6 +320,8 @@ impl Session {
                 "The two recovery parts you typed no longer work. Make a new kit: vault kit \
                  --new-parts",
             );
+        } else if used_parts {
+            prompter.warn("Your recovery parts still work. Keep them until you have saved the Secret Key and made a new kit.");
         } else if store {
             // Kept in the strongest form this computer has: a key typed from the kit, or one
             // kept the older way moved under the security chip, checked before the old one
@@ -443,37 +442,35 @@ impl Session {
     /// Encrypts and writes the vault, unless the file changed since this session read it.
     pub fn save(&mut self) -> Result<()> {
         let bytes = self.vault.to_bytes().map_err(explain)?;
-        write_unless_changed(&self.path, &self.file_hash, &bytes)?;
+        write_unless_changed(&self.path, &self.file_hash, &bytes, Some(&self.vault))?;
         self.file_hash = storage::fingerprint(&bytes);
+        record_backup(&self.vault, &bytes);
         device::record_revision(&self.vault.id_hex(), self.vault.revision())
     }
 }
 
-/// Writes the vault with its recovery parts retired over `read`, the file they were just
-/// checked against, then runs `keep` (which keeps the Secret Key they brought back on this
-/// device). Returns the fingerprint of what was written.
-///
-/// When the file changed in the meantime, nothing is written and the parts still work: the
-/// other writer's changes (a new item, even a new master password) stay. When `keep` fails,
-/// the file is put back as it was read, so the parts aren't used up for nothing.
+/// Keeps the recovered Secret Key before retiring the kit against the authenticated file.
 fn retire_parts(
     path: &Path,
     vault: &mut Vault,
     read: &[u8],
     keep: impl FnOnce() -> Result<()>,
 ) -> Result<[u8; 32]> {
-    vault.clear_recovery_parts();
-    let written = vault.to_bytes().map_err(explain)?;
-    replace_then_keep(path, read, &written, keep).map_err(|failed| match failed {
-        NotKept::NotWritten(err) => err.context(
-            "the recovery parts you typed still work, and this device didn't keep the Secret Key",
-        ),
-        NotKept::PutBack(err) => err.context("the recovery parts you typed still work"),
-        NotKept::Replaced { error, back } => error.context(format!(
-            "the recovery parts you typed no longer work, and putting them back failed \
-             ({back:#})"
-        )),
-    })
+    let expected = storage::fingerprint(read);
+    vault
+        .change_unlock(|vault| {
+            vault.clear_recovery_parts();
+            let written = vault.to_bytes()?;
+            storage::write_vault_before_commit(path, &written, vault, Some(&expected), || {
+                keep().map_err(|err| std::io::Error::other(err.to_string()).into())
+            })?;
+            Ok(storage::fingerprint(&written))
+        })
+        .map_err(|err| match err {
+            CoreError::FileChanged => changed_meanwhile(path),
+            _ => explain(err),
+        })
+        .context("the recovery parts you typed still work")
 }
 
 /// How [`replace_then_keep`] failed, and so what the vault file holds.
@@ -501,28 +498,50 @@ pub fn replace_then_keep(
     path: &Path,
     read: &[u8],
     written: &[u8],
+    vault: Option<&Vault>,
     keep: impl FnOnce() -> Result<()>,
 ) -> std::result::Result<[u8; 32], NotKept> {
-    write_unless_changed(path, &storage::fingerprint(read), written)
+    write_unless_changed(path, &storage::fingerprint(read), written, vault)
         .map_err(NotKept::NotWritten)?;
     let written_hash = storage::fingerprint(written);
     if let Err(error) = keep() {
-        return Err(match write_unless_changed(path, &written_hash, read) {
-            Ok(()) => NotKept::PutBack(error),
-            Err(back) => NotKept::Replaced { error, back },
-        });
+        return Err(
+            match write_unless_changed(path, &written_hash, read, None) {
+                Ok(()) => NotKept::PutBack(error),
+                Err(back) => NotKept::Replaced { error, back },
+            },
+        );
+    }
+    if let Some(vault) = vault {
+        record_backup(vault, written);
     }
     Ok(written_hash)
 }
 
+/// Reports a backup failure without treating the already completed save as a failure.
+pub fn record_backup(vault: &Vault, bytes: &[u8]) {
+    if let Err(err) = vault_platform::backups::record(&vault.id_hex(), bytes) {
+        eprintln!("Vault saved. The automatic backup could not finish: {err:#}");
+    }
+}
+
 /// Writes `bytes` over the vault file, unless it no longer holds what `read` was taken from.
 ///
-/// The file is compared before anything is written, and again by
-/// [`storage::write_atomic_if_unchanged`] once the new file is on disk, right before its
-/// rename: a save by the app while this one was being written is noticed too, and kept.
-pub fn write_unless_changed(path: &Path, read: &[u8; 32], bytes: &[u8]) -> Result<()> {
+/// The file is compared before anything is written and again before the rename. A fresh
+/// serialization is also checked against `vault`. When putting an older file back, its
+/// original bytes are verified as written.
+pub fn write_unless_changed(
+    path: &Path,
+    read: &[u8; 32],
+    bytes: &[u8],
+    vault: Option<&Vault>,
+) -> Result<()> {
     ensure_unchanged(path, read)?;
-    match storage::write_atomic_if_unchanged(path, read, bytes) {
+    let result = match vault {
+        Some(vault) => storage::write_vault(path, bytes, vault, Some(read)),
+        None => storage::write_atomic_if_unchanged(path, read, bytes),
+    };
+    match result {
         Ok(()) => Ok(()),
         Err(CoreError::FileChanged) => Err(changed_meanwhile(path)),
         Err(err) => Err(explain(err)),
@@ -649,7 +668,7 @@ mod tests {
         storage::write_atomic(&path, &saved).unwrap();
 
         let refused = retire_parts(&path, &mut vault, &read, || {
-            panic!("the Secret Key is kept only once the parts are retired")
+            panic!("the Secret Key must not be kept for a stale revision")
         })
         .unwrap_err();
         let message = format!("{refused:#}");
@@ -664,14 +683,17 @@ mod tests {
     }
 
     #[test]
-    fn used_parts_are_retired_before_the_secret_key_is_kept() {
+    fn used_parts_are_retired_after_the_secret_key_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.vault");
         let (read, mut vault, _) = vault_with_parts(&path);
 
         let mut kept = false;
         let written = retire_parts(&path, &mut vault, &read, || {
-            assert!(!has_parts(&path), "retired on disk first");
+            assert!(
+                has_parts(&path),
+                "recovery remains available during credential storage"
+            );
             kept = true;
             Ok(())
         })
@@ -712,7 +734,7 @@ mod tests {
         let fresh = || storage::write_atomic(&path, old).unwrap();
 
         fresh();
-        let written = replace_then_keep(&path, old, new, || {
+        let written = replace_then_keep(&path, old, new, None, || {
             assert_eq!(
                 storage::read(&path).unwrap(),
                 new,
@@ -725,19 +747,20 @@ mod tests {
 
         // Changed since it was read: not written, not kept.
         storage::write_atomic(&path, b"saved meanwhile").unwrap();
-        let failed = replace_then_keep(&path, old, new, || panic!("kept, though not written"));
+        let failed =
+            replace_then_keep(&path, old, new, None, || panic!("kept, though not written"));
         assert!(matches!(failed, Err(NotKept::NotWritten(_))));
         assert_eq!(storage::read(&path).unwrap(), b"saved meanwhile");
 
         // Not kept: put back.
         fresh();
-        let failed = replace_then_keep(&path, old, new, || bail!("no credential store here"));
+        let failed = replace_then_keep(&path, old, new, None, || bail!("no credential store here"));
         assert!(matches!(failed, Err(NotKept::PutBack(_))));
         assert_eq!(storage::read(&path).unwrap(), old);
 
         // Not kept, and changed again before it could be put back: said so.
         fresh();
-        let failed = replace_then_keep(&path, old, new, || {
+        let failed = replace_then_keep(&path, old, new, None, || {
             storage::write_atomic(&path, b"saved meanwhile").unwrap();
             bail!("no credential store here")
         });

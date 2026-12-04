@@ -43,6 +43,8 @@ pub struct Context {
     pub quiet: bool,
     /// `--local`: the vault opened here, never the app or the agent.
     pub local: bool,
+    /// The desktop may choose its open vault when the command has no explicit vault or keyfile.
+    pub app_references: bool,
 }
 
 /// A confirmation on standard output, left out with `--quiet`.
@@ -276,7 +278,7 @@ fn init_with(
     // Again now: while the password was typed and the hash calibrated, the app or a sync
     // client may have put a vault here, which is not written over.
     refuse_to_overwrite(&ctx.path)?;
-    storage::write_atomic(&ctx.path, &bytes).map_err(explain)?;
+    storage::write_vault(&ctx.path, &bytes, &vault, None).map_err(explain)?;
 
     // From here on the file is only opened with this kit: it is shown whatever fails next.
     eprintln!(
@@ -289,6 +291,7 @@ fn init_with(
         "the vault was created, but this device didn't keep its Secret Key: write down the kit \
          above, the Secret Key is asked for when the vault is opened here",
     )?;
+    session::record_backup(&vault, &bytes);
     session::record_new_vault(&vault)?;
     Ok(())
 }
@@ -877,7 +880,7 @@ pub fn renew_key(ctx: &Context, prompter: &mut Prompter, yes: bool) -> Result<()
         .map_err(explain)?;
     let id = session.vault.id_hex();
     let written = session.vault.to_bytes().map_err(explain)?;
-    match session::replace_then_keep(&session.path, &read, &written, || {
+    match session::replace_then_keep(&session.path, &read, &written, Some(&session.vault), || {
         session::store_secret_key(&id, &renewed.secret_key)
     }) {
         Ok(hash) => session.wrote(hash),
@@ -927,7 +930,14 @@ pub fn renew_key(ctx: &Context, prompter: &mut Prompter, yes: bool) -> Result<()
 }
 
 pub fn recover(ctx: &Context, prompter: &mut Prompter) -> Result<()> {
-    recover_with(ctx, prompter, session::store_secret_key)
+    recover_with(ctx, prompter, |id, key| {
+        session::store_secret_key(id, key)?;
+        anyhow::ensure!(
+            vault_platform::secret_store::load(id)?.as_ref() == Some(key),
+            "the recovered Secret Key could not be read back"
+        );
+        Ok(())
+    })
 }
 
 /// [`recover`], with `keep` keeping the new Secret Key on this device.
@@ -952,6 +962,16 @@ fn recover_with(
         }
         Vault::open(&bytes, Unlock::Parts([&parts[0], &parts[1], &parts[2]])).map_err(explain)?
     };
+    if let vault_platform::RollbackStatus::Older {
+        revision,
+        highest_seen,
+    } = vault_platform::DeviceState::load()?.check_rollback(&vault.id_hex(), vault.revision())
+        && !ctx.allow_rollback
+    {
+        return Err(crate::exit::denied(format!(
+            "this vault is older than the revision this device has seen ({revision} < {highest_seen}); choose the current file or use --allow-rollback to restore it"
+        )));
+    }
     eprintln!("Unlocked with the emergency kit. Choose a new master password.");
 
     let password = new_master_password(ctx, prompter)?;
@@ -963,22 +983,17 @@ fn recover_with(
     vault
         .change_password(&password, &secret_key, None, &kdf)
         .map_err(explain)?;
-    // Recovery parts work once: the ones just typed are replaced by a new set.
-    let new_parts = if info.has_recovery_key {
-        None
-    } else {
-        let parts = RecoveryParts::generate().map_err(explain)?;
-        vault
-            .set_recovery_parts(&parts, &secret_key)
-            .map_err(explain)?;
-        Some(parts)
-    };
-    // Written only over the file the kit was checked against, and kept only together with the
-    // new Secret Key: once written, nothing but the new kit opens the vault.
+    // The original kit still works across the first publication and credential-store write.
     let id = vault.id_hex();
     let written = vault.to_bytes().map_err(explain)?;
-    match session::replace_then_keep(&ctx.path, &bytes, &written, || keep(&id, &secret_key)) {
-        Ok(_) => {}
+    let written_hash = match session::replace_then_keep(
+        &ctx.path,
+        &bytes,
+        &written,
+        Some(&vault),
+        || keep(&id, &secret_key),
+    ) {
+        Ok(hash) => hash,
         Err(NotKept::NotWritten(err)) => return Err(err),
         Err(NotKept::PutBack(err)) => {
             return Err(err.context(
@@ -987,14 +1002,30 @@ fn recover_with(
             ));
         }
         Err(NotKept::Replaced { error, back }) => {
-            print_kit(&id, &ctx.path, &secret_key, new_parts.as_ref());
             return Err(error.context(format!(
-                "this device didn't keep the new Secret Key, and putting the vault back as it \
-                 was failed ({back:#}): only the new emergency kit above opens it now, write it \
-                 down"
+                "this device didn't keep the new Secret Key and couldn't restore the previous file ({back:#}); the recovered revision still accepts the original kit"
             )));
         }
-    }
+    };
+    let new_parts = if info.has_recovery_key {
+        None
+    } else {
+        let issued = vault.change_unlock(|vault| {
+            let parts = RecoveryParts::generate()?;
+            vault.set_recovery_parts(&parts, &secret_key)?;
+            let bytes = vault.to_bytes()?;
+            storage::write_vault(&ctx.path, &bytes, vault, Some(&written_hash))?;
+            Ok(parts)
+        });
+        match issued {
+            Ok(parts) => Some(parts),
+            Err(err) => {
+                return Err(explain(err).context(
+                    "the new Secret Key was kept, and the original kit remains valid for the recovered revision",
+                ));
+            }
+        }
+    };
 
     println!(
         "{}",
@@ -1027,6 +1058,9 @@ pub fn kit(
     }
     let mut session = ctx.unlock(prompter)?;
     session.open_secrets(prompter)?;
+    if let Some(path) = pdf {
+        return save_kit_pdf(&session, path);
+    }
     let parts = if new_parts {
         let parts = RecoveryParts::generate().map_err(explain)?;
         let secret_key = &session.secret_key;
@@ -1056,9 +1090,6 @@ pub fn kit(
                 "(This vault still uses the Recovery Key of an older kit. Use --new-parts to replace it with recovery parts.)"
             );
         }
-    }
-    if let Some(path) = pdf {
-        save_kit_pdf(&session, path)?;
     }
     Ok(())
 }
@@ -1096,7 +1127,7 @@ fn check_kit_pdf_place(path: &std::path::Path) -> Result<()> {
 
 /// `vault kit --pdf`: the kit's Secret Key page as a PDF protected by the kit's PDF password
 /// (as the app's Save as PDF writes it; the parts stay out), read back before it is called
-/// done, and the password printed once.
+/// done. Its password is available through the separate password command.
 fn save_kit_pdf(session: &Session, path: &std::path::Path) -> Result<()> {
     check_kit_pdf_place(path)?;
     let password = session.vault.kit_pdf_password(&session.secret_key);
@@ -1116,29 +1147,13 @@ fn save_kit_pdf(session: &Session, path: &std::path::Path) -> Result<()> {
         },
         password.as_str(),
     )?;
-    {
-        use std::io::Write as _;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .with_context(|| format!("cannot create {}", path.display()))?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-    }
-    let opens = std::fs::read(path).map(Zeroizing::new).is_ok_and(|back| {
-        vault_platform::kit_pdf::open_protected(&back, password.as_str()).is_some()
-    });
-    if !opens {
-        let _ = std::fs::remove_file(path);
-        bail!("the saved kit didn't open with its password, so it was removed");
-    }
+    anyhow::ensure!(
+        vault_platform::kit_pdf::open_protected(&bytes, password.as_str()).is_some(),
+        "the generated kit didn't open with its password"
+    );
+    storage::write_new_copy(path, &bytes).map_err(explain)?;
     println!("Saved the kit's Secret Key page to {}.", path.display());
-    // codeql[rust/cleartext-logging] `vault kit --pdf`'s output: the saved file's password.
-    println!("  PDF password:  {}", password.as_str());
-    println!("  Type it in the PDF viewer to open or print the file: without it, a copy of the");
-    println!("  file opens nothing. `vault kit --pdf-password` shows it again.");
-    println!();
+    println!("Use `vault kit --pdf-password` when you need to open or print the PDF.");
     Ok(())
 }
 
@@ -1535,9 +1550,13 @@ fn sync_with(
         })?;
         if let Some(former) = &taken {
             let written = session.vault.to_bytes().map_err(explain)?;
-            match session::replace_then_keep(&session.path, &read, &written, || {
-                session::store_secret_key(&id, &new_secret_key)
-            }) {
+            match session::replace_then_keep(
+                &session.path,
+                &read,
+                &written,
+                Some(&session.vault),
+                || session::store_secret_key(&id, &new_secret_key),
+            ) {
                 Ok(hash) => session.wrote(hash),
                 Err(NotKept::NotWritten(err)) | Err(NotKept::PutBack(err)) => {
                     return Err(err.context("the new key was not taken: the vault is as it was"));
@@ -1688,7 +1707,7 @@ pub fn import(ctx: &Context, prompter: &mut Prompter, request: ImportRequest) ->
     use vault_import::Format;
 
     let source = Zeroizing::new(
-        std::fs::read(&request.file)
+        vault_platform::files::read_limited(&request.file, vault_import::MAX_INPUT_BYTES)
             .with_context(|| format!("reading {}", request.file.display()))?,
     );
     let format = request
@@ -1701,7 +1720,8 @@ pub fn import(ctx: &Context, prompter: &mut Prompter, request: ImportRequest) ->
     } else if format == Format::Kdbx {
         let keyfile = match &request.keyfile {
             Some(path) => Some(Zeroizing::new(
-                std::fs::read(path).with_context(|| format!("reading {}", path.display()))?,
+                vault_platform::files::read_limited(path, vault_import::MAX_INPUT_BYTES)
+                    .with_context(|| format!("reading {}", path.display()))?,
             )),
             None => None,
         };
@@ -1927,6 +1947,7 @@ mod tests {
             json: false,
             quiet: false,
             local: true,
+            app_references: false,
         }
     }
 
@@ -2062,6 +2083,7 @@ mod tests {
             json: false,
             quiet: false,
             local: true,
+            app_references: false,
         }
     }
 
@@ -2147,24 +2169,31 @@ mod tests {
         assert_eq!(kept, Some(true), "the new key opens the file written");
     }
 
-    /// When the vault can't be put back either, the new kit is all that opens it: the command
-    /// says so (and shows it) instead of ending without it.
+    /// An interrupted recovery preserves the original kit's ability to open the first commit.
     #[test]
-    fn a_recovery_that_cant_be_put_back_says_the_new_kit_is_needed() {
+    fn a_recovery_that_cant_be_put_back_keeps_the_original_kit_on_the_recovered_revision() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.vault");
         let (_, parts) = vault_with_parts(&path);
         let mut prompter = Prompter::scripted(&recovery_answers(&parts), |_| {});
         let failed = recover_with(&context(&path), &mut prompter, |_, _| {
+            let [a, b, c] = parts.as_slice() else {
+                panic!("three parts")
+            };
+            let [a, b, c] = [a, b, c].map(|part| RecoveryPart::parse(part).unwrap());
+            assert!(
+                Vault::open(&storage::read(&path).unwrap(), Unlock::Parts([&a, &b, &c])).is_ok()
+            );
             storage::write_atomic(&path, b"saved meanwhile").unwrap();
             bail!("no credential store here")
         })
         .unwrap_err();
         let message = format!("{failed:#}");
         assert!(
-            message.contains("only the new emergency kit above opens it now"),
+            message.contains("the recovered revision still accepts the original kit"),
             "{message}"
         );
+        assert_eq!(storage::read(&path).unwrap(), b"saved meanwhile");
     }
 
     /// `vault init` checks again right before it writes: a vault put at that place while the

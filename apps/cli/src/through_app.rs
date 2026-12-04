@@ -8,7 +8,7 @@ use std::{
     io::{BufRead, Write},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use vault_platform::cli_link::{self, Answer, Reference, Request};
 use zeroize::Zeroizing;
 
@@ -35,7 +35,16 @@ pub fn unreachable(error: &anyhow::Error) -> bool {
 
 /// Asks the app, and turns its refusals into errors that say what to do.
 fn ask(request: &Request) -> Result<Answer> {
-    let answer = cli_link::ask(request).context(Unreachable)?;
+    let answer = match cli_link::ask(request) {
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Err(err.context(Unreachable));
+        }
+        result => result?,
+    };
     match answer {
         Answer::Denied => Err(exit::denied("refused in the app")),
         Answer::Locked => Err(exit::locked(

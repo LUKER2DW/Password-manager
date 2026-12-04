@@ -4,7 +4,7 @@
 
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
 };
 
@@ -334,23 +334,10 @@ pub fn inject(
         fill(&template, &places, &ordered)
     };
     match output {
-        Some(path) => write_private(&path, filled.as_bytes())?,
+        Some(path) => vault_platform::files::write_private_new(&path, filled.as_bytes())?,
         None => std::io::stdout().write_all(filled.as_bytes())?,
     }
     Ok(())
-}
-
-/// Writes `bytes` to `path`, readable by this user alone on Unix (0600).
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options
-        .open(path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    file.write_all(bytes)
-        .with_context(|| format!("writing {}", path.display()))
 }
 
 #[cfg(test)]

@@ -197,10 +197,10 @@ enum Command {
         /// and print them.
         #[arg(long, alias = "new-recovery-key")]
         new_parts: bool,
-        /// Also save the kit's Secret Key page as a PDF here, protected by the kit's PDF
-        /// password, which is printed once (write it down apart from the file). Not in a folder
-        /// a cloud copies away; an existing file is not replaced.
-        #[arg(long, value_name = "FILE")]
+        /// Save the kit's Secret Key page as a PDF here, protected by the kit's PDF
+        /// password, available through `--pdf-password`. The output path must be new and
+        /// outside folders synchronized to a cloud.
+        #[arg(long, value_name = "FILE", conflicts_with = "new_parts")]
         pdf: Option<PathBuf>,
         /// Only show the password of this kit's saved PDF files, not the keys.
         #[arg(long, conflicts_with_all = ["new_parts", "pdf"])]
@@ -595,6 +595,7 @@ fn run() -> Result<i32> {
     if cli.password_stdin && matches!(&command, Command::Inject { input: None, .. }) {
         bail!("--password-stdin reads standard input: give the template with --in FILE");
     }
+    let app_references = cli.vault.is_none() && cli.vault_keyfile.is_none();
     let path = match cli.vault {
         Some(path) => path,
         None if matches!(command, Command::Init(_)) => {
@@ -613,6 +614,7 @@ fn run() -> Result<i32> {
         json: cli.json,
         quiet: cli.quiet,
         local: cli.local,
+        app_references,
     };
     // A one-time code's secret as an argument would stay in the shell's history and show in
     // the list of processes: refused before anything is opened.

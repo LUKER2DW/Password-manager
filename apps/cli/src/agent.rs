@@ -62,8 +62,22 @@ pub const MAX_MINUTES: u64 = 8 * 60;
 const MAX_MESSAGE: u32 = 1 << 20;
 
 #[derive(Debug, Serialize, Deserialize)]
+struct Request<T> {
+    #[serde(flatten)]
+    operation: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    item_check: Option<ItemCheck>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ItemCheck {
+    secret: Secret,
+    revision: [u8; 32],
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Request {
+enum Operation {
     Status,
     Rows,
     Item {
@@ -71,9 +85,6 @@ enum Request {
     },
     Values {
         refs: Vec<Reference>,
-    },
-    OpenSecrets {
-        secret: Secret,
     },
     Lock,
     /// The item's id and title, nothing secret (what `vault rm` asks to confirm).
@@ -123,8 +134,10 @@ enum Answer {
         title: String,
     },
     Done,
-    /// The item waits for the item lock: the command asks for it and sends `OpenSecrets`.
-    ItemLocked,
+    /// The item waits for the item lock. The retry must concern this exact vault revision.
+    ItemLocked {
+        revision: [u8; 32],
+    },
     /// Started with `--read-only`: changes ask for the master password.
     ReadOnly,
     NotFound {
@@ -136,6 +149,29 @@ enum Answer {
     Error {
         detail: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_item_check_round_trips_only_with_its_operation_and_revision() {
+        let request = Request {
+            operation: Operation::Item {
+                query: "test item".into(),
+            },
+            item_check: Some(ItemCheck {
+                secret: Secret::new("test proof"),
+                revision: [17; 32],
+            }),
+        };
+        let encoded = Zeroizing::new(serde_json::to_vec(&request).unwrap());
+        let decoded: Request<Operation> = serde_json::from_slice(&encoded).unwrap();
+        assert!(matches!(decoded.operation, Operation::Item { query } if query == "test item"));
+        assert_eq!(decoded.item_check.unwrap().revision, [17; 32]);
+        assert!(serde_json::from_str::<Request<Operation>>(r#"{"type":"open_secrets"}"#).is_err());
+    }
 }
 
 fn vault_id(path: &Path) -> Result<String> {
@@ -397,8 +433,18 @@ impl Client {
         Ok(client.status().ok().map(|_| client))
     }
 
-    fn ask(&self, request: &Request) -> Result<Answer> {
-        match transport::ask(&self.address, request)? {
+    fn ask(&self, operation: &Operation) -> Result<Answer> {
+        self.ask_checked(operation, None)
+    }
+
+    fn ask_checked(&self, operation: &Operation, item_check: Option<ItemCheck>) -> Result<Answer> {
+        match transport::ask(
+            &self.address,
+            &Request {
+                operation,
+                item_check,
+            },
+        )? {
             Answer::NotFound { what } => Err(exit::not_found(what)),
             Answer::Denied { what } => Err(exit::denied(what)),
             Answer::Error { detail } => Err(anyhow!("the agent: {detail}")),
@@ -408,7 +454,7 @@ impl Client {
 
     /// The seconds left before the agent locks, and whether it takes changes.
     pub fn status(&self) -> Result<Status> {
-        match self.ask(&Request::Status)? {
+        match self.ask(&Operation::Status)? {
             Answer::Status {
                 idle_left,
                 read_only,
@@ -422,7 +468,7 @@ impl Client {
     }
 
     pub fn rows(&self) -> Result<Vec<Row>> {
-        match self.ask(&Request::Rows)? {
+        match self.ask(&Operation::Rows)? {
             Answer::Rows { rows } => Ok(rows),
             _ => bail!("the agent answered something else"),
         }
@@ -432,31 +478,32 @@ impl Client {
     fn with_lock<T>(
         &self,
         prompter: &mut Prompter,
-        request: &Request,
+        operation: &Operation,
         take: impl Fn(Answer) -> Option<T>,
     ) -> Result<T> {
-        for _ in 0..4 {
-            match self.ask(request)? {
-                Answer::ItemLocked => {
-                    let secret = prompter.secret("Item PIN or password (the item lock)")?;
-                    match self.ask(&Request::OpenSecrets {
-                        secret: Secret::new(&secret),
-                    }) {
-                        Ok(Answer::Done) => continue,
-                        Ok(_) => prompter.warn("That isn't it."),
-                        Err(err) if exit::code_of(&err) == exit::DENIED => {
-                            prompter.warn("That isn't it.");
-                        }
-                        Err(err) => return Err(err),
-                    }
+        let take = |answer| match answer {
+            Answer::ReadOnly => Err(exit::denied(
+                "the agent was started with --read-only: changes ask for the master \
+                 password (`vault --local …`)",
+            )),
+            answer => take(answer).ok_or_else(|| anyhow!("unexpected answer")),
+        };
+        let revision = match self.ask(operation)? {
+            Answer::ItemLocked { revision } => revision,
+            answer => return take(answer),
+        };
+        for _ in 0..3 {
+            let secret = prompter.secret("Item PIN or password (the item lock)")?;
+            let check = ItemCheck {
+                secret: Secret::new(&secret),
+                revision,
+            };
+            match self.ask_checked(operation, Some(check)) {
+                Ok(answer) => return take(answer),
+                Err(err) if exit::code_of(&err) == exit::DENIED => {
+                    prompter.warn(format!("{err:#}"))
                 }
-                Answer::ReadOnly => {
-                    return Err(exit::denied(
-                        "the agent was started with --read-only: changes ask for the master \
-                         password (`vault --local …`)",
-                    ));
-                }
-                answer => return take(answer).ok_or_else(|| anyhow!("unexpected answer")),
+                Err(err) => return Err(err),
             }
         }
         Err(exit::denied(
@@ -465,7 +512,7 @@ impl Client {
     }
 
     pub fn item(&self, query: &str, prompter: &mut Prompter) -> Result<ItemView> {
-        let request = Request::Item {
+        let request = Operation::Item {
             query: query.to_owned(),
         };
         self.with_lock(prompter, &request, |answer| match answer {
@@ -479,7 +526,7 @@ impl Client {
         refs: &[Reference],
         prompter: &mut Prompter,
     ) -> Result<Vec<Zeroizing<String>>> {
-        let request = Request::Values {
+        let request = Operation::Values {
             refs: refs.to_vec(),
         };
         self.with_lock(prompter, &request, |answer| match answer {
@@ -495,7 +542,7 @@ impl Client {
 
     /// The id and title of the item `query` names (nothing secret, no item lock).
     pub fn name(&self, query: &str) -> Result<(String, String)> {
-        match self.ask(&Request::Name {
+        match self.ask(&Operation::Name {
             query: query.to_owned(),
         })? {
             Answer::Named { id, title } => Ok((id, title)),
@@ -518,7 +565,7 @@ impl Client {
         title: &str,
         changes: Changes,
     ) -> Result<(String, String)> {
-        let request = Request::Add {
+        let request = Operation::Add {
             kind: kind.to_owned(),
             title: title.to_owned(),
             changes: Box::new(changes),
@@ -533,7 +580,7 @@ impl Client {
         query: &str,
         changes: Changes,
     ) -> Result<(String, String)> {
-        let request = Request::Edit {
+        let request = Operation::Edit {
             query: query.to_owned(),
             changes: Box::new(changes),
         };
@@ -542,13 +589,13 @@ impl Client {
 
     /// Puts the item with this id in the trash.
     pub fn trash(&self, prompter: &mut Prompter, id: &str) -> Result<()> {
-        let request = Request::Trash { id: id.to_owned() };
+        let request = Operation::Trash { id: id.to_owned() };
         self.with_lock(prompter, &request, Self::changed)
             .map(|_| ())
     }
 
     pub fn lock(&self) -> Result<()> {
-        self.ask(&Request::Lock).map(|_| ())
+        self.ask(&Operation::Lock).map(|_| ())
     }
 }
 
@@ -677,8 +724,6 @@ struct Agent {
     vault: Vault,
     file_hash: [u8; 32],
     read_only: bool,
-    guard_until: Option<Instant>,
-    single_use: bool,
 }
 
 /// An error as the command gets it, with its exit code kept.
@@ -720,8 +765,6 @@ impl Agent {
             }
             state.record_revision(&vault.id_hex(), vault.revision());
             state.save()?;
-            self.guard_until = None;
-            self.single_use = false;
             self.vault = vault;
             self.file_hash = hash;
         }
@@ -731,7 +774,8 @@ impl Agent {
     /// Writes the vault, unless the file changed since it was read.
     fn save(&mut self) -> Result<()> {
         let bytes = self.vault.to_bytes().map_err(explain)?;
-        session::write_unless_changed(&self.path, &self.file_hash, &bytes)?;
+        session::write_unless_changed(&self.path, &self.file_hash, &bytes, Some(&self.vault))?;
+        session::record_backup(&self.vault, &bytes);
         self.file_hash = storage::fingerprint(&bytes);
         device::record_revision(&self.vault.id_hex(), self.vault.revision())
     }
@@ -751,7 +795,9 @@ impl Agent {
             });
         }
         if item.is_locked() || (lock_closed && protected) {
-            return Err(Answer::ItemLocked);
+            return Err(Answer::ItemLocked {
+                revision: self.file_hash,
+            });
         }
         Ok(item)
     }
@@ -776,12 +822,12 @@ impl Agent {
         }
     }
 
-    fn change(&mut self, request: Request) -> Answer {
+    fn change(&mut self, request: Operation) -> Answer {
         if self.read_only {
             return Answer::ReadOnly;
         }
         match request {
-            Request::Add {
+            Operation::Add {
                 kind,
                 title,
                 changes,
@@ -799,7 +845,7 @@ impl Agent {
                     Err(err) => failed(&explain(err)),
                 }
             }
-            Request::Edit { query, changes } => {
+            Operation::Edit { query, changes } => {
                 let id = match self.found(&query, 4, true) {
                     Ok(id) => id,
                     Err(answer) => return answer,
@@ -817,7 +863,7 @@ impl Agent {
                     Err(err) => failed(&explain(err)),
                 }
             }
-            Request::Trash { id } => {
+            Operation::Trash { id } => {
                 let id = match self.found(&id, 32, false) {
                     Ok(id) => id,
                     Err(answer) => return answer,
@@ -838,19 +884,14 @@ impl Agent {
         }
     }
 
-    fn answer(&mut self, request: Request) -> Answer {
-        if let Err(err) = self.fresh() {
-            return Answer::Error {
-                detail: format!("{err:#}"),
-            };
-        }
+    fn answer(&mut self, request: Operation) -> Answer {
         match request {
-            Request::Status | Request::Lock => Answer::Done,
-            Request::Rows => match reader::rows(&self.vault) {
+            Operation::Status | Operation::Lock => Answer::Done,
+            Operation::Rows => match reader::rows(&self.vault) {
                 Ok(rows) => Answer::Rows { rows },
                 Err(err) => failed(&err),
             },
-            Request::Item { query } => {
+            Operation::Item { query } => {
                 let id = match self.found(&query, 4, true) {
                     Ok(id) => id,
                     Err(answer) => return answer,
@@ -862,7 +903,7 @@ impl Agent {
                     Err(answer) => answer,
                 }
             }
-            Request::Name { query } => {
+            Operation::Name { query } => {
                 let id = match self.found(&query, 4, true) {
                     Ok(id) => id,
                     Err(answer) => return answer,
@@ -875,7 +916,7 @@ impl Agent {
                     Err(err) => failed(&explain(err)),
                 }
             }
-            Request::Values { refs } => {
+            Operation::Values { refs } => {
                 if refs.is_empty() || refs.len() > 64 {
                     return Answer::Error {
                         detail: "between 1 and 64 references at a time".into(),
@@ -905,74 +946,61 @@ impl Agent {
                 }
                 Answer::Values { values }
             }
-            Request::OpenSecrets { secret } => {
-                use vault_platform::device::{Clock, item_lock_attempts};
-                let id = self.vault.id_hex();
-                if item_lock_attempts::wait(&id, Clock::read()) > 0 {
-                    return Answer::Denied {
-                        what: "wait before trying the item lock again".into(),
-                    };
-                }
-                match self.vault.unlock_secrets(secret.as_str()) {
-                    Ok(true) => {
-                        item_lock_attempts::succeeded(&id);
-                        let Ok(state) = DeviceState::load() else {
-                            self.vault.lock_secrets();
-                            return Answer::Error {
-                                detail: "cannot read item lock settings".into(),
-                            };
-                        };
-                        let seconds = state.item_lock_open_for(&id);
-                        self.single_use = seconds == 0;
-                        self.guard_until = Some(
-                            Instant::now()
-                                + Duration::from_secs(if seconds == 0 {
-                                    30
-                                } else {
-                                    u64::from(seconds)
-                                }),
-                        );
-                        Answer::Done
-                    }
-                    Ok(false) => {
-                        item_lock_attempts::failed(&id, Clock::read());
-                        Answer::Denied {
-                            what: "that isn't the item lock's PIN or password".into(),
-                        }
-                    }
-                    Err(err) => Answer::Error {
-                        detail: explain(err).to_string(),
-                    },
-                }
-            }
-            change @ (Request::Add { .. } | Request::Edit { .. } | Request::Trash { .. }) => {
+            change @ (Operation::Add { .. } | Operation::Edit { .. } | Operation::Trash { .. }) => {
                 self.change(change)
             }
         }
     }
 
+    fn answer_checked(&mut self, operation: Operation, check: Option<ItemCheck>) -> Answer {
+        use vault_platform::device::{Clock, item_lock_attempts};
+
+        let Some(check) = check else {
+            return self.answer(operation);
+        };
+        if check.revision != self.file_hash {
+            return Answer::Error {
+                detail: "the vault changed while the item check was requested; try again".into(),
+            };
+        }
+        let id = self.vault.id_hex();
+        if item_lock_attempts::wait(&id, Clock::read()) > 0 {
+            return Answer::Denied {
+                what: "wait before trying the item lock again".into(),
+            };
+        }
+        let answer = match self.vault.unlock_secrets(check.secret.as_str()) {
+            Ok(true) => {
+                item_lock_attempts::succeeded(&id);
+                self.answer(operation)
+            }
+            Ok(false) => {
+                item_lock_attempts::failed(&id, Clock::read());
+                Answer::Denied {
+                    what: "that isn't the item lock's PIN or password".into(),
+                }
+            }
+            Err(err) => Answer::Error {
+                detail: explain(err).to_string(),
+            },
+        };
+        self.vault.lock_secrets();
+        answer
+    }
+
     /// The answer to `request`, and whether the agent ends after giving it.
     fn handle(
         &mut self,
-        request: Request,
+        request: Request<Operation>,
         idle: Duration,
         last_use: &mut Instant,
     ) -> (Answer, bool) {
-        if self.guard_until.is_some_and(|end| Instant::now() >= end) {
-            self.guard_until = None;
-            self.single_use = false;
-            self.vault.lock_secrets();
-        }
-        let consume = self.single_use
-            && matches!(
-                request,
-                Request::Item { .. }
-                    | Request::Values { .. }
-                    | Request::Edit { .. }
-                    | Request::Trash { .. }
-            );
-        let lock = matches!(request, Request::Lock);
-        let answer = if matches!(request, Request::Status) {
+        let Request {
+            operation,
+            item_check,
+        } = request;
+        let lock = matches!(operation, Operation::Lock);
+        let answer = if matches!(operation, Operation::Status) {
             Answer::Status {
                 vault: self.path.display().to_string(),
                 idle_left: idle.saturating_sub(last_use.elapsed()).as_secs(),
@@ -980,13 +1008,11 @@ impl Agent {
             }
         } else {
             *last_use = Instant::now();
-            self.answer(request)
+            match self.fresh() {
+                Ok(()) => self.answer_checked(operation, item_check),
+                Err(err) => return (failed(&err), true),
+            }
         };
-        if consume {
-            self.guard_until = None;
-            self.single_use = false;
-            self.vault.lock_secrets();
-        }
         let ended = matches!(&answer, Answer::Error { .. }) && self.fresh().is_err();
         (answer, lock || ended)
     }
@@ -1020,8 +1046,6 @@ pub fn serve(path: &Path, minutes: u64, read_only: bool) -> Result<()> {
                 secret,
                 sealed,
                 vault,
-                guard_until: None,
-                single_use: false,
                 read_only,
             },
             listener,
@@ -1052,7 +1076,7 @@ fn run(mut agent: Agent, mut listener: transport::Listener, idle: Duration) {
         if last_use.elapsed() >= idle || !agent.path.exists() || !listener.intact() {
             break;
         }
-        let (request, mut stream) = match listener.next::<Request>() {
+        let (request, mut stream) = match listener.next::<Request<Operation>>() {
             Ok(Some(next)) => next,
             Ok(None) => continue,
             Err(_) => break,
@@ -1100,7 +1124,7 @@ fn run(mut agent: Agent, mut listener: transport::Listener, idle: Duration) {
     }
     loop {
         let mut end = false;
-        let served = listener.serve(|request: Request| {
+        let served = listener.serve(|request: Request<Operation>| {
             let mut last = last_use.lock().map_or_else(|e| *e.into_inner(), |l| *l);
             let (answer, ends) = agent.handle(request, idle, &mut last);
             if let Ok(mut shared) = last_use.lock() {

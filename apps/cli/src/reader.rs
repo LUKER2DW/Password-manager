@@ -216,7 +216,7 @@ impl Reader {
         if ctx.local || prompter.is_script() {
             return Self::here(ctx, prompter);
         }
-        if cfg!(windows) && references && !app_left_out() {
+        if cfg!(windows) && references && ctx.app_references && !app_left_out() {
             return Ok(Self::App);
         }
         Self::without_app(ctx, prompter)

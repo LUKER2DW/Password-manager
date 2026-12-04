@@ -262,6 +262,19 @@ fn run_and_inject_fill_references() {
         let mode = std::fs::metadata(&filled).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "written for this user alone");
     }
+    std::fs::write(&filled, b"existing output").unwrap();
+    let refused = env.run(
+        &[
+            "inject",
+            "--in",
+            template.to_str().unwrap(),
+            "--out",
+            filled.to_str().unwrap(),
+        ],
+        &[MASTER],
+    );
+    assert!(!refused.status.success());
+    assert_eq!(std::fs::read(&filled).unwrap(), b"existing output");
     // --password-stdin takes standard input: the template must come from a file.
     let (code, said) = env.fails(&["inject"], &[MASTER]);
     assert_eq!(code, 1, "{said}");

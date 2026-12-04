@@ -269,10 +269,13 @@ fn full_lifecycle() {
     let kit = env.ok(&["kit", "--new-parts"], &[MASTER]);
     let parts = ["Part A:", "Part B:", "Part C:"].map(|label| kit_value(&kit, label));
 
-    // the kit saved as a PDF: protected by the kit's PDF password, printed once
+    // The PDF and its opening password are requested separately.
     let pdf = env.home.with_file_name("test-kit.pdf");
     let saved = env.ok(&["kit", "--pdf", pdf.to_str().unwrap()], &[MASTER]);
-    let pdf_password = kit_value(&saved, "PDF password:");
+    assert!(!saved.contains(&secret_key));
+    let password_answer = env.ok(&["kit", "--pdf-password"], &[MASTER]);
+    let pdf_password = kit_value(&password_answer, "PDF password of this kit's saved files:");
+    assert!(!saved.contains(&pdf_password));
     assert_eq!(pdf_password.split(' ').count(), 4, "{saved}");
     let file = std::fs::read(&pdf).unwrap();
     let raw = String::from_utf8_lossy(&file);
