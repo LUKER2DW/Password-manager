@@ -1334,6 +1334,69 @@ fn make_drop_box(folder: &Path, vault: &Vault) {
     );
 }
 
+/// A new login `item` (one site or app address, a username, a password) given to the one login
+/// already saved like it (`Vault::similar_logins`): `Same` when that one has its password
+/// already, `Replaced` when its password changed (the old one goes into its history) and it
+/// has `item`'s address too; `None` when there is none, several, or one behind the item lock
+/// (that one isn't changed without its check: the caller adds `item` as a login of its own).
+fn into_alike(vault: &mut Vault, item: &ItemData) -> vault_core::Result<Option<Kept>> {
+    let alike: Vec<(ItemId, ItemData)> = vault
+        .similar_logins(item, None)
+        .into_iter()
+        .filter_map(|id| Some((id, vault.get_item(&id).ok()?)))
+        .collect();
+    if alike.iter().any(|(_, saved)| behind_lock(vault, saved)) {
+        return Ok(None);
+    }
+    if alike
+        .iter()
+        .any(|(_, saved)| saved.password == item.password)
+    {
+        return Ok(Some(Kept::Same));
+    }
+    let [(id, saved)] = alike.as_slice() else {
+        return Ok(None);
+    };
+    let mut saved = saved.clone();
+    saved.password.clone_from(&item.password);
+    for url in &item.urls {
+        if !saved.urls.contains(url) {
+            saved.urls.push(url.clone());
+        }
+    }
+    vault.update_item(id, &saved)?;
+    Ok(Some(Kept::Replaced))
+}
+
+/// What a login saved while the vault was locked did at the unlock ([`bring_in`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    /// A login of its own.
+    Added,
+    /// The one login already saved like it took its password.
+    Updated,
+    /// It was there already (that login has its password, or an earlier unlock added it).
+    There,
+}
+
+/// Brings a login from the drop box into the open `vault`: into the one login saved like it
+/// when there is one ([`into_alike`]), else as a login of its own. Again for the same entry
+/// (a save that failed before its entry left the drop box), it finds itself there.
+pub(crate) fn bring_in(vault: &mut Vault, login: &Waiting) -> vault_core::Result<Arrival> {
+    if !login.item.reprompt {
+        match into_alike(vault, &login.item)? {
+            Some(Kept::Same) => return Ok(Arrival::There),
+            Some(_) => return Ok(Arrival::Updated),
+            None => {}
+        }
+    }
+    Ok(if vault.add_item_once(login.id, &login.item)? {
+        Arrival::Added
+    } else {
+        Arrival::There
+    })
+}
+
 /// What a login saved from another app did to the open vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kept {
@@ -1603,6 +1666,13 @@ fn save_kept(
             item.username = username.to_owned();
             item.password = password.to_owned();
             item.urls = vec![url];
+            // The same account saved under another spelling of the place (`www.`, another
+            // case of the username): that login takes the password, not a second copy.
+            if locked.is_empty()
+                && let Some(kept) = into_alike(vault, &item)?
+            {
+                return Ok(kept);
+            }
             // The account is one the person keeps behind the item lock: so is its new password.
             item.reprompt = locked.iter().any(|(_, item)| item.reprompt);
             vault.add_item(&item)?;

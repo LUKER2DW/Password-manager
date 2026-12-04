@@ -493,6 +493,14 @@ fn main() {
     camera.shot("editor", "Editing a login");
     app.invoke_ask(10);
     camera.shot("editor-ask", "Make a strong one: asked first");
+    app.set_ed_similar_title("GitHub".into());
+    app.invoke_ask(25);
+    camera.shot(
+        "editor-duplicate",
+        "A new login like one already saved: asked before a second copy",
+    );
+    app.set_confirming(0);
+    app.invoke_ask(10);
     app.invoke_confirmed(10);
     camera.shot(
         "editor-generator",
@@ -1124,6 +1132,15 @@ fn main() {
         "Password health: a check of one unsaved password",
     );
     app.invoke_hide_password_check();
+    app.set_health_checking(true);
+    app.set_health_done(40);
+    app.set_health_total(120);
+    camera.shot(
+        "settings-health-checking",
+        "Password health: every saved password checked for leaks, counted as it goes",
+    );
+    app.set_health_checking(false);
+    app.set_health_total(0);
     app.set_health_filter(1);
     app.invoke_health_filtered(1);
     camera.shot(

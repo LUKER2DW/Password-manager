@@ -86,6 +86,11 @@ pub(super) enum Use {
     /// extra field shown in clear from now on ("Hidden" turned off, once confirmed).
     ShowEditField(i32),
     UnhideField(i32),
+    /// "Show the secrets" on the page of an item that waits for the item lock.
+    OpenItem,
+    /// Password health's "Check" with logins behind the item lock: the lock's check first,
+    /// so their passwords are asked about too.
+    CheckLeaks,
 }
 
 impl Use {
@@ -102,6 +107,7 @@ impl Use {
                 | Self::UnhideField(_)
                 | Self::EditSetupKey
                 | Self::ReplaceSetupKey(_)
+                | Self::CheckLeaks
         )
     }
 
@@ -135,7 +141,8 @@ impl Use {
             Self::ShowField(_) => 14,
             Self::CopyField(_) => 15,
             Self::ShowSetupKey | Self::EditSetupKey => 16,
-            Self::OpenSensitive => 19,
+            Self::OpenSensitive | Self::OpenItem => 19,
+            Self::CheckLeaks => 21,
             Self::ReplaceSetupKey(_) => 20,
             Self::EditPrivateKey => 17,
             Self::ShowEditField(_) => 250,
@@ -482,8 +489,15 @@ impl Controller {
                     self.use_now(waiting.act);
                 }
             }
-            Err(detail) if detail.is_empty() => {}
-            Err(detail) => self.check_failed(&detail),
+            Err(detail) => {
+                if !detail.is_empty() {
+                    self.check_failed(&detail);
+                }
+                // Without the lock's check, the logins it keeps closed are left out.
+                if waiting.act == Use::CheckLeaks && self.still_for(&waiting) {
+                    self.run_leak_check(false);
+                }
+            }
         }
     }
 
@@ -607,7 +621,39 @@ impl Controller {
     /// The sheet of [`Controller::use_lock_checked`] closed without its check: the use waits
     /// no more.
     pub(super) fn use_check_dropped(&self) {
-        self.state.borrow_mut().each_use = None;
+        let waiting = self.state.borrow_mut().each_use.take();
+        if let Some(waiting) = waiting
+            && waiting.act == Use::CheckLeaks
+            && self.still_for(&waiting)
+        {
+            self.run_leak_check(false);
+        }
+    }
+
+    /// What the item lock asks of this vault: 1 the master password, 2 a PIN, 3 a password.
+    pub(super) fn lock_check(&self) -> i32 {
+        self.state
+            .borrow()
+            .vault
+            .as_ref()
+            .and_then(typed_check)
+            .unwrap_or(1)
+    }
+
+    /// The item lock's check before `act`, away from an item's page or for its "Show the
+    /// secrets": the phone's own way first. A lock that asks the master password takes the
+    /// phone's check (a fingerprint, a face or the screen lock); a PIN or an item password,
+    /// the fingerprint's copy of the lock's key where this phone keeps one. Only without
+    /// those (or when the person turns them down) the sheet asks the lock's own check.
+    pub(super) fn ask_item_lock_first(&self, act: Use, check: i32) {
+        if check == 1 && self.system().checks_person() == Some(true) {
+            return self.ask_phone(act, act == Use::OpenItem);
+        }
+        self.wait_for(act, act == Use::OpenItem);
+        if check != 1 && self.open_lock_with_biometrics(act, check) {
+            return;
+        }
+        self.ask_lock_check(act, check);
     }
 
     /// The use itself, its check passed (or not needed).
@@ -658,6 +704,8 @@ impl Controller {
             Use::EditPrivateKey => self.ssh_show_private_now(),
             Use::ShowEditField(index) => self.show_hidden_field_now(index),
             Use::UnhideField(index) => self.unhide_field_now(index),
+            Use::OpenItem => self.item_checked(true),
+            Use::CheckLeaks => self.run_leak_check(true),
         }
     }
 
@@ -699,6 +747,11 @@ impl Controller {
     /// The sheet that asks the item lock's own check for a closed item's use.
     fn ask_lock_check(&self, act: Use, check: i32) {
         let app = self.app();
+        // "Show the secrets": the item page's own sheet, as it always asked.
+        if act == Use::OpenItem {
+            self.state.borrow_mut().each_use = None;
+            return app.invoke_ask(sheet::ITEM_CHECK);
+        }
         app.set_use_closed(true);
         app.set_use_check(check);
         app.set_use_what(act.words());
@@ -725,12 +778,17 @@ impl Controller {
             return false;
         };
         let app = self.app();
+        let on_item = act.on_item_page();
         let words = PromptWords {
             title: app
                 .global::<Words>()
-                .invoke_use_title(act.words(), app.get_d_kind())
+                .invoke_use_title(act.words(), if on_item { app.get_d_kind() } else { 0 })
                 .into(),
-            detail: app.get_d_title().into(),
+            detail: if on_item {
+                app.get_d_title().into()
+            } else {
+                String::new()
+            },
             cancel: if check == 2 {
                 app.get_use_pin().into()
             } else {
@@ -759,8 +817,9 @@ impl Controller {
         secret: Result<Zeroizing<Vec<u8>>, String>,
     ) {
         let waiting = self.state.borrow().each_use;
-        let Some(waiting) = waiting.filter(|waiting| waiting.opens && self.still_for(waiting))
-        else {
+        let Some(waiting) = waiting.filter(|waiting| {
+            (waiting.opens || waiting.act == Use::CheckLeaks) && self.still_for(waiting)
+        }) else {
             return;
         };
         let opened = match secret {
@@ -789,7 +848,11 @@ impl Controller {
                 false
             }
         };
-        let check = self.app().get_d_check();
+        let check = if waiting.act.on_item_page() {
+            self.app().get_d_check()
+        } else {
+            self.lock_check()
+        };
         if !opened {
             return self.ask_lock_check(waiting.act, check);
         }

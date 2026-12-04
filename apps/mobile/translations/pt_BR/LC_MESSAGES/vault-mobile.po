@@ -199,8 +199,8 @@ msgid "The server's address changed. This phone's key there stays the same."
 msgstr "O endereço do servidor mudou. A chave deste celular lá continua a mesma."
 
 msgctxt "Words"
-msgid "{} logins saved from other apps while the vault was locked were added."
-msgstr "{} logins salvos por outros apps enquanto o cofre estava trancado foram adicionados."
+msgid "{} logins saved from other apps while the vault was locked are in the vault now."
+msgstr "{} logins salvos por outros apps enquanto o cofre estava trancado já estão no cofre."
 
 msgctxt "Words"
 msgid "{} of your passwords turned up in a data breach since the last check. They are marked in the list: change them where you use them."
@@ -6247,3 +6247,35 @@ msgstr "Cofre salvo. Não foi possível concluir o backup automático."
 msgctxt "Words"
 msgid "Some local backups could not be removed."
 msgstr "Não foi possível remover alguns backups locais."
+
+msgctxt "Words"
+msgid "“{}” is already saved"
+msgstr "“{}” já está salvo"
+
+msgctxt "Words"
+msgid "A login with this username for the same site (or with this name) is already in the vault. Saving makes a second copy of it; you can cancel and change the one you have instead."
+msgstr "Um login com este usuário para o mesmo site (ou com este nome) já está no cofre. Salvar cria uma segunda cópia dele; você pode cancelar e alterar o que já tem."
+
+msgctxt "Words"
+msgid "Save anyway"
+msgstr "Salvar mesmo assim"
+
+msgctxt "Words"
+msgid "Check the locked logins for leaks"
+msgstr "Verificar vazamentos nos logins trancados"
+
+msgctxt "Words"
+msgid "Leak check: one locked login wasn't checked, because the item lock keeps its password closed. None of the others is in a known breach. Open the item lock, then check again."
+msgstr "Verificação de vazamentos: um login trancado não foi conferido, porque a trava de itens mantém a senha dele fechada. Nenhum dos outros está em um vazamento conhecido. Abra a trava de itens e confira de novo."
+
+msgctxt "Words"
+msgid "Leak check: {} locked logins weren't checked, because the item lock keeps their passwords closed. None of the others is in a known breach. Open the item lock, then check again."
+msgstr "Verificação de vazamentos: {} logins trancados não foram conferidos, porque a trava de itens mantém as senhas deles fechadas. Nenhum dos outros está em um vazamento conhecido. Abra a trava de itens e confira de novo."
+
+msgctxt "Words"
+msgid "Leak check done: {} found in known breaches. Change them first. Locked logins weren't checked: open the item lock, then check again."
+msgstr "Verificação de vazamentos concluída: {} encontradas em vazamentos conhecidos. Troque-as primeiro. Logins trancados não foram conferidos: abra a trava de itens e confira de novo."
+
+msgctxt "PhoneWindow"
+msgid "Checking {}/{}…"
+msgstr "Verificando {}/{}…"

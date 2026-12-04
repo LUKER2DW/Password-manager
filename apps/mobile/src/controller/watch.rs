@@ -9,6 +9,7 @@
 impl super::Controller {
     pub(super) fn watch_leaks(&self) {}
     pub(super) fn check_leaks_now(&self) {}
+    pub(super) fn run_leak_check(&self, _unlocked: bool) {}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,17 +20,28 @@ mod native {
     use vault_platform::leak_check::Watch;
     use web_time::Instant;
 
-    use super::super::{Controller, notice};
+    use slint::ComponentHandle;
+
+    use super::super::{Controller, each_use::Use, notice};
     use crate::{platform::files, view};
 
     /// While the watch is on, how often the phone looks whether a day has passed.
     const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+    /// The vault's id, each login's question for the breach service, and how many logins the
+    /// item lock kept closed.
+    type LeakQueries = (String, Vec<(ItemId, BreachQuery)>, usize);
+
+    /// How many passwords the check asks about between two progress counts.
+    const PROGRESS_EVERY: usize = 10;
 
     /// What a check hands back: the vault it was for, each login's key and id, and the counts.
     pub(in crate::controller) struct Checked {
         vault_id: String,
         keys: Vec<(String, ItemId)>,
         found: Result<Vec<(usize, u64)>, String>,
+        /// Logins the item lock kept closed, left out of a check the person asked for.
+        skipped: usize,
     }
 
     impl Controller {
@@ -101,6 +113,7 @@ mod native {
                     vault_id,
                     keys,
                     found: lookup(&indexed),
+                    skipped: 0,
                 },
                 |c, checked| c.leaks_watched(checked),
             );
@@ -142,29 +155,76 @@ mod native {
         }
 
         /// Password health's "Check": every saved login's password now, whether or not the
-        /// watch is on or due. What it finds is kept and marked as the watch's own findings are,
-        /// and the person hears how it went.
+        /// watch is on or due. Logins behind the item lock need the lock's check first (the
+        /// phone's own way first, `ask_item_lock_first`); turned down, the others are checked
+        /// and the person hears how many weren't. What it finds is kept and marked as the
+        /// watch's own findings are.
         pub(in crate::controller) fn check_leaks_now(&self) {
             if self.app().get_health_checking() {
                 return;
             }
-            let (vault_id, queries) = {
-                let state = self.state.borrow();
-                let Some(vault) = state.vault.as_ref() else {
-                    return;
+            let Some((_, _, closed)) = self.leak_queries(false) else {
+                return;
+            };
+            if closed == 0 {
+                return self.run_leak_check(false);
+            }
+            let open_before = self
+                .state
+                .borrow()
+                .vault
+                .as_ref()
+                .is_some_and(vault_core::Vault::secrets_open);
+            self.state.borrow_mut().leak_relock = !open_before;
+            self.ask_item_lock_first(Use::CheckLeaks, self.lock_check());
+        }
+
+        /// Every login with a password in use, for the check, and how many the item lock keeps
+        /// closed (left out); `unlocked` when its check just passed for this check.
+        fn leak_queries(&self, unlocked: bool) -> Option<LeakQueries> {
+            let state = self.state.borrow();
+            let vault = state.vault.as_ref()?;
+            let open = unlocked || vault.secrets_open() || state.master_checked;
+            let mut queries = Vec::new();
+            let mut closed = 0;
+            for id in vault.item_ids() {
+                let Ok(item) = vault.get_item(&id) else {
+                    continue;
                 };
-                let queries: Vec<(ItemId, BreachQuery)> = vault
-                    .item_ids()
-                    .filter_map(|id| {
-                        let item = vault.get_item(&id).ok()?;
-                        (item.kind == ItemKind::Login && !item.password.is_empty())
-                            .then(|| (id, BreachQuery::new(&item.password)))
-                    })
-                    .collect();
-                (vault.id_hex(), queries)
+                if item.kind != ItemKind::Login || !item.is_active() {
+                    continue;
+                }
+                if item.is_locked() || (vault.guards(&item) && !open) {
+                    closed += 1;
+                } else if !item.password.is_empty() {
+                    queries.push((id, BreachQuery::new(&item.password)));
+                }
+            }
+            Some((vault.id_hex(), queries, closed))
+        }
+
+        /// The check itself, with the logins the item lock keeps closed (`unlocked`: its check
+        /// passed just now) or without them. A lock opened only for it closes again once the
+        /// passwords were read.
+        pub(in crate::controller) fn run_leak_check(&self, unlocked: bool) {
+            if self.app().get_health_checking() {
+                return;
+            }
+            let found = self.leak_queries(unlocked);
+            if std::mem::take(&mut self.state.borrow_mut().leak_relock)
+                && let Some(vault) = self.state.borrow_mut().vault.as_mut()
+            {
+                vault.lock_secrets();
+            }
+            let Some((vault_id, queries, skipped)) = found else {
+                return;
             };
             if queries.is_empty() {
-                return self.notify(notice::LEAKS_NONE, "");
+                return if skipped > 0 {
+                    self.notify(notice::LEAKS_SKIPPED_LOCKED, &skipped.to_string())
+                } else {
+                    self.notify(notice::LEAKS_NONE, "")
+                };
             }
             let keys: Vec<(String, ItemId)> = queries
                 .iter()
@@ -176,27 +236,66 @@ mod native {
                 .map(|(i, (_, query))| (i, query))
                 .collect();
             let lookup = self.state.borrow().leak_batch;
-            self.app().set_health_checking(true);
+            let total = indexed.len();
+            let app = self.app();
+            app.set_health_checking(true);
+            app.set_health_done(0);
+            app.set_health_total(i32::try_from(total).unwrap_or(i32::MAX));
+            // "Checking 20/200…": told after each few, on the UI thread (not in the tests,
+            // which run it here).
+            let window = (!self.state.borrow().inline).then(|| app.as_weak());
             self.run_quietly(
-                move || Checked {
-                    vault_id,
-                    keys,
-                    found: lookup(&indexed),
+                move || {
+                    let mut found = Vec::with_capacity(total);
+                    for part in indexed.chunks(PROGRESS_EVERY) {
+                        match lookup(part) {
+                            Ok(counts) => found.extend(counts),
+                            Err(detail) => {
+                                return Checked {
+                                    vault_id,
+                                    keys,
+                                    found: Err(detail),
+                                    skipped,
+                                };
+                            }
+                        }
+                        let done = i32::try_from(found.len()).unwrap_or(i32::MAX);
+                        if let Some(window) = &window {
+                            let _ =
+                                window.upgrade_in_event_loop(move |app| app.set_health_done(done));
+                        }
+                    }
+                    Checked {
+                        vault_id,
+                        keys,
+                        found: Ok(found),
+                        skipped,
+                    }
                 },
                 |c, checked| c.leaks_checked_now(checked),
             );
         }
 
         fn leaks_checked_now(&self, checked: Checked) {
-            self.app().set_health_checking(false);
+            let app = self.app();
+            app.set_health_checking(false);
+            app.set_health_total(0);
             if let Err(detail) = &checked.found {
                 return self.notify(notice::LEAK_CHECK_FAILED, detail);
             }
-            let notices = self.app().get_notice_code();
+            let skipped = checked.skipped;
+            let notices = app.get_notice_code();
             self.leaks_watched(checked);
             let leaked = self.state.borrow().leaked.len();
-            // Newly leaked ones were told already (`leaks_watched`).
-            if self.app().get_notice_code() == notices || notices == notice::LEAKS_NEW {
+            if skipped > 0 {
+                // Never an all-clear that leaves the locked logins out without saying so.
+                if leaked == 0 {
+                    self.notify(notice::LEAKS_SKIPPED_LOCKED, &skipped.to_string());
+                } else {
+                    self.notify(notice::LEAKS_FOUND_SOME_LOCKED, &leaked.to_string());
+                }
+            } else if app.get_notice_code() == notices || notices == notice::LEAKS_NEW {
+                // Newly leaked ones were told already (`leaks_watched`).
                 if leaked == 0 {
                     self.notify(notice::LEAKS_NONE, "");
                 } else {

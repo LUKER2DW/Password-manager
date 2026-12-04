@@ -218,6 +218,8 @@ mod sheet {
     pub const ITEM_LOCK: i32 = 24;
     /// Linking a code to a login that has one already: replace it?
     pub const REPLACE_CODE: i32 = 23;
+    /// The editor: a new login like one already saved (`Vault::similar_logins`): save anyway?
+    pub const DUPLICATE: i32 = 25;
     /// The editor: an extra field taken out, and a hidden one shown in clear from now on
     /// (`extra_fields`).
     pub const REMOVE_FIELD: i32 = 250;
@@ -346,6 +348,13 @@ mod notice {
     pub const LEAKS_FOUND: i32 = 36;
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub const LEAK_CHECK_FAILED: i32 = 37;
+    /// Password health's "Check": none of the checked passwords is in a known leak, and how
+    /// many logins the item lock kept closed were left out.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub const LEAKS_SKIPPED_LOCKED: i32 = 38;
+    /// Password health's "Check": how many are in a known leak; locked logins were left out.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub const LEAKS_FOUND_SOME_LOCKED: i32 = 39;
     /// Text of a note copied through the app (the argument: seconds until it is cleared).
     pub const TEXT_COPIED: i32 = 160;
     /// The CEP's address filled the empty fields.
@@ -622,6 +631,12 @@ struct State {
     editing: Option<ItemId>,
     /// The master password was just checked for an item the lock covers (no extra encryption).
     master_checked: bool,
+    /// Password health's "Check" opened the item lock for itself: it closes again once the
+    /// passwords were read.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    leak_relock: bool,
+    /// The editor's "Save anyway": a new login like one already saved is saved this time.
+    save_anyway: bool,
     show_password: bool,
     /// The card's full number is on screen (asked for with its eye).
     show_card: bool,
@@ -862,6 +877,8 @@ impl Controller {
                 selected: None,
                 editing: None,
                 master_checked: false,
+                leak_relock: false,
+                save_anyway: false,
                 show_password: false,
                 show_card: false,
                 show_card_code: false,
@@ -1053,6 +1070,7 @@ impl Controller {
         });
         on!(on_ed_generate, |c| c.editor_generate());
         on!(on_save_item, |c| c.save_item());
+        on!(on_save_anyway, |c| c.save_anyway());
         on!(on_cancel_edit, |c| c.close_editor());
         on!(on_delete_item, |c| c.delete_item());
         on!(on_trash_item, |c| c.trash_item());
@@ -3336,9 +3354,12 @@ impl Controller {
             self.state.borrow_mut().person_check = available;
             self.show_item();
         }
+        // The phone's own check first (the fingerprint's copy of a PIN's key, the phone's
+        // check for a lock that asks the master password), the lock's sheet after.
         match self.app().get_d_check() {
             0 => {}
             4 => self.ask_first(Use::OpenSensitive),
+            check @ 1..=3 => self.ask_item_lock_first(Use::OpenItem, check),
             _ => self.app().invoke_ask(sheet::ITEM_CHECK),
         }
     }
@@ -4119,6 +4140,16 @@ impl Controller {
         } else if item.icon_url.starts_with(icons::GLYPH) {
             item.icon_url.clear();
         }
+        // A new login like one already saved (the same account on the same site, or the same
+        // name and username): the person is asked first, the one already there named.
+        if kind == editor::LOGIN
+            && !item.template
+            && !std::mem::take(&mut self.state.borrow_mut().save_anyway)
+            && let Some(title) = self.similar_login_title(&item)
+        {
+            app.set_ed_similar_title(title.into());
+            return app.invoke_ask(sheet::DUPLICATE);
+        }
         item.touch();
         let stored = {
             let mut state = self.state.borrow_mut();
@@ -4156,6 +4187,26 @@ impl Controller {
         self.publish_generated();
         self.publish_folders();
         self.notify(notice::SAVED, "");
+    }
+
+    /// The title of a saved login that a new `item` would repeat; `None` when it is new
+    /// (an edited item is never asked about).
+    fn similar_login_title(&self, item: &ItemData) -> Option<String> {
+        let state = self.state.borrow();
+        if state.editing.is_some() {
+            return None;
+        }
+        let vault = state.vault.as_ref()?;
+        let id = vault.similar_logins(item, None).into_iter().next()?;
+        vault.get_item(&id).ok().map(|saved| saved.title.clone())
+    }
+
+    /// "Save anyway" in the sheet that named a login already saved: the new one is saved
+    /// beside it.
+    fn save_anyway(&self) {
+        self.state.borrow_mut().save_anyway = true;
+        self.save_item();
+        self.state.borrow_mut().save_anyway = false;
     }
 
     /// Puts the item being edited in the trash (format v11): out of every list but the

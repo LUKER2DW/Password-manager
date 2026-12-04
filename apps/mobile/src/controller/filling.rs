@@ -11,7 +11,9 @@ use zeroize::Zeroizing;
 
 use crate::{
     asset_links::{Cached, Checked},
-    autofill::{self, Code, DropLink, Kept, LinkOffer, Linked, Login, LoginLabel, Recipient},
+    autofill::{
+        self, Arrival, Code, DropLink, Kept, LinkOffer, Linked, Login, LoginLabel, Recipient,
+    },
     ui::LinkChoiceRow,
 };
 
@@ -309,15 +311,20 @@ impl Controller {
             let mut imported = Vec::new();
             let mut links = Vec::new();
             for login in waiting {
-                match vault.add_item_once(login.id, &login.item) {
-                    Ok(true) => {
+                // A login already saved like it takes the password rather than a second copy.
+                match autofill::bring_in(vault, &login) {
+                    Ok(Arrival::Added) => {
                         added += 1;
                         if let Some(link) = login.link {
                             links.push((login.id, link));
                         }
                         imported.push(login.id);
                     }
-                    Ok(false) => imported.push(login.id),
+                    Ok(Arrival::Updated) => {
+                        added += 1;
+                        imported.push(login.id);
+                    }
+                    Ok(Arrival::There) => imported.push(login.id),
                     Err(_) => continue,
                 }
             }

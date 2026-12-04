@@ -280,6 +280,7 @@ export global Words {
         if (kind == 21) { return @tr("Remove this phone's copy after 10 failed tries?"); }
         if (kind == 24) { return @tr("Save the item lock?"); }
         if (kind == 23) { return @tr("Replace the code in “{}”?", arg); }
+        if (kind == 25) { return @tr("“{}” is already saved", arg); }
         if (kind == 250) { return arg == "" ? @tr("Remove this field?") : @tr("Remove the field “{}”?", arg); }
         if (kind == 251) { return arg == "" ? @tr("Show this field in clear?") : @tr("Show “{}” in clear?", arg); }
         return "";
@@ -305,6 +306,7 @@ export global Words {
         if (kind == 18) { return @tr("A newer version of this app is out. Android asks you before it installs it, and installs it only if it is signed like the app you have. Later, it waits in Settings, Updates."); }
         if (kind == 19) { return @tr("Another device renewed the vault key and printed a new kit. Type the Secret Key from that kit, and your master password: this phone then keeps the new key and syncs again. Unlock with the phone turns off until you turn it on again."); }
         if (kind == 23) { return @tr("That login has a one-time code of its own. Its setup key is replaced by this one, and the code on its own goes to the trash."); }
+        if (kind == 25) { return @tr("A login with this username for the same site (or with this name) is already in the vault. Saving makes a second copy of it; you can cancel and change the one you have instead."); }
         if (kind == 250) { return @tr("Its name and value leave this item when you save it."); }
         if (kind == 251) { return @tr("It stops being hidden: its value shows on the item's page for anyone who looks at the screen, and copies without a check. The phone asks it's you first."); }
         if (kind == 21) { return @tr("After 10 failed tries in a row to unlock this vault here, this phone deletes its copy of the vault file, its unlock with the phone and the key in the phone's secure hardware behind it, the Secret Key kept on this phone, and this phone's sync key for the vault. Nothing is sent to your sync server: its copies stay, and your other devices keep the vault. To use it here again, join it again with an invite from another device."); }
@@ -335,6 +337,7 @@ export global Words {
         if (kind == 21) { return @tr("Turn it on"); }
         if (kind == 24) { return @tr("Save"); }
         if (kind == 23) { return @tr("Replace"); }
+        if (kind == 25) { return @tr("Save anyway"); }
         if (kind == 250) { return @tr("Remove"); }
         if (kind == 251) { return @tr("Show in clear"); }
         return "";
@@ -364,6 +367,7 @@ export global Words {
         if (what == 6) { return @tr("Copy the security code"); }
         if (what == 18) { return @tr("Show the security code"); }
         if (what == 19) { return @tr("Verify it's you to open this item"); }
+        if (what == 21) { return @tr("Check the locked logins for leaks"); }
         if (what == 20) { return @tr("Replace the setup key"); }
         if (what == 7) { return @tr("Show the note"); }
         if (what == 8) { return @tr("Edit this item"); }
@@ -414,7 +418,7 @@ export global Words {
         if (code == 17) { return @tr("“{}” was removed from this phone.", arg); }
         if (code == 18) { return @tr("Backup server added: the vault syncs through both from now on."); }
         if (code == 19) { return @tr("The server's address changed. This phone's key there stays the same."); }
-        if (code == 20) { return @tr("{} logins saved from other apps while the vault was locked were added.", arg); }
+        if (code == 20) { return @tr("{} logins saved from other apps while the vault was locked are in the vault now.", arg); }
         if (code == 21) { return @tr("{} of your passwords turned up in a data breach since the last check. They are marked in the list: change them where you use them.", arg); }
         if (code == 22) { return @tr("Version {} of the app is out. Install it in Settings, About and updates.", arg); }
         if (code == 23) { return arg == "1" ? @tr("This phone uses the renewed vault key now and syncs again. Unlock with the phone is off until you turn it on again.") : @tr("This phone uses the renewed vault key now and syncs again."); }
@@ -433,6 +437,8 @@ export global Words {
         if (code == 35) { return @tr("No password was found in a known leak."); }
         if (code == 36) { return @tr("{} of your passwords turned up in a data breach. They are marked in the list: change them where you use them.", arg); }
         if (code == 37) { return @tr("The leak check couldn't be made ({}).", arg); }
+        if (code == 38) { return arg == "1" ? @tr("Leak check: one locked login wasn't checked, because the item lock keeps its password closed. None of the others is in a known breach. Open the item lock, then check again.") : @tr("Leak check: {} locked logins weren't checked, because the item lock keeps their passwords closed. None of the others is in a known breach. Open the item lock, then check again.", arg); }
+        if (code == 39) { return @tr("Leak check done: {} found in known breaches. Change them first. Locked logins weren't checked: open the item lock, then check again.", arg); }
         if (code == 38) { return @tr("Vault saved. The automatic backup could not finish."); }
         if (code == 39) { return @tr("Some local backups could not be removed."); }
         if (code == 40) { return @tr("Only the first {} pages are shown: the rest would take too much of the phone's memory. Save the file to see all of it.", arg); }
@@ -2988,6 +2994,9 @@ export component PhoneWindow inherits Window {
     // A code linked to a login: the login (its picture, title, account and site), the search.
     in property <bool> ed-linked;
     in property <string> ed-linked-title;
+    // A new login like one already saved: that one's name, for the sheet that asks first.
+    in property <string> ed-similar-title;
+    callback save-anyway();
     in property <string> ed-linked-subtitle;
     in property <image> ed-linked-icon;
     in property <bool> ed-linked-has-icon;
@@ -3241,6 +3250,7 @@ export component PhoneWindow inherits Window {
         : root.confirming == 13 ? root.d-title
         : root.confirming == 18 ? root.update-version
         : root.confirming == 23 ? root.ed-linked-title
+        : root.confirming == 25 ? root.ed-similar-title
         : root.confirming == 250 || root.confirming == 251 ? root.ed-field-asking-name
         : "";
     // Security: fingerprint (or face) unlock, whether the phone has it, whether this vault uses
@@ -3295,6 +3305,9 @@ export component PhoneWindow inherits Window {
     in property <int> locked-idle;
     // Password health: every login checked for leaks now.
     in property <bool> health-checking;
+    // "Check" on the health page: how many passwords it asked about so far, of how many.
+    in property <int> health-done;
+    in property <int> health-total;
     callback health-check-leaks();
     out property <string> use-cancel: @tr("Cancel");
     in-out property <bool> leak-watch;
@@ -3473,6 +3486,7 @@ export component PhoneWindow inherits Window {
         if (kind == 20) { root.use-checked(); }
         if (kind == 24) { root.save-guard(); }
         if (kind == 23) { root.replace-code(); }
+        if (kind == 25) { root.save-anyway(); }
         if (kind == 252 || kind == 253) { root.setup-key-confirmed(kind == 253); }
         if (kind == 250 || kind == 251) { root.ed-field-confirmed(kind); }
     }
@@ -6487,6 +6501,12 @@ export component PhoneWindow inherits Window {
                                             hide => { root.hide-password-check(); }
                                             check => { root.password-check-leaks(); }
                                             clear => { root.password-check-clear(); }
+                                        }
+                                        if root.health-checking && root.health-total > 0: Text {
+                                            text: @tr("Checking {}/{}…", root.health-done, root.health-total);
+                                            font-size: Theme.small;
+                                            color: Theme.graphite;
+                                            wrap: word-wrap;
                                         }
                                         if root.health-rows.length == 0 && root.health-filter < 0: Text {
                                             text: root.health-logins == 0 ? @tr("No logins with a password yet.") : @tr("Nothing to fix: every password is strong, used once and not found in a leak the watch knows of.");

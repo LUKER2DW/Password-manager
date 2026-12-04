@@ -3229,7 +3229,10 @@ fn an_app_s_login_from_the_drop_box_is_offered_its_site_s_logins_after_the_unloc
     assert_eq!(apps_of("Bank"), Some((1, "app-pw".to_owned())));
     assert_eq!(apps_of("com.example.bank").map(|(n, _)| n), Some(1));
 
-    // Again: the second login is chosen, and its password is the app's from now on.
+    // Again: the second login is chosen, and its password is the app's from now on. (The
+    // app's own login from the first time goes first: the same login saved again would go
+    // into it rather than make a copy.)
+    delete_for_good(app, "com.example.bank");
     waited(Some(true));
     assert!(app.get_link_shown());
     app.set_link_chosen(1);
@@ -3238,7 +3241,9 @@ fn an_app_s_login_from_the_drop_box_is_offered_its_site_s_logins_after_the_unloc
     assert_eq!(apps_of("Bank business"), Some((2, "app-pw".to_owned())));
     assert_eq!(apps_of("Bank"), Some((1, "app-pw".to_owned())));
 
-    // Without the site's word kept (and nothing fetched in the tests): not asked.
+    // Without the site's word kept (and nothing fetched in the tests): not asked. (The login
+    // the app now shares goes first, for the same reason.)
+    delete_for_good(app, "Bank business");
     let file = phone.file();
     let before = file.item_ids().count();
     waited(None);
@@ -6013,3 +6018,173 @@ const RSA_Q: &str = concat!(
     "85d504ec524a05dc2ed76ff881668f49c7f8b6573c5a8be3985c3310677d5d16514d3066c4c223d21468c73cfdbd4c8e",
     "7cf224ab214c3e26a2ef065f92a06235",
 );
+
+/// A new login like one already saved (the same account on the same site, or the same name)
+/// asks first; "Save anyway" saves the second copy, Cancel keeps the vault as it was.
+#[test]
+fn a_new_login_like_a_saved_one_asks_before_a_second_copy() {
+    let phone = Phone::open(|vault, _| {
+        vault
+            .add_item(&ItemData::login(
+                "GitHub",
+                "Octocat",
+                "gh-test-password",
+                "https://github.com/login",
+            ))
+            .unwrap();
+    });
+    let app = &phone.app;
+    let new_login = |title: &str, user: &str, site: &str| {
+        app.invoke_new_item();
+        app.set_ed_title(title.into());
+        app.set_ed_username(user.into());
+        app.set_ed_website(site.into());
+        type_secret(app, 3, "another-test-password");
+        app.invoke_save_item();
+    };
+    new_login("GitHub work", " octocat ", "www.github.com");
+    assert_eq!(app.get_confirming(), 25, "asked first");
+    assert_eq!(app.get_ed_similar_title(), "GitHub");
+    assert_eq!(phone.file().item_ids().count(), 1, "nothing saved yet");
+    app.set_confirming(0);
+    app.invoke_sheet_closed(25);
+    assert_eq!(
+        app.get_page(),
+        Page::Editor,
+        "Cancel goes back to the editor"
+    );
+    app.invoke_confirmed(25);
+    assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+    assert_eq!(phone.file().item_ids().count(), 2, "saved beside it");
+    app.invoke_close_item();
+
+    // Another account on that site, or an edit of the copy: nothing asked.
+    new_login("GitHub", "someone-else", "github.com");
+    assert_eq!(app.get_confirming(), 0);
+    assert_eq!(phone.file().item_ids().count(), 3);
+    app.invoke_edit_item();
+    app.invoke_save_item();
+    assert_eq!(app.get_confirming(), 0, "an edited login isn't a new copy");
+}
+
+/// "Save to Vault?" from another app, and the drop box at the unlock: a login like the one
+/// already saved (another spelling of the site, the username's case) takes its password
+/// instead of becoming a second copy.
+#[test]
+fn a_saved_login_from_another_app_goes_into_the_one_like_it() {
+    let phone = Phone::open(|vault, _| {
+        vault
+            .add_item(&ItemData::login(
+                "Example",
+                "Me@Example.test",
+                "old-test-password",
+                "https://www.example.test",
+            ))
+            .unwrap();
+    });
+    let to = crate::autofill::Recipient::of(&crate::autofill::Asker {
+        app: "com.android.chrome".into(),
+        signers: vec![std::array::from_fn(|i| {
+            u8::from_str_radix(
+                &"F0FD6C5B410F25CB25C3B53346C8972FAE30F8EE7411DF910480AD6B2D60DB83"
+                    [2 * i..2 * i + 2],
+                16,
+            )
+            .unwrap()
+        })],
+        browser: true,
+        domain: Some("example.test".into()),
+        scheme: Some("https".into()),
+    })
+    .unwrap();
+    let kept = phone
+        .controller
+        .autofill_save(&to, "me@example.test", "new-test-password");
+    assert_eq!(kept, Some(crate::autofill::Kept::Replaced));
+    let file = phone.file();
+    assert_eq!(file.item_ids().count(), 1, "no second copy");
+    let id = file.item_ids().next().unwrap();
+    let item = file.get_item(&id).unwrap();
+    assert_eq!(item.password, "new-test-password");
+    assert!(item.urls.contains(&"https://example.test".to_owned()));
+    // The same password again: nothing changes.
+    let again = phone
+        .controller
+        .autofill_save(&to, "ME@example.test", "new-test-password");
+    assert_eq!(again, Some(crate::autofill::Kept::Same));
+    assert_eq!(phone.file().item_ids().count(), 1);
+}
+
+/// Password health's "Check" with a login behind the item lock: the lock's check first (the
+/// fingerprint's copy where there is none, here the PIN); turned down, the others are checked
+/// and the person hears the locked one wasn't. With the PIN, every login is asked about and
+/// the lock closes again.
+#[test]
+fn the_health_check_asks_the_item_lock_first_and_says_what_it_left_out() {
+    let phone = Phone::open(each_use_vault);
+    let (app, controller) = (&phone.app, &phone.controller);
+    controller.set_system(CheckingSystem::with_screen_lock(false));
+    controller.set_leak_batch(|queries| Ok(queries.iter().map(|(i, _)| (*i, 0)).collect()));
+    app.set_place(Place::Settings);
+    app.set_settings_section(7);
+    app.invoke_health_opened();
+
+    // Turned down: the open one is checked, the locked one is told about.
+    app.invoke_health_check_leaks();
+    assert_eq!(app.get_confirming(), 20, "the item lock's PIN first");
+    assert_eq!(app.get_use_check(), 2);
+    app.set_confirming(0);
+    app.invoke_sheet_closed(20);
+    assert_eq!(app.get_notice_code(), 38, "{}", app.get_notice_arg());
+    assert_eq!(app.get_notice_arg(), "1");
+    assert!(!app.get_health_checking());
+
+    // With the PIN: every login, a clean result, and the lock closed again.
+    controller.set_leak_batch(|queries| {
+        assert_eq!(queries.len(), 2, "the locked login too");
+        Ok(queries.iter().map(|(i, _)| (*i, 0)).collect())
+    });
+    app.set_notice_code(0);
+    app.invoke_health_check_leaks();
+    assert_eq!(app.get_confirming(), 20);
+    type_secret(app, 2, ITEM_PIN);
+    app.invoke_confirmed(20);
+    assert_eq!(app.get_notice_code(), 35, "{}", app.get_notice_arg());
+    phone.open_item("Sealed");
+    assert_eq!(
+        app.get_d_check(),
+        2,
+        "the lock was opened for the check only"
+    );
+}
+
+/// "Show the secrets" on a locked item asks the phone's own check first where it stands for
+/// the lock (a lock that asks the master password), and the lock's sheet only without one.
+#[test]
+fn show_the_secrets_asks_the_phone_before_the_master_password() {
+    let phone = Phone::open(|vault, _| {
+        vault
+            .set_item_guard(false, GuardCheck::Master, None, None)
+            .unwrap();
+        let mut bank = ItemData::login("Locked", "me", "locked-test-password", "locked.example");
+        bank.reprompt = true;
+        vault.add_item(&bank).unwrap();
+    });
+    let (app, controller) = (&phone.app, &phone.controller);
+    let system = CheckingSystem::with_screen_lock(true);
+    controller.set_system(system.clone());
+    phone.open_item("Locked");
+    assert_eq!(app.get_d_check(), 1);
+    app.invoke_request_item_access();
+    assert_eq!(system.asked(), 1, "the phone's check first");
+    assert_eq!(app.get_confirming(), 0, "no master password sheet");
+    controller.person_checked(Ok(()));
+    assert_eq!(app.get_d_check(), 0, "open for the visit");
+
+    // A phone with no screen lock: the master password, in the item's sheet.
+    app.invoke_close_item();
+    controller.set_system(CheckingSystem::with_screen_lock(false));
+    phone.open_item("Locked");
+    app.invoke_request_item_access();
+    assert_eq!(app.get_confirming(), 13);
+}
