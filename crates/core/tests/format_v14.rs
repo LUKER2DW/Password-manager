@@ -346,19 +346,69 @@ fn reads_the_committed_v14_fixture() {
 }
 
 #[test]
-fn saving_the_v14_fixture_upgrades_to_v15_with_no_website_icons() {
+fn saving_the_v14_fixture_keeps_the_pre_upgrade_file() {
+    use vault_core::storage;
+
     let bytes = std::fs::read(fixture_dir().join("vault-v14.bin")).unwrap();
     let (key, _) = credentials();
     let unlock = || Unlock::Password {
         password: PASSWORD,
         secret_key: &key,
     };
-    let saved = Vault::open(&bytes, unlock()).unwrap().to_bytes().unwrap();
+    let mut vault = Vault::open(&bytes, unlock()).unwrap();
+    let saved = vault.to_bytes().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.vault");
+    let snapshot = dir.path().join("test.v14.vault");
+    let expected = storage::fingerprint(&bytes);
+    std::fs::write(&path, &bytes).unwrap();
+
+    // A failed snapshot stops the upgrade before either the source or the backup changes.
+    std::fs::create_dir(&snapshot).unwrap();
+    assert!(storage::write_vault(&path, &saved, &vault, Some(&expected)).is_err());
+    assert_eq!(storage::read(&path).unwrap(), bytes);
+    assert!(!storage::backup_path(&path).exists());
+    std::fs::remove_dir(&snapshot).unwrap();
+
+    storage::write_vault(&path, &saved, &vault, Some(&expected)).unwrap();
+    assert_eq!(storage::read(&path).unwrap(), saved);
+    assert_eq!(storage::read(&snapshot).unwrap(), bytes);
     assert_eq!(&saved[8..10], &vault_core::FORMAT_VERSION.to_le_bytes());
     let reopened = Vault::open(&saved, unlock()).unwrap();
     assert_eq!(reopened.website_icon("fixture.example"), None);
     assert_eq!(reopened.settings().name, VAULT_NAME);
     assert_eq!(reopened.item_ids().count(), 7);
+
+    // A conflicting snapshot is preserved. A retry with the same bytes reuses its copy.
+    std::fs::write(&snapshot, b"another backup").unwrap();
+    for _ in 0..2 {
+        std::fs::write(&path, &bytes).unwrap();
+        storage::write_vault(&path, &saved, &vault, Some(&expected)).unwrap();
+    }
+    assert_eq!(storage::read(&snapshot).unwrap(), b"another backup");
+    let mut copies = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("test.v14."))
+        .filter(|entry| entry.path() != snapshot);
+    let copy = storage::read(&copies.next().unwrap().path()).unwrap();
+    assert_eq!(copy, bytes);
+    assert!(copies.next().is_none());
+    assert_eq!(
+        Vault::open(&copy, unlock()).unwrap().settings().name,
+        VAULT_NAME
+    );
+    // Forgetting the vault keeps files that do not belong to its snapshot history.
+    let wrong_name = dir.path().join("test.v13.vault");
+    std::fs::write(&wrong_name, &bytes).unwrap();
+    let other_vault = dir
+        .path()
+        .join("test.v13.0123456789abcdef0123456789abcdef.vault");
+    std::fs::copy(fixture_dir().join("vault-v13.bin"), &other_vault).unwrap();
+    storage::remove_upgrade_copies(&path, &vault.id_hex()).unwrap();
+    assert_eq!(storage::read(&snapshot).unwrap(), b"another backup");
+    assert!(wrong_name.is_file() && other_vault.is_file());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 6);
 }
 
 #[test]

@@ -925,8 +925,16 @@ fn storage_round_trip() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("personal.vault");
-    storage::write_atomic(&path, &f.vault.to_bytes().unwrap()).unwrap();
-    storage::write_atomic(&path, &f.vault.to_bytes().unwrap()).unwrap();
+    let first = f.vault.to_bytes().unwrap();
+    storage::write_vault(&path, &first, &f.vault, None).unwrap();
+    let second = f.vault.to_bytes().unwrap();
+    storage::write_vault(
+        &path,
+        &second,
+        &f.vault,
+        Some(&storage::fingerprint(&first)),
+    )
+    .unwrap();
 
     let current = Vault::open(
         &storage::read(&path).unwrap(),

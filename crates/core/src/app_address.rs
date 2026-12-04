@@ -3,13 +3,17 @@
 //! phone's autofill saves it. An older form, `androidapp://<package>` with no certificate, is
 //! still read: the phone never fills it until a login saved from that app confirms the signer
 //! (the phone's `vault_mobile::autofill`).
+//! Password exports may also carry `android://<base64url certificate>@<package>`;
+//! both signed forms identify the same app and signing certificate.
 //!
-//! An app address is never a website: it opens nothing, is never matched to a web page, and
-//! has no host for icons, health or the sites' lists. This module only reads and writes the
-//! form; which app may use a login is the phone's decision alone.
+//! An app address is never a website or an arbitrary OS link. The phone can open a verified
+//! installed app explicitly. Signed addresses also key its icon in the vault's sealed icon table.
 
-/// The scheme of an app's address.
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+/// The scheme of an app's address as Vault writes it.
 pub const SCHEME: &str = "androidapp://";
+const EXPORTED_SCHEME: &str = "android://";
 
 /// The longest package name taken (Android allows 255 bytes in a file name).
 const MAX_PACKAGE: usize = 255;
@@ -26,31 +30,69 @@ pub struct AppAddress<'a> {
 
 /// Whether `url` is an app's address (whatever follows the scheme).
 pub fn is_app(url: &str) -> bool {
-    url.trim()
-        .get(..SCHEME.len())
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
+    let url = url.trim();
+    strip_scheme(url, SCHEME).is_some() || strip_scheme(url, EXPORTED_SCHEME).is_some()
 }
 
 /// The app `url` names, when it is a well-formed app address.
 pub fn parse(url: &str) -> Option<AppAddress<'_>> {
+    let (package, signer) = identity(url)?;
+    Some(AppAddress {
+        package,
+        signed: signer.is_some(),
+    })
+}
+
+/// The signed package and the SHA-256 digest of its signing certificate.
+pub fn signed_identity(url: &str) -> Option<(&str, [u8; 32])> {
+    let (package, signer) = identity(url)?;
+    Some((package, signer?))
+}
+
+/// A canonical icon key shared by both spellings of a signed Android app address.
+pub fn icon_key(url: &str) -> Option<String> {
+    let (package, signer) = signed_identity(url)?;
+    let digest: String = signer.iter().map(|byte| format!("{byte:02X}")).collect();
+    Some(format!("{SCHEME}{digest}@{package}"))
+}
+
+fn strip_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
+    let (prefix, rest) = url.split_at_checked(scheme.len())?;
+    prefix.eq_ignore_ascii_case(scheme).then_some(rest)
+}
+
+fn identity(url: &str) -> Option<(&str, Option<[u8; 32]>)> {
     let url = url.trim();
-    if !is_app(url) {
+    if let Some(rest) = strip_scheme(url, SCHEME) {
+        let rest = rest.trim_end_matches('/');
+        return match rest.split_once('@') {
+            Some((digest, package)) if valid_package(package) => {
+                Some((package, Some(hex_digest(digest)?)))
+            }
+            Some(_) => None,
+            None => valid_package(rest).then_some((rest, None)),
+        };
+    }
+    let rest = strip_scheme(url, EXPORTED_SCHEME)?;
+    let (digest, package) = rest.strip_suffix('/').unwrap_or(rest).split_once('@')?;
+    let digest = digest.strip_suffix('=').unwrap_or(digest);
+    if !valid_package(package) || digest.len() != 43 {
         return None;
     }
-    let rest = url.get(SCHEME.len()..)?.trim_end_matches('/');
-    match rest.split_once('@') {
-        Some((digest, package)) => {
-            let hex = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
-            (hex && valid_package(package)).then_some(AppAddress {
-                package,
-                signed: true,
-            })
-        }
-        None => valid_package(rest).then_some(AppAddress {
-            package: rest,
-            signed: false,
-        }),
+    let mut signer = [0; 32];
+    let written = URL_SAFE_NO_PAD.decode_slice(digest, &mut signer).ok()?;
+    (written == signer.len()).then_some((package, Some(signer)))
+}
+
+fn hex_digest(digest: &str) -> Option<[u8; 32]> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
     }
+    let mut signer = [0; 32];
+    for (byte, offset) in signer.iter_mut().zip((0..64).step_by(2)) {
+        *byte = u8::from_str_radix(&digest[offset..offset + 2], 16).ok()?;
+    }
+    Some(signer)
 }
 
 /// Whether `name` is an Android package name: two parts or more split by dots, each starting
@@ -146,6 +188,35 @@ mod tests {
             assert_eq!(package_only(bad), None, "{bad}");
         }
         assert!(!valid_package(&"a.".repeat(200)));
+    }
+
+    #[test]
+    fn exported_app_addresses_require_a_complete_digest() {
+        let digest = "__________________________________________8";
+        for suffix in ["", "="] {
+            let facet = format!("android://{digest}{suffix}@com.example.App/");
+            assert_eq!(
+                signed_identity(&facet),
+                Some(("com.example.App", [255; 32]))
+            );
+            assert!(parse(&facet).unwrap().signed);
+            assert_eq!(crate::site_lists::host_of(&facet), None);
+            assert_eq!(
+                icon_key(&facet),
+                Some(format!("androidapp://{}@com.example.App", "FF".repeat(32)))
+            );
+        }
+        assert_eq!(icon_key("androidapp://com.example.App"), None);
+        for invalid in [
+            "android://com.example.app/".into(),
+            "android://AAAA@com.example.app/".into(),
+            format!("android://{digest}==@com.example.app"),
+            format!("android://{digest}@com.example.app/path"),
+            format!("android://{digest}@com.example.app?other"),
+        ] {
+            assert!(is_app(&invalid));
+            assert_eq!(parse(&invalid), None, "{invalid}");
+        }
     }
 
     #[test]

@@ -196,6 +196,20 @@ impl EntryTagKey {
     }
 }
 
+/// A stable item ID for an authenticated queued login. Reprocessing the same ciphertext
+/// after an interrupted drain must not create a second item.
+pub fn entry_id(entry: &[u8]) -> crate::ItemId {
+    use sha2::{Digest, Sha256};
+
+    let mut hash = Sha256::new();
+    hash.update(b"vault-v0/drop-box-item/");
+    hash.update(entry);
+    let digest = hash.finalize();
+    let mut id = [0; 16];
+    id.copy_from_slice(&digest[..16]);
+    crate::ItemId::from_bytes(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -61,6 +61,8 @@ pub enum Error {
     RemovedHere,
     #[error("the file was changed by someone else since it was read: nothing was written")]
     FileChanged,
+    #[error("the temporary vault could not be verified")]
+    SaveVerification,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

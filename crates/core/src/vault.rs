@@ -1121,15 +1121,46 @@ impl Vault {
     /// every byte is authenticated (the header is its AAD) and whose items and folders read
     /// back. Used to confirm a backup after it is written. Returns the copy's revision.
     pub fn check_copy(&self, bytes: &[u8]) -> Result<u64> {
+        let copy = self.open_copy(bytes)?;
+        copy.check_items()?;
+        Ok(copy.revision)
+    }
+
+    /// Checks a staged save against the vault that just produced it with [`Self::to_bytes`].
+    /// The body and every outer item record must open. The serialized state must match,
+    /// including the count and exact ciphertext of all items and their wrapped keys. Guarded
+    /// secrets remain sealed under their separate key.
+    pub fn check_saved_copy(&self, bytes: &[u8]) -> Result<()> {
+        let copy = self.open_copy(bytes)?;
+        if copy.header != self.header
+            || copy.revision != self.revision
+            || copy.items != self.items
+            || copy.folders != self.folders
+            || copy.settings != self.settings
+            || copy.guard != self.guard
+            || copy.sync != self.sync
+            || copy.website_icons != self.website_icons
+            || copy.display != self.display
+            || copy.field_clocks != self.field_clocks
+        {
+            return Err(Error::SaveVerification);
+        }
+        copy.check_items()
+    }
+
+    fn open_copy(&self, bytes: &[u8]) -> Result<Self> {
         let parsed = format::parse(bytes)?;
         if parsed.header.vault_id != self.header.vault_id {
             return Err(Error::OtherVault);
         }
-        let copy = Self::from_parsed(parsed, self.vault_key.duplicate())?;
-        for record in &copy.items {
-            copy.decrypt_item(record)?;
+        Self::from_parsed(parsed, self.vault_key.duplicate())
+    }
+
+    fn check_items(&self) -> Result<()> {
+        for record in &self.items {
+            self.open_item(record)?;
         }
-        Ok(copy.revision)
+        Ok(())
     }
 
     /// Serializes the vault into file bytes. Increments the vault revision.
@@ -1137,12 +1168,18 @@ impl Vault {
         let next_revision = self.revision.checked_add(1).ok_or(Error::Malformed)?;
         self.purge_trash(crate::item::unix_now())?;
         self.sync.prune(crate::item::unix_now());
-        let header_bytes = format::encode_header(&self.header)?;
         self.refresh_display_hints();
+        let bytes = self.serialize(next_revision)?;
+        self.revision = next_revision;
+        Ok(bytes)
+    }
+
+    fn serialize(&self, revision: u64) -> Result<Vec<u8>> {
+        let header_bytes = format::encode_header(&self.header)?;
         let body = VaultBodyV17 {
             previous: VaultBodyV15 {
                 vault: VaultBodyV14 {
-                    revision: next_revision,
+                    revision,
                     items: self.items.clone(),
                     folders: self.folders.clone(),
                     settings: self.settings.clone(),
@@ -1170,9 +1207,7 @@ impl Vault {
         let padded = padding::pad(&encoded, padding::body_bucket)?;
         let body_key = self.vault_key.subkey(SUBKEY_BODY, &self.header.vault_id);
         let sealed = aead::seal(&body_key, &padded, &body_aad(&header_bytes))?;
-        let bytes = format::assemble(&header_bytes, &sealed)?;
-        self.revision = next_revision;
-        Ok(bytes)
+        format::assemble(&header_bytes, &sealed)
     }
 
     /// The stored PNG for a website icon cache key, if the vault has it.
@@ -1313,10 +1348,29 @@ impl Vault {
     pub fn add_item(&mut self, data: &ItemData) -> Result<ItemId> {
         let id = loop {
             let candidate = ItemId::generate()?;
-            if self.position(&candidate).is_none() {
+            if !self.knows_item(&candidate) {
                 break candidate;
             }
         };
+        self.add_new_item(id, data)?;
+        Ok(id)
+    }
+
+    /// Adds an authenticated queued item with a stable ID. A replay after the item was
+    /// stored or removed leaves the vault as it is.
+    pub fn add_item_once(&mut self, id: ItemId, data: &ItemData) -> Result<bool> {
+        if self.knows_item(&id) {
+            return Ok(false);
+        }
+        self.add_new_item(id, data)?;
+        Ok(true)
+    }
+
+    fn knows_item(&self, id: &ItemId) -> bool {
+        self.position(id).is_some() || self.sync.tombstone(Gone::Item, id.as_bytes()).is_some()
+    }
+
+    fn add_new_item(&mut self, id: ItemId, data: &ItemData) -> Result<()> {
         data.check_attachments()?;
         data.check_passkeys()?;
         data.check_tags()?;
@@ -1335,7 +1389,7 @@ impl Vault {
             self.store_item(id, 1, &data)?
         };
         self.items.push(record);
-        Ok(id)
+        Ok(())
     }
 
     /// Items the guard covers whose secrets are not sealed under its key yet (added while it
@@ -2265,7 +2319,7 @@ fn local_aad(vault_id: &[u8; 16], purpose: &str) -> Vec<u8> {
     [b"vault-v0/local".as_slice(), vault_id, purpose.as_bytes()].concat()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -2294,6 +2348,49 @@ mod tests {
         edit(&mut header);
         let header_bytes = format::encode_header(&header).unwrap();
         format::assemble(&header_bytes, parsed.body).unwrap()
+    }
+
+    #[test]
+    fn a_save_needs_the_current_items_and_readable_records() {
+        use crate::storage;
+
+        let (mut vault, recovery_key) = recovery_vault();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.vault");
+        let first = vault.to_bytes().unwrap();
+        storage::write_vault(&path, &first, &vault, None).unwrap();
+        let mut item = ItemData::login("Test login", "test", "test password", "");
+        let id = vault.add_item(&item).unwrap();
+        let last_good = vault.to_bytes().unwrap();
+        storage::write_vault(
+            &path,
+            &last_good,
+            &vault,
+            Some(&storage::fingerprint(&first)),
+        )
+        .unwrap();
+        let expected = storage::fingerprint(&last_good);
+
+        // A valid serialization of the same revision is stale after an edit in memory.
+        item.title = "Edited test login".into();
+        vault.update_item(&id, &item).unwrap();
+        assert!(matches!(
+            storage::write_vault(&path, &last_good, &vault, Some(&expected)),
+            Err(Error::SaveVerification)
+        ));
+
+        // The body is valid and matches memory, but a record fails its own authentication.
+        vault.items[0].data[0] ^= 1;
+        let bad = vault.serialize(vault.revision()).unwrap();
+        assert!(Vault::open(&bad, Unlock::Recovery(&recovery_key)).is_ok());
+        assert!(matches!(
+            storage::write_vault(&path, &bad, &vault, Some(&expected)),
+            Err(Error::SaveVerification)
+        ));
+        assert_eq!(storage::read(&path).unwrap(), last_good);
+        assert_eq!(storage::read(&storage::backup_path(&path)).unwrap(), first);
+        assert!(dir.path().join(".vault-write.lock").is_file());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
     }
 
     #[test]

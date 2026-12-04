@@ -232,12 +232,15 @@ impl Vault {
         self.merge_copy(other, Some(listed), seen)
     }
 
-    fn merge_copy(
-        &mut self,
-        other: &[u8],
-        listed: Option<DeviceId>,
-        seen: &mut SeenRevisions,
-    ) -> Result<MergeReport> {
+    /// Authenticates the writer and checks that a copy can be considered for sync.
+    /// The merge still checks rollback and applies the current vault's policies.
+    pub fn check_merge_copy(&self, listed: DeviceId, other: &[u8]) -> Result<u64> {
+        let copy = self.open_merge_copy(other, Some(listed))?;
+        copy.check_items()?;
+        Ok(copy.revision)
+    }
+
+    fn open_merge_copy(&self, other: &[u8], listed: Option<DeviceId>) -> Result<Self> {
         let parsed = format::parse(other)?;
         if parsed.header.vault_id != self.header.vault_id {
             return Err(Error::OtherVault);
@@ -253,6 +256,17 @@ impl Vault {
         if listed.is_some_and(|listed| listed != writer) {
             return Err(Error::WrongWriter);
         }
+        Ok(theirs)
+    }
+
+    fn merge_copy(
+        &mut self,
+        other: &[u8],
+        listed: Option<DeviceId>,
+        seen: &mut SeenRevisions,
+    ) -> Result<MergeReport> {
+        let theirs = self.open_merge_copy(other, listed)?;
+        let writer = theirs.sync.writer;
         if writer == self.sync.writer {
             // This device's own copy, back from the target.
             return Ok(MergeReport {
