@@ -476,7 +476,11 @@ fn attached_file(entry: &mut Value) -> Option<Attachment> {
     let name = take_text(entry, "name")?;
     // The name is checked first, with no bytes: a refused file is then never copied.
     let mut file = Attachment::new(&name, Vec::new()).ok()?;
-    let mut data = decoded(&STANDARD, &take_text(entry, "data")?)?;
+    let encoded = take_text(entry, "data")?;
+    if encoded.len() > Attachment::MAX_BYTES.div_ceil(3) * 4 {
+        return None;
+    }
+    let mut data = decoded(&STANDARD, &encoded)?;
     if data.len() > Attachment::MAX_BYTES {
         return None;
     }

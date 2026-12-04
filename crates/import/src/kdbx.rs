@@ -59,6 +59,16 @@ pub(crate) fn import_kdbx(
     password: &str,
     keyfile: Option<&[u8]>,
 ) -> Result<ImportReport, ImportError> {
+    use keepass::config::DatabaseVersion;
+
+    let mut header = bytes;
+    let version =
+        Database::get_version(&mut header).map_err(|e| ImportError::Kdbx(e.to_string()))?;
+    if !matches!(version, DatabaseVersion::KDB3(_) | DatabaseVersion::KDB4(_)) {
+        return Err(ImportError::Kdbx(
+            "only KDBX versions 3 and 4 can be imported".into(),
+        ));
+    }
     let mut key = DatabaseKey::new();
     if !password.is_empty() {
         key = key.with_password(password);
@@ -391,7 +401,7 @@ fn kdf_within_limits(bytes: &[u8]) -> bool {
             (_, 0) => return true,
             // Version 3: the number of AES-KDF rounds.
             (false, 6) => {
-                if number(value).is_some_and(|rounds| rounds > MAX_KDF_ROUNDS) {
+                if value.len() != 8 || number(value).is_none_or(|rounds| rounds > MAX_KDF_ROUNDS) {
                     return false;
                 }
             }
@@ -416,14 +426,14 @@ fn kdf_within_limits(bytes: &[u8]) -> bool {
                         return true;
                     };
                     pos = after;
-                    let limit = match name {
-                        b"M" => MAX_KDF_MEMORY,
-                        b"I" => MAX_KDF_PASSES,
-                        b"P" => MAX_KDF_LANES,
-                        b"R" => MAX_KDF_ROUNDS,
+                    let (width, limit) = match name {
+                        b"M" => (8, MAX_KDF_MEMORY),
+                        b"I" => (8, MAX_KDF_PASSES),
+                        b"P" => (4, MAX_KDF_LANES),
+                        b"R" => (8, MAX_KDF_ROUNDS),
                         _ => continue,
                     };
-                    if number(entry).is_some_and(|n| n > limit) {
+                    if entry.len() != width || number(entry).is_none_or(|n| n > limit) {
                         return false;
                     }
                 }

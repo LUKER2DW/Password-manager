@@ -99,7 +99,7 @@ fn chromium_profiles(root: &Path) -> Vec<BrowserProfile> {
             dir: root.to_path_buf(),
         });
     }
-    let names: Vec<(String, String)> = std::fs::read(root.join("Local State"))
+    let names: Vec<(String, String)> = read_store(&root.join("Local State"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|state| {
@@ -122,6 +122,12 @@ fn chromium_profiles(root: &Path) -> Vec<BrowserProfile> {
         })
         .unwrap_or_default();
     for (dir, name) in names {
+        let mut components = Path::new(&dir).components();
+        if !matches!(components.next(), Some(std::path::Component::Normal(_)))
+            || components.next().is_some()
+        {
+            continue;
+        }
         let path = root.join(&dir);
         if path.join("Login Data").is_file() && !out.iter().any(|p| p.dir == path) {
             out.push(BrowserProfile { name, dir: path });
@@ -201,13 +207,23 @@ fn browser_error(text: &str) -> ImportError {
 
 /// Reads a file the browser may hold open (SQLite allows shared reads).
 fn read_store(path: &Path) -> Result<Zeroizing<Vec<u8>>, ImportError> {
-    std::fs::read(path).map(Zeroizing::new).map_err(|e| {
+    use std::io::Read as _;
+
+    let file = std::fs::File::open(path).map_err(|e| {
         browser_error(&format!(
             "couldn't read {} ({e}); close the browser and try again",
             path.file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
         ))
-    })
+    })?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    file.take(crate::MAX_INPUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| browser_error(&format!("couldn't read the browser store ({e})")))?;
+    if bytes.len() > crate::MAX_INPUT_BYTES {
+        return Err(ImportError::TooBig);
+    }
+    Ok(bytes)
 }
 
 /// Opens SQLite bytes in memory, read-only.

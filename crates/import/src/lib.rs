@@ -39,6 +39,9 @@ pub(crate) use csv_import::import_csv;
 pub(crate) use json::import_json;
 pub(crate) use kdbx::import_kdbx;
 
+/// Largest export accepted by the importers before opening or decoding it.
+pub const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
+
 /// Reads an export. `password` matters for KDBX databases and password-protected exports,
 /// `keyfile` for KDBX only.
 pub fn import(
@@ -47,6 +50,9 @@ pub fn import(
     password: &str,
     keyfile: Option<&[u8]>,
 ) -> Result<ImportReport, ImportError> {
+    if bytes.len() > MAX_INPUT_BYTES || keyfile.is_some_and(|key| key.len() > MAX_INPUT_BYTES) {
+        return Err(ImportError::TooBig);
+    }
     match format {
         Format::Json => import_json(bytes),
         Format::Csv => import_csv(bytes),
@@ -147,8 +153,12 @@ impl ImportReport {
 
     /// Adds the items whose `selected` entry is true (all when `selected` is shorter), filed
     /// as `target` says. Duplicates are skipped as in [`ImportReport::add_to_vault`].
+    ///
+    /// The report is only borrowed: a caller that rolls the vault back after a failed add or
+    /// save keeps the reviewed items for another attempt. The added copies are `ItemData`,
+    /// wiped when dropped like the report's own.
     pub fn add_selected(
-        self,
+        &self,
         vault: &mut Vault,
         selected: &[bool],
         target: &FolderTarget,
@@ -164,14 +174,15 @@ impl ImportReport {
             }
             _ => None,
         };
-        for (index, (mut item, folder)) in self.items.into_iter().zip(self.folders).enumerate() {
+        for (index, (item, folder)) in self.items.iter().zip(&self.folders).enumerate() {
             if !selected.get(index).copied().unwrap_or(true) {
                 continue;
             }
-            if !known.insert(&item) {
+            if !known.insert(item) {
                 outcome.duplicates += 1;
                 continue;
             }
+            let mut item = item.clone();
             item.folder = match target {
                 FolderTarget::FromFile => match folder {
                     Some(name) => {
@@ -529,6 +540,8 @@ impl Known {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
+    #[error("the import exceeds the size limit")]
+    TooBig,
     #[error("this export is encrypted; export again choosing the unencrypted JSON format")]
     EncryptedExport,
     #[error("could not open the protected export (wrong password, or the file is damaged)")]
@@ -887,6 +900,37 @@ mod tests {
             Format::Json
         );
         assert_eq!(detect_format(b"name,url,username,password\n"), Format::Csv);
+    }
+
+    /// The desktop rolls the vault back when adding or saving an import fails and keeps the
+    /// reviewed report for another attempt; adding must leave that report as it was.
+    #[test]
+    fn a_report_survives_a_rolled_back_import_for_a_retry() {
+        let mut vault = empty_vault();
+        let csv = "name,url,username,password,folder\n\
+                   Mail,https://mail.example,me,pw1-test,Work\n\
+                   Shop,https://shop.example,me,pw2-test,\n";
+        let report = import_csv(csv.as_bytes()).unwrap();
+        let before = vault.snapshot();
+        let first = report
+            .add_selected(&mut vault, &[], &FolderTarget::FromFile)
+            .unwrap();
+        assert_eq!((first.added, first.new_folders), (2, 1));
+        vault.roll_back(before);
+        assert_eq!(vault.item_ids().count(), 0);
+        assert!(vault.folders().is_empty());
+
+        assert_eq!(report.items.len(), 2);
+        assert_eq!(report.items[0].password, "pw1-test");
+        assert_eq!(report.folders[0].as_deref(), Some("Work"));
+        assert!(report.items.iter().all(|item| item.folder.is_none()));
+        let retry = report
+            .add_selected(&mut vault, &[], &FolderTarget::FromFile)
+            .unwrap();
+        assert_eq!(
+            (retry.added, retry.duplicates, retry.new_folders),
+            (2, 0, 1)
+        );
     }
 
     #[test]
