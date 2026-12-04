@@ -54,6 +54,9 @@ id = "generic-api-key"
         '''^S\d-ABCDEFG-HJKMNPQ-RSTVWXY-Z012345''',
         # A test key or pin of counting bytes (00112233…eeff, repeated).
         '''^(?:00112233445566778899aabbccddeeff)+$''',
+        # zxcvbn's own example password, in the vendored copy's upstream tests
+        # (vendor/zxcvbn/src/lib.rs, src/matching/mod.rs).
+        '''^r0sebudmaelstrom11/20/91aaaa$''',
     ]
     stopwords = ["poly1305", "xsalsa20", "xchacha20", "chacha20", "argon2id"]
 
