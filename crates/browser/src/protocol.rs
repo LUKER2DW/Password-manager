@@ -443,7 +443,17 @@ pub enum Request {
     /// The login or code of the approved job `job`, to fill the tab at `url`: refused unless
     /// the tab is on the job's origin. Answered once per job, as [`Request::Fill`] or
     /// [`Request::Code`] would be.
-    AgentFill { job: String, url: String },
+    AgentFill {
+        job: String,
+        url: String,
+        document: String,
+    },
+    /// Rechecks an already filled document before it submits.
+    AgentContinue {
+        job: String,
+        url: String,
+        document: String,
+    },
     /// An existing extension offer, encoded as a Save or Update request. The app checks the
     /// job and the person's automatic-save consent before applying it.
     AgentSave { job: String, change: Secret },

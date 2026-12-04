@@ -424,6 +424,7 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
         | Request::ShowItem { .. }
         | Request::AgentJob { .. }
         | Request::AgentFill { .. }
+        | Request::AgentContinue { .. }
         | Request::AgentSave { .. }
         | Request::AgentDone { .. } => {
             finish(error(ErrorCode::BadRequest), None, None)
