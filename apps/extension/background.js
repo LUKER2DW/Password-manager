@@ -50,6 +50,8 @@ import {
   passkeySignal,
   passkeySuggestions,
   passkeysForField,
+  passkeyFromCard,
+  cardUnavailable,
 } from "./passkey-worker.js";
 import { applyUpdate, checkForUpdate } from "./update.js";
 import { fromWindow, openWindow, watchWindow } from "./window-worker.js";
@@ -620,6 +622,8 @@ async function handle(message, sender) {
         if (message.fresh) {
           const rules = message.rules && typeof message.rules === "object" ? message.rules : {};
           fresh.set(tab.id, {
+            offer: message.offer,
+            documentId: sender.documentId,
             origin: originOf(tab.url),
             connection,
             rules: {
@@ -667,7 +671,10 @@ async function handle(message, sender) {
         return undefined;
       case "passkey":
         // The document that asked (the browser's id for it): answered for that document only.
-        return passkeyFromPage(tab, String(message.id), message.request, sender.documentId);
+        return passkeyFromPage(tab, String(message.id), message.request, sender.documentId, message.framed === true);
+      case "passkey-card-unavailable":
+        cardUnavailable(tab, sender.documentId, message.offer);
+        return undefined;
       case "passkey-cancel":
         passkeyCancelled(tab.id, String(message.id));
         return undefined;
@@ -785,6 +792,11 @@ async function handle(message, sender) {
       if (outcome.done) tell(tab.id, { kind: "close", which: "logins" });
       return outcome;
     }
+    case "frame-close-passkey":
+      tell(tab.id, { kind: "close-passkey", offer: message.offer });
+      return undefined;
+    case "frame-passkey-card":
+      return passkeyFromCard(message, sender);
     case "frame-passkey": {
       if (!message.offer || message.offer !== passkeySuggestions(tab)?.offer) return { done: false };
       const outcome = await passkeyFromFrame(tab, { id: String(message.id), credential: String(message.credential) });
@@ -804,9 +816,9 @@ async function handle(message, sender) {
     case "frame-suggest": {
       const entry = fresh.get(tab.id);
       // The field it was asked for is on the site still in front.
-      if (!entry || entry.origin !== originOf(tab.url)) return {};
+      if (!entry || !entry.offer || entry.offer !== message.offer || entry.origin !== originOf(tab.url)) return {};
       const made = await suggestFor(tab, entry.rules, entry.connection);
-      if (!made) return {};
+      if (!made || fresh.get(tab.id) !== entry) return {};
       entry.password = made.password;
       entry.id = made.id;
       entry.pick = crypto.randomUUID();
@@ -814,11 +826,13 @@ async function handle(message, sender) {
     }
     case "frame-use-password": {
       const entry = fresh.get(tab.id);
-      if (!entry?.password || entry.pick !== message.pick || entry.origin !== originOf(tab.url)) return { done: false };
+      if (!entry?.password || !entry.offer || entry.offer !== message.offer || entry.pick !== message.pick || entry.origin !== originOf(tab.url)) return { done: false };
       const status = await ask({ type: "status" }, { connection: entry.connection });
-      if (status.type !== "status") return { done: false };
-      tell(tab.id, { kind: "put-password", password: entry.password });
-      fresh.delete(tab.id);
+      if (status.type !== "status" || fresh.get(tab.id) !== entry || !entry.documentId) return { done: false };
+      const filled = await chrome.tabs.sendMessage(tab.id, { kind: "put-password", password: entry.password, offer: entry.offer },
+        { documentId: entry.documentId }).catch(() => undefined);
+      if (!filled?.done) return { done: false };
+      if (fresh.get(tab.id) === entry) fresh.delete(tab.id);
       // The app adds it to its history of generated passwords.
       await ask({ type: "keep", id: entry.id }, { connection: entry.connection });
       return { done: true };
@@ -884,7 +898,8 @@ async function handle(message, sender) {
     case "frame-size":
       tell(tab.id, {
         kind: "size",
-        which: message.which === "save" ? "save" : "logins",
+        which: ["passkey", "save"].includes(message.which) ? message.which : "logins",
+        offer: message.offer,
         height: Math.max(40, Math.min(Number(message.height) || 0, 360)),
       });
       return undefined;

@@ -434,7 +434,7 @@ class VouchingEntry {
  * `vouches`: the browser reports a frame's visibility (Firefox doesn't). `webdriver`: the
  * browser says a program drives it; `agent`: the person said an agent uses it (agent.js).
  */
-function load(tabId, url, { restarted = false, vouches = true, documentOrigin, webdriver = false, agent = false } = {}) {
+function load(tabId, url, { card, restarted = false, vouches = true, documentOrigin, webdriver = false, agent = false } = {}) {
   const documentId = `doc-${nextDocument++}`;
   const origin = new URL(url).origin;
   const heard = { message: [], pagehide: [] };
@@ -459,14 +459,19 @@ function load(tabId, url, { restarted = false, vouches = true, documentOrigin, w
           const tab = await chrome.tabs.get(tabId);
           if (message.kind === "passkey" && restarted && message.request.conditional) return { waits: true, connection };
           if (message.kind === "passkey") {
-            return worker.passkeyFromPage(tab, String(message.id), message.request, documentId);
+            return worker.passkeyFromPage(tab, String(message.id), message.request, documentId, Boolean(card) && message.framed);
           }
           if (message.kind === "passkey-cancel") worker.passkeyCancelled(tabId, String(message.id));
           return undefined;
         },
         onMessage: {
           addListener: (listener) => {
-            browser.documents.get(documentId).onMessage = listener;
+            browser.documents.get(documentId).onMessage = (message, sender, respond) => {
+              if (card && message.kind === "offer-passkey") {
+                card.offer = message.offer;
+                respond({ shown: true });
+              } else listener(message, sender, respond);
+            };
           },
         },
       },
@@ -1089,4 +1094,27 @@ test("a passkey made but not sent is said in the window, with only Close", async
   replaced.$("yes").click();
   await new Promise((done) => setTimeout(done, 5));
   assert.equal(replaced.$("problem").textContent, replaced.getMessage("passkeyMadeNotSentReplaced"));
+});
+
+test("the corner card answers only the request in its tab and its own frame document", async () => {
+  reset({ passkeys: LISTED, passkey_create: ATTESTATION });
+  const card = {};
+  const tab = openTab(PAGE_URL, { card });
+  const windows = browser.windows.length;
+  tab.doc.ask("r1", CREATE);
+  await until(() => card.offer, "the requesting document shows its card");
+  const sender = { tab: await tab.now(), frameId: 2, documentId: "fixture-card" };
+  const action = (name, from = sender) => worker.passkeyFromCard({ offer: card.offer, action: name }, from);
+  assert.deepEqual(await action("save"), { gone: true });
+  assert.equal((await action("info")).kind, "create");
+  assert.deepEqual(await action("save"), { gone: true }, "the card must become visible");
+  await action("visible");
+  assert.deepEqual(await action("save", { ...sender, documentId: "other-frame" }), { gone: true });
+  assert.deepEqual(await action("save", { ...sender, tab: { ...sender.tab, id: -1 } }), { gone: true });
+  assert.ok(!madeAny());
+  assert.deepEqual(await action("save"), { done: true });
+  await until(() => tab.doc.answer("r1"), "the page got the credential");
+  assert.equal(tab.doc.answer("r1").attestation.credential, ATTESTATION.credential);
+  assert.equal(browser.windows.length, windows);
+  assert.deepEqual(await action("save"), { gone: true });
 });

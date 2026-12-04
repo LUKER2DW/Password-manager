@@ -34,9 +34,12 @@
     if (!el || el.tagName !== "INPUT" || type(el) !== "password" || !usable(el)) return false;
     const marks = hint(el);
     if (marks.includes("current-password")) return false;
-    if (marks.includes("new-password") || /new|confirm|repeat|again|register|signup|sign-up/.test(marks)) return true;
-    const scope = inputs.filter((other) => type(other) === "password" && usable(other) && other.form === el.form);
-    return scope.length >= 2;
+    if (/new|confirm|repeat|again|register|signup|sign-up/.test(marks)) return true;
+    const scope = inputs.filter((other) => type(other) === "password" && usable(other)
+      && other.form === el.form && (el.form || other === el || near(el, other)));
+    if (scope.some((other) => hint(other).includes("new-password"))) return false;
+    if (scope.length >= 3) return scope.slice(-2).includes(el);
+    return scope.length === 2;
   }
 
   const CODE = /one-time-code|otp|totp|2fa|mfa|two-?factor|one-?time|verif|authenticat|security.?code|auth.?code/;
@@ -115,7 +118,7 @@
       (other) =>
         type(other) === "password" &&
         usable(other) &&
-        (other === el || (other.form === el.form && !hint(other).includes("current-password"))),
+        (other === el || (other.form === el.form && (el.form || near(el, other)) && isNewPasswordField(other, inputs))),
     );
     for (const field of targets) {
       field.focus();
@@ -171,7 +174,7 @@
   // ("Can't log in?", "Login help", "Continue with Google", "Entrar com Google", "Não
   // consigo acessar") is not one.
   const SENDS =
-    /^(log[ -]?in|log[ -]?on|sign[ -]?in|sign[ -]?on|continue|next|submit|entrar|acessar|continuar|pr[oó]ximo|avan[cç]ar|iniciar sesi[oó]n|ingresar|siguiente|anmelden|einloggen|weiter|connexion|se connecter|continuer|suivant|accedi|avanti|inloggen|volgende)(\s|$)/i;
+    /^(log[ -]?in|log[ -]?on|sign[ -]?in|sign[ -]?on|sign[ -]?up|register|create (?:an? )?account|cadastre-se|cadastrar|criar (?:uma )?conta|continue|next|submit|entrar|acessar|continuar|pr[oó]ximo|avan[cç]ar|iniciar sesi[oó]n|ingresar|siguiente|anmelden|einloggen|weiter|connexion|se connecter|continuer|suivant|accedi|avanti|inloggen|volgende)(\s|$)/i;
   const NOT_SENDS =
     /\?|\b(help|ajuda|aide|hilfe|ayuda|aiuto|forgot|esque\w*|reset|recover\w*|recuper\w*|trouble|problem\w*|can'?t|cannot|n[aã]o|not|with|com|using|usando|via|mit|avec|con|google|apple|facebook|microsoft|github|twitter|linkedin|sso|saml|passkey|guest|convidad\w*|another|outr[ao]|different|code|c[oó]digo|link|magic|sms)\b/i;
   const LABEL_MAX = 40;

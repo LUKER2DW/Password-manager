@@ -113,13 +113,14 @@
       return;
     }
     open.add(id);
-    if (request.conditional === true && !(await suggests())) {
+    const canShowCard = await suggests();
+    if (request.conditional === true && !canShowCard) {
       // Cancelled meanwhile: the page no longer waits for an answer.
       if (open.delete(id)) answer(id, { fallback: true });
       return;
     }
     if (!open.has(id)) return;
-    const reply = await relay({ kind: "passkey", id, request });
+    const reply = await relay({ kind: "passkey", id, request, framed: canShowCard });
     if (reply?.waits === true && request.conditional === true) {
       // Vault has passkeys for this site: the page waits for a pick under a field (unless it
       // cancelled meanwhile, which the worker heard too).

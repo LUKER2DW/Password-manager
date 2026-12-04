@@ -260,7 +260,7 @@ class VouchingEntry {
  */
 async function contentScript(
   inputs,
-  { saves = true, held = false, vouches = true, waiting, worker, webdriver = false, agent = false } = {},
+  { focused = null, saves = true, held = false, vouches = true, waiting, worker, webdriver = false, agent = false } = {},
 ) {
   const listeners = {};
   const toWorker = [];
@@ -299,7 +299,7 @@ async function contentScript(
       querySelector: () => null,
       createElement: frame,
       documentElement: { append: (made) => appended.push(made) },
-      activeElement: null,
+      activeElement: focused,
     },
     window: { addEventListener() {}, innerHeight: 800, innerWidth: 1200 },
     getComputedStyle: () => ({ colorScheme: "normal", borderBottomWidth: "0", boxShadow: "none", backgroundColor: "transparent" }),
@@ -687,4 +687,44 @@ test("until it is known whether an agent drives the browser, nothing is drawn; t
   page.tell({ kind: "agent-mode-changed", active: false });
   page.tell({ kind: "offer-save" });
   assert.equal(page.appended.length, 3, "the ordinary flow returns when the session ends");
+});
+
+
+test("a later sign-in with the same values gets another save offer, once per submission", async () => {
+  const { inputs, form, password } = signInForm();
+  const page = await contentScript(inputs);
+  for (let i = 0; i < 2; i++) {
+    page.fire("keydown", { key: "Enter", target: password });
+    page.fire("submit", { target: form });
+  }
+  assert.equal(page.submitted().length, 2);
+});
+
+test("a scripted sign-up button saves its own credentials in English and Portuguese", () => {
+  const { inputs, form, el } = signInForm();
+  for (const text of ["Create account", "Sign up", "Cadastrar", "Criar uma conta"]) {
+    const button = el("BUTTON", form, { type: "button", text, form });
+    assert.equal(sentScope("click", button, inputs), form, text);
+  }
+  assert.equal(sentScope("click", el("BUTTON", form, { type: "button", text: "Sign up with Google", form }), inputs), undefined);
+});
+
+test("the current password of an unmarked three-field change form is not a generation target", () => {
+  const { inputs, form, password, el } = signInForm();
+  const next = el("INPUT", form, { type: "password", form });
+  const repeat = el("INPUT", form, { type: "password", form });
+  const { isNewPasswordField } = load();
+  assert.deepEqual([password, next, repeat].map(field => isNewPasswordField(field, inputs)), [false, true, true]);
+});
+
+
+test("a username already focused when the content script loads offers its logins", async () => {
+  const { inputs, user } = signInForm();
+  const page = await contentScript(inputs, { focused: user });
+  assert.ok(page.appended.some(frame => frame.src.includes("inline.html#logins")));
+  page.fire("keydown", { key: "Escape", target: user });
+  assert.ok(page.appended[0].removed);
+  page.fire("pointerdown", { target: user });
+  await settle();
+  assert.equal(page.appended.length, 2, "clicking the same field reopens its offer");
 });

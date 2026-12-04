@@ -279,7 +279,8 @@ hr {
 
 /* ---- save? ---- */
 
-#save {
+#save,
+#passkey {
   padding: 8px 14px 6px;
 }
 
@@ -308,6 +309,30 @@ hr {
 /* On a page that only looks like a saved site: said in the seal's colour, above Save. */
 #save-note.warns {
   color: var(--seal);
+}
+
+#passkey {
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+#passkey .sub {
+  white-space: normal;
+}
+
+#passkey-accounts {
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+#passkey .actions {
+  flex-wrap: wrap;
+}
+
+#passkey .quiet {
+  padding: 0 4px;
+  margin-right: auto;
 }
 
 /* ---- a warning ---- */

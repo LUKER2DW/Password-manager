@@ -642,6 +642,22 @@ test("where the browser shows no card in pages, a login waiting to be saved mark
   assert.deepEqual(badges.at(-1), { tabId: t.id, text: "" });
 });
 
+test("a generated password follows its field and is kept only after the document accepts it", async () => {
+  answers = { logins: LOGINS, generate: { type: "generated", password: "fixture-password", id: "fixture", bits: 90 } };
+  const t = tab();
+  const focus = offer => t.page({ kind: "field-focused", fresh: true, offer, rules: {} });
+  await focus("first");
+  const made = await t.frame({ kind: "frame-suggest", offer: "first" });
+  assert.equal(made.password, "fixture-password");
+  await focus("second");
+  assert.deepEqual(await t.frame({ kind: "frame-use-password", pick: made.pick, offer: "first" }), { done: false });
+  assert.deepEqual(await t.frame({ kind: "frame-suggest", offer: "first" }), {});
+  const next = await t.frame({ kind: "frame-suggest", offer: "second" });
+  asked.length = 0;
+  assert.deepEqual(await t.frame({ kind: "frame-use-password", offer: "second", pick: next.pick }), { done: false });
+  assert.ok(!asked.some(request => request.type === "keep"), "the document did not confirm filling");
+});
+
 test("under a sign-in field, the page's request for a field's suggestions lists the site's passkeys", async () => {
   answers = {
     logins: { ...LOGINS, items: [] },

@@ -45,8 +45,8 @@ reading of a site's password rules, `app.js` the native messaging calls and acti
 discovery through sealed status requests, `update.js` the
 extension reloading itself into the newer version the app wrote into its folder. Passkeys:
 `passkeys-page.js` (in the page's own world, in front of `navigator.credentials`), `passkeys.js`
-(the relay), `passkey-worker.js` (the worker's side) and `passkey.html`/`passkey.js` (the window
-where the person chooses). See
+(the relay), `passkey-worker.js` (the worker's side), `inline.js` (the verified corner card for explicit choices)
+and `passkey.html`/`passkey.js` (the fallback window and typed checks). See
 [apps/extension/README.md](../../apps/extension/README.md). Tests: `cargo test -p vault-browser` and
 `node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs apps/extension/test/popup.test.mjs apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs apps/extension/test/agent-jobs.test.mjs`.
 

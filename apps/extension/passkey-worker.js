@@ -42,7 +42,10 @@ const WINDOW = { width: 400, height: 500 };
 const asking = new Map();
 
 /** Whether a message comes from the extension's passkey window. */
-export const fromPasskeyWindow = (sender) => typeof sender.url === "string" && sender.url.startsWith(PAGE);
+export function fromPasskeyWindow(sender) {
+  if (sender.frameId > 0 || typeof sender.url !== "string") return false;
+  return sender.url.split(/[?#]/, 1)[0] === PAGE;
+}
 
 /** Whether Vault answers passkey requests (the extension's setting; on unless turned off). */
 export async function vaultPasskeys() {
@@ -131,7 +134,7 @@ export async function passkeySignal(tab, signal) {
   if (request) await ask(request);
 }
 
-export async function passkeyFromPage(tab, id, request, documentId) {
+export async function passkeyFromPage(tab, id, request, documentId, framed = false) {
   if (!(await vaultPasskeys())) return { fallback: true };
   const asked = cleaned(request);
   const url = tab.url;
@@ -163,12 +166,12 @@ export async function passkeyFromPage(tab, id, request, documentId) {
     working: false,
   };
   asking.set(token, wait);
-  prepare(tab, token, wait).catch(() => finish(token, { fallback: true }));
+  prepare(tab, token, wait, framed).catch(() => finish(token, { fallback: true }));
   return answer;
 }
 
 /** Asks the app what it has for the request, then opens the window (or answers at once). */
-async function prepare(tab, token, wait) {
+async function prepare(tab, token, wait, framed) {
   const { connection } = await selectConnection();
   if (asking.get(token) !== wait) return;
   if (!connection) return finish(token, { fallback: true });
@@ -183,8 +186,74 @@ async function prepare(tab, token, wait) {
     waitsInDocument(wait);
   } else {
     wait.state = state;
-    openWindow(tab, token);
+    if (!framed || state.locked) return openWindow(tab, token);
+    // The public frame id never grants access to the private confirmation window.
+    wait.card = crypto.randomUUID();
+    const fallback = () => {
+      if (asking.get(token) !== wait || !wait.card || wait.cardReady) return;
+      closeCard(wait);
+      openWindow(tab, token);
+    };
+    wait.cardTimer = setTimeout(fallback, 2500);
+    chrome.tabs.sendMessage(tab.id, { kind: "offer-passkey", offer: wait.card },
+      { documentId: wait.documentId }).then(reply => { if (!reply?.shown) fallback(); }, fallback);
   }
+}
+
+export function cardUnavailable(tab, documentId, offer) {
+  if (!offer) return;
+  for (const [token, wait] of asking) {
+    if (wait.tabId !== tab.id || wait.documentId !== documentId || wait.card !== offer) continue;
+    closeCard(wait);
+    if (!wait.working) openWindow(tab, token);
+  }
+}
+
+function closeCard(wait) {
+  if (!wait.card) return;
+  clearTimeout(wait.cardTimer);
+  chrome.tabs.sendMessage(wait.tabId, { kind: "close-passkey", offer: wait.card },
+    { documentId: wait.documentId }).catch(() => {});
+  wait.card = undefined;
+  wait.cardDocument = undefined;
+  wait.cardReady = false;
+}
+
+/** Only the extension card in the requesting tab can act, and only for the choice it shows. */
+export async function passkeyFromCard(message, sender) {
+  const tab = sender.tab;
+  if (!tab || !sender.documentId || !(sender.frameId > 0) || !message.offer) return { gone: true };
+  const pending = [...asking].find(([, wait]) =>
+    wait.card === message.offer && wait.tabId === tab.id && wait.origin === originOf(tab.url));
+  if (!pending) return { gone: true };
+  const [token, wait] = pending;
+  if (wait.cardDocument && wait.cardDocument !== sender.documentId) return { gone: true };
+  if (message.action === "info") {
+    wait.cardDocument = sender.documentId;
+    return shown(wait);
+  }
+  if (!wait.cardDocument) return { gone: true };
+  if (message.action === "visible") {
+    wait.cardReady = true;
+    clearTimeout(wait.cardTimer);
+    return {};
+  }
+  if (message.action === "ping") return {};
+  if (!wait.cardReady) return { gone: true };
+  if (!["save", "use", "other", "no"].includes(message.action)) return { gone: true };
+  const reply = await promptAction(token, wait, {
+    kind: "passkey-" + message.action,
+    id: message.id,
+    credential: message.credential,
+    hello: wait.state.listed?.hello === true,
+  });
+  if (["locked", "item_locked", "wrong_check"].includes(reply?.code) && asking.get(token) === wait) {
+    if (reply.code === "locked") wait.state = { locked: true };
+    closeCard(wait);
+    await openWindow(tab, token);
+    return { gone: true };
+  }
+  return reply;
 }
 
 // ---- a field's suggestions ----
@@ -338,7 +407,7 @@ async function openWindow(tab, token) {
   try {
     const opened = await chrome.windows.create({ url: `${PAGE}?ask=${token}`, type: "popup", focused: true, ...WINDOW, ...place });
     const still = asking.get(token);
-    if (still) still.windowId = opened.id;
+    if (still && !still.settled) still.windowId = opened.id;
     else chrome.windows.remove(opened.id).catch(() => {});
   } catch {
     finish(token, { fallback: true });
@@ -358,6 +427,8 @@ function finish(token, answer, keepWindow = false) {
     wait.resolve(answer);
   }
   if (wait.working) return;
+  if (!keepWindow) closeCard(wait);
+  clearTimeout(wait.cardTimer);
   asking.delete(token);
   if (!keepWindow && wait.windowId !== undefined) chrome.windows.remove(wait.windowId).catch(() => {});
 }
@@ -529,7 +600,7 @@ async function work(token, wait, request) {
   else if (reply.code === "unsupported") ended = { fallback: true };
   // Ended meanwhile, or its window closed: nobody is left to choose again. (A field's
   // suggestions need no window: the person may pick again under the field.)
-  else if (wait.settled || (wait.windowId === undefined && !wait.asked.conditional)) ended = { error: "NotAllowedError" };
+  else if (wait.settled || (wait.windowId === undefined && !wait.card && !wait.asked.conditional)) ended = { error: "NotAllowedError" };
   if (ended) {
     finish(token, ended);
     return { gone: true };
@@ -552,7 +623,11 @@ export async function passkeyFromWindow(message, sender) {
   const token = String(message.token ?? "");
   const wait = asking.get(token);
   // Only the window opened for this request speaks for it.
-  if (!wait || windowToken(sender) !== token) return { gone: true };
+  if (!fromPasskeyWindow(sender) || !wait || wait.card || windowToken(sender) !== token) return { gone: true };
+  return promptAction(token, wait, message);
+}
+
+async function promptAction(token, wait, message) {
   switch (message.kind) {
     case "passkey-window":
       return shown(wait);

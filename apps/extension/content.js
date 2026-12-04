@@ -59,7 +59,7 @@
   const driven = () => globalThis.VaultAgent?.driven() ?? true;
   let framed = vouches && !driven();
   const inputs = () => Array.from(document.querySelectorAll("input"));
-  const frames = { logins: null, save: null };
+  const frames = { logins: null, save: null, passkey: null };
   // What each frame shows and which offer it is, kept here: the page can read and change a
   // frame element's attributes, not this isolated world's variables.
   const about = new WeakMap();
@@ -127,7 +127,7 @@
   // then serves the page from the extension's own address, so a change of the part after "#"
   // loads the frame again there, and its click check starts over.)
   function frameUrl(which, up = false, offer = "") {
-    return chrome.runtime.getURL(`inline.html#${which}${up ? ":up" : ""}|${encodeURIComponent(pageScheme())}|${offer}`);
+    return `${chrome.runtime.getURL("inline.html")}#${which}${up ? ":up" : ""}|${encodeURIComponent(pageScheme())}|${offer}`;
   }
 
   // The box the person sees around a field: often a bordered wrapper taller than the input
@@ -167,7 +167,7 @@
     set("position", "fixed");
     set("z-index", "2147483647");
     // The card inside is 280 px wide; the rest is room for its arrow and shadow.
-    set("width", "300px");
+    set("width", "min(300px, calc(100vw - 16px))");
     set("height", "80px");
     set("border", "0");
     set("color-scheme", pageScheme());
@@ -245,7 +245,7 @@
       card,
       address,
     });
-    if (!answer?.show || document.activeElement !== field) return;
+    if (!answer?.show || !framed || driven() || document.activeElement !== field) return;
     if (answer.show === "lookalike") return showLookalike(field);
     close("logins");
     anchor = field;
@@ -332,6 +332,7 @@
   document.addEventListener(
     "pointerdown",
     (event) => {
+      if (event.isTrusted) dismissed.delete(event.target);
       if (event.target === anchor) return;
       // A warning stays until it is dismissed (Got it, or Escape).
       if (frames.logins && !warning()) close("logins");
@@ -403,7 +404,6 @@
     return (button ? button.form : target.closest("form")) ?? null;
   }
 
-  let reported = "";
   // Saving left to the browser (the extension's setting) and the app's warnings about other
   // sites turned off (Settings → Browser extension, which the worker writes down as
   // `vaultWarns` from the app's answers): nothing typed is read at all, not even to hand it to
@@ -414,12 +414,10 @@
   let warns = false;
   function setSaving(value) {
     const on = (value ?? true) === true;
-    if (on && !saving) reported = "";
     saving = on;
   }
   function setWarns(value) {
     const on = (value ?? true) === true;
-    if (on && !warns) reported = "";
     warns = on;
   }
   try {
@@ -444,9 +442,9 @@
     if (retired || !(saving || warns) || scope === undefined) return;
     const typed = typedLogin(inputs(), scope);
     if (!typed) return;
-    const mark = `${typed.username}\n${typed.password}`;
-    if (mark === reported) return;
-    reported = mark;
+    // The click or Enter already reported these fields. Its ensuing submit must not
+    // report them twice, but a later interaction may retry a dismissed or failed save.
+    act = null;
     if (typed.password) say({ kind: "submitted", username: typed.username, password: typed.password, framed });
     else if (typed.username && saving) say({ kind: "username-step", username: typed.username });
   }
@@ -466,17 +464,37 @@
     true,
   );
 
-  chrome.runtime.onMessage.addListener((message) => {
+  chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+    if (message?.kind === "offer-passkey") {
+      if (!framed || !message.offer) { respond({ shown: false }); return; }
+      close("passkey");
+      const frame = makeFrame("passkey:corner", message.offer);
+      frame.style.setProperty("top", "8px", "important");
+      frame.style.setProperty("right", "8px", "important");
+      frame.style.setProperty("height", "160px", "important");
+      frames.passkey = frame;
+      show(frame);
+      respond({ shown: true });
+    }
+    if (message?.kind === "close-passkey" && about.get(frames.passkey)?.offer === message.offer) close("passkey");
     if (message?.kind === "close") close(message.which === "save" ? "save" : "logins");
     if (message?.kind === "offer-save") offerSave();
-    if (message?.kind === "put-password" && anchor && typeof message.password === "string") {
+    if (message?.kind === "put-password") {
+      const current = globalThis.VaultOffer;
       const field = anchor;
+      if (!framed || driven() || !field?.isConnected || !current || current.id !== message.offer
+          || field !== current.field || field.form !== current.form || destinationOf(field.form) !== current.action
+          || !isNewPasswordField(field, inputs()) || typeof message.password !== "string") {
+        respond({ done: false });
+        return;
+      }
       close("logins");
       dismissed.add(field);
-      putNewPassword(field, inputs(), message.password);
+      respond({ done: putNewPassword(field, inputs(), message.password) > 0 });
     }
     if (message?.kind === "size") {
-      const frame = frames[message.which === "save" ? "save" : "logins"];
+      const frame = frames[["save", "passkey"].includes(message.which) ? message.which : "logins"];
+      if (message.which === "passkey" && about.get(frame)?.offer !== message.offer) return;
       frame?.style.setProperty("height", `${message.height}px`, "important");
       place();
     }
@@ -502,12 +520,18 @@
     if (now) {
       close("logins");
       close("save");
+      const card = about.get(frames.passkey)?.offer;
+      if (card) say({ kind: "passkey-card-unavailable", offer: card });
+      close("passkey");
     }
   });
 
   // A login sent on the page before this one may still be waiting for an answer (asked once
   // whether an agent drives the browser is known, so its card isn't drawn for one).
   Promise.resolve(globalThis.VaultAgent?.ready)
-    .then(() => say({ kind: "pending" }))
+    .then(() => {
+      if (framed && document.activeElement?.tagName === "INPUT") offer(document.activeElement);
+      return say({ kind: "pending" });
+    })
     .then((answer) => answer?.offer && offerSave());
 })();

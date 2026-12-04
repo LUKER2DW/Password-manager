@@ -30,7 +30,7 @@ const offer = location.hash.slice(1).split("|")[2] || "";
 // The card under a field (logins, a new password, a warning) and the one in the corner (save,
 // a warning).
 const corner = mode === "save" || flags.includes("corner");
-const which = corner ? "save" : "logins";
+const which = mode === "passkey" ? "passkey" : corner ? "save" : "logins";
 
 function placement() {
   const [where, scheme = "normal"] = location.hash.slice(1).split("|");
@@ -53,6 +53,14 @@ window.addEventListener("hashchange", placement);
 
 const VISIBLE_FOR_MS = 400;
 let visibleSince = 0;
+let cardRendered = false;
+let cardReady = false;
+function visiblePasskey() {
+  if (cardRendered && !cardReady && visibleSince && !driven()) {
+    cardReady = true;
+    say({ kind: "frame-passkey-card", action: "visible", offer });
+  }
+}
 new IntersectionObserver(
   (entries) => {
     const seen = entries[entries.length - 1];
@@ -62,6 +70,7 @@ new IntersectionObserver(
     // (Firefox doesn't give it, and content.js shows this frame nowhere there.)
     const visible = seen.isIntersecting && seen.intersectionRatio >= 1 && seen.isVisible === true;
     visibleSince = visible ? visibleSince || performance.now() : 0;
+    visiblePasskey();
   },
   { threshold: 1, trackVisibility: true, delay: 100 },
 ).observe(document.documentElement);
@@ -97,7 +106,7 @@ const direct = !around || (around.length === 1 && around[0] !== "null");
 function fit() {
   const card = document.querySelector(".card");
   const below = parseFloat(getComputedStyle(card).marginBottom) || 0;
-  say({ kind: "frame-size", which, height: Math.ceil(card.getBoundingClientRect().bottom + below) });
+  say({ kind: "frame-size", which, offer, height: Math.ceil(card.getBoundingClientRect().bottom + below) });
 }
 window.addEventListener("hashchange", fit);
 
@@ -429,7 +438,9 @@ async function showNew() {
   $("new-again-text").textContent = t("suggestAnother");
   let pick;
   const draw = async () => {
-    const made = await say({ kind: "frame-suggest" });
+    $("new-again").disabled = true;
+    const made = await say({ kind: "frame-suggest", offer });
+    $("new-again").disabled = false;
     if (!made?.password) return say({ kind: "frame-dismiss", which });
     pick = made.pick;
     $("new-password").textContent = made.password;
@@ -440,9 +451,65 @@ async function showNew() {
   $("new-use").onclick = async (event) => {
     if (!genuine(event)) return;
     $("new-use").disabled = true;
-    await say({ kind: "frame-use-password", pick });
+    const used = await say({ kind: "frame-use-password", pick, offer });
+    if (!used?.done) $("new-use").disabled = false;
   };
   await draw();
+}
+
+// Explicit WebAuthn requests use a corner card. The private window handles typed checks.
+async function showPasskey() {
+  const send = (action, extra = {}) => say({ kind: "frame-passkey-card", action, offer, ...extra });
+  const info = await send("info");
+  if (!info?.kind || !around || around[0] !== info.origin) return;
+  const card = $("passkey");
+  const list = $("passkey-accounts");
+  const create = info.kind === "create";
+  card.hidden = false;
+  $("passkey-title").textContent = t(create ? "passkeyCreateTitle" : "passkeyGetTitle");
+  $("passkey-host").textContent = info.host;
+  $("passkey-site").textContent = info.site === info.host ? "" : t("passkeyForSite", info.site);
+  $("passkey-user").textContent = create ? info.userName || info.displayName || t("noUsername") : "";
+  const status = $("passkey-note");
+  const bind = (button, label, action, extra) => {
+    button.textContent = label;
+    button.onclick = async (event) => {
+      if (!genuine(event)) return;
+      const buttons = card.querySelectorAll("button");
+      for (const b of buttons) b.disabled = true;
+      const reply = await send(action, extra);
+      if (reply?.done || reply?.gone) return;
+      if (reply?.code === "made_not_sent") {
+        status.textContent = t(reply.replaced ? "passkeyMadeNotSentReplaced" : "passkeyMadeNotSent");
+        for (const b of buttons) b.hidden = true;
+        const close = $("passkey-no");
+        close.hidden = false;
+        close.disabled = false;
+        close.textContent = t("passkeyClose");
+        close.onclick = (e) => genuine(e) && say({ kind: "frame-close-passkey", offer });
+      } else {
+        status.textContent = t("passkeyFailed");
+        for (const b of buttons) b.disabled = false;
+      }
+      fit();
+    };
+  };
+  for (const entry of info.items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "row";
+    bind(button, entry.userName || entry.displayName || entry.title || t("noUsername"), "use",
+      { id: entry.id, credential: entry.credential });
+    list.append(button);
+  }
+  $("passkey-yes").hidden = !create;
+  bind($("passkey-yes"), t("passkeySave"), "save");
+  bind($("passkey-other"), t("passkeyOther"), "other");
+  bind($("passkey-no"), t("cancelButton"), "no");
+  setInterval(() => send("ping"), 20_000);
+  fit();
+  cardRendered = true;
+  Promise.resolve(globalThis.VaultAgent?.ready).then(visiblePasskey);
 }
 
 // ---- save what was typed? ----
@@ -610,6 +677,7 @@ async function showWarning() {
 // logins); what any card may show or do is decided by the worker, from the tab and the frame
 // that ask, never from this address.
 const views = new Map([
+  ["passkey", showPasskey],
   ["save", showSave],
   ["new", showNew],
   ["warn", showWarning],

@@ -36,14 +36,16 @@ not in a store yet). Test with a test vault.
   one-time code; pick one and its current code is typed in, spread over one box per digit
   when the site uses those. *Fill the one-time code* in a login's details does the same.
 - **Passkeys.** When a site makes a passkey ("Create a passkey", "Add a security key"), Vault
-  asks in a window of its own: *Save* keeps it with your login for that site and username (a
-  new login when there is none). When a site asks for one, the same window lists the passkeys
+  shows a card in the same corner as a saved-login offer. *Save* keeps it with your login for that site and username (a
+  new login when there is none). When a site asks for one, the same card lists the passkeys
   Vault has for it; pick one to sign in. *Use another device* hands the request to the browser
   (a phone, a security key, Windows Hello). When a site suggests passkeys in its sign-in field
   (`mediation: "conditional"`, the field's autofill list), the card under the field lists the
   passkeys Vault has for that site above the logins; pick one to sign in (a locked login asks
   for Windows Hello, or opens the passkey window for its PIN). Sites with no passkey in Vault,
-  a locked vault (for the field's list) and security keys go to the browser as before. On the
+  a locked vault (for the field's list) and security keys go to the browser as before.
+  When the browser cannot verify that the card is visible, Vault uses its own window for
+  explicit requests. Typed item checks also stay in that window. On the
   item page in the app you see a login's passkeys; the editor takes one out. Turn it off in
   the extension's Settings: "Vault keeps passkeys, not the browser".
 - **Its window** (the toolbar button or Ctrl+Shift+L) opens for you only: before Vault shows
