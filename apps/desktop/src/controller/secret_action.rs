@@ -19,6 +19,14 @@ pub(super) enum DetailAction {
     AutoType,
 }
 
+/// What answers an item check with Windows Hello (`Controller::item_lock_hello`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LockHello {
+    None,
+    ItemLock,
+    Vault,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SecretAction {
     Detail(ItemId, u64, [u8; 32], DetailAction),
@@ -103,9 +111,40 @@ impl Controller {
         self.clear_secret(field::REPROMPT);
         self.set_error(error::NONE, "");
         self.state.borrow_mut().pending_secret_action = Some(action);
-        app.set_secret_prompt(!app.get_guard_hello_on());
+        // Windows Hello first, decided now rather than from the page's copy of it (which may
+        // still say "off" when Hello's check finished after the vault opened); the typed PIN,
+        // item password or master password only where Hello can't answer.
+        let hello = self.item_lock_hello();
+        app.set_secret_prompt(hello == LockHello::None);
+        match hello {
+            LockHello::ItemLock => self.unlock_secrets_hello(AfterUnlock::Action(action)),
+            LockHello::Vault => self.verify_master_guard_hello(AfterUnlock::Action(action)),
+            LockHello::None => {}
+        }
+    }
+
+    /// How Windows Hello can open the item lock here: with the item lock's own Hello copy
+    /// (`ItemLock`), or, for an item lock checked with the master password, as the person's
+    /// presence through this vault's Windows Hello unlock (`Vault`), which in this run opens
+    /// the whole vault anyway.
+    pub(super) fn item_lock_hello(&self) -> LockHello {
+        self.sync_guard_state();
+        let app = self.app();
         if app.get_guard_hello_on() {
-            self.unlock_secrets_hello(AfterUnlock::Action(action));
+            return LockHello::ItemLock;
+        }
+        let master = {
+            let state = self.state.borrow();
+            state.quick_available
+                && state.session.as_ref().is_some_and(|s| {
+                    s.vault.item_guard().check == vault_core::GuardCheck::Master
+                        && vault_platform::quick_unlock::is_enrolled(&s.vault.id_hex())
+                })
+        };
+        if master {
+            LockHello::Vault
+        } else {
+            LockHello::None
         }
     }
 
@@ -113,7 +152,6 @@ impl Controller {
         let action = self.state.borrow().pending_secret_action;
         if yes
             && self.app().get_secret_prompt()
-            && !self.app().get_guard_hello_on()
             && let Some(action) = action
             && self.current_secret_target(action)
         {

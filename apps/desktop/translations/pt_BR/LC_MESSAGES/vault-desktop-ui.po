@@ -9420,3 +9420,15 @@ msgstr "Verificar"
 msgctxt "Messages"
 msgid "Vault saved. The automatic backup could not finish."
 msgstr "Cofre salvo. Não foi possível concluir o backup automático."
+
+msgctxt "AppWindow"
+msgid "“{}” is already saved"
+msgstr "“{}” já está salvo"
+
+msgctxt "AppWindow"
+msgid "A login with this username for the same site (or with this name) is already in the vault. Saving makes a second copy of it; you can cancel and change the one you have instead."
+msgstr "Já existe no cofre um login com este usuário para o mesmo site (ou com este nome). Salvar cria uma segunda cópia; você pode cancelar e alterar o que já tem."
+
+msgctxt "AppWindow"
+msgid "Save anyway"
+msgstr "Salvar mesmo assim"

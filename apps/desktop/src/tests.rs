@@ -411,6 +411,21 @@ fn whole_app_flow_headless() {
         "ad"
     );
 
+    // ---- the same account again: asked first, nothing saved on no ----
+    app.invoke_new_item();
+    app.set_ed_title("GitHub again".into());
+    app.set_ed_username(" OctoCat ".into());
+    app.set_ed_url("https://www.github.com/login".into());
+    type_into(&app, 4, "another pass");
+    app.invoke_save_item();
+    assert_eq!(app.get_confirm_kind(), 13, "a login like it is saved");
+    assert_eq!(app.get_confirm_arg(), "GitHub");
+    app.invoke_confirm_answered(false);
+    assert_eq!(app.get_panel(), Panel::Editor);
+    assert_eq!(app.get_total_items(), 1);
+    app.invoke_cancel_edit();
+    assert_eq!(app.get_total_items(), 1);
+
     // ---- a note, search, categories, favorites ----
     app.invoke_new_item();
     app.set_ed_kind(2);

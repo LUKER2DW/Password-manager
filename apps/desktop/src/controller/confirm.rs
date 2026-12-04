@@ -38,6 +38,8 @@ pub(super) mod kind {
     /// question, every time.
     pub const PRIVATE_KEY: i32 = 11;
     pub const SETUP_KEY: i32 = 12;
+    /// Saving a new login like one already in the vault (the argument: that one's name).
+    pub const DUPLICATE_LOGIN: i32 = 13;
 }
 
 impl Controller {
@@ -98,7 +100,7 @@ impl Controller {
         };
         self.state.borrow_mut().confirm_yes = Some(what);
         match what {
-            kind::SAVE_PASSWORD => self.save_item(),
+            kind::SAVE_PASSWORD | kind::DUPLICATE_LOGIN => self.save_item(),
             kind::REMOVE_PASSKEY => self.passkey_remove(index),
             kind::CLEAR_HISTORY => self.clear_history(),
             kind::REMOVE_FILE => self.file_remove(index),

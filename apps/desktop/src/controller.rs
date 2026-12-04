@@ -3253,6 +3253,8 @@ impl Controller {
         let app = self.app();
         app.set_quick_unlock_available(available);
         app.set_quick_unlock_on(available && quick_unlock::is_enrolled(&app.get_vault_id()));
+        // Hello's answer may come after the vault opened: the item lock's pages follow it.
+        self.sync_guard_state();
     }
 
     fn quick_unlock(&self) {
@@ -6655,6 +6657,27 @@ impl Controller {
             .map(|row| row.address.to_string())
             .collect();
         item.urls = view::edited_urls(&item.urls, &app.get_ed_url(), &apps);
+        // A new login like one already saved (the same account on its site, or the same name
+        // and username): asked first, so the vault doesn't fill up with copies of it.
+        if editing.is_none() && kind == ItemKind::Login {
+            let like = {
+                let state = self.state.borrow();
+                state.session.as_ref().and_then(|session| {
+                    let id = *session.vault.similar_logins(&item, None).first()?;
+                    session
+                        .vault
+                        .get_item(&id)
+                        .ok()
+                        .map(|other| other.title.clone())
+                })
+            };
+            if let Some(like) = like
+                && !self.take_confirmed(confirm::kind::DUPLICATE_LOGIN)
+            {
+                self.ask_confirm(confirm::kind::DUPLICATE_LOGIN, 0, &like);
+                return;
+            }
+        }
         item.totp = totp.to_string();
         let glyph = app.get_ed_glyph();
         item.icon_url = if glyph.is_empty() {

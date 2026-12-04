@@ -147,3 +147,71 @@ fn one_use_asks_again_and_wrong_answers_wait() {
     );
     drop(controller);
 }
+
+/// The health page's leak check behind an item lock checked with the master password asks
+/// Windows Hello first (the vault's own Hello unlock, as presence), at the first click, and
+/// never the typed master password while Hello can answer.
+#[test]
+fn a_check_behind_a_master_password_lock_asks_windows_hello_first() {
+    use std::sync::Arc;
+    use vault_platform::quick_unlock::DeviceVerifier;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let key = SecretKey::generate().unwrap();
+    let path = dir.path().join("hello-first.vault");
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let mut login = ItemData::new(ItemKind::Login, "Bank");
+    login.username = "test.user".into();
+    login.password = "test bank pässword".into();
+    vault.add_item(&login).unwrap();
+    vault
+        .set_item_guard(true, GuardCheck::Master, None, None)
+        .unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let id = vault.id_hex();
+    let _cleanup = ForgetOnDrop(id.clone());
+    secret_store::store(&id, &key).unwrap();
+    let app = AppWindow::new().unwrap();
+    apply_sketches(&app);
+    let hello = Arc::new(super::FakeHello::default());
+    let _controller = Controller::install(
+        &app,
+        path.clone(),
+        Runner::Inline,
+        Some(hello.clone() as Arc<dyn DeviceVerifier>),
+    )
+    .unwrap();
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(
+        app.get_screen(),
+        Screen::Vault,
+        "{}",
+        app.get_error_detail()
+    );
+    app.invoke_quick_unlock_toggled(true);
+    assert!(app.get_quick_unlock_on());
+    assert!(!app.get_secrets_open());
+    app.invoke_open_health();
+
+    let before = hello.prompts.load(Ordering::SeqCst);
+    app.invoke_check_leaks();
+    assert!(!app.get_secret_prompt(), "no typed master password first");
+    assert_eq!(hello.prompts.load(Ordering::SeqCst), before + 1);
+    assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+
+    // Hello cancelled: nothing opens, and nothing is typed in its place.
+    app.invoke_lock_secrets();
+    hello.cancel.store(true, Ordering::SeqCst);
+    app.invoke_check_leaks();
+    assert!(!app.get_secret_prompt());
+    assert!(!app.get_secrets_open());
+
+    // Without Windows Hello for this vault, the master password is asked.
+    hello.cancel.store(false, Ordering::SeqCst);
+    app.invoke_quick_unlock_toggled(false);
+    app.invoke_check_leaks();
+    assert!(app.get_secret_prompt());
+}
