@@ -37,6 +37,18 @@ export global WhatsNew {
     }
     out property <[DesktopNotes]> releases: [
         {
+            version: "0.7.0",
+            summary: @tr("AI agents can sign in for you without seeing a password, and the vault is harder to open or change behind your back."),
+            points: "• " + @tr("AI agents: an agent that drives your browser can ask Vault to sign in to a site. You pick the login and approve with Windows Hello, the extension fills the page, and the agent never sees the password. Off by default: Settings → Security → AI agents, with the MCP server chosen in the installer.")
+                + "\n• " + @tr("Password health can let a connected agent change your leaked, weak and reused passwords for 1 to 8 hours. Each new password is saved in its login before it is typed, so none is lost.")
+                + "\n• " + @tr("The master password session: Windows Hello stands in for your master password for a few hours (12 by default), and after the app starts the master password comes first.")
+                + "\n• " + @tr("Filling while the vault is locked keeps nothing on disk, and a login the browser saves while it is locked can only be added, never replace one you have.")
+                + "\n• " + @tr("The installer's Add-ons page chooses the extension's link, the vault command and the MCP server. Vault installs only in Program Files; a custom folder is refused.")
+                + "\n• " + @tr("Deleting moves an item to the trash first, and a locked item's actions ask its check first.")
+                + "\n• " + @tr("Website icons for nearly every site. Remote sync now needs HTTPS; plain HTTP works only on this computer.")
+                + "\n• " + @tr("Update every device before saving a vault in the new format (v18), and install this version before the next one, which is signed with new keys."),
+        },
+        {
             version: "0.6.1",
             summary: @tr("Fixes for the browser extension, the Authenticator and the sync server, and the vault command on Windows."),
             points: "• " + @tr("Save bank accounts, copy a Pix key or IBAN, and link cards to their account. Update every device before saving a vault in the new format (v14). The extension fills document and bank fields after verification and now includes house number, address complement, neighbourhood and mobile number in address forms.")

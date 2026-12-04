@@ -11580,6 +11580,75 @@ msgstr ""
 #: ui/whats_new.slint:41
 msgctxt "WhatsNew"
 msgid ""
+"AI agents can sign in for you without seeing a password, and the vault is "
+"harder to open or change behind your back."
+msgstr ""
+
+#: ui/whats_new.slint:42
+msgctxt "WhatsNew"
+msgid ""
+"AI agents: an agent that drives your browser can ask Vault to sign in to a "
+"site. You pick the login and approve with Windows Hello, the extension fills "
+"the page, and the agent never sees the password. Off by default: Settings "
+"→ Security → AI agents, with the MCP server chosen in the installer."
+msgstr ""
+
+#: ui/whats_new.slint:43
+msgctxt "WhatsNew"
+msgid ""
+"Password health can let a connected agent change your leaked, weak and "
+"reused passwords for 1 to 8 hours. Each new password is saved in its login "
+"before it is typed, so none is lost."
+msgstr ""
+
+#: ui/whats_new.slint:44
+msgctxt "WhatsNew"
+msgid ""
+"The master password session: Windows Hello stands in for your master "
+"password for a few hours (12 by default), and after the app starts the "
+"master password comes first."
+msgstr ""
+
+#: ui/whats_new.slint:45
+msgctxt "WhatsNew"
+msgid ""
+"Filling while the vault is locked keeps nothing on disk, and a login the "
+"browser saves while it is locked can only be added, never replace one you "
+"have."
+msgstr ""
+
+#: ui/whats_new.slint:46
+msgctxt "WhatsNew"
+msgid ""
+"The installer's Add-ons page chooses the extension's link, the vault command "
+"and the MCP server. Vault installs only in Program Files; a custom folder is "
+"refused."
+msgstr ""
+
+#: ui/whats_new.slint:47
+msgctxt "WhatsNew"
+msgid ""
+"Deleting moves an item to the trash first, and a locked item's actions ask "
+"its check first."
+msgstr ""
+
+#: ui/whats_new.slint:48
+msgctxt "WhatsNew"
+msgid ""
+"Website icons for nearly every site. Remote sync now needs HTTPS; plain HTTP "
+"works only on this computer."
+msgstr ""
+
+#: ui/whats_new.slint:49
+msgctxt "WhatsNew"
+msgid ""
+"Update every device before saving a vault in the new format (v18), and "
+"install this version before the next one, which is signed with new keys."
+msgstr ""
+
+#: ui/whats_new.slint:41
+msgctxt "WhatsNew"
+msgid ""
 "Fixes for the browser extension, the Authenticator and the sync server, and "
 "the vault command on Windows."
 msgstr ""

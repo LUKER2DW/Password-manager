@@ -7818,6 +7818,42 @@ msgid "The vault command works on Windows and Linux, with a full-screen interfac
 msgstr "O comando vault funciona no Windows e no Linux, com uma interface em tela cheia no terminal, por SSH também."
 
 msgctxt "WhatsNew"
+msgid "AI agents can sign in for you without seeing a password, and the vault is harder to open or change behind your back."
+msgstr "Agentes de IA podem entrar em sites por você sem ver a senha, e o cofre ficou mais difícil de abrir ou alterar sem você saber."
+
+msgctxt "WhatsNew"
+msgid "AI agents: an agent that drives your browser can ask Vault to sign in to a site. You pick the login and approve with Windows Hello, the extension fills the page, and the agent never sees the password. Off by default: Settings → Security → AI agents, with the MCP server chosen in the installer."
+msgstr "Agentes de IA: um agente que controla o seu navegador pode pedir ao Vault para entrar num site. Você escolhe o login e aprova com o Windows Hello, a extensão preenche a página, e o agente nunca vê a senha. Desligado por padrão: Configurações → Segurança → Agentes de IA, com o servidor MCP escolhido no instalador."
+
+msgctxt "WhatsNew"
+msgid "Password health can let a connected agent change your leaked, weak and reused passwords for 1 to 8 hours. Each new password is saved in its login before it is typed, so none is lost."
+msgstr "A Saúde das senhas pode deixar um agente conectado trocar as suas senhas vazadas, fracas e repetidas por 1 a 8 horas. Cada senha nova é salva no login antes de ser digitada, então nenhuma se perde."
+
+msgctxt "WhatsNew"
+msgid "The master password session: Windows Hello stands in for your master password for a few hours (12 by default), and after the app starts the master password comes first."
+msgstr "A sessão da senha mestra: o Windows Hello substitui a senha mestra por algumas horas (12 por padrão), e depois que o app abre a senha mestra vem primeiro."
+
+msgctxt "WhatsNew"
+msgid "Filling while the vault is locked keeps nothing on disk, and a login the browser saves while it is locked can only be added, never replace one you have."
+msgstr "Preencher com o cofre bloqueado não guarda nada no disco, e um login que o navegador salva enquanto ele está bloqueado só pode ser adicionado, nunca substituir um que você já tem."
+
+msgctxt "WhatsNew"
+msgid "The installer's Add-ons page chooses the extension's link, the vault command and the MCP server. Vault installs only in Program Files; a custom folder is refused."
+msgstr "A página Complementos do instalador escolhe a ligação da extensão, o comando vault e o servidor MCP. O Vault só se instala em Arquivos de Programas; uma pasta personalizada é recusada."
+
+msgctxt "WhatsNew"
+msgid "Deleting moves an item to the trash first, and a locked item's actions ask its check first."
+msgstr "Apagar manda o item primeiro para a lixeira, e as ações de um item travado pedem a verificação dele antes."
+
+msgctxt "WhatsNew"
+msgid "Website icons for nearly every site. Remote sync now needs HTTPS; plain HTTP works only on this computer."
+msgstr "Ícones de sites para quase todos os sites. A sincronização remota agora exige HTTPS; HTTP simples só funciona neste computador."
+
+msgctxt "WhatsNew"
+msgid "Update every device before saving a vault in the new format (v18), and install this version before the next one, which is signed with new keys."
+msgstr "Atualize todos os aparelhos antes de salvar um cofre no novo formato (v18) e instale esta versão antes da próxima, que vem assinada com chaves novas."
+
+msgctxt "WhatsNew"
 msgid "Fixes for the browser extension, the Authenticator and the sync server, and the vault command on Windows."
 msgstr "Correções na extensão do navegador, no Autenticador e no servidor de sincronização, e o comando vault no Windows."
 
