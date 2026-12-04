@@ -72,7 +72,9 @@ impl Controller {
             (
                 state.password_check_generation,
                 BreachQuery::new(password),
-                state.leak_batch,
+                state
+                    .leak_batch
+                    .unwrap_or(super::settings::leak_batch_default),
             )
         };
         row.leak = PasswordLeak::Checking;
@@ -107,20 +109,44 @@ impl Controller {
 
     /// The health page opened (or the vault changed while it shows): checks every login.
     pub(super) fn refresh_health(&self) {
-        let input = {
-            let state = self.state.borrow();
+        let (input, session, key) = {
+            let mut state = self.state.borrow_mut();
             let Some(vault) = state.vault.as_ref() else {
                 return;
             };
-            match health::collect(vault, view::now_unix(), view::now_month_year()) {
-                Ok(input) => input,
-                Err(_) => return,
+            let now = view::now_unix();
+            let key = (
+                vault.revision(),
+                vault.secrets_open(),
+                now.div_euclid(86400),
+            );
+            if state.health_key == Some(key) {
+                return;
             }
+            let Ok(input) = health::collect(vault, now, view::now_month_year()) else {
+                return;
+            };
+            state.health_key = Some(key);
+            (input, state.session, key)
         };
-        self.run_quietly(move || input.analyze(), Controller::health_ready);
+        self.show_cached_leaks();
+        self.show_health();
+        self.run_quietly(
+            move || (session, key, input.analyze()),
+            |c, (session, key, report)| {
+                {
+                    let mut state = c.state.borrow_mut();
+                    if state.session != session || state.health_key != Some(key) {
+                        return;
+                    }
+                    state.health_report = Some(report);
+                }
+                c.show_health();
+            },
+        );
     }
 
-    fn health_ready(&self, report: health::HealthReport) {
+    pub(super) fn show_health(&self) {
         let app = self.app();
         let now = view::now_unix();
         let (rows, counts) = {
@@ -128,19 +154,29 @@ impl Controller {
             let Some(vault) = state.vault.as_ref() else {
                 return;
             };
+            let empty = health::HealthReport::default();
+            app.set_health_ready(state.health_report.is_some());
+            let report = state.health_report.as_ref().unwrap_or(&empty);
             let mut found: Vec<(u8, HealthRow, ItemId)> = Vec::new();
             let (mut weak, mut reused, mut old, mut leaked) = (0, 0, 0, 0);
-            for login in &report.logins {
-                let is_leaked = state.leaked.contains(&login.id);
-                let is_weak = login.strength.is_weak();
+            let mut logins: std::collections::BTreeMap<_, _> =
+                report.logins.iter().map(|h| (h.id, Some(h))).collect();
+            for &id in state.leak_counts.keys() {
+                logins.entry(id).or_insert(None);
+            }
+            for (&id, &login) in &logins {
+                let is_leaked = state.leak_counts.get(&id).is_some_and(|&n| n > 0);
+                let is_weak = login.is_some_and(|h| h.strength.is_weak());
+                let reused_by = login.map_or(0, |h| h.reused_by);
+                let old_since = login.filter(|h| h.old).map(|h| h.set_at);
                 weak += i32::from(is_weak);
-                reused += i32::from(login.reused_by > 0);
-                old += i32::from(login.old);
+                reused += i32::from(reused_by > 0);
+                old += i32::from(old_since.is_some());
                 leaked += i32::from(is_leaked);
-                if !(is_leaked || is_weak || login.reused_by > 0 || login.old) {
+                if !(is_leaked || is_weak || reused_by > 0 || old_since.is_some()) {
                     continue;
                 }
-                let Ok(item) = vault.get_item(&login.id) else {
+                let Ok(item) = vault.get_item(&id) else {
                     continue;
                 };
                 let url = item.urls.first().cloned().unwrap_or_default();
@@ -151,7 +187,7 @@ impl Controller {
                     0
                 } else if is_weak {
                     1
-                } else if login.reused_by > 0 {
+                } else if reused_by > 0 {
                     2
                 } else {
                     3
@@ -163,9 +199,9 @@ impl Controller {
                         username: item.username.as_str().into(),
                         leaked: is_leaked,
                         weak: is_weak,
-                        reused: i32::try_from(login.reused_by).unwrap_or(i32::MAX),
-                        old_years: if login.old && login.set_at > 0 {
-                            i32::try_from(((now - login.set_at) / YEAR).max(1)).unwrap_or(1)
+                        reused: i32::try_from(reused_by).unwrap_or(i32::MAX),
+                        old_years: if let Some(at) = old_since {
+                            i32::try_from(((now - at) / YEAR).max(1)).unwrap_or(1)
                         } else {
                             0
                         },
@@ -177,7 +213,7 @@ impl Controller {
                         glyph_color,
                         glyph_bg,
                     },
-                    login.id,
+                    id,
                 ));
             }
             found.sort_by(|a, b| {
@@ -186,7 +222,7 @@ impl Controller {
             });
             let rows: Vec<(HealthRow, ItemId)> =
                 found.into_iter().map(|(_, row, id)| (row, id)).collect();
-            (rows, (weak, reused, old, leaked, report.logins.len()))
+            (rows, (weak, reused, old, leaked, logins.len()))
         };
         let (weak, reused, old, leaked, logins) = counts;
         let problems = i32::try_from(rows.len()).unwrap_or(i32::MAX);

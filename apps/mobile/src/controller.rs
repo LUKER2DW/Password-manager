@@ -690,13 +690,17 @@ struct State {
     leak_for: Option<ItemId>,
     /// The leak watch: how it asks (the tests put a stand-in in its place), the logins its last
     /// check found in a breach, and when it last looked whether a day had passed.
-    leak_batch: LeakBatch,
+    leak_batch: Option<LeakBatch>,
+    #[cfg(not(target_arch = "wasm32"))]
+    leak_cache: vault_platform::leak_check::Watch,
+    health_key: Option<(u64, bool, i64)>,
+    health_report: Option<vault_core::health::HealthReport>,
     password_check_generation: u64,
     detail_visit: u64,
     detail_verified: Option<ItemId>,
     detail_guard_only: bool,
     person_prompt_open: bool,
-    leaked: std::collections::HashSet<ItemId>,
+    leak_counts: std::collections::HashMap<ItemId, u64>,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     watch_looked: Option<Instant>,
     /// The logins on the health page, in order.
@@ -903,13 +907,17 @@ impl Controller {
                 bio: settings::BioPending::None,
                 leak_lookup: settings::leak_lookup_default,
                 leak_for: None,
-                leak_batch: settings::leak_batch_default,
+                leak_batch: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                leak_cache: Default::default(),
+                health_key: None,
+                health_report: None,
                 password_check_generation: 0,
                 detail_visit: 0,
                 detail_verified: None,
                 detail_guard_only: false,
                 person_prompt_open: false,
-                leaked: std::collections::HashSet::new(),
+                leak_counts: std::collections::HashMap::new(),
                 watch_looked: None,
                 health_ids: Vec::new(),
                 health_all: Vec::new(),
@@ -1117,6 +1125,7 @@ impl Controller {
         on!(on_leak_watch_changed, |c, on| {
             c.change_prefs(|prefs| prefs.leak_watch = on);
             c.watch_leaks();
+            c.refresh_list();
         });
         on!(on_open_autofill_settings, |c| c
             .system()
@@ -1156,7 +1165,10 @@ impl Controller {
         on!(on_use_passphrase, |c, field| c.use_passphrase(field));
         on!(on_keep_new_password, |c| c.keep_new_password());
         on!(on_remove_after_toggled, |c, on| c.remove_after_toggled(on));
-        on!(on_health_opened, |c| c.refresh_health());
+        on!(on_health_opened, |c| {
+            c.refresh_health();
+            c.watch_leaks();
+        });
         on!(on_health_open, |c, index| c.health_open(index));
         on!(on_health_filtered, |c, _which| c.show_health_rows());
         on!(on_password_check_leaks, |c| c.check_one_password());
@@ -2456,6 +2468,8 @@ impl Controller {
         let app = self.app();
         let (name, path) = {
             let mut state = self.state.borrow_mut();
+            state.health_key = None;
+            state.health_report = None;
             state.last_touch = Instant::now();
             state.selected = None;
             state.detail_verified = None;
@@ -2491,8 +2505,9 @@ impl Controller {
         self.load_icons();
         self.keep_installed_icons();
         self.publish_folders();
-        self.refresh_list();
+        self.restore_leaks();
         self.refresh_health();
+        self.refresh_list();
         self.publish_generated();
         self.start_sync();
         self.watch_leaks();
@@ -2568,6 +2583,11 @@ impl Controller {
             self.app().set_vault_name(name.into());
         }
         self.note_vault_look();
+        if self.app().get_settings_section() == 7 {
+            self.refresh_health();
+        } else {
+            self.show_cached_leaks();
+        }
         self.refresh_list();
         // What came may be an item behind the item lock whose password is in the generator's
         // history (copied here, used on another device): the history waits for the lock now,
@@ -2613,6 +2633,13 @@ impl Controller {
             state.code_ids.clear();
             state.health_ids.clear();
             state.health_all.clear();
+            state.health_key = None;
+            state.health_report = None;
+            state.leak_relock = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                state.leak_cache = Default::default();
+            }
             state.selected = None;
             state.detail_verified = None;
             state.detail_guard_only = false;
@@ -2626,7 +2653,7 @@ impl Controller {
             state.checked_at = None;
             state.codes_shown.clear();
             state.generated = Zeroizing::new(String::new());
-            state.leaked.clear();
+            state.leak_counts.clear();
             state.watch_looked = None;
             state.export_pending = None;
             state.import_pending = None;
@@ -2651,6 +2678,15 @@ impl Controller {
         app.set_folders(ModelRc::default());
         app.set_folder_filter(-1);
         app.set_health_rows(ModelRc::default());
+        app.set_health_checking(false);
+        app.set_leaks_date(SharedString::new());
+        app.set_leaks_cached(0);
+        app.set_health_leaked(0);
+        app.set_health_weak(0);
+        app.set_health_reused(0);
+        app.set_health_old(0);
+        app.set_health_logins(0);
+        app.set_health_score(0);
         app.set_health_problems(0);
         app.set_health_filter(-1);
         app.set_recovered_key(SharedString::new());
@@ -2701,6 +2737,7 @@ impl Controller {
         })();
         match outcome {
             Ok((id, bytes)) => {
+                self.show_cached_leaks();
                 self.keep_autofill_accounts();
                 if !self.record_backup(&id, &bytes) {
                     self.notify(notice::AUTOMATIC_BACKUP_FAILED, "");
@@ -3008,7 +3045,11 @@ impl Controller {
                 {
                     continue;
                 }
-                rows.push(self.item_row(item, state.leaked.contains(&item.id)));
+                rows.push(self.item_row(
+                    item,
+                    state.prefs.leak_watch
+                        && state.leak_counts.get(&item.id).is_some_and(|&n| n > 0),
+                ));
                 ids.push(item.id);
             }
             (rows, ids, total)

@@ -849,6 +849,7 @@ impl Controller {
         files::remove(&path);
         files::remove(&bak(&path));
         self.remove_security_log(&id);
+        self.remove_leak_results(&id);
         let file = self.current_file();
         self.change_prefs(|prefs| {
             prefs.vaults.retain(|v| v.file != file);
@@ -861,6 +862,12 @@ impl Controller {
         });
         self.open_next_vault();
         self.notify(notice::VAULT_REMOVED, &name);
+    }
+
+    pub(super) fn remove_leak_results(&self, vault_id: &str) {
+        let path = self.folder().join(format!("leak-watch-{vault_id}.bin"));
+        files::remove(&path);
+        files::remove(&bak(&path));
     }
 
     /// The vault on screen left this phone: the next one it keeps shows, or the start screen.
@@ -1538,7 +1545,7 @@ impl Controller {
     /// The tests' stand-in for the leak watch's check of every login.
     #[cfg(test)]
     pub(crate) fn set_leak_batch(&self, lookup: super::LeakBatch) {
-        self.state.borrow_mut().leak_batch = lookup;
+        self.state.borrow_mut().leak_batch = Some(lookup);
     }
 
     /// The open item's password: its strength here, then the leak check (5 hex characters of

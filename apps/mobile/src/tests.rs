@@ -6158,6 +6158,43 @@ fn the_health_check_asks_the_item_lock_first_and_says_what_it_left_out() {
     );
 }
 
+#[test]
+fn password_health_restores_manual_results_with_the_watch_off() {
+    let phone = Phone::open(each_use_vault);
+    let (app, c) = (&phone.app, &phone.controller);
+    c.set_system(CheckingSystem::with_screen_lock(false));
+    c.set_leak_batch(|queries| Ok(queries.iter().map(|(i, _)| (*i, 4)).collect()));
+    app.set_place(Place::Settings);
+    app.set_settings_section(7);
+    app.invoke_health_opened();
+    app.invoke_health_check_leaks();
+    type_secret(app, 2, ITEM_PIN);
+    app.invoke_confirmed(20);
+    assert_eq!(app.get_leaks_cached(), 2);
+    assert_eq!(
+        app.get_health_leaked(),
+        2,
+        "the guarded login has a cached result too"
+    );
+    c.lock();
+    assert!(app.get_leaks_date().is_empty());
+    c.set_leak_batch(|_| panic!("reopening must not contact the service"));
+    phone.unlock(PASSWORD);
+    app.set_place(Place::Settings);
+    app.set_settings_section(7);
+    app.invoke_health_opened();
+    assert_eq!(app.get_leaks_cached(), 2);
+    assert_eq!(app.get_health_leaked(), 2);
+    assert!(!app.get_leaks_date().is_empty());
+    app.invoke_leak_watch_changed(true);
+    app.invoke_health_opened();
+    assert_eq!(
+        app.get_health_leaked(),
+        2,
+        "fresh results are reused with the watch on"
+    );
+}
+
 /// "Show the secrets" on a locked item asks the phone's own check first where it stands for
 /// the lock (a lock that asks the master password), and the lock's sheet only without one.
 #[test]

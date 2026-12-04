@@ -1085,6 +1085,7 @@ component HealthFact inherits Rectangle {
 // The health page's head: what the share of fine logins means and what to do first, beside
 // the score, then a card for each problem. A card is a filter too.
 component HealthSummary inherits VerticalLayout {
+    in property <bool> local-ready;
     in property <int> logins;
     in property <int> score;
     in property <int> weak;
@@ -1114,14 +1115,15 @@ component HealthSummary inherits VerticalLayout {
                 horizontal-stretch: 1;
                 min-width: 0px;
                 Text {
-                    text: root.score == 0 ? @tr("Every password looks fine")
+                    text: !root.local-ready ? @tr("Checking password strength and reuse…")
+                        : root.score == 0 ? @tr("Every password looks fine")
                         : @tr("{} of {} logins need a look", root.score, root.logins);
                     font-size: Theme.lead;
                     font-weight: 600;
                     color: Theme.ink;
                     wrap: word-wrap;
                 }
-                Text {
+                if root.local-ready: Text {
                     text: root.leaked > 0 ? @tr("Change the leaked ones first: they are known to attackers.")
                         : root.weak > 0 ? @tr("Start with the weak ones: they are the easiest to guess.")
                         : root.reused > 0 ? @tr("Give each login a password of its own, so one leak opens only one.")
@@ -1134,7 +1136,7 @@ component HealthSummary inherits VerticalLayout {
             }
             VerticalLayout {
                 alignment: center;
-                HealthRing { share: root.fine; size: 80px; }
+                if root.local-ready: HealthRing { share: root.fine; size: 80px; }
             }
         }
     }
@@ -3305,6 +3307,9 @@ export component PhoneWindow inherits Window {
     in property <int> lock-in;
     in property <int> locked-idle;
     // Password health: every login checked for leaks now.
+    in property <bool> health-ready;
+    in property <string> leaks-date;
+    in property <int> leaks-cached;
     in property <bool> health-checking;
     // "Check" on the health page: how many passwords it asked about so far, of how many.
     in property <int> health-done;
@@ -6483,6 +6488,7 @@ export component PhoneWindow inherits Window {
                                     alignment: start;
                                         spacing: 22px;
                                         HealthSummary {
+                                            local-ready: root.health-ready;
                                             score: root.health-score;
                                             logins: root.health-logins;
                                             weak: root.health-weak;
@@ -6503,13 +6509,19 @@ export component PhoneWindow inherits Window {
                                             check => { root.password-check-leaks(); }
                                             clear => { root.password-check-clear(); }
                                         }
+                                        if root.leaks-cached > 0: Text {
+                                            text: @tr("{n} saved result" | "{n} saved results" % root.leaks-cached) + " · " + @tr("Updated {}", root.leaks-date);
+                                            font-size: Theme.small;
+                                            color: Theme.graphite;
+                                            wrap: word-wrap;
+                                        }
                                         if root.health-checking && root.health-total > 0: Text {
                                             text: @tr("Checking {}/{}…", root.health-done, root.health-total);
                                             font-size: Theme.small;
                                             color: Theme.graphite;
                                             wrap: word-wrap;
                                         }
-                                        if root.health-rows.length == 0 && root.health-filter < 0: Text {
+                                        if root.health-ready && root.health-rows.length == 0 && root.health-filter < 0: Text {
                                             text: root.health-logins == 0 ? @tr("No logins with a password yet.") : @tr("Nothing to fix: every password is strong, used once and not found in a leak the watch knows of.");
                                             font-size: Theme.body;
                                             color: Theme.graphite;
@@ -6591,17 +6603,16 @@ export component PhoneWindow inherits Window {
                                                 }
                                             }
                                         }
-                                        // Leaks are found only while the watch is on: it can be
-                                        // turned on from here.
+                                        // Automatic refresh is optional.
                                         Section {
                                             title: @tr("Leaks");
                                             note: root.leak-watch
                                                 ? @tr("Once a day, while the vault is open, each password is checked against known data breaches. Only the first 5 characters of its SHA-1 fingerprint leave the phone, never the password.")
-                                                : @tr("While the watch is off, a password found in a data breach isn't marked here. It sends only the first 5 characters of each password's SHA-1 fingerprint, never a password.");
+                                                : @tr("With the watch off, you can still see saved results and check again yourself.");
                                             SetRow {
                                                 icon: "leaked";
                                                 text: @tr("Watch for leaked passwords every day");
-                                                detail: root.leak-watch ? @tr("On") : @tr("Off: leaks aren't found");
+                                                detail: root.leak-watch ? @tr("On") : @tr("Off");
                                                 switch: true;
                                                 checked <=> root.leak-watch;
                                                 toggled(on) => { root.leak-watch-changed(on); }

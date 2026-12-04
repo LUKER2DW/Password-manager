@@ -148,6 +148,7 @@ impl Controller {
         let _ = crate::platform::secret_store::forget(vault_id);
         files::remove(&path);
         files::remove(&super::settings::bak(&path));
+        self.remove_leak_results(vault_id);
         let backups_removed = files::remove_backups(vault_id);
         let upgrade_copies_removed = files::remove_upgrade_copies(&path, vault_id);
         self.state.borrow_mut().incoming = None;

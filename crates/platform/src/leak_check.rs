@@ -334,63 +334,6 @@ impl Watch {
     }
 }
 
-/// The leak watch's memory for one vault on this device: when it last asked, and how often each
-/// login's password was found then. Keys are `<item id>:<prefix>` (the 5 hex characters the
-/// check sends), so a password changed since starts afresh. Kept sealed with a vault subkey
-/// (`Vault::seal_local`): without the vault key it says nothing.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LegacyWatch {
-    pub checked_at: i64,
-    pub counts: BTreeMap<String, u64>,
-}
-
-impl LegacyWatch {
-    /// The key a login's count is kept under.
-    pub fn key(item_id: &str, query: &BreachQuery) -> String {
-        format!("{item_id}:{}", query.prefix())
-    }
-
-    /// What [`LegacyWatch::seal`] kept, or a fresh watch when it doesn't open (another vault's, or
-    /// damaged).
-    pub fn open(vault: &Vault, sealed: &[u8]) -> Self {
-        vault
-            .open_local(WATCH_PURPOSE, sealed)
-            .ok()
-            .and_then(|plain| serde_json::from_slice(&plain).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn seal(&self, vault: &Vault) -> Option<Vec<u8>> {
-        let plain = Zeroizing::new(serde_json::to_vec(self).ok()?);
-        vault.seal_local(WATCH_PURPOSE, &plain).ok()
-    }
-
-    /// Never checked yet, or a day has passed since the last check (a clock set back counts
-    /// as due too, so a wrong date never stops the watch).
-    pub fn due(&self, now: i64) -> bool {
-        self.checked_at == 0
-            || now < self.checked_at
-            || now.saturating_sub(self.checked_at) >= WATCH_EVERY
-    }
-
-    /// Folds in a fresh check of every login (`key`, times found): returns the keys found in
-    /// more breaches than last time (every one found, the first time). Logins gone since are
-    /// forgotten.
-    pub fn record(&mut self, found: &[(String, u64)], now: i64) -> Vec<String> {
-        let mut newly = Vec::new();
-        let mut counts = BTreeMap::new();
-        for (key, count) in found {
-            if *count > self.counts.get(key).copied().unwrap_or(0) {
-                newly.push(key.clone());
-            }
-            counts.insert(key.clone(), *count);
-        }
-        self.counts = counts;
-        self.checked_at = now;
-        newly
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

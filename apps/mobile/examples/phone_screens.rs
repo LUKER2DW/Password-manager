@@ -1132,6 +1132,8 @@ fn main() {
         "Password health: a check of one unsaved password",
     );
     app.invoke_hide_password_check();
+    app.set_leaks_cached(120);
+    app.set_leaks_date("2026-12-04 09:30".into());
     app.set_health_checking(true);
     app.set_health_done(40);
     app.set_health_total(120);
