@@ -8199,3 +8199,27 @@ msgstr ""
 msgctxt "BankHeader"
 msgid "Main Pix key"
 msgstr ""
+
+#: ui/app.slint:242
+msgctxt "Words"
+msgid ""
+"Couldn't open the Android app. Check that it is installed and matches the "
+"saved app."
+msgstr ""
+
+#: ui/app.slint:7105
+msgctxt "PhoneWindow"
+msgid "Open the app"
+msgstr ""
+
+msgctxt "Messages"
+msgid "Vault saved. The automatic backup could not finish."
+msgstr ""
+
+msgctxt "Words"
+msgid "Vault saved. The automatic backup could not finish."
+msgstr ""
+
+msgctxt "Words"
+msgid "Some local backups could not be removed."
+msgstr ""

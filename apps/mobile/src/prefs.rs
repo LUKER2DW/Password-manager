@@ -73,6 +73,12 @@ pub struct Prefs {
     /// offered only while the vault syncs (its copies live elsewhere too). Off for every vault
     /// until chosen.
     pub remove_after_failures: std::collections::BTreeSet<String>,
+    /// Vaults whose automatic backups still need removal after a failed attempt.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub pending_backup_removal: std::collections::BTreeSet<String>,
+    /// Vault IDs and file names whose pre-upgrade copies still need removal.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pending_upgrade_copy_removal: std::collections::BTreeMap<String, String>,
 }
 
 /// Settings → Security → "One right answer lasts": one use, a minute, five minutes (seconds).
@@ -148,6 +154,8 @@ impl Default for Prefs {
             github_asked_at: 0,
             unlock_attempts: std::collections::BTreeMap::new(),
             remove_after_failures: std::collections::BTreeSet::new(),
+            pending_backup_removal: std::collections::BTreeSet::new(),
+            pending_upgrade_copy_removal: std::collections::BTreeMap::new(),
         }
     }
 }

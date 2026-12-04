@@ -18,12 +18,16 @@
 //!   just long enough to read the logins for that place.
 //! - A login saved from another app while the vault is locked is sealed to the vault's drop box
 //!   (CRYPTO.md §3.5: only the open vault reads it) and added at the next unlock.
+//! - A critical item (format v17, U100: marked so, or a bank's) is never filled while the vault
+//!   is locked: neither offered among the labels kept after the lock nor read from the vault
+//!   the fingerprint opens for one fill ([`unlocked_only`]); only from the open vault.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vault_core::{
     ItemData, ItemId, ItemKind, Vault,
+    app_address::{self, SCHEME as APP_ADDRESS, signed_identity as app_facet},
     drop_box::{self, DropBoxKey, PUBLIC_KEY_LEN},
     generator::{PasswordOptions, generate_password},
     totp::Totp,
@@ -213,7 +217,9 @@ impl Recipient {
             None => None,
         };
         match (known_browser(app), site) {
-            (Some(certificates), Some(site)) if signed_with(asker, certificates) => {
+            (Some(certificates), Some(site))
+                if asker.scheme.is_some() && signed_with(asker, certificates) =>
+            {
                 Some(Self(To::Site(site)))
             }
             (Some(_), _) => None,
@@ -389,11 +395,10 @@ const BROWSERS: [(&str, &[&str]); 23] = [
 /// address or nothing usable.
 fn host_of(url: &str) -> Option<String> {
     let url = url.trim();
-    let rest = match url.split_once("://") {
-        Some((scheme, _)) if scheme.eq_ignore_ascii_case("androidapp") => return None,
-        Some((_, rest)) => rest,
-        None => url,
-    };
+    if app_address::is_app(url) {
+        return None;
+    }
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     // A backslash ends the host too, as a browser reads a web address (`https://a\@b` is `a`).
     let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let host = authority
@@ -426,7 +431,18 @@ pub fn site_matches(url: &str, domain: &str) -> bool {
     if host.contains('*') {
         return wildcard_covers(url, &domain);
     }
-    host == domain
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // Android supplies a web domain here, without a trustworthy non-default port.
+        // Never use a saved credential for a different HTTPS origin on the same host.
+        use vault_browser::origin::Origin;
+        let origin = Origin::of_page(&format!("https://{domain}")).ok();
+        origin.is_some() && Origin::of_saved(url) == origin
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        host == domain
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -460,38 +476,11 @@ fn wildcard_is_rule(_saved: &str) -> bool {
     false
 }
 
-const APP_ADDRESS: &str = "androidapp://";
-
 fn certificate_hex(certificate: &[u8; 32]) -> String {
     certificate
         .iter()
         .map(|byte| format!("{byte:02X}"))
         .collect()
-}
-
-pub(crate) fn app_facet(url: &str) -> Option<(&str, [u8; 32])> {
-    let url = url.trim();
-    let scheme = url.get(..APP_ADDRESS.len())?;
-    let facet = url.get(APP_ADDRESS.len()..)?.trim_end_matches('/');
-    if !scheme.eq_ignore_ascii_case(APP_ADDRESS) {
-        return None;
-    }
-    let (digest, package) = facet.split_once('@')?;
-    if digest.len() != 64 || package.is_empty() || package.contains('@') {
-        return None;
-    }
-    let nibble = |byte| match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    };
-    let mut signer = [0; 32];
-    let (pairs, _) = digest.as_bytes().as_chunks::<2>();
-    for (to, pair) in signer.iter_mut().zip(pairs) {
-        *to = nibble(pair[0])? << 4 | nibble(pair[1])?;
-    }
-    Some((package, signer))
 }
 
 /// Whether a login's signed app facet names `package` and one of Android's verified `signers`.
@@ -508,11 +497,8 @@ fn legacy_app_matches(url: &str, package: &str) -> bool {
 }
 
 fn legacy_package(url: &str) -> Option<&str> {
-    let url = url.trim();
-    let scheme = url.get(..APP_ADDRESS.len())?;
-    let package = url.get(APP_ADDRESS.len()..)?.trim_end_matches('/');
-    (scheme.eq_ignore_ascii_case(APP_ADDRESS) && !package.is_empty() && !package.contains('@'))
-        .then_some(package)
+    let app = app_address::parse(url)?;
+    (!app.signed).then_some(app.package)
 }
 
 /// Whether `item` is behind the item lock: its secrets are sealed, or they wait for the lock's
@@ -663,20 +649,83 @@ pub fn logins_for(vault: &Vault, to: &Recipient) -> Vec<Login> {
 }
 
 fn offerable_login(vault: &Vault, item: &ItemData) -> bool {
+    eligible_account(vault, item) && (!item.password.is_empty() || !item.username.is_empty())
+}
+
+fn eligible_account(vault: &Vault, item: &ItemData) -> bool {
     item.kind == ItemKind::Login
         && item.is_active()
-        && !item.no_browser
+        && !item.is_critical()
         && !behind_lock(vault, item)
-        && !(item.password.is_empty() && item.username.is_empty())
 }
 
 /// Login labels left in the running app after lock, empty of passwords and setup keys.
-#[derive(ZeroizeOnDrop)]
+#[derive(Deserialize, Serialize, ZeroizeOnDrop)]
 pub(crate) struct LoginLabel {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) username: String,
     urls: Vec<String>,
+    has_login: bool,
+    has_code: bool,
+}
+
+/// Bounds the device-local snapshot. It contains labels and matching rules, no vault keys.
+const MAX_ACCOUNT_LABELS_BYTES: usize = 8 * 1024 * 1024;
+
+/// Identity of the file and quick-unlock enrollment the device-local labels were made for.
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct AccountLabelRevision {
+    vault_id: String,
+    file_hash: [u8; 32],
+    unlock_hash: [u8; 32],
+}
+
+#[derive(Deserialize, Serialize)]
+struct StoredAccountLabels {
+    revision: AccountLabelRevision,
+    labels: Vec<LoginLabel>,
+}
+
+impl AccountLabelRevision {
+    fn new(vault_id: String, file_hash: [u8; 32], unlock: &bio::BioUnlock) -> Self {
+        Self {
+            vault_id,
+            file_hash,
+            unlock_hash: vault_core::storage::fingerprint(&unlock.hardware),
+        }
+    }
+
+    pub fn vault_id(&self) -> &str {
+        &self.vault_id
+    }
+
+    /// Filters the Keystore-decrypted snapshot, but only for this exact vault revision.
+    pub fn matching_accounts(
+        &self,
+        bytes: &[u8],
+        to: &Recipient,
+        code: bool,
+    ) -> Option<Vec<String>> {
+        if bytes.len() > MAX_ACCOUNT_LABELS_BYTES {
+            return None;
+        }
+        let snapshot: StoredAccountLabels = serde_json::from_slice(bytes).ok()?;
+        (snapshot.revision == *self).then(|| LoginLabel::for_recipient(&snapshot.labels, to, code))
+    }
+}
+
+pub(crate) fn serialize_account_labels(
+    vault: &Vault,
+    file_hash: [u8; 32],
+    unlock: &bio::BioUnlock,
+) -> Option<Zeroizing<Vec<u8>>> {
+    let snapshot = StoredAccountLabels {
+        revision: AccountLabelRevision::new(vault.id_hex(), file_hash, unlock),
+        labels: LoginLabel::snapshot(vault),
+    };
+    let bytes = Zeroizing::new(serde_json::to_vec(&snapshot).ok()?);
+    (bytes.len() <= MAX_ACCOUNT_LABELS_BYTES).then_some(bytes)
 }
 
 impl LoginLabel {
@@ -685,7 +734,12 @@ impl LoginLabel {
             .item_ids()
             .filter_map(|id| {
                 let item = vault.get_item(&id).ok()?;
-                if !offerable_login(vault, &item) {
+                if !eligible_account(vault, &item) {
+                    return None;
+                }
+                let has_login = !item.username.is_empty() || !item.password.is_empty();
+                let has_code = time_key(&item).is_some();
+                if !has_login && !has_code {
                     return None;
                 }
                 let urls: Vec<_> = item
@@ -698,6 +752,8 @@ impl LoginLabel {
                     title: item.title.clone(),
                     username: item.username.clone(),
                     urls,
+                    has_login,
+                    has_code,
                 })
             })
             .collect();
@@ -705,10 +761,16 @@ impl LoginLabel {
         labels
     }
 
-    pub(crate) fn for_recipient(labels: &[Self], to: &Recipient) -> Vec<String> {
+    pub(crate) fn for_recipient(labels: &[Self], to: &Recipient, code: bool) -> Vec<String> {
         labels
             .iter()
-            .filter(|label| to.0.fits_urls(&label.urls))
+            .filter(|label| {
+                (if code {
+                    label.has_code
+                } else {
+                    label.has_login
+                }) && to.0.fits_urls(&label.urls)
+            })
             .flat_map(|label| {
                 [
                     label.id.clone(),
@@ -724,10 +786,10 @@ impl LoginLabel {
 /// queries or user information.
 fn label_address(url: &str) -> Option<String> {
     if let Some((package, signer)) = app_facet(url) {
-        return package
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
-            .then(|| format!("{APP_ADDRESS}{}@{package}", certificate_hex(&signer)));
+        return Some(format!(
+            "{APP_ADDRESS}{}@{package}",
+            certificate_hex(&signer)
+        ));
     }
     let host = host_of(url)?;
     if host.contains('*') {
@@ -788,11 +850,7 @@ pub fn codes_for(vault: &Vault, to: &Recipient, now: u64) -> Vec<Code> {
         .item_ids()
         .filter_map(|id| {
             let item = vault.get_item(&id).ok()?;
-            let usable = item.kind == ItemKind::Login
-                && item.is_active()
-                && !item.no_browser
-                && !behind_lock(vault, &item)
-                && to.0.fits(&item);
+            let usable = eligible_account(vault, &item) && to.0.fits(&item);
             if !usable {
                 return None;
             }
@@ -891,6 +949,14 @@ pub fn suggest() -> Option<Zeroizing<String>> {
 
 // ---- the locked app ----
 
+/// Whether item `id` of `vault` may be filled only from the open vault: a critical item (U100),
+/// never filled while the vault is locked.
+fn unlocked_only(vault: &Vault, id: &str) -> bool {
+    ItemId::from_hex(id)
+        .and_then(|id| vault.get_item(&id).ok())
+        .is_some_and(|item| item.is_critical())
+}
+
 /// The phone's vault file in `home` that the app opened last.
 fn current_vault(home: &Path) -> PathBuf {
     let prefs = prefs::Prefs::load(&prefs::path_for(&home.join(prefs::FIRST_VAULT)));
@@ -902,6 +968,18 @@ fn current_vault(home: &Path) -> PathBuf {
     home.join(file)
 }
 
+/// The current file must still have a fresh quick unlock before Android reads any saved labels.
+pub fn account_label_revision(home: &Path, now: i64) -> Option<AccountLabelRevision> {
+    let bytes = files::read(&current_vault(home)).ok()?;
+    let id = Vault::inspect(&bytes).ok()?.id_hex;
+    let unlock = bio::read(home, &id).filter(|b| b.fresh(now))?;
+    Some(AccountLabelRevision::new(
+        id,
+        vault_core::storage::fingerprint(&bytes),
+        &unlock,
+    ))
+}
+
 /// The vault the app opened last, when fingerprint unlock is on for it and the master password
 /// isn't due: its id and its device secret as the secure hardware sealed it.
 pub fn locked_unlock(home: &Path, now: i64) -> Option<(String, Vec<u8>)> {
@@ -911,16 +989,17 @@ pub fn locked_unlock(home: &Path, now: i64) -> Option<(String, Vec<u8>)> {
     Some((id, unlock.hardware))
 }
 
-/// Opens that vault with the device secret the fingerprint released and reads the current
-/// codes for `to` (see [`codes_for`]). The vault leaves memory when this returns.
-pub fn codes_with_secret(
+/// Reads the selected login's code after device authentication, checking its recipient again.
+pub fn code_with_secret(
     home: &Path,
     secret: &[u8],
     to: &Recipient,
+    id: &str,
     now: i64,
-) -> Option<Vec<Code>> {
+) -> Option<Code> {
     let vault = open_locked(home, secret, now)?;
-    Some(codes_for(&vault, to, u64::try_from(now).ok()?))
+    code_by_id(&vault, id, to, u64::try_from(now).ok()?)
+        .filter(|code| !unlocked_only(&vault, &code.id))
 }
 
 /// Opens that vault with the device secret the fingerprint released and reads the logins for
@@ -932,7 +1011,9 @@ pub fn open_with_secret(
     now: i64,
 ) -> Option<Vec<Login>> {
     let vault = open_locked(home, secret, now)?;
-    Some(logins_for(&vault, to))
+    let mut logins = logins_for(&vault, to);
+    logins.retain(|login| !unlocked_only(&vault, &login.id));
+    Some(logins)
 }
 
 /// Reads a single named login after device authentication, checking its recipient again.
@@ -943,7 +1024,8 @@ pub fn login_with_secret(
     id: &str,
     now: i64,
 ) -> Option<Login> {
-    login_by_id(&open_locked(home, secret, now)?, id, to)
+    let vault = open_locked(home, secret, now)?;
+    login_by_id(&vault, id, to).filter(|login| !unlocked_only(&vault, &login.id))
 }
 
 /// Lists choices or reads the selected field from a vault opened for this fill only.
@@ -956,11 +1038,16 @@ pub fn personal_with_secret(
 ) -> Option<Vec<Zeroizing<String>>> {
     let vault = open_locked(home, secret, now)?;
     match item {
+        Some(id) if unlocked_only(&vault, id) => None,
         Some(id) => Some(vec![field.read(&vault, id)?.1]),
+        // Choices come as (id, title) pairs.
         None => Some(
             field
                 .choices(&vault)
-                .into_iter()
+                .chunks(2)
+                .filter(|pair| !unlocked_only(&vault, &pair[0]))
+                .flatten()
+                .cloned()
                 .map(Zeroizing::new)
                 .collect(),
         ),
@@ -992,6 +1079,8 @@ pub(crate) fn open_locked_file(
 
 /// Entries kept at most while locked; later saves are refused.
 const MAX_ENTRIES: usize = 200;
+const MAX_DROP_FILE: usize = 8 * 1024 * 1024;
+static DROP_BOX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// `autofill-drop-<vault id>.json` next to the vault: the drop box's public key, its private key
 /// sealed with the vault key, and the logins sealed to the public key since the last unlock.
@@ -1027,6 +1116,7 @@ fn drop_path(folder: &Path, vault_id: &str) -> PathBuf {
 /// key itself stays, so the logins sealed to it while locked still open).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn reseal_drop_box(folder: &Path, vault: &Vault, former: &vault_core::FormerKey) {
+    let Ok(_hold) = DROP_BOX.lock() else { return };
     let id = vault.id_hex();
     let Some(mut file) = read_drop(folder, &id) else {
         return;
@@ -1039,13 +1129,18 @@ pub(crate) fn reseal_drop_box(folder: &Path, vault: &Vault, former: &vault_core:
 }
 
 fn read_drop(folder: &Path, vault_id: &str) -> Option<DropFile> {
-    let bytes = files::read_any(&drop_path(folder, vault_id)).ok()?;
+    let path = drop_path(folder, vault_id);
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = vault_platform::files::read_limited(&path, MAX_DROP_FILE).ok()?;
+    #[cfg(target_arch = "wasm32")]
+    let bytes = files::read_any(&path).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 fn write_drop(folder: &Path, vault_id: &str, file: &DropFile) -> bool {
     serde_json::to_vec(file)
         .ok()
+        .filter(|bytes| bytes.len() <= MAX_DROP_FILE)
         .is_some_and(|bytes| files::write_atomic(&drop_path(folder, vault_id), &bytes).is_ok())
 }
 
@@ -1065,6 +1160,12 @@ fn place_of(from: &Recipient) -> (String, String) {
 /// the next unlock, when it becomes a login of its own (none is changed). `false` when that
 /// vault has no drop box yet (it is made at an unlock) or it is full.
 pub fn keep_locked(home: &Path, from: &Recipient, username: &str, password: &str) -> bool {
+    if username.len() > 16 * 1024 || password.len() > 16 * 1024 {
+        return false;
+    }
+    let Ok(_hold) = DROP_BOX.lock() else {
+        return false;
+    };
     let Ok(bytes) = files::read(&current_vault(home)) else {
         return false;
     };
@@ -1105,6 +1206,7 @@ pub fn keep_locked(home: &Path, from: &Recipient, username: &str, password: &str
 
 /// A login that waited in the drop box, as the unlock adds it.
 pub(crate) struct Waiting {
+    pub id: ItemId,
     pub item: ItemData,
     /// Saved from an app whose fields named a site that listed it then.
     pub link: Option<DropLink>,
@@ -1140,14 +1242,15 @@ impl DropLink {
 /// made when there is none). One whose account has a login behind the item lock goes behind it
 /// too. Call [`empty_drop_box`] once they are safely saved.
 pub(crate) fn dropped_logins(folder: &Path, vault: &Vault) -> Vec<Waiting> {
+    let Ok(_hold) = DROP_BOX.lock() else {
+        return Vec::new();
+    };
     let id = vault.id_hex();
     let Some(file) = read_drop(folder, &id) else {
         make_drop_box(folder, vault);
         return Vec::new();
     };
     let Ok(key) = DropBoxKey::open_with(vault, &file.sealed_key) else {
-        // Another vault's key under this id, or a damaged file: start over.
-        make_drop_box(folder, vault);
         return Vec::new();
     };
     file.entries
@@ -1180,28 +1283,40 @@ pub(crate) fn dropped_logins(folder: &Path, vault: &Vault) -> Vec<Waiting> {
                         }),
                     }
             });
-            Some(Waiting { item, link })
+            Some(Waiting {
+                id: drop_box::entry_id(entry),
+                item,
+                link,
+            })
         })
         .collect()
 }
 
-/// Empties the drop box once its logins are in the saved vault.
-pub(crate) fn empty_drop_box(folder: &Path, vault_id: &str) {
-    if let Some(file) = read_drop(folder, vault_id)
-        && !file.entries.is_empty()
-    {
-        write_drop(
-            folder,
-            vault_id,
-            &DropFile {
-                entries: Vec::new(),
-                ..file
-            },
-        );
+/// Removes only the entries already accounted for by a successful vault commit.
+pub(crate) fn remove_imported(folder: &Path, vault_id: &str, imported: &[ItemId]) {
+    let Ok(_hold) = DROP_BOX.lock() else { return };
+    if let Some(mut file) = read_drop(folder, vault_id) {
+        file.entries
+            .retain(|entry| !imported.contains(&drop_box::entry_id(entry)));
+        write_drop(folder, vault_id, &file);
     }
 }
 
 fn make_drop_box(folder: &Path, vault: &Vault) {
+    let id = vault.id_hex();
+    let path = drop_path(folder, &id);
+    // Preserve an existing box when it failed to read or decrypt.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !path
+        .symlink_metadata()
+        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    {
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if files::read_any(&path).is_ok() {
+        return;
+    }
     let Ok(key) = DropBoxKey::generate() else {
         return;
     };
@@ -1210,7 +1325,7 @@ fn make_drop_box(folder: &Path, vault: &Vault) {
     };
     write_drop(
         folder,
-        &vault.id_hex(),
+        &id,
         &DropFile {
             public_key: key.public_key(),
             sealed_key,
@@ -1322,7 +1437,7 @@ fn link_offer(vault: &Vault, app: &App, site: &str, app_item: ItemId) -> Option<
         .filter(|(id, item)| {
             *id != app_item
                 && item.is_active()
-                && !item.no_browser
+                && !item.is_critical()
                 && at_site.fits(item)
                 && !app.fits_any(item)
                 && !behind_lock(vault, item)
@@ -1406,7 +1521,7 @@ pub(crate) fn link_into(
         && app.kind == ItemKind::Login
         && site.is_active()
         && app.is_active()
-        && !site.no_browser
+        && !site.is_critical()
         && at_site.fits(&site)
         && site.username == app.username
         && app.urls == [offer.address.clone()]

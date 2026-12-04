@@ -266,8 +266,23 @@ impl Controller {
         }
     }
 
+    /// The byte limit applied by the picker before delivering a selected file.
+    pub fn picked_file_limit(purpose: i32) -> usize {
+        match purpose {
+            pick::SSH_KEY => 64 * 1024,
+            pick::ATTACHMENT => Attachment::MAX_BYTES,
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => vault_import::MAX_INPUT_BYTES,
+            #[cfg(target_arch = "wasm32")]
+            _ => Attachment::MAX_BYTES,
+        }
+    }
+
     /// A file the person chose in the system's picker, for `purpose` ([`pick`]).
     pub fn picked_file(&self, purpose: i32, name: &str, bytes: Vec<u8>) {
+        if bytes.len() > Self::picked_file_limit(purpose) {
+            return self.set_error(error::FILE_TOO_LARGE, "");
+        }
         match purpose {
             pick::SSH_KEY => match String::from_utf8(bytes) {
                 Ok(text) => self.set_editor_key(Zeroizing::new(text)),

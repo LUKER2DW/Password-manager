@@ -1,7 +1,6 @@
 //! The Android apps among a login's addresses (`vault_core::app_address`): rows of their own on
-//! the item page and in the editor, never websites. An app added by package name here is saved
-//! without its certificate, so autofill fills it only after a login is saved from that app
-//! (Android then shows the signer, `crate::autofill`).
+//! the item page and in the editor, never websites. Autofill requires a verified signing
+//! certificate. Opening a launcher explicitly never sends credentials.
 
 use std::rc::Rc;
 
@@ -31,25 +30,42 @@ impl Controller {
 
     /// Copies the package name of one of the item's apps (it isn't secret: shown while locked).
     pub(super) fn copy_app(&self, index: i32) {
-        let package = {
-            let state = self.state.borrow();
-            let Some(item) = state
-                .vault
-                .as_ref()
-                .zip(state.selected.as_ref())
-                .and_then(|(vault, id)| vault.get_item(id).ok())
-            else {
-                return;
-            };
-            let apps = view::linked_apps(&item.urls);
-            let Some(found) = usize::try_from(index).ok().and_then(|i| apps.get(i)) else {
-                return;
-            };
-            found.package.clone()
+        let Some(app) = self.linked_app(index) else {
+            return;
         };
-        if clipboard::copy_plain(&package).is_ok() {
+        if clipboard::copy_plain(&app.package).is_ok() {
             self.notify(notice::COPIED, "");
         }
+    }
+
+    pub(super) fn open_app(&self, index: i32) {
+        if let Some(app) = self.linked_app(index) {
+            self.open_app_address(&app.address);
+        }
+    }
+
+    pub(super) fn open_app_address(&self, address: &str) {
+        use vault_core::app_address::{parse, signed_identity};
+
+        let opened = parse(address).is_some_and(|app| {
+            let signer = signed_identity(address).map(|(_, signer)| signer);
+            self.system().open_android_app(app.package, signer.as_ref())
+        });
+        if !opened {
+            self.set_error(error::OPEN_ANDROID_APP, "");
+        }
+    }
+
+    fn linked_app(&self, index: i32) -> Option<view::AppRow> {
+        let state = self.state.borrow();
+        let item = state
+            .vault
+            .as_ref()?
+            .get_item(state.selected.as_ref()?)
+            .ok()?;
+        view::linked_apps(&item.urls)
+            .into_iter()
+            .nth(usize::try_from(index).ok()?)
     }
 
     /// The app typed in the editor, added to its rows (once). `false` when it isn't a package

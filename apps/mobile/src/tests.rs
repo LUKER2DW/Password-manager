@@ -189,6 +189,39 @@ fn type_secret(app: &PhoneWindow, field: i32, text: &str) {
     app.global::<Secrets>().invoke_insert(field, text.into());
 }
 
+/// Deletes an unlocked item for good as a person would: "Move to the trash" in its editor,
+/// then from the Trash filter, its editor's "Delete for good" (the sheet said yes).
+fn delete_for_good(app: &PhoneWindow, title: &str) {
+    let edit = || {
+        let index = app
+            .get_items()
+            .iter()
+            .position(|row| row.title == title)
+            .expect("listed");
+        app.invoke_open_item(i32::try_from(index).unwrap());
+        app.invoke_edit_item();
+        assert_eq!(app.get_page(), Page::Editor);
+    };
+    let filter = app.get_filter();
+    edit();
+    assert!(!app.get_ed_trashed());
+    app.set_notice_code(0);
+    app.invoke_trash_item();
+    assert_eq!(app.get_notice_code(), 30, "{title} in the trash");
+    app.set_filter(7);
+    app.invoke_filter_changed(7);
+    edit();
+    assert!(app.get_ed_trashed());
+    let before = app.get_total();
+    app.set_notice_code(0);
+    app.invoke_ask(5);
+    app.invoke_confirmed(5);
+    assert_eq!(app.get_notice_code(), 4, "deleted for good");
+    assert_eq!(app.get_total(), before - 1, "{title} out of the vault");
+    app.set_filter(filter);
+    app.invoke_filter_changed(filter);
+}
+
 fn length(app: &PhoneWindow, field: usize) -> i32 {
     app.global::<Secrets>()
         .get_lengths()
@@ -639,15 +672,7 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     assert_eq!(app.get_total(), 5);
     // Both go again, so the rest of this test sees the vault it expects.
     for title in ["Example Mail", "Test card", "Home server"] {
-        let index = app
-            .get_items()
-            .iter()
-            .position(|row| row.title == title)
-            .unwrap();
-        app.invoke_open_item(i32::try_from(index).unwrap());
-        app.invoke_edit_item();
-        app.invoke_delete_item();
-        app.invoke_delete_item();
+        delete_for_good(&app, title);
     }
     assert_eq!(app.get_total(), 2);
 
@@ -854,13 +879,7 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     app.invoke_folder_edit(0);
     app.set_folder_name("Work".into());
     app.invoke_folder_save();
-    let index = (0..app.get_items().row_count())
-        .find(|&i| app.get_items().row_data(i).unwrap().title == "Old router")
-        .unwrap();
-    app.invoke_open_item(i32::try_from(index).unwrap());
-    app.invoke_edit_item();
-    app.invoke_ask(5);
-    app.invoke_confirmed(5);
+    delete_for_good(&app, "Old router");
 
     // ---- a counter-based code: Next moves it on, in the item (it syncs) ----
     app.invoke_new_code();
@@ -969,12 +988,7 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
 
     // What these steps made goes again, for what follows: the two items, the folder.
     for title in ["Office wifi", "Bank token"] {
-        let index = (0..app.get_items().row_count())
-            .find(|&i| app.get_items().row_data(i).unwrap().title == title)
-            .unwrap();
-        app.invoke_open_item(i32::try_from(index).unwrap());
-        app.invoke_edit_item();
-        app.invoke_delete_item();
+        delete_for_good(&app, title);
     }
     app.invoke_folder_edit(0);
     app.invoke_folder_delete();
@@ -1081,16 +1095,42 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     assert_eq!(app.get_d_check(), 2, "closed again when the item is left");
     app.invoke_close_item();
 
-    // ---- delete, once the confirmation sheet said yes ----
+    // ---- delete: a locked item's editor (where "Move to the trash" is) asks the PIN first;
+    // asked to delete an item outside the trash, it goes to the trash, never out of the vault;
+    // from the trash, for good once the confirmation sheet said yes ----
     app.invoke_open_item(1);
-    type_secret(&app, 2, "4821");
-    app.invoke_unlock_item();
     app.invoke_edit_item();
+    assert_ne!(app.get_page(), Page::Editor, "not before the PIN");
+    assert_eq!(app.get_confirming(), 20);
+    type_secret(&app, 2, "4821");
+    app.invoke_confirmed(20);
     assert_eq!(app.get_page(), Page::Editor);
     assert_eq!(app.get_total(), 2);
     app.invoke_delete_item();
-    assert_eq!((app.get_total(), app.get_page()), (1, Page::None));
+    assert_eq!(app.get_page(), Page::None);
+    assert_eq!(app.get_notice_code(), 30, "into the trash, not deleted");
+    assert_eq!(app.get_total(), 2, "still in the vault");
+    assert_eq!(app.get_items().row_count(), 1, "out of the list");
+    app.invoke_open_item(0);
+    assert_eq!(app.get_d_check(), 2, "the lock closed again with the visit");
+    app.invoke_close_item();
+    app.set_filter(7);
+    app.invoke_filter_changed(7);
+    assert_eq!(app.get_items().row_count(), 1);
+    app.invoke_open_item(0);
+    app.invoke_edit_item();
+    assert_eq!(app.get_confirming(), 20, "the PIN again in the trash");
+    type_secret(&app, 2, "4821");
+    app.invoke_confirmed(20);
+    assert_eq!(app.get_page(), Page::Editor);
+    assert!(app.get_ed_trashed());
+    app.invoke_ask(5);
+    app.invoke_confirmed(5);
     assert_eq!(app.get_notice_code(), 4);
+    assert_eq!(app.get_items().row_count(), 0, "gone for good");
+    app.set_filter(0);
+    app.invoke_filter_changed(0);
+    assert_eq!(app.get_total(), 1);
 
     // ---- the master password changes on the phone (and back, for what follows) ----
     const NEW_PASSWORD: &str = "phone new master passphrase";
@@ -2334,11 +2374,11 @@ fn two_part_recovery_keeps_the_parts_when_it_cannot_finish() {
     assert_eq!(std::fs::read(&phone.path).unwrap(), before);
     std::fs::remove_dir_all(&in_the_way).unwrap();
 
-    // The keystore refuses the Secret Key: the file is put back as it was.
+    // The keystore refuses the Secret Key: the staged edit is never published.
     controller.refuse_secret_keys(true);
     recover_with(&phone, &parts, [PartLabel::A, PartLabel::B]);
     refused("a refused Secret Key");
-    assert_eq!(std::fs::read(&phone.path).unwrap(), before, "put back");
+    assert_eq!(std::fs::read(&phone.path).unwrap(), before);
     controller.refuse_secret_keys(false);
 
     // Another device's sync writes the file while the master password is checked: what it
@@ -2998,7 +3038,7 @@ fn locked_autofill_labels_require_quick_unlock_and_the_same_vault_revision() {
     });
     let (app, controller) = (&phone.app, &phone.controller);
     app.invoke_lock_now();
-    assert!(controller.autofill_locked_logins(&from).is_none());
+    assert!(controller.autofill_locked_accounts(&from, false).is_none());
     phone.unlock(PASSWORD);
 
     let system = Rc::new(FakeSystem::default());
@@ -3007,13 +3047,21 @@ fn locked_autofill_labels_require_quick_unlock_and_the_same_vault_revision() {
     let secret = system.handed.borrow_mut().take().unwrap();
     controller.biometric_sealed(Ok(flip(&secret)));
     app.invoke_lock_now();
-    let labels = controller.autofill_locked_logins(&from).unwrap();
+    let labels = controller.autofill_locked_accounts(&from, false).unwrap();
     assert_eq!(&labels[1..], &["Phone login", "person@example.test"]);
+    assert_eq!(
+        controller.autofill_locked_accounts(&from, true),
+        Some(vec![])
+    );
+    assert_eq!(
+        controller.autofill_locked_accounts(&form_of("com.example.other"), false),
+        Some(vec![])
+    );
 
     let mut replaced = std::fs::read(&phone.path).unwrap();
     replaced.push(0);
     std::fs::write(&phone.path, replaced).unwrap();
-    assert!(controller.autofill_locked_logins(&from).is_none());
+    assert!(controller.autofill_locked_accounts(&from, false).is_none());
 }
 
 /// bank.example lists the bank's app (signed with `[7; 32]`) for its sign-ins.
@@ -3296,6 +3344,58 @@ fn installed_app_icons_follow_the_signed_links_and_respect_the_items_chosen_icon
     phone.controller.came_back(false);
     assert!(!row("Linked").has_icon);
     assert!(!app.get_ed_apps().row_data(1).unwrap().has_icon);
+}
+
+#[test]
+fn a_signed_app_can_open_and_keep_its_icon_in_the_sealed_vault() {
+    struct AppSystem {
+        installed: Cell<bool>,
+        launched: Cell<bool>,
+    }
+
+    impl System for AppSystem {
+        fn opens_android_apps(&self) -> bool {
+            true
+        }
+
+        fn open_android_app(&self, package: &str, signer: Option<&[u8; 32]>) -> bool {
+            let matched = package == "com.example.app" && signer == Some(&[7; 32]);
+            self.launched.set(matched);
+            matched
+        }
+
+        fn installed_app_icon(&self, package: &str, signer: &[u8; 32]) -> Option<Vec<u8>> {
+            (self.installed.get() && package == "com.example.app" && signer == &[7; 32])
+                .then(|| [50, 100, 180, 255].repeat(64 * 64))
+        }
+    }
+
+    let address = app_address("com.example.app");
+    let phone = Phone::open(|vault, _| {
+        vault
+            .add_item(&ItemData::login(
+                "Linked app",
+                "user",
+                "test-password",
+                &address,
+            ))
+            .unwrap();
+    });
+    phone.open_item("Linked app");
+    let device = Rc::new(AppSystem {
+        installed: Cell::new(true),
+        launched: Cell::new(false),
+    });
+    phone.controller.set_system(device.clone());
+    phone.controller.came_back(false);
+    phone.app.invoke_open_app(0);
+    assert!(device.launched.get());
+    let key = vault_core::app_address::icon_key(&address).unwrap();
+    assert!(phone.file().website_icon(&key).is_some());
+
+    device.installed.set(false);
+    phone.controller.came_back(false);
+    assert!(phone.app.get_d_apps().row_data(0).unwrap().has_icon);
 }
 
 #[test]
@@ -4687,6 +4787,13 @@ fn failed_unlocks_wait_survive_a_restart_and_the_copy_goes_only_when_chosen() {
     let phone = Phone::open(|_, _| {});
     let (app, controller) = (&phone.app, &phone.controller);
     controller.set_clock(phone_clock);
+    let backups = vault_platform::paths::app_dir()
+        .unwrap()
+        .join("backups")
+        .join(&phone.vault_id);
+    let bytes = std::fs::read(&phone.path).unwrap();
+    vault_platform::backups::record(&phone.vault_id, &bytes).unwrap();
+    assert!(backups.is_dir());
 
     // Without sync the removal isn't offered, and turning it on does nothing.
     assert!(!app.get_can_remove_after());
@@ -4764,6 +4871,7 @@ fn failed_unlocks_wait_survive_a_restart_and_the_copy_goes_only_when_chosen() {
         later(900);
     }
     assert!(!phone.path.exists(), "the phone's copy is gone");
+    assert!(!backups.exists(), "the local backups are gone");
     assert!(!phone.keeps_secret_key());
     assert!(
         vault_platform::DeviceState::load()

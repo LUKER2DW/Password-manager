@@ -158,6 +158,20 @@ impl std::fmt::Debug for RsaNumbers {
 }
 
 pub trait System {
+    fn opens_android_apps(&self) -> bool {
+        false
+    }
+
+    /// Opens the Android launcher activity, checking the stored signer when there is one.
+    fn open_android_app(&self, _package: &str, _signer: Option<&[u8; 32]>) -> bool {
+        false
+    }
+
+    /// Keeps matching metadata in Android's device-local encrypted account cache.
+    fn keep_autofill_accounts(&self, _vault_id: &str, _labels: &[u8]) {}
+
+    fn forget_autofill_accounts(&self, _vault_id: &str) {}
+
     /// An installed Android app's icon in 64 × 64 RGBA, after matching the saved signer.
     fn installed_app_icon(&self, _package: &str, _signer: &[u8; 32]) -> Option<Vec<u8>> {
         None

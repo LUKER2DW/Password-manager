@@ -32,6 +32,84 @@ pub mod files {
         Ok(())
     }
 
+    pub fn write_atomic_if_unchanged(
+        path: &Path,
+        expected: &[u8; 32],
+        bytes: &[u8],
+    ) -> vault_core::Result<()> {
+        check_destination(path, Some(expected))?;
+        write_atomic(path, bytes)
+    }
+
+    pub fn write_vault(
+        path: &Path,
+        bytes: &[u8],
+        vault: &vault_core::Vault,
+        expected: Option<&[u8; 32]>,
+    ) -> vault_core::Result<()> {
+        write_vault_before_commit(path, bytes, vault, expected, || Ok(()))
+    }
+
+    pub fn write_vault_before_commit(
+        path: &Path,
+        bytes: &[u8],
+        vault: &vault_core::Vault,
+        expected: Option<&[u8; 32]>,
+        before_commit: impl FnOnce() -> vault_core::Result<()>,
+    ) -> vault_core::Result<()> {
+        vault
+            .check_saved_copy(bytes)
+            .map_err(|_| vault_core::Error::SaveVerification)?;
+        check_destination(path, expected)?;
+        before_commit()?;
+        match expected {
+            Some(expected) => write_atomic_if_unchanged(path, expected, bytes),
+            None => write_new_copy(path, bytes),
+        }
+    }
+
+    fn check_destination(path: &Path, expected: Option<&[u8; 32]>) -> vault_core::Result<()> {
+        FILES.with(|files| match (files.borrow().get(path), expected) {
+            (Some(current), Some(expected))
+                if vault_core::storage::fingerprint(current) == *expected =>
+            {
+                Ok(())
+            }
+            (None, None) => Ok(()),
+            (Some(_), None) => Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into()),
+            (_, Some(_)) => Err(vault_core::Error::FileChanged),
+        })
+    }
+
+    pub fn write_new_copy(path: &Path, bytes: &[u8]) -> vault_core::Result<()> {
+        FILES.with(|files| {
+            use std::collections::hash_map::Entry;
+
+            let mut files = files.borrow_mut();
+            match files.entry(path.to_owned()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(bytes.to_vec());
+                    Ok(())
+                }
+                Entry::Occupied(_) => {
+                    Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into())
+                }
+            }
+        })
+    }
+
+    pub fn record_backup(_: &str, _: &[u8]) -> bool {
+        true
+    }
+
+    pub fn remove_backups(_: &str) -> bool {
+        true
+    }
+
+    pub fn remove_upgrade_copies(_: &Path, _: &str) -> bool {
+        true
+    }
+
     pub fn read_any(path: &Path) -> std::io::Result<Vec<u8>> {
         FILES
             .with(|files| files.borrow().get(path).cloned())

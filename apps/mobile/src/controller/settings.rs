@@ -106,6 +106,8 @@ impl Controller {
         }
         self.apply_language(&language);
         self.app().set_can_scan(self.system().scans_codes());
+        self.app()
+            .set_can_open_app(self.system().opens_android_apps());
         self.app().set_can_make_rsa(self.system().makes_rsa());
         self.refresh_autofill();
         self.refresh_security();
@@ -158,6 +160,7 @@ impl Controller {
         if self.app().get_screen() == Screen::Unlock {
             self.offer_biometrics(ask_fingerprint);
         } else if self.invalidate_installed_icons() {
+            self.keep_installed_icons();
             let app = self.app();
             self.refresh_list();
             if app.get_page() == Page::Item && app.get_d_kind() == 0 {
@@ -818,8 +821,8 @@ impl Controller {
         self.offer_biometrics(false);
     }
 
-    /// "Remove this vault from the phone": its copy, its Secret Key, its fingerprint unlock
-    /// and its sync place leave the phone; the next vault (or the start screen) shows.
+    /// "Remove this vault from the phone": its copy and local backups, Secret Key,
+    /// fingerprint unlock and sync place leave the phone. Then the next vault shows.
     pub(super) fn remove_vault(&self) {
         let (path, id, name) = {
             let state = self.state.borrow();
@@ -832,6 +835,12 @@ impl Controller {
                 vault.settings().name.clone(),
             )
         };
+        let backups_removed = files::remove_backups(&id);
+        let upgrade_copies_removed = files::remove_upgrade_copies(&path, &id);
+        if !backups_removed || !upgrade_copies_removed {
+            self.notify(notice::BACKUP_REMOVAL_FAILED, "");
+            return;
+        }
         self.sync_stop();
         self.forget_biometrics(&id);
         self.forget_lock_biometrics(&id);
@@ -846,6 +855,8 @@ impl Controller {
             prefs.password_typed_at.remove(&id);
             prefs.unlock_attempts.remove(&id);
             prefs.remove_after_failures.remove(&id);
+            prefs.pending_backup_removal.remove(&id);
+            prefs.pending_upgrade_copy_removal.remove(&id);
             prefs.current.clear();
         });
         self.open_next_vault();
@@ -906,6 +917,7 @@ impl Controller {
         let path = bio::path(&self.folder(), vault_id);
         files::remove(&path);
         files::remove(&bak(&path));
+        self.system().forget_autofill_accounts(vault_id);
         self.system().forget_biometrics(vault_id);
     }
 
@@ -1083,6 +1095,7 @@ impl Controller {
         match written {
             Ok(()) => {
                 app.set_bio_on(true);
+                self.keep_autofill_accounts();
                 self.notify(notice::BIO_ON, "");
             }
             Err(detail) => {

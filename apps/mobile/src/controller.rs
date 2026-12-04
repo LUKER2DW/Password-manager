@@ -187,6 +187,7 @@ mod error {
     pub const BANK_BIC: i32 = 233;
     #[cfg(not(target_arch = "wasm32"))]
     pub const IMPORT_PROTECTED: i32 = 234;
+    pub const OPEN_ANDROID_APP: i32 = 235;
 }
 
 /// The sheets that ask for a password (app.slint `ask`, `confirming`).
@@ -290,6 +291,8 @@ mod notice {
     pub const SYNCED: i32 = 9;
     pub const PASSWORD_CHANGED: i32 = 10;
     pub const BACKUP_CONFIRMED: i32 = 11;
+    pub const AUTOMATIC_BACKUP_FAILED: i32 = 38;
+    pub const BACKUP_REMOVAL_FAILED: i32 = 39;
     pub const FILE_SAVED: i32 = 12;
     pub const COPIED_PLAIN: i32 = 13;
     pub const BIO_ON: i32 = 14;
@@ -584,7 +587,7 @@ struct State {
     /// The phone's copy of the vault file.
     path: PathBuf,
     /// A vault file the person chose, waiting to prove itself before it replaces the copy.
-    incoming: Option<Vec<u8>>,
+    incoming: Option<Incoming>,
     vault: Option<Vault>,
     /// Account labels for the current vault's in-process Android quick-unlock offers.
     autofill_locked: Option<filling::LockedLogins>,
@@ -782,20 +785,23 @@ struct Opened {
     used_parts: Option<Vec<u8>>,
 }
 
+#[derive(Clone)]
+struct Incoming {
+    bytes: Vec<u8>,
+    previous: Option<[u8; 32]>,
+}
+
 /// What a recovery with three parts hands back: the vault under its new master password and
 /// Secret Key, the file to write, and the fingerprint of the file the parts were checked
 /// against.
 type Recovered = (Vault, SecretKey, Vec<u8>, [u8; 32]);
 
-/// How retiring the two recovery parts just used went ([`Controller::retire_parts`]).
-enum Retired {
-    /// Written, and the Secret Key kept on this phone: the file's new fingerprint.
-    Done([u8; 32]),
-    /// Nothing changed: the parts still work and the Secret Key wasn't kept (why).
-    Refused(String),
-    /// The parts no longer work but the Secret Key couldn't be kept, nor the file put back
-    /// (the file's new fingerprint, and why): the key is shown so it isn't lost.
-    KeyNotKept([u8; 32], String),
+fn current_fingerprint(path: &Path) -> Result<Option<[u8; 32]>, CoreError> {
+    match files::read(path) {
+        Ok(bytes) => Ok(Some(fingerprint(&bytes))),
+        Err(CoreError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 impl Controller {
@@ -805,7 +811,20 @@ impl Controller {
     /// The window's `pick-vault` callback is left to the shell: it shows the system's file
     /// picker and hands the chosen file to [`Controller::bring_vault`].
     pub fn start(app: &PhoneWindow, path: PathBuf, inline: bool) -> Rc<Self> {
-        let prefs = Prefs::load(&prefs::path_for(&path));
+        let prefs_path = prefs::path_for(&path);
+        let mut prefs = Prefs::load(&prefs_path);
+        let pending = prefs.pending_backup_removal.len() + prefs.pending_upgrade_copy_removal.len();
+        prefs
+            .pending_backup_removal
+            .retain(|id| !files::remove_backups(id));
+        prefs.pending_upgrade_copy_removal.retain(|id, file| {
+            prefs::is_vault_file(file)
+                && !files::remove_upgrade_copies(&path.with_file_name(file), id)
+        });
+        if prefs.pending_backup_removal.len() + prefs.pending_upgrade_copy_removal.len() != pending
+        {
+            prefs.save(&prefs_path);
+        }
         // The vault open last, when the phone keeps more than one (they sit next to each
         // other, and to `settings.json`).
         let path = if prefs::is_vault_file(&prefs.current) {
@@ -975,7 +994,10 @@ impl Controller {
         });
         on!(on_unlock, |c| c.unlock());
         on!(on_start_recovery, |c, mode| c.start_recovery(mode));
-        on!(on_cancel_recovery, |c| c.show_entry());
+        on!(on_cancel_recovery, |c| {
+            c.new_session();
+            c.show_entry();
+        });
         on!(on_recover, |c| c.recover());
         on!(on_recovered_done, |c| c.recovered_done());
         on!(on_copy_recovered_key, |c| c.copy_recovered_key());
@@ -1164,6 +1186,7 @@ impl Controller {
         });
         on!(on_edit_code, |c, index| c.edit_code(index));
         on!(on_copy_app, |c, index| c.copy_app(index));
+        on!(on_open_app, |c, index| c.open_app(index));
         on!(on_link_answer, |c, link| c.answer_link_sheet(link));
         on!(on_ed_remove_app, |c, index| c.editor_remove_app(index));
         on!(on_ed_add_app, |c| {
@@ -1777,7 +1800,10 @@ impl Controller {
         };
         app.set_incoming(incoming.is_some());
         app.set_has_copy(path.exists());
-        let Some(bytes) = incoming.or_else(|| files::read(&path).ok()) else {
+        let Some(bytes) = incoming
+            .map(|copy| copy.bytes)
+            .or_else(|| files::read(&path).ok())
+        else {
             app.set_bio_ready(false);
             app.set_bio_stale(false);
             app.set_screen(Screen::Start);
@@ -1814,7 +1840,12 @@ impl Controller {
         if info.needs_keyfile {
             return self.set_error(error::KEYFILE, "");
         }
-        self.state.borrow_mut().incoming = Some(bytes);
+        let path = self.state.borrow().path.clone();
+        let previous = match current_fingerprint(&path) {
+            Ok(hash) => hash,
+            Err(err) => return self.set_error(error::NOT_SAVED, &err.to_string()),
+        };
+        self.state.borrow_mut().incoming = Some(Incoming { bytes, previous });
         if self.is_unlocked() {
             // A newer copy for an open vault: what is open now leaves memory first.
             self.lock();
@@ -1918,7 +1949,7 @@ impl Controller {
             let state = self.state.borrow();
             (state.incoming.clone(), state.path.clone())
         };
-        let bytes = match incoming.map_or_else(|| files::read(&path), Ok) {
+        let bytes = match incoming.map_or_else(|| files::read(&path), |copy| Ok(copy.bytes)) {
             Ok(bytes) => bytes,
             Err(err) => return self.set_error(error::UNREADABLE, &err.to_string()),
         };
@@ -2009,7 +2040,7 @@ impl Controller {
             let state = self.state.borrow();
             (state.incoming.clone(), state.path.clone())
         };
-        let bytes = match incoming.map_or_else(|| files::read(&path), Ok) {
+        let bytes = match incoming.map_or_else(|| files::read(&path), |copy| Ok(copy.bytes)) {
             Ok(bytes) => bytes,
             Err(err) => return self.set_error(error::UNREADABLE, &err.to_string()),
         };
@@ -2083,6 +2114,9 @@ impl Controller {
                         CoreError::DecryptionFailed => (error::PARTS_WRONG, String::new()),
                         other => (error::UNREADABLE, other.to_string()),
                     })?;
+                if older_than_seen(&vault.id_hex(), vault.revision()) {
+                    return Err((error::OLDER, String::new()));
+                }
                 let secret_key =
                     SecretKey::generate().map_err(|e| (error::NOT_SAVED, e.to_string()))?;
                 let kdf = vault.kdf_params().clone();
@@ -2090,8 +2124,6 @@ impl Controller {
                 vault
                     .change_password(&password, &secret_key, None, &kdf)
                     .map_err(|e| (error::NOT_SAVED, e.to_string()))?;
-                // Recovery parts work once.
-                vault.clear_recovery_parts();
                 let written = vault
                     .to_bytes()
                     .map_err(|e| (error::NOT_SAVED, e.to_string()))?;
@@ -2106,7 +2138,7 @@ impl Controller {
     /// the parts were checked against (or as the phone's copy, for a chosen file): one that
     /// changed meanwhile keeps what was written to it, and the parts still work.
     fn recovered(&self, result: Result<Recovered, (i32, String)>) {
-        let (vault, secret_key, bytes, read) = match result {
+        let (mut vault, secret_key, bytes, read) = match result {
             Ok(done) => done,
             Err((code, detail)) => {
                 if code == error::PARTS_WRONG {
@@ -2121,27 +2153,45 @@ impl Controller {
         if older_than_seen(&vault.id_hex(), vault.revision()) {
             return self.set_error(error::OLDER, "");
         }
-        let (path, replaces_copy) = {
+        let (path, expected) = {
             let state = self.state.borrow();
-            (state.path.clone(), state.incoming.is_some())
+            (
+                state.path.clone(),
+                state
+                    .incoming
+                    .as_ref()
+                    .map_or(Some(read), |copy| copy.previous),
+            )
         };
-        if !replaces_copy && files::read(&path).ok().map(|now| fingerprint(&now)) != Some(read) {
-            return self.set_error(
-                error::PARTS_KEPT,
-                "the vault file was changed by something else",
-            );
-        }
         let written = path
             .parent()
             .map_or(Ok(()), files::create_dir_all)
-            .map_err(|e| e.to_string())
-            .and_then(|()| files::write_atomic(&path, &bytes).map_err(|e| e.to_string()));
-        if let Err(detail) = written {
-            return self.set_error(error::NOT_SAVED, &detail);
+            .map_err(CoreError::from)
+            .and_then(|()| files::write_vault(&path, &bytes, &vault, expected.as_ref()));
+        if let Err(err) = written {
+            let code = if matches!(err, CoreError::FileChanged) {
+                error::PARTS_KEPT
+            } else {
+                error::NOT_SAVED
+            };
+            return self.set_error(code, &err.to_string());
         }
         // What was chosen is the vault now written; nothing waits any more.
         self.state.borrow_mut().incoming = None;
         let id = vault.id_hex();
+        let mut hash = fingerprint(&bytes);
+        let kept = self.keep_secret_key(&id, &secret_key);
+        let retired = if kept.is_ok() {
+            vault.change_unlock(|vault| {
+                vault.clear_recovery_parts();
+                let bytes = vault.to_bytes()?;
+                files::write_vault(&path, &bytes, vault, Some(&hash))?;
+                hash = fingerprint(&bytes);
+                Ok(())
+            })
+        } else {
+            Ok(())
+        };
         // Fingerprint unlock was bound to the old master password.
         self.forget_biometrics(&id);
         let shown = secret_key.to_display_string();
@@ -2151,8 +2201,8 @@ impl Controller {
             vault: Ok(vault),
             vault_id: id,
             secret_key,
-            typed_key: true,
-            hash: fingerprint(&bytes),
+            typed_key: false,
+            hash,
             by_password: true,
             used_parts: None,
         });
@@ -2160,6 +2210,11 @@ impl Controller {
             let app = self.app();
             app.set_recovered_key(SharedString::from(shown.as_str()));
             app.set_screen(Screen::Recover);
+            if let Err(detail) = kept {
+                self.set_error(error::KEY_NOT_KEPT, &detail);
+            } else if let Err(err) = retired {
+                self.set_error(error::PARTS_KEPT, &err.to_string());
+            }
         }
     }
 
@@ -2260,36 +2315,36 @@ impl Controller {
             return self.set_error(error::OLDER, "");
         }
         let incoming = self.state.borrow_mut().incoming.take();
-        // The Secret Key two recovery parts brought back, when it couldn't be kept here.
-        let mut key_not_kept = None;
         if let Some(read) = used_parts {
-            // Recovery parts work once: the two just typed stop working before anything is
-            // kept or shown (a chosen file becomes the phone's copy with them retired).
-            match self.retire_parts(&mut vault, &read, incoming.is_some(), &secret_key) {
-                Retired::Done(written) => hash = written,
-                Retired::Refused(detail) => {
+            let expected = incoming
+                .as_ref()
+                .map_or(Some(fingerprint(&read)), |copy| copy.previous);
+            match self.retire_parts(&mut vault, expected, &secret_key) {
+                Ok(written) => hash = written,
+                Err(detail) => {
                     self.state.borrow_mut().incoming = incoming;
                     return self.set_error(error::PARTS_KEPT, &detail);
                 }
-                Retired::KeyNotKept(written, detail) => {
-                    hash = written;
-                    key_not_kept = Some(detail);
-                }
             }
-            // Kept already, or couldn't be.
+            // Confirmed by reading it back before retiring the parts.
             typed_key = false;
-        } else if let Some(bytes) = incoming {
+        } else if let Some(copy) = incoming {
             // A chosen file proved itself: it becomes the phone's copy (the old one stays as
             // `.bak` next to it).
             let path = self.state.borrow().path.clone();
             let written = path
                 .parent()
                 .map_or(Ok(()), files::create_dir_all)
-                .map_err(|e| e.to_string())
-                .and_then(|()| files::write_atomic(&path, &bytes).map_err(|e| e.to_string()));
-            if let Err(detail) = written {
-                self.state.borrow_mut().incoming = Some(bytes);
-                return self.set_error(error::NOT_SAVED, &detail);
+                .map_err(CoreError::from)
+                .and_then(|()| match copy.previous {
+                    Some(expected) => {
+                        files::write_atomic_if_unchanged(&path, &expected, &copy.bytes)
+                    }
+                    None => files::write_new_copy(&path, &copy.bytes),
+                });
+            if let Err(err) = written {
+                self.state.borrow_mut().incoming = Some(copy);
+                return self.set_error(error::NOT_SAVED, &err.to_string());
             }
         }
         device.record_revision(&id, vault.revision());
@@ -2302,9 +2357,6 @@ impl Controller {
         if by_password {
             self.password_typed(&id);
         }
-        let shown = key_not_kept
-            .is_some()
-            .then(|| secret_key.to_display_string());
         self.new_session();
         {
             let mut state = self.state.borrow_mut();
@@ -2332,71 +2384,38 @@ impl Controller {
         if state_file != StateFile::Read {
             self.notify(notice::STATE_RESET, "");
         }
-        if let (Some(detail), Some(shown)) = (key_not_kept, shown) {
-            // As after a recovery with three parts: the key on screen, to write down.
-            let app = self.app();
-            app.set_recovered_key(SharedString::from(shown.as_str()));
-            app.set_screen(Screen::Recover);
-            self.set_error(error::KEY_NOT_KEPT, &detail);
-        }
     }
 
-    /// Two recovery parts and the master password opened `vault`, read from `read`: the
-    /// parts stop working, written over the file they were checked against, and only then is
-    /// the Secret Key they brought back kept on this phone (a phone that kept it would never
-    /// ask for them again, and they would go on working). As `vault recover` does it.
-    ///
-    /// When the file changed meanwhile (another device's sync) or can't be written, nothing
-    /// is written over and nothing kept: the parts still work. When the key can't be kept,
-    /// the file is put back as it was, so the parts aren't used up for nothing. `replaces_copy`:
-    /// `read` is a chosen file, which becomes the phone's copy (it is written whatever the
-    /// copy held).
+    /// Keeps and verifies the recovered key before retiring the kit. A failed write leaves
+    /// recovery available without relying on a second vault write to restore it.
     fn retire_parts(
         &self,
         vault: &mut Vault,
-        read: &[u8],
-        replaces_copy: bool,
+        expected: Option<[u8; 32]>,
         secret_key: &SecretKey,
-    ) -> Retired {
+    ) -> Result<[u8; 32], String> {
         let path = self.state.borrow().path.clone();
-        // What the phone's copy holds now (nothing yet, on a new phone).
-        let before = files::read(&path).ok();
-        if !replaces_copy && before.as_deref().map(fingerprint) != Some(fingerprint(read)) {
-            return Retired::Refused("the vault file was changed by something else".to_owned());
-        }
-        vault.clear_recovery_parts();
-        let written = match vault.to_bytes() {
-            Ok(bytes) => bytes,
-            Err(err) => return Retired::Refused(err.to_string()),
-        };
-        let saved = path
-            .parent()
+        path.parent()
             .map_or(Ok(()), files::create_dir_all)
-            .map_err(|e| e.to_string())
-            .and_then(|()| files::write_atomic(&path, &written).map_err(|e| e.to_string()));
-        if let Err(detail) = saved {
-            return Retired::Refused(detail);
-        }
-        let written_hash = fingerprint(&written);
-        let Err(detail) = self.keep_secret_key(&vault.id_hex(), secret_key) else {
-            return Retired::Done(written_hash);
-        };
-        // Back as it was, unless something else wrote it in this moment.
-        let put_back = match files::read(&path) {
-            Ok(now) if fingerprint(&now) == written_hash => match &before {
-                Some(bytes) => files::write_atomic(&path, bytes).map_err(|e| e.to_string()),
-                None => {
-                    files::remove(&path);
-                    Ok(())
-                }
-            },
-            Ok(_) => Err("the vault file was changed by something else".to_owned()),
-            Err(err) => Err(err.to_string()),
-        };
-        match put_back {
-            Ok(()) => Retired::Refused(detail),
-            Err(back) => Retired::KeyNotKept(written_hash, format!("{detail}; {back}")),
-        }
+            .map_err(|err| err.to_string())?;
+        let id = vault.id_hex();
+        vault
+            .change_unlock(|vault| {
+                vault.clear_recovery_parts();
+                let written = vault.to_bytes()?;
+                files::write_vault_before_commit(
+                    &path,
+                    &written,
+                    vault,
+                    expected.as_ref(),
+                    || {
+                        self.keep_secret_key(&id, secret_key)
+                            .map_err(|detail| std::io::Error::other(detail).into())
+                    },
+                )?;
+                Ok(fingerprint(&written))
+            })
+            .map_err(|err| err.to_string())
     }
 
     /// Keeps the Secret Key of the vault `id` in the phone's keystore.
@@ -2405,7 +2424,12 @@ impl Controller {
         if self.state.borrow().refuse_secret_key {
             return Err("the keystore refused it".to_owned());
         }
-        secret_store::store(id, secret_key).map_err(|err| format!("{err:#}"))
+        secret_store::store(id, secret_key).map_err(|err| format!("{err:#}"))?;
+        let kept = secret_store::load(id).map_err(|err| format!("{err:#}"))?;
+        if kept.as_ref() != Some(secret_key) {
+            return Err("the recovered Secret Key could not be read back".to_owned());
+        }
+        Ok(())
     }
 
     fn enter_vault(&self) {
@@ -2444,8 +2468,10 @@ impl Controller {
         self.adopt_phone_icon();
         self.remember_open_vault();
         self.add_dropped_logins();
+        self.keep_autofill_accounts();
         self.publish_vault_facts();
         self.load_icons();
+        self.keep_installed_icons();
         self.publish_folders();
         self.refresh_list();
         self.refresh_health();
@@ -2634,7 +2660,7 @@ impl Controller {
 
     /// [`Controller::save`] without asking for a sync round (a round's own save).
     fn save_quietly(&self) -> bool {
-        let outcome = (|| -> Result<(), String> {
+        let outcome = (|| -> Result<(String, Vec<u8>), String> {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
             let vault = state.vault.as_mut().ok_or("the vault is locked")?;
@@ -2648,18 +2674,44 @@ impl Controller {
             if let Some(parent) = state.path.parent() {
                 files::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            files::write_atomic(&state.path, &bytes).map_err(|e| e.to_string())?;
+            files::write_vault(&state.path, &bytes, vault, state.file_hash.as_ref())
+                .map_err(|e| e.to_string())?;
             state.file_hash = Some(fingerprint(&bytes));
-            let _ = crate::platform::device::record_revision(&vault.id_hex(), vault.revision());
-            Ok(())
+            let id = vault.id_hex();
+            let _ = crate::platform::device::record_revision(&id, vault.revision());
+            Ok((id, bytes))
         })();
         match outcome {
-            Ok(()) => true,
+            Ok((id, bytes)) => {
+                self.keep_autofill_accounts();
+                if !self.record_backup(&id, &bytes) {
+                    self.notify(notice::AUTOMATIC_BACKUP_FAILED, "");
+                }
+                true
+            }
             Err(detail) => {
                 self.set_error(error::NOT_SAVED, &detail);
                 false
             }
         }
+    }
+
+    fn record_backup(&self, id: &str, bytes: &[u8]) -> bool {
+        let pending = self
+            .state
+            .borrow()
+            .prefs
+            .pending_backup_removal
+            .contains(id);
+        if pending {
+            if !files::remove_backups(id) {
+                return false;
+            }
+            self.change_prefs(|prefs| {
+                prefs.pending_backup_removal.remove(id);
+            });
+        }
+        files::record_backup(id, bytes)
     }
 
     // ---- the sheet that asks for a password (app.slint `ask`) ----
@@ -2817,6 +2869,7 @@ impl Controller {
                         CoreError::DecryptionFailed => (error::WRONG_CURRENT, String::new()),
                         other => (error::NOT_SAVED, other.to_string()),
                     })?;
+                    let expected = fingerprint(&bytes);
                     // The item lock's copy of its key for the master password follows it.
                     let _ = vault.unlock_secrets_with_master(&current);
                     vault
@@ -2824,7 +2877,7 @@ impl Controller {
                             let kdf = vault.kdf_params().clone();
                             vault.change_password(&new, &secret_key, None, &kdf)?;
                             let bytes = vault.to_bytes()?;
-                            files::write_atomic(&path, &bytes)?;
+                            files::write_vault(&path, &bytes, vault, Some(&expected))?;
                             Ok(fingerprint(&bytes))
                         })
                         .map_err(|err| (error::NOT_SAVED, err.to_string()))
@@ -4137,15 +4190,7 @@ impl Controller {
         if !self.save() {
             return;
         }
-        {
-            let mut state = self.state.borrow_mut();
-            state.editing = None;
-            state.selected = None;
-            state.detail_verified = None;
-            state.detail_guard_only = false;
-        }
-        self.close_editor();
-        self.clear_item_page();
+        self.leave_removed_item();
         self.notify(
             if trash {
                 notice::TRASHED
@@ -4159,6 +4204,20 @@ impl Controller {
     /// Delete for good (an item in the trash), once the confirmation sheet said yes
     /// (app.slint, `ask(5)`).
     fn delete_item(&self) {
+        // Only an item already in the trash goes for good (the editor offers it only there);
+        // anything else asked to is moved to the trash instead, whatever asked.
+        let in_trash = {
+            let state = self.state.borrow();
+            state
+                .vault
+                .as_ref()
+                .zip(state.editing)
+                .and_then(|(vault, id)| vault.get_item(&id).ok())
+                .is_some_and(|item| item.trashed_at != 0)
+        };
+        if !in_trash {
+            return self.trash_item();
+        }
         let removed = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
@@ -4174,16 +4233,17 @@ impl Controller {
         if !self.save() {
             return;
         }
-        {
-            let mut state = self.state.borrow_mut();
-            state.editing = None;
-            state.selected = None;
-            state.detail_verified = None;
-            state.detail_guard_only = false;
-        }
-        self.close_editor();
-        self.clear_item_page();
+        self.leave_removed_item();
         self.notify(notice::DELETED, &title);
+    }
+
+    /// The editor and the item's page close once it went to the trash, came back from it or
+    /// was deleted: its visit ends as when it is left (`close_item`), so the item lock its
+    /// check opened closes again instead of staying open for every locked item.
+    fn leave_removed_item(&self) {
+        self.state.borrow_mut().editing = None;
+        self.close_editor();
+        self.close_item();
     }
 
     // ---- generator ----
@@ -4425,6 +4485,9 @@ impl Controller {
         let link = link.trim();
         if link.is_empty() {
             return;
+        }
+        if vault_core::app_address::is_app(link) {
+            return self.open_app_address(link);
         }
         let lower = link.to_ascii_lowercase();
         let url = if lower.starts_with("https://") || lower.starts_with("http://") {

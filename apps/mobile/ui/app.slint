@@ -239,6 +239,7 @@ export global Words {
         if (code == 48) { return @tr("A PIN is 4 to 8 digits, an item password at least 6 characters."); }
         if (code == 49) { return @tr("The item lock is closed: type its current PIN or password too."); }
         if (code == 227) { return @tr("That isn't an Android app's package name. Type it as the app's page in the store shows it after id=, for example com.example.app."); }
+        if (code == 235) { return @tr("Couldn't open the Android app. Check that it is installed and matches the saved app."); }
         if (code == 228) { return @tr("A bank code is three digits, such as 341."); }
         if (code == 229) { return @tr("That isn't a branch number: up to five digits, then maybe a dash and its check digit."); }
         if (code == 230) { return @tr("That isn't an account number: its digits, then maybe a dash and its check digit."); }
@@ -432,6 +433,8 @@ export global Words {
         if (code == 35) { return @tr("No password was found in a known leak."); }
         if (code == 36) { return @tr("{} of your passwords turned up in a data breach. They are marked in the list: change them where you use them.", arg); }
         if (code == 37) { return @tr("The leak check couldn't be made ({}).", arg); }
+        if (code == 38) { return @tr("Vault saved. The automatic backup could not finish."); }
+        if (code == 39) { return @tr("Some local backups could not be removed."); }
         if (code == 40) { return @tr("Only the first {} pages are shown: the rest would take too much of the phone's memory. Save the file to see all of it.", arg); }
         if (code == 41) { return @tr("This PDF's pages are too large to show here. Save the file to see it."); }
         return "";
@@ -2758,7 +2761,9 @@ export component PhoneWindow inherits Window {
     in property <string> d-website;
     // The Android apps that use this login (rows of their own, never websites).
     in property <[LinkedApp]> d-apps;
+    in property <bool> can-open-app;
     callback copy-app(int);
+    callback open-app(int);
     // The link sheet: an app's login that waited in the drop box, offered its site's login.
     in property <bool> link-shown;
     in property <string> link-site;
@@ -7089,7 +7094,7 @@ export component PhoneWindow inherits Window {
                                     RowButton { icon: "copy"; label: @tr("Copy the website"); clicked => { root.copy(3); } }
                                 }
                             }
-                            // An app is no website: its package name, never a link.
+                            // Android opens the app's launcher from its package and signature.
                             for linked[index] in root.d-apps: PageRow {
                                 label: linked.confirmed ? @tr("Android app") : @tr("Android app, filled once a login is saved from it");
                                 icon: linked.has-icon ? "" : "phone";
@@ -7099,6 +7104,7 @@ export component PhoneWindow inherits Window {
                                 mono: true;
                                 VerticalLayout {
                                     alignment: center;
+                                    if root.can-open-app: RowButton { icon: "external"; label: @tr("Open the app"); clicked => { root.open-app(index); } }
                                     RowButton { icon: "copy"; label: @tr("Copy the package name"); clicked => { root.copy-app(index); } }
                                 }
                             }

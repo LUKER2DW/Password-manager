@@ -7,8 +7,8 @@
 //!
 //! A vault that syncs may also choose (Settings, Security; off by default, the master password
 //! asked) that this phone's copy goes after [`prefs::REMOVE_AFTER_FAILURES`] failures in a row:
-//! the vault file, its fingerprint unlock and the Keystore key behind it, the Secret Key kept
-//! here and this phone's sync keys for it. Nothing is sent to the server, whose copies stay.
+//! the vault file and local backups, fingerprint unlock and its Keystore key, the Secret Key
+//! kept here and the phone's sync keys. Nothing is sent to the server, whose copies stay.
 
 use web_time::Instant;
 
@@ -148,17 +148,34 @@ impl Controller {
         let _ = crate::platform::secret_store::forget(vault_id);
         files::remove(&path);
         files::remove(&super::settings::bak(&path));
+        let backups_removed = files::remove_backups(vault_id);
+        let upgrade_copies_removed = files::remove_upgrade_copies(&path, vault_id);
         self.state.borrow_mut().incoming = None;
         self.change_prefs(|prefs| {
             prefs.vaults.retain(|v| v.file != file);
             prefs.password_typed_at.remove(vault_id);
             prefs.unlock_attempts.remove(vault_id);
             prefs.remove_after_failures.remove(vault_id);
+            if !backups_removed {
+                prefs.pending_backup_removal.insert(vault_id.to_owned());
+            }
+            if !upgrade_copies_removed {
+                prefs
+                    .pending_upgrade_copy_removal
+                    .insert(vault_id.to_owned(), file);
+            }
             prefs.current.clear();
         });
         self.show_unlock_wait(0, 0);
         self.open_next_vault();
-        self.notify(notice::COPY_REMOVED, &name);
+        self.notify(
+            if backups_removed && upgrade_copies_removed {
+                notice::COPY_REMOVED
+            } else {
+                notice::BACKUP_REMOVAL_FAILED
+            },
+            &name,
+        );
     }
 
     /// Settings, Security: whether this vault may remove the phone's copy after failed

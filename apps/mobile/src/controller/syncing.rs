@@ -1815,9 +1815,19 @@ mod native {
         /// holds what this app read or wrote, then keeps `new_key` for it; when that fails,
         /// the copy is put back as it was.
         fn write_taken_key(&self, new_key: &SecretKey) -> Result<(), NotKept> {
-            let (path, expected, bytes, id) = {
+            let (path, expected) = {
+                let state = self.state.borrow();
+                (state.path.clone(), state.file_hash)
+            };
+            let before = files::read(&path).map_err(|err| NotKept::NotWritten(err.to_string()))?;
+            let read = fingerprint(&before);
+            if expected.is_some_and(|hash| read != hash) {
+                return Err(NotKept::NotWritten(
+                    "the file was changed by something else".to_owned(),
+                ));
+            }
+            let (written, id) = {
                 let mut state = self.state.borrow_mut();
-                let state = &mut *state;
                 let vault = state
                     .vault
                     .as_mut()
@@ -1825,26 +1835,14 @@ mod native {
                 let bytes = vault
                     .to_bytes()
                     .map_err(|err| NotKept::NotWritten(err.to_string()))?;
-                (state.path.clone(), state.file_hash, bytes, vault.id_hex())
+                files::write_vault(&path, &bytes, vault, Some(&read))
+                    .map_err(|err| NotKept::NotWritten(err.to_string()))?;
+                (fingerprint(&bytes), vault.id_hex())
             };
-            let before = files::read(&path).map_err(|err| NotKept::NotWritten(err.to_string()))?;
-            if expected.is_some_and(|hash| fingerprint(&before) != hash) {
-                return Err(NotKept::NotWritten(
-                    "the file was changed by something else".to_owned(),
-                ));
-            }
-            files::write_atomic(&path, &bytes)
-                .map_err(|err| NotKept::NotWritten(err.to_string()))?;
-            let written = fingerprint(&bytes);
             if let Err(detail) = self.keep_secret_key(&id, new_key) {
                 // Back as it was, unless something else wrote it in this moment.
-                let back = match files::read(&path) {
-                    Ok(now) if fingerprint(&now) == written => {
-                        files::write_atomic(&path, &before).map_err(|err| err.to_string())
-                    }
-                    Ok(_) => Err("the vault file was changed by something else".to_owned()),
-                    Err(err) => Err(err.to_string()),
-                };
+                let back = files::write_atomic_if_unchanged(&path, &written, &before)
+                    .map_err(|err| err.to_string());
                 return Err(match back {
                     Ok(()) => NotKept::PutBack(detail),
                     Err(back) => {

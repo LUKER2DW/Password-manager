@@ -50,6 +50,76 @@ fn test_vault() -> Vault {
 }
 
 #[test]
+fn saved_account_labels_require_the_same_vault_file_and_quick_unlock() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(prefs::FIRST_VAULT);
+    let mut vault = test_vault();
+    let id = vault.id_hex();
+    vault
+        .add_item(&ItemData::login(
+            "Sample account",
+            "sample@example.test",
+            "password-never-in-the-labels",
+            "https://shop.example.test",
+        ))
+        .unwrap();
+    let mut unlock = bio::BioUnlock {
+        sealed_key: vec![1; 32],
+        hardware: vec![2; 32],
+        password_at: 1_700_000_000,
+    };
+    let now = unlock.password_at + 1;
+    let bytes = vault.to_bytes().unwrap();
+    files::write_atomic(&path, &bytes).unwrap();
+    bio::write(folder.path(), &id, &unlock).unwrap();
+    let stored =
+        serialize_account_labels(&vault, vault_core::storage::fingerprint(&bytes), &unlock)
+            .unwrap();
+    assert!(
+        !std::str::from_utf8(&stored)
+            .unwrap()
+            .contains("password-never-in-the-labels")
+    );
+    let revision = account_label_revision(folder.path(), now).unwrap();
+    let recipient = site("shop.example.test");
+    assert_eq!(
+        &revision
+            .matching_accounts(&stored, &recipient, false)
+            .unwrap()[1..],
+        &["Sample account", "sample@example.test"]
+    );
+    assert_eq!(
+        revision.matching_accounts(&stored, &site("other.example.test"), false),
+        Some(Vec::new())
+    );
+    assert_eq!(
+        revision.matching_accounts(&stored, &recipient, true),
+        Some(Vec::new())
+    );
+
+    unlock.hardware[0] ^= 1;
+    bio::write(folder.path(), &id, &unlock).unwrap();
+    let reenrolled = account_label_revision(folder.path(), now).unwrap();
+    assert!(
+        reenrolled
+            .matching_accounts(&stored, &recipient, false)
+            .is_none()
+    );
+    unlock.hardware[0] ^= 1;
+    bio::write(folder.path(), &id, &unlock).unwrap();
+    files::write_atomic(&path, &vault.to_bytes().unwrap()).unwrap();
+    let changed = account_label_revision(folder.path(), now).unwrap();
+    assert!(
+        changed
+            .matching_accounts(&stored, &recipient, false)
+            .is_none()
+    );
+    assert!(account_label_revision(folder.path(), now + bio::PASSWORD_EVERY).is_none());
+    files::remove(&bio::path(folder.path(), &id));
+    assert!(account_label_revision(folder.path(), now).is_none());
+}
+
+#[test]
 fn android_card_field_selection_returns_only_the_requested_detail() {
     let mut vault = test_vault();
     let mut item = ItemData::new(ItemKind::Card, "Synthetic card");
@@ -145,6 +215,62 @@ fn a_personal_fill_can_use_fresh_device_unlock_without_opening_the_main_app() {
     );
 }
 
+/// U100: a critical login (marked, or a bank's) is filled from the open vault only: never
+/// offered among the labels kept after the lock, nor read from the vault the fingerprint
+/// opens for one fill.
+#[test]
+fn a_critical_login_is_never_filled_while_the_vault_is_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = 1_800_000_000;
+    let mut vault = test_vault();
+    let mut mail = ItemData::login("Mail", "me", "mail-pw", "https://mail.example.test");
+    mail.critical = true;
+    let mail = vault.add_item(&mail).unwrap().to_hex();
+    let forum = vault
+        .add_item(&ItemData::login(
+            "Forum",
+            "me",
+            "forum-pw",
+            "https://mail.example.test",
+        ))
+        .unwrap()
+        .to_hex();
+    let secret = Vault::new_device_secret().unwrap();
+    let unlock = bio::BioUnlock {
+        sealed_key: vault.seal_for_device(&secret[..]).unwrap(),
+        hardware: Vec::new(),
+        password_at: now,
+    };
+    bio::write(dir.path(), &vault.id_hex(), &unlock).unwrap();
+    std::fs::write(
+        dir.path().join(prefs::FIRST_VAULT),
+        vault.to_bytes().unwrap(),
+    )
+    .unwrap();
+    let to = site("mail.example.test");
+    // The exclusion applies even with the vault open.
+    assert_eq!(logins_for(&vault, &to).len(), 1);
+    // Locked: only the other one, by label and by the fingerprint's one-fill vault.
+    let labels = LoginLabel::snapshot(&vault);
+    assert_eq!(
+        labels
+            .iter()
+            .map(|label| label.id.as_str())
+            .collect::<Vec<_>>(),
+        [forum.as_str()]
+    );
+    let offered = open_with_secret(dir.path(), &secret[..], &to, now).unwrap();
+    assert_eq!(
+        offered
+            .iter()
+            .map(|login| login.id.as_str())
+            .collect::<Vec<_>>(),
+        [forum.as_str()]
+    );
+    assert!(login_with_secret(dir.path(), &secret[..], &to, &mail, now).is_none());
+    assert!(login_with_secret(dir.path(), &secret[..], &to, &forum, now).is_some());
+}
+
 #[test]
 fn locked_account_labels_offer_multiple_eligible_accounts_only_to_their_recipient() {
     let mut vault = test_vault();
@@ -174,28 +300,75 @@ fn locked_account_labels_offer_multiple_eligible_accounts_only_to_their_recipien
     assert_eq!(labels.len(), 2);
     assert_eq!(labels[0].urls, ["example.test", &facet]);
     assert_eq!(label_address("https://*.example.test/path"), None);
-    let offered = LoginLabel::for_recipient(&labels, &app(app_package));
+    let offered = LoginLabel::for_recipient(&labels, &app(app_package), false);
     assert_eq!(offered.len(), 6);
     assert_eq!(
         (&offered[2][..], &offered[5][..]),
         ("ada@example.test", "work@example.test")
     );
     assert_eq!(
-        LoginLabel::for_recipient(&labels, &site("example.test")),
+        LoginLabel::for_recipient(&labels, &site("example.test"), false),
         offered
     );
-    assert!(LoginLabel::for_recipient(&labels, &site("other.example.test")).is_empty());
+    assert!(LoginLabel::for_recipient(&labels, &site("other.example.test"), false).is_empty());
     assert!(
-        LoginLabel::for_recipient(&labels, &app_with_signers(app_package, vec![[3; 32]]))
-            .is_empty()
+        LoginLabel::for_recipient(
+            &labels,
+            &app_with_signers(app_package, vec![[3; 32]]),
+            false
+        )
+        .is_empty()
     );
+}
+
+#[test]
+fn imported_app_logins_and_codes_require_the_right_package_and_signer() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE};
+
+    let package = "com.example.demo";
+    let digest = URL_SAFE.encode([7; 32]);
+    let facet = format!("android://{digest}@{package}/");
+    let csv = format!(
+        "name,url,username,password,note\nDemo,{facet},demo@example.test,fixture-password,\n"
+    );
+    let imported =
+        vault_import::import(csv.as_bytes(), vault_import::Format::Csv, "", None).unwrap();
+    let mut vault = test_vault();
+    vault.add_item(&imported.items[0]).unwrap();
+    let mut code = ItemData::login("Demo code", "", "", &facet);
+    code.totp = "JBSWY3DPEHPK3PXP".into();
+    let id = vault.add_item(&code).unwrap().to_hex();
+    let labels = LoginLabel::snapshot(&vault);
+
+    let to = app_with_signers(package, vec![[8; 32], [7; 32]]);
+    let logins = logins_for(&vault, &to);
+    assert_eq!(logins.len(), 1);
+    assert_eq!(logins[0].username, "demo@example.test");
+    assert_eq!(
+        LoginLabel::for_recipient(&labels, &to, false)[2],
+        logins[0].username
+    );
+    assert_eq!(LoginLabel::for_recipient(&labels, &to, true)[0], id);
+    assert_eq!(codes_for(&vault, &to, 1_800_000_000)[0].id, id);
+
+    for wrong in [
+        app_with_signers(package, vec![[8; 32]]),
+        app("com.example.other"),
+        site(package),
+    ] {
+        assert!(logins_for(&vault, &wrong).is_empty());
+        assert!(codes_for(&vault, &wrong, 1_800_000_000).is_empty());
+        assert!(LoginLabel::for_recipient(&labels, &wrong, false).is_empty());
+        assert!(LoginLabel::for_recipient(&labels, &wrong, true).is_empty());
+    }
+    assert!(!site_matches(&facet, package));
 }
 
 #[test]
 fn sites_match_exactly_or_under_a_wildcard() {
     assert!(site_matches("https://github.com/login", "github.com"));
     assert!(site_matches("github.com", "GitHub.com"));
-    assert!(site_matches(
+    assert!(!site_matches(
         "https://user@accounts.example.com:8443/",
         "accounts.example.com"
     ));
@@ -554,11 +727,16 @@ fn logins_saved_while_locked_come_in_at_the_next_unlock() {
     let items = dropped_logins(dir.path(), &vault);
     assert_eq!(items.len(), 2);
     assert!(items.iter().all(|waiting| waiting.link.is_none()));
+    assert!(keep_locked(dir.path(), &example, "later", "pw-later"));
     for waiting in &items {
-        vault.add_item(&waiting.item).unwrap();
+        assert!(vault.add_item_once(waiting.id, &waiting.item).unwrap());
+        assert!(!vault.add_item_once(waiting.id, &waiting.item).unwrap());
     }
-    empty_drop_box(dir.path(), &vault.id_hex());
-    assert!(dropped_logins(dir.path(), &vault).is_empty());
+    let imported: Vec<_> = items.iter().map(|waiting| waiting.id).collect();
+    remove_imported(dir.path(), &vault.id_hex(), &imported);
+    let pending = dropped_logins(dir.path(), &vault);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].item.username, "later");
     let found = logins_for(&vault, &example);
     assert_eq!(found.len(), 1);
     assert_eq!(
@@ -588,12 +766,12 @@ fn logins_saved_while_locked_come_in_at_the_next_unlock() {
 #[test]
 fn a_website_counts_only_from_a_known_browser() {
     assert_eq!(site("Example.com.").name(), "example.com");
-    // The scheme may be left out by the web view; given, it is https.
+    // A browser must identify an HTTPS document positively.
     let quiet = Asker {
         scheme: None,
         ..in_chrome("example.com")
     };
-    assert_eq!(Recipient::of(&quiet), Some(site("example.com")));
+    assert_eq!(Recipient::of(&quiet), None);
     // Its name with somebody else's certificate, none, or several signers (no list).
     for signers in [vec![], vec![[0; 32]], vec![certificate(FIREFOX)]] {
         let impostor = Asker {

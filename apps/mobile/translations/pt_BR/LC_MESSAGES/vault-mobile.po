@@ -6219,3 +6219,27 @@ msgstr "PIN atual"
 msgctxt "PhoneWindow"
 msgid "Current item password"
 msgstr "Senha do item atual"
+
+#: ui/app.slint:242
+msgctxt "Words"
+msgid ""
+"Couldn't open the Android app. Check that it is installed and matches the "
+"saved app."
+msgstr "Não foi possível abrir o app Android. Confira se ele está instalado e corresponde ao app salvo."
+
+#: ui/app.slint:7105
+msgctxt "PhoneWindow"
+msgid "Open the app"
+msgstr "Abrir o app"
+
+msgctxt "Messages"
+msgid "Vault saved. The automatic backup could not finish."
+msgstr "Cofre salvo. Não foi possível concluir o backup automático."
+
+msgctxt "Words"
+msgid "Vault saved. The automatic backup could not finish."
+msgstr "Cofre salvo. Não foi possível concluir o backup automático."
+
+msgctxt "Words"
+msgid "Some local backups could not be removed."
+msgstr "Não foi possível remover alguns backups locais."

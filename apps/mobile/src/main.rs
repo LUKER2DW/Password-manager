@@ -60,12 +60,10 @@ fn main() -> Result<(), slint::PlatformError> {
         else {
             return;
         };
-        let read_back = vault_core::storage::write_atomic(&target, &bytes)
-            .and_then(|()| vault_core::storage::read(&target))
+        let written = vault_core::storage::write_new_copy(&target, &bytes)
+            .map(|()| bytes.to_vec())
             .map_err(|e| e.to_string());
-        if !controller.copy_written(&target.display().to_string(), read_back) {
-            let _ = std::fs::remove_file(&target);
-        }
+        controller.copy_written(&target.display().to_string(), written);
     });
     // A file to attach, or an SSH key file, for the editor.
     let weak = Rc::downgrade(&controller);
@@ -78,7 +76,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            match std::fs::read(&file) {
+            match vault_platform::files::read_limited(&file, Controller::picked_file_limit(purpose))
+            {
                 Ok(bytes) => controller.picked_file(purpose, &name, bytes),
                 Err(err) => controller.file_failed(&err.to_string()),
             }
@@ -96,12 +95,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(target) = rfd::FileDialog::new().set_file_name(&name).save_file() else {
             return;
         };
-        let read_back = std::fs::write(&target, &bytes)
-            .and_then(|()| std::fs::read(&target))
+        let written = vault_platform::files::write_private_new(&target, &bytes)
+            .map(|()| bytes.to_vec())
             .map_err(|e| e.to_string());
-        if !controller.file_written(read_back) {
-            let _ = std::fs::remove_file(&target);
-        }
+        controller.file_written(written);
     });
     app.run()
 }

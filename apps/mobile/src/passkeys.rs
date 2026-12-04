@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_browser::origin::{Origin, item_matches, passkey_site, wildcard_base};
 use vault_core::passkey::attestation_object;
-use vault_core::{ItemData, ItemId, ItemKind, Passkey, Vault};
+use vault_core::{ItemData, ItemId, ItemKind, Passkey, Vault, storage};
 use zeroize::Zeroizing;
 
 use crate::asset_links::Links;
@@ -48,7 +48,7 @@ const MAX_CHALLENGE: usize = 1024;
 const MAX_REQUEST: usize = 64 * 1024;
 
 /// What Android says of who asks for a passkey.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Asker {
     /// The calling app's package (the system's word).
     pub app: String,
@@ -589,10 +589,8 @@ pub fn create_with_secret(
         autofill::open_locked_file(home, secret, now).ok_or(Refusal::NotKept)?;
     let made = create(&mut vault, caller, request, sent_hash)?;
     let bytes = vault.to_bytes().map_err(|_| Refusal::NotKept)?;
-    if files::read(&path).ok().as_deref() != Some(read.as_slice()) {
-        return Err(Refusal::NotKept);
-    }
-    files::write_atomic(&path, &bytes).map_err(|_| Refusal::NotKept)?;
+    files::write_vault(&path, &bytes, &vault, Some(&storage::fingerprint(&read)))
+        .map_err(|_| Refusal::NotKept)?;
     // Best effort: without the app's folder set (Android started only the provider), the
     // next unlock records the newer revision instead.
     let _ = crate::platform::device::record_revision(&vault.id_hex(), vault.revision());
@@ -605,6 +603,8 @@ pub fn create_with_secret(
 /// for the fingerprint a second time; their keys are wiped when this is dropped.
 pub struct Held {
     caller: Caller,
+    challenge: String,
+    client_data_hash: [u8; 32],
     at: i64,
     passkeys: Vec<(String, Passkey)>,
 }
@@ -630,8 +630,12 @@ impl Held {
         secret: &[u8],
         caller: &Caller,
         request: &str,
+        sent_hash: Option<&[u8]>,
         now: i64,
     ) -> Option<(Self, Vec<Offer>)> {
+        let requested = read::<GetRequest>(request)?;
+        let (_, client_data_hash) =
+            client_data(caller, "webauthn.get", &requested.challenge, sent_hash)?;
         let vault = autofill::open_locked(home, secret, now)?;
         let found = offers(&vault, caller, request);
         let mut passkeys = Vec::with_capacity(found.len());
@@ -645,6 +649,8 @@ impl Held {
         Some((
             Self {
                 caller: caller.clone(),
+                challenge: requested.challenge,
+                client_data_hash,
                 at: now,
                 passkeys,
             },
@@ -671,6 +677,12 @@ impl Held {
             return None;
         }
         let request = read::<GetRequest>(request)?;
+        if request.challenge != self.challenge
+            || client_data(caller, "webauthn.get", &request.challenge, sent_hash)?.1
+                != self.client_data_hash
+        {
+            return None;
+        }
         let site = caller.site(&request.rp_id)?;
         let credential = unbase64(credential)?;
         let allow = listed(&request.allow_credentials);
@@ -1236,8 +1248,13 @@ mod tests {
         let item = vault
             .get_item(&ItemId::from_hex(&offer.item).unwrap())
             .unwrap();
+        let original = get_request("shop.example");
+        let challenge = read::<GetRequest>(&original).unwrap().challenge;
+        let (_, client_data_hash) = client_data(&shop, "webauthn.get", &challenge, None).unwrap();
         let held = Held {
             caller: shop.clone(),
+            challenge,
+            client_data_hash,
             at: 1_000,
             passkeys: vec![(offer.item.clone(), item.passkeys[0].clone())],
         };
@@ -1256,6 +1273,30 @@ mod tests {
         assert!(sign(&shop, 999).is_none(), "a clock gone back");
         assert!(sign(&page("https://evil.example"), 1_010).is_none());
         assert!(sign(&linked_app("com.example.shop", "shop.example"), 1_010).is_none());
+        let mut changed: Value = serde_json::from_str(&original).unwrap();
+        changed["challenge"] = json!(base64(b"another test challenge"));
+        assert!(
+            held.assertion(
+                &shop,
+                &offer.item,
+                &offer.credential,
+                &changed.to_string(),
+                None,
+                1_010
+            )
+            .is_none()
+        );
+        assert!(
+            held.assertion(
+                &shop,
+                &offer.item,
+                &offer.credential,
+                &original,
+                Some(&[42; 32]),
+                1_010
+            )
+            .is_none()
+        );
         // What it holds is counted, never shown.
         assert!(format!("{held:?}").ends_with("passkeys: 1 }"), "{held:?}");
     }

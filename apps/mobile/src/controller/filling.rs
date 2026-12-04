@@ -44,6 +44,39 @@ pub(super) struct LockedLogins {
 }
 
 impl Controller {
+    /// Publish labels from the persisted copy while quick unlock is still authorized. The
+    /// Android service can then match a request before a new app process opens the vault.
+    pub(super) fn keep_autofill_accounts(&self) {
+        if !cfg!(target_os = "android") {
+            return;
+        }
+        let labels = {
+            let state = self.state.borrow();
+            state
+                .vault
+                .as_ref()
+                .zip(state.file_hash)
+                .and_then(|(vault, hash)| {
+                    let id = vault.id_hex();
+                    let bio = self.read_bio(&id)?;
+                    if !bio.fresh(super::settings::unix_now()) {
+                        return None;
+                    }
+                    Some((id, autofill::serialize_account_labels(vault, hash, &bio)?))
+                })
+        };
+        if let Some((id, labels)) = labels {
+            self.system().keep_autofill_accounts(&id, &labels);
+        }
+    }
+
+    /// With an app process still running, a lent vault or an import in progress wins over
+    /// on-disk metadata. A process started only for autofill validates the file directly.
+    pub fn allows_cached_autofill_accounts(&self) -> bool {
+        let state = self.state.borrow();
+        state.vault.is_none() && !state.lent && state.incoming.is_none()
+    }
+
     pub(super) fn capture_locked_logins(&self) -> Option<LockedLogins> {
         let state = self.state.borrow();
         let vault = state.vault.as_ref()?;
@@ -59,7 +92,7 @@ impl Controller {
     }
 
     /// Labels are offered only while quick unlock and the sealed vault revision still match.
-    pub fn autofill_locked_logins(&self, to: &Recipient) -> Option<Vec<String>> {
+    pub fn autofill_locked_accounts(&self, to: &Recipient, code: bool) -> Option<Vec<String>> {
         let mut state = self.state.borrow_mut();
         let kept = state.autofill_locked.as_ref()?;
         let folder = state.path.parent()?;
@@ -74,7 +107,7 @@ impl Controller {
             state.autofill_locked = None;
             return None;
         }
-        Some(LoginLabel::for_recipient(&kept.labels, to))
+        Some(LoginLabel::for_recipient(&kept.labels, to, code))
     }
 
     pub fn autofill_choices(&self, field: autofill::FormField) -> Option<Vec<String>> {
@@ -266,27 +299,34 @@ impl Controller {
         if waiting.is_empty() {
             return;
         }
-        let (added, links, before) = {
+        let (added, imported, links, before) = {
             let mut state = self.state.borrow_mut();
             let Some(vault) = state.vault.as_mut() else {
                 return;
             };
             let before = vault.snapshot();
             let mut added = 0_usize;
+            let mut imported = Vec::new();
             let mut links = Vec::new();
             for login in waiting {
-                if let Ok(new) = vault.add_item(&login.item) {
-                    added += 1;
-                    if let Some(link) = login.link {
-                        links.push((new, link));
+                match vault.add_item_once(login.id, &login.item) {
+                    Ok(true) => {
+                        added += 1;
+                        if let Some(link) = login.link {
+                            links.push((login.id, link));
+                        }
+                        imported.push(login.id);
                     }
+                    Ok(false) => imported.push(login.id),
+                    Err(_) => continue,
                 }
             }
-            (added, links, before)
+            (added, imported, links, before)
         };
-        // Emptied only once they are safe in the saved vault; until then they are only there.
-        if self.save() {
-            autofill::empty_drop_box(&folder, &id);
+        if added == 0 {
+            autofill::remove_imported(&folder, &id, &imported);
+        } else if self.save() {
+            autofill::remove_imported(&folder, &id, &imported);
             self.refresh_list();
             self.notify(notice::DROPPED, &added.to_string());
             self.offer_dropped_links(links);

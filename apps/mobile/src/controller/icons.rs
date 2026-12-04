@@ -9,7 +9,11 @@ use super::Controller;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::{collections::HashMap, path::PathBuf, sync::Arc};
+    use std::{
+        collections::{BTreeMap, HashMap},
+        path::PathBuf,
+        sync::Arc,
+    };
 
     use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
     use vault_core::storage;
@@ -89,6 +93,9 @@ mod native {
         /// An item's icon (its chosen picture or its website's), when icons are on and one
         /// was found.
         pub(in crate::controller) fn icon_for(&self, url: &str, icon_url: &str) -> Option<Image> {
+            if icon_url.trim().is_empty() && vault_core::app_address::is_app(url) {
+                return self.installed_icon(url);
+            }
             if !self.state.borrow().prefs.website_icons {
                 return None;
             }
@@ -109,25 +116,58 @@ mod native {
         }
 
         pub(in crate::controller) fn installed_icon(&self, address: &str) -> Option<Image> {
-            let (package, signer) = crate::autofill::app_facet(address)?;
-            if !vault_core::app_address::valid_package(package) {
-                return None;
-            }
-            self.icons
-                .borrow_mut()
+            let (package, signer) = vault_core::app_address::signed_identity(address)?;
+            let key = vault_core::app_address::icon_key(address)?;
+            let mut icons = self.icons.borrow_mut();
+            let local = icons
                 .installed
-                .entry(address.to_owned())
-                .or_insert_with(|| {
-                    const SIZE: u32 = 64;
-                    let pixels = self.system().installed_app_icon(package, &signer)?;
-                    if pixels.len() != (SIZE * SIZE * 4) as usize {
-                        return None;
-                    }
-                    Some(Image::from_rgba8(
-                        SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&pixels, SIZE, SIZE),
-                    ))
+                .entry(key.clone())
+                .or_insert_with(|| app_image(&self.system().installed_app_icon(package, &signer)?));
+            if let Some(image) = local {
+                return Some(image.clone());
+            }
+            let state = self.state.borrow();
+            app_image(&icons.cache.get_with_vault(&key, state.vault.as_ref())?)
+        }
+
+        /// Copies verified launcher icons into the same sealed table as website icons.
+        /// Local package lookup is independent of the network icon setting.
+        pub(in crate::controller) fn keep_installed_icons(&self) {
+            if !self.system().opens_android_apps() {
+                return;
+            }
+            let work = {
+                let state = self.state.borrow();
+                let Some(vault) = state.vault.as_ref() else {
+                    return;
+                };
+                let icons = self.icons.borrow();
+                vault
+                    .summaries()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|summary| summary.is_active())
+                    .flat_map(|summary| summary.signed_apps.clone())
+                    .filter_map(|address| {
+                        Some((vault_core::app_address::icon_key(&address)?, address))
+                    })
+                    .filter(|(key, _)| {
+                        vault.can_remember_website_icon(key)
+                            && !icons.installed.get(key).is_some_and(Option::is_none)
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            };
+            let found = work
+                .into_iter()
+                .filter_map(|(key, address)| {
+                    let (package, signer) = vault_core::app_address::signed_identity(&address)?;
+                    let pixels = self.system().installed_app_icon(package, &signer);
+                    let image = pixels.as_deref().and_then(app_image);
+                    self.icons.borrow_mut().installed.insert(key.clone(), image);
+                    Some((key, icons::synced_png(&pixels?)?))
                 })
-                .clone()
+                .collect();
+            self.remember_icons(found);
         }
 
         /// Android may have installed, updated or removed an app while Vault was in the background.
@@ -157,6 +197,7 @@ mod native {
         /// Asks the sites that have no icon yet, a few at a time, off the UI thread. Not
         /// while testing (`inline`): tests never go out to the network.
         pub(in crate::controller) fn fetch_icons(&self) {
+            self.keep_installed_icons();
             let work = {
                 let state = self.state.borrow();
                 let Some(vault) = state.vault.as_ref() else {
@@ -229,6 +270,10 @@ mod native {
         fn icons_done(&self, icons: Vec<(String, Vec<u8>)>) {
             self.icons.borrow_mut().fetching = None;
             self.save_icons();
+            self.remember_icons(icons);
+        }
+
+        fn remember_icons(&self, icons: Vec<(String, Vec<u8>)>) {
             if icons.is_empty() {
                 return;
             }
@@ -258,6 +303,15 @@ mod native {
             self.icons.borrow_mut().images.clear();
         }
     }
+
+    fn app_image(pixels: &[u8]) -> Option<Image> {
+        let size = icons::ICON_SIZE;
+        (pixels.len() == (size * size * 4) as usize).then(|| {
+            Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                pixels, size, size,
+            ))
+        })
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -274,6 +328,7 @@ mod native {
         pub(in crate::controller) fn load_icons(&self) {}
         pub(in crate::controller) fn forget_icons(&self) {}
         pub(in crate::controller) fn fetch_icons(&self) {}
+        pub(in crate::controller) fn keep_installed_icons(&self) {}
         pub(in crate::controller) fn icon_for(&self, _url: &str, _icon_url: &str) -> Option<Image> {
             None
         }
