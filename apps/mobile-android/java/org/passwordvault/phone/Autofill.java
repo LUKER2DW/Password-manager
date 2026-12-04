@@ -4,11 +4,20 @@ package org.passwordvault.phone;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BlendMode;
 import android.graphics.drawable.Icon;
+import android.service.autofill.BatchUpdates;
+import android.service.autofill.CharSequenceTransformation;
+import android.service.autofill.CustomDescription;
 import android.service.autofill.InlinePresentation;
+import android.service.autofill.RegexValidator;
+import android.service.autofill.Validator;
+import android.service.autofill.Validators;
+import android.service.autofill.VisibilitySetterAction;
 import android.view.View;
+import android.view.autofill.AutofillId;
 import android.view.inputmethod.InlineSuggestionsRequest;
 import android.widget.RemoteViews;
 import android.widget.inline.InlinePresentationSpec;
@@ -16,6 +25,7 @@ import androidx.autofill.inline.UiVersions;
 import androidx.autofill.inline.v1.InlineSuggestionUi;
 import java.util.List;
 import java.util.Arrays;
+import java.util.regex.Pattern;
 
 /**
  * What autofill asks of the app (a Rust library, src/autofill.rs), and the rows of its offers.
@@ -25,13 +35,10 @@ import java.util.Arrays;
  */
 final class Autofill {
     private static final int ICON_SIZE = 64; // vault_platform::website_icons::ICON_SIZE
-    /** {@link #save}: it couldn't be saved. */
-    static final int NOT_SAVED = 0;
-    /** {@link #save}: it is in the vault, or will be at the next unlock. */
-    static final int SAVED = 1;
-    /** {@link #save}: as a login of its own, since the one it had is behind the item lock. */
-    static final int SAVED_BESIDE = 2;
-
+    private static final Pattern SAVE_USERNAME = Pattern.compile("(?s).*\\S.*");
+    private static final Pattern SAVE_PASSWORD = Pattern.compile("(?s).+");
+    // Fallback validators are nested in the parcel. Bound the preview work for large forms.
+    private static final int MAX_PASSWORD_PREVIEWS = 16;
     private Autofill() {}
 
     /** The website or app the place stands for; null when nothing is offered or saved there. */
@@ -44,8 +51,9 @@ final class Autofill {
         return openLogins(at.app, at.signers, at.browser, at.domain, at.scheme);
     }
 
-    static String[] lockedLogins(Place at) {
-        return lockedLogins(at.app, at.signers, at.browser, at.domain, at.scheme);
+    static String[] lockedAccounts(Context context, Place at, boolean code) {
+        return lockedAccounts(context, context.getFilesDir().getAbsolutePath(),
+                at.app, at.signers, at.browser, at.domain, at.scheme, code);
     }
 
     /** username, password of one of those logins; null when the vault is locked or it doesn't fit. */
@@ -83,26 +91,19 @@ final class Autofill {
         return openCode(item, at.app, at.signers, at.browser, at.domain, at.scheme);
     }
 
-    /**
-     * title, username, code of each login for this place with a time-based code, opening the
-     * vault with the device secret; null when it can't.
-     */
-    static String[] codesWithSecret(String home, byte[] secret, Place at) {
-        return codesWithSecret(home, secret, at.app, at.signers, at.browser, at.domain, at.scheme);
+    /** The chosen login's code after opening the vault with the device secret. */
+    static String codeWithSecret(String home, byte[] secret, String item, Place at) {
+        return codeWithSecret(home, secret, item, at.app, at.signers, at.browser, at.domain, at.scheme);
     }
 
-    /** Saves a login from another app: into the open vault, or its drop box while locked. */
-    static int save(String home, Place from, String username, String password) {
+    /**
+     * Saves a login to the open vault, or its drop box while locked. The reply is null on
+     * failure. Otherwise it carries the save status and any link offer made by this save.
+     */
+    static String[] save(String home, Place from, String username, String password) {
         return save(home, from.app, from.signers, from.browser, from.domain, from.scheme,
                 username, password);
     }
-
-    /**
-     * After {@link #save}: number, site, app package, then title, username, website and "1"
-     * when the passwords are the same, for each of the site's logins the app's new login could
-     * share instead; null when not.
-     */
-    static native String[] linkOffer();
 
     /**
      * The person's answer to that offer ({@link LinkActivity}), for the site's login
@@ -127,8 +128,8 @@ final class Autofill {
     private static native String[] openLogins(String app, byte[] signers, boolean browser,
             String domain, String scheme);
 
-    private static native String[] lockedLogins(String app, byte[] signers, boolean browser,
-            String domain, String scheme);
+    private static native String[] lockedAccounts(Context context, String home, String app,
+            byte[] signers, boolean browser, String domain, String scheme, boolean code);
 
     private static native byte[] websiteIcon(String host);
 
@@ -138,7 +139,7 @@ final class Autofill {
     private static native String[] openWithSecret(String home, byte[] secret, String item, String app,
             byte[] signers, boolean browser, String domain, String scheme);
 
-    private static native int save(String home, String app, byte[] signers, boolean browser,
+    private static native String[] save(String home, String app, byte[] signers, boolean browser,
             String domain, String scheme, String username, String password);
 
     private static native boolean checkLinks(String app, byte[] signers, boolean browser,
@@ -150,7 +151,7 @@ final class Autofill {
     private static native String openCode(String item, String app, byte[] signers,
             boolean browser, String domain, String scheme);
 
-    private static native String[] codesWithSecret(String home, byte[] secret, String app,
+    private static native String codeWithSecret(String home, byte[] secret, String item, String app,
             byte[] signers, boolean browser, String domain, String scheme);
 
     /**
@@ -256,14 +257,73 @@ final class Autofill {
         return new InlinePresentation(content.build().getSlice(), spec, false);
     }
 
-    /** The signed app identity shown when Android asks whether to save or rebind a login. */
-    static RemoteViews identity(Context context, String app, String signer) {
-        RemoteViews identity = new RemoteViews(
-                context.getPackageName(), id(context, "layout", "autofill_identity"));
-        identity.setTextViewText(id(context, "id", "first"), app);
-        identity.setTextViewText(id(context, "id", "second"),
-                word(context, "autofill_signer") + "\n" + signer);
-        return identity;
+    /** Android fills the confirmation's account and optional password preview from the form. */
+    static CustomDescription saveDescription(Context context, Place place, String recipient,
+            AutofillId username, List<AutofillId> passwordOrder) {
+        int layout = id(context, "layout", "autofill_save");
+        RemoteViews panel = new RemoteViews(context.getPackageName(), layout);
+        panel.setTextViewText(id(context, "id", "save_destination"),
+                saveDestination(context, place, recipient));
+        CustomDescription.Builder description = new CustomDescription.Builder(panel);
+        if (username != null) {
+            RemoteViews showUser = new RemoteViews(context.getPackageName(), layout);
+            showUser.setViewVisibility(id(context, "id", "save_user"), View.VISIBLE);
+            description.batchUpdate(new RegexValidator(username, SAVE_USERNAME),
+                    new BatchUpdates.Builder().updateTemplate(showUser)
+                            .transformChild(id(context, "id", "save_username"),
+                                    new CharSequenceTransformation.Builder(username, SAVE_USERNAME, "$0").build())
+                            .build());
+        }
+        addPasswordEye(context, layout, description, passwordOrder);
+        return description.build();
+    }
+
+    private static void addPasswordEye(Context context, int layout,
+            CustomDescription.Builder description, List<AutofillId> passwordOrder) {
+        if (passwordOrder.isEmpty() || passwordOrder.size() > MAX_PASSWORD_PREVIEWS) return;
+
+        int mask = id(context, "id", "save_password_value");
+        int clear = id(context, "id", "save_password_clear");
+        int show = id(context, "id", "save_show_password");
+        int hide = id(context, "id", "save_hide_password");
+        RemoteViews enableEye = new RemoteViews(context.getPackageName(), layout);
+        enableEye.setViewVisibility(show, View.VISIBLE);
+        Validator earlier = null;
+        for (AutofillId field : passwordOrder) {
+            Validator filled = new RegexValidator(field, SAVE_PASSWORD);
+            Validator chosen = earlier == null ? filled : Validators.and(filled, Validators.not(earlier));
+            description.batchUpdate(chosen, new BatchUpdates.Builder().updateTemplate(enableEye)
+                    .transformChild(clear,
+                            new CharSequenceTransformation.Builder(field, SAVE_PASSWORD, "$0").build())
+                    .build());
+            earlier = earlier == null ? filled : Validators.or(earlier, filled);
+        }
+
+        // The system dialog keeps this one submitted password in its hidden view until it closes.
+        description.addOnClickAction(show, new VisibilitySetterAction.Builder(clear, View.VISIBLE)
+                .setVisibility(mask, View.GONE)
+                .setVisibility(show, View.GONE)
+                .setVisibility(hide, View.VISIBLE).build());
+        description.addOnClickAction(hide, new VisibilitySetterAction.Builder(clear, View.GONE)
+                .setVisibility(mask, View.VISIBLE)
+                .setVisibility(show, View.VISIBLE)
+                .setVisibility(hide, View.GONE).build());
+    }
+
+    private static String saveDestination(Context context, Place place, String recipient) {
+        String name = place.app.equals(recipient) ? appLabel(context, recipient) : recipient;
+        return context.getString(id(context, "string", "autofill_save_destination"), name);
+    }
+
+    private static String appLabel(Context context, String app) {
+        try {
+            PackageManager packages = context.getPackageManager();
+            String label = packages.getApplicationInfo(app, 0).loadLabel(packages).toString().trim();
+            if (!label.isEmpty()) return label;
+        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            // The package still identifies the recipient when its label cannot be read.
+        }
+        return app;
     }
 
     /** A word from the app's own resources (res/values*), in the phone's language. */

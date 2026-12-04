@@ -65,6 +65,55 @@ impl AndroidSystem {
 }
 
 impl System for AndroidSystem {
+    fn opens_android_apps(&self) -> bool {
+        true
+    }
+
+    fn open_android_app(&self, package: &str, signer: Option<&[u8; 32]>) -> bool {
+        with_activity(|env, activity| {
+            let package = env.new_string(package)?;
+            let signer = match signer {
+                Some(signer) => JObject::from(env.byte_array_from_slice(signer)?),
+                None => JObject::null(),
+            };
+            env.call_method(
+                activity,
+                "openAndroidApp",
+                "(Ljava/lang/String;[B)Z",
+                &[JValue::Object(&package), JValue::Object(&signer)],
+            )?
+            .z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn keep_autofill_accounts(&self, vault_id: &str, labels: &[u8]) {
+        let _ = with_activity(|env, activity| {
+            let id = env.new_string(vault_id)?;
+            let labels = env.byte_array_from_slice(labels)?;
+            env.call_method(
+                activity,
+                "keepAutofillAccounts",
+                "(Ljava/lang/String;[B)V",
+                &[JValue::Object(&id), JValue::Object(&labels)],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn forget_autofill_accounts(&self, vault_id: &str) {
+        let _ = with_activity(|env, activity| {
+            let id = env.new_string(vault_id)?;
+            env.call_method(
+                activity,
+                "forgetAutofillAccounts",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&id)],
+            )?;
+            Ok(())
+        });
+    }
+
     fn installed_app_icon(&self, package: &str, signer: &[u8; 32]) -> Option<Vec<u8>> {
         with_activity(|env, activity| {
             let package = env.new_string(package)?;

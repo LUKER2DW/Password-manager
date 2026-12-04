@@ -93,5 +93,8 @@ fn android_main(app: slint::android::AndroidApp) {
     window.on_leave(shell::leave);
     // A .vault file the app was started to open (a file manager's tap) comes in now.
     shell::view_ready();
+    use std::sync::atomic::Ordering;
+    autofill::CONTROLLER_RUNNING.store(true, Ordering::Release);
     let _ = window.run();
+    autofill::CONTROLLER_RUNNING.store(false, Ordering::Release);
 }

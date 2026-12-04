@@ -3,7 +3,12 @@
     <string name="autofill_label">Vault</string>
     <string name="autofill_unlock">Preencher pelo Vault</string>
     <string name="autofill_choose_account">Escolher conta</string>
-    <string name="autofill_unlock_contact">Desbloquear o Vault para preencher um contato</string>
+    <string name="autofill_saved_password">Senha salva</string>
+    <string name="autofill_save_username">Usuário</string>
+    <string name="autofill_save_password">Senha</string>
+    <string name="autofill_save_destination">Login de %1$s</string>
+    <string name="autofill_show_password">Mostrar senha</string>
+    <string name="autofill_hide_password">Ocultar senha</string>
     <string name="autofill_title">Preencher com o Vault</string>
     <string name="autofill_cancel">Cancelar</string>
     <string name="autofill_nothing">Nenhum login no Vault está salvo para este site ou app.</string>
@@ -11,12 +16,10 @@
     <string name="autofill_open_app">Desbloqueie o Vault, volte e toque no campo de novo.</string>
     <string name="autofill_suggest">Gerar senha</string>
     <string name="autofill_suggest_detail">Senha forte gerada pelo Vault</string>
-    <string name="autofill_signer">Ao salvar, você vincula este login ao app com este certificado de assinatura (SHA-256).</string>
     <string name="autofill_not_saved">O Vault não conseguiu salvar este login. Abra o Vault e tente de novo.</string>
     <string name="autofill_saved_beside">Salvo como um login novo: o que você tem está atrás da trava de itens e fica como está.</string>
     <string name="autofill_no_lock">Defina um bloqueio de tela no celular para preencher com o Vault: cada preenchimento pede ele.</string>
     <string name="autofill_code_detail">Código de uso único</string>
-    <string name="autofill_no_code">Nenhum login no Vault tem um código de uso único para este site ou app.</string>
     <string name="autofill_link_title">Vincular este app ao login de %1$s?</string>
     <string name="autofill_link_same">%2$s indica %1$s como app dele, e o Vault já tem um login de %2$s com este usuário e esta senha. Vinculado, o app usa esse login, a senha e o código de uso único dele; o login salvo agora vai para a lixeira.</string>
     <string name="autofill_link_other">%2$s indica %1$s como app dele, e o Vault já tem um login de %2$s com este usuário, mas com outra senha. Vinculado, esse login fica com a senha salva agora (a antiga fica no histórico dele) e o app passa a usá-lo, com o código de uso único; o login salvo agora vai para a lixeira.</string>

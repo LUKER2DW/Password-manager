@@ -27,7 +27,8 @@ thread_local! {
 /// The picker, for a file with `purpose` (0 a vault file).
 pub(crate) fn pick(purpose: i32) -> Result<(), String> {
     PICKING.with(|p| p.set(purpose));
-    open_document()
+    let limit = i32::try_from(Controller::picked_file_limit(purpose)).map_err(|e| e.to_string())?;
+    open_document(limit)
 }
 
 /// "Save as" for an item's file (`true`) or a copy of the vault (`false`).
@@ -88,9 +89,9 @@ pub(crate) fn with_activity<T>(
 }
 
 /// Shows the picker for a file to open; the file comes back to [`Controller::bring_vault`].
-pub(crate) fn open_document() -> Result<(), String> {
+fn open_document(limit: i32) -> Result<(), String> {
     with_activity(|env, activity| {
-        env.call_method(activity, "openDocument", "()V", &[])
+        env.call_method(activity, "openDocument", "(I)V", &[JValue::Int(limit)])
             .map(|_| ())
     })
 }
@@ -115,21 +116,6 @@ pub(crate) fn create_document(name: &str, data: &[u8]) -> Result<(), String> {
 pub(crate) fn leave() {
     let _ =
         with_activity(|env, activity| env.call_method(activity, "leave", "()V", &[]).map(|_| ()));
-}
-
-/// Deletes a document saved through the picker (a copy that failed its check).
-fn delete_document(uri: &str) -> bool {
-    with_activity(|env, activity| {
-        let uri = env.new_string(uri)?;
-        env.call_method(
-            activity,
-            "deleteDocument",
-            "(Ljava/lang/String;)Z",
-            &[JValue::Object(&uri)],
-        )?
-        .z()
-    })
-    .unwrap_or(false)
 }
 
 /// Runs `f` with the controller on the UI thread.
@@ -209,7 +195,8 @@ pub(crate) fn view_ready() {
 }
 
 /// `VaultActivity.saved`: a copy was saved and read back, or not (or the picker was
-/// cancelled). A copy that doesn't pass the controller's check is deleted.
+/// cancelled). A failed verification is reported to the person. The provider controls
+/// the selected destination, so it is never deleted by a failed verification callback.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_passwordvault_phone_VaultActivity_saved<'local>(
@@ -229,14 +216,11 @@ pub extern "system" fn Java_org_passwordvault_phone_VaultActivity_saved<'local>(
             return; // cancelled
         };
         let read_back = read_back.ok_or_else(|| error.unwrap_or_default());
-        let kept = if SAVING_FILE.with(|s| s.replace(false)) {
-            controller.file_written(read_back)
+        if SAVING_FILE.with(|s| s.replace(false)) {
+            controller.file_written(read_back);
         } else {
             let place = name.unwrap_or_else(|| uri.clone());
-            controller.copy_written(&place, read_back)
-        };
-        if !kept {
-            delete_document(&uri);
+            controller.copy_written(&place, read_back);
         }
     });
 }

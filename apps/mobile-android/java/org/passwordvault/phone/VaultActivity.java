@@ -10,7 +10,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.View;
@@ -64,6 +63,7 @@ public class VaultActivity extends NativeActivity {
     private static final int CONFIRMED = 3;
 
     private byte[] pendingSave;
+    private int openLimit = MAX;
     /** A system prompt (the phone's unlock) is on screen, or waits for the window's focus. */
     private boolean prompting;
     private Runnable waitingPrompt;
@@ -75,8 +75,9 @@ public class VaultActivity extends NativeActivity {
     // ---- files ----
 
     /** The picker, for a file to open. The answer comes to {@link #opened}. */
-    public void openDocument() {
+    public void openDocument(int limit) {
         runOnUiThread(() -> {
+            openLimit = Math.min(Math.max(limit, 0), MAX);
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
@@ -160,7 +161,7 @@ public class VaultActivity extends NativeActivity {
                     throw new Exception("not a file this app opens");
                 }
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    brought(displayName(uri), readAll(in), null);
+                    brought(displayName(uri), readAll(in, MAX), null);
                 }
             } catch (Exception e) {
                 brought(null, null, String.valueOf(e.getMessage()));
@@ -230,15 +231,6 @@ public class VaultActivity extends NativeActivity {
         runOnUiThread(() -> moveTaskToBack(true));
     }
 
-    /** Deletes a document saved here (a copy that failed its check). */
-    public boolean deleteDocument(String uri) {
-        try {
-            return DocumentsContract.deleteDocument(getContentResolver(), Uri.parse(uri));
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
     // ---- the camera ----
 
     /**
@@ -281,6 +273,28 @@ public class VaultActivity extends NativeActivity {
         });
     }
 
+    /** Opens the installed launch activity. It receives no part of the login. */
+    public boolean openAndroidApp(String app, byte[] signer) {
+        try {
+            if (signer != null && !AppIcons.signedBy(this, app, signer)) return false;
+            Intent launch = getPackageManager().getLaunchIntentForPackage(app);
+            if (launch == null || launch.getComponent() == null
+                    || !app.equals(launch.getComponent().getPackageName())) return false;
+            startActivity(launch);
+            return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    public void keepAutofillAccounts(String vaultId, byte[] labels) {
+        AutofillAccounts.save(this, vaultId, labels);
+    }
+
+    public void forgetAutofillAccounts(String vaultId) {
+        AutofillAccounts.forget(this, vaultId);
+    }
+
     private PdfPreview pdf;
 
     /** Whether the person kept the app out of screenshots (Settings), see {@link #setSecure}. */
@@ -317,7 +331,7 @@ public class VaultActivity extends NativeActivity {
     public int pdfOpen(byte[] data) {
         pdfClose();
         try {
-            pdf = new PdfPreview(getCacheDir(), data);
+            pdf = new PdfPreview(data);
             return pdf.pages();
         } catch (Exception | OutOfMemoryError e) {
             pdfClose();
@@ -585,13 +599,14 @@ public class VaultActivity extends NativeActivity {
         super.onActivityResult(request, result, data);
         final Uri uri = (result == RESULT_OK && data != null) ? data.getData() : null;
         if (request == OPEN) {
+            final int limit = openLimit;
             if (uri == null) {
                 opened(null, null, null);
                 return;
             }
             new Thread(() -> {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    opened(displayName(uri), readAll(in), null);
+                    opened(displayName(uri), readAll(in, limit), null);
                 } catch (Exception e) {
                     opened(null, null, String.valueOf(e.getMessage()));
                 }
@@ -600,6 +615,7 @@ public class VaultActivity extends NativeActivity {
             final byte[] bytes = pendingSave;
             pendingSave = null;
             if (uri == null || bytes == null) {
+                if (bytes != null) Arrays.fill(bytes, (byte) 0);
                 saved(null, null, null, null);
                 return;
             }
@@ -610,11 +626,17 @@ public class VaultActivity extends NativeActivity {
                     }
                     byte[] back;
                     try (InputStream in = getContentResolver().openInputStream(uri)) {
-                        back = readAll(in);
+                        back = readAll(in, bytes.length);
                     }
-                    saved(uri.toString(), displayName(uri), back, null);
+                    try {
+                        saved(uri.toString(), displayName(uri), back, null);
+                    } finally {
+                        Arrays.fill(back, (byte) 0);
+                    }
                 } catch (Exception e) {
                     saved(uri.toString(), null, null, String.valueOf(e.getMessage()));
+                } finally {
+                    Arrays.fill(bytes, (byte) 0);
                 }
             }).start();
         }
@@ -632,20 +654,24 @@ public class VaultActivity extends NativeActivity {
         return uri.getLastPathSegment();
     }
 
-    private static byte[] readAll(InputStream in) throws Exception {
+    private static byte[] readAll(InputStream in, int limit) throws Exception {
         if (in == null) {
             throw new Exception("the file can't be opened");
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[64 * 1024];
         int read;
-        while ((read = in.read(buffer)) != -1) {
-            out.write(buffer, 0, read);
-            if (out.size() > MAX) {
-                throw new Exception("the file is too large");
+        try {
+            while ((read = in.read(buffer)) != -1) {
+                if (read > limit - out.size()) {
+                    throw new Exception("the file is too large");
+                }
+                out.write(buffer, 0, read);
             }
+            return out.toByteArray();
+        } finally {
+            Arrays.fill(buffer, (byte) 0);
         }
-        return out.toByteArray();
     }
 
     /** A file was chosen and read ({@code data}), or not ({@code data} null: cancelled, or {@code error}). */

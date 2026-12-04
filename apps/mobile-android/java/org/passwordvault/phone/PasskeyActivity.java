@@ -182,7 +182,8 @@ public class PasskeyActivity extends Activity {
                         }
                         BeginGetPublicKeyCredentialOption passkey =
                                 (BeginGetPublicKeyCredentialOption) option;
-                        String[] offers = Passkeys.hold(home, secret, asker, passkey.getRequestJson());
+                        String[] offers = Passkeys.hold(home, secret, asker, passkey.getRequestJson(),
+                                passkey.getClientDataHash());
                         if (offers != null) {
                             VaultCredentialService.addEntries(this, response, passkey, offers, true);
                         }

@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewStructure.HtmlInfo;
 import android.view.autofill.AutofillId;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -226,25 +227,28 @@ final class Fields {
                 : passwords.subList(1, passwords.size()).toArray(new AutofillId[0]);
     }
 
-    /**
-     * The password to save once the form is sent: the first new one typed (as the app or page
-     * names it, else the second of three or more); else the only one.
-     */
-    String savedPassword() {
+    /** The order in which the save prompt and the save itself pick a filled password field. */
+    ArrayList<AutofillId> savePasswordOrder() {
+        LinkedHashSet<AutofillId> candidates = new LinkedHashSet<>();
         for (int i = 0; i < passwords.size(); i++) {
-            String value = passwordValues.get(i);
-            if (newPassword.get(i) && value != null && !value.isEmpty()) {
-                return value;
-            }
+            if (newPassword.get(i)) candidates.add(passwords.get(i));
         }
         int count = passwords.size();
-        if (count >= 3) {
-            String value = passwordValues.get(count - 2);
-            if (value != null && !value.isEmpty()) {
-                return value;
-            }
+        if (count >= 3) candidates.add(passwords.get(count - 2));
+        if (password != null) candidates.add(password);
+        return new ArrayList<>(candidates);
+    }
+
+    /** The first filled candidate still in this form. Older requests have no stored order. */
+    String savedPassword(List<AutofillId> candidates) {
+        List<AutofillId> order = candidates == null ? savePasswordOrder() : candidates;
+        for (AutofillId candidate : order) {
+            int index = passwords.indexOf(candidate);
+            if (index < 0) continue;
+            String value = passwordValues.get(index);
+            if (value != null && !value.isEmpty()) return value;
         }
-        return passwordValue;
+        return null;
     }
 
     /** The fields found, for an offer that covers them all. */

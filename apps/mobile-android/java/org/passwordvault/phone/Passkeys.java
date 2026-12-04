@@ -107,8 +107,8 @@ final class Passkeys {
      * With the vault locked: opens it with the device secret, keeps the passkeys that answer
      * {@code request} ready for a minute, and returns them as {@link #offers} does.
      */
-    static String[] hold(String home, byte[] secret, Asker asker, String request) {
-        return hold(home, secret, asker.app, asker.signers, asker.origin, request);
+    static String[] hold(String home, byte[] secret, Asker asker, String request, byte[] hash) {
+        return hold(home, secret, asker.app, asker.signers, asker.origin, request, hash);
     }
 
     /** The answer of one of the passkeys {@link #hold} keeps, or null once they are gone. */
@@ -143,6 +143,8 @@ final class Passkeys {
     /** Whether the running app has its vault open. */
     static native boolean vaultOpen();
 
+    static native void clearHeld();
+
     private static native String caller(String app, byte[] signers, String origin);
 
     private static native String[] offers(String app, byte[] signers, String origin,
@@ -155,7 +157,7 @@ final class Passkeys {
             String request, byte[] hash);
 
     private static native String[] hold(String home, byte[] secret, String app, byte[] signers,
-            String origin, String request);
+            String origin, String request, byte[] hash);
 
     private static native String signHeld(String app, byte[] signers, String origin, String item,
             String credential, String request, byte[] hash);

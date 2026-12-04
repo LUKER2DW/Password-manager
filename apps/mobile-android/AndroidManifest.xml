@@ -34,8 +34,7 @@
 
     <!-- No plain http from the Java side (it makes no requests of its own; this holds the
          libraries in it to that too). The app's own connections are made by its Rust library,
-         which Android's setting doesn't reach: it refuses http:// itself, except to this phone
-         or a Tailscale address, whose network encrypts (sync/http.rs).
+         which Android's setting doesn't reach: sync accepts http:// only on loopback.
          No backup and no copy to a new phone (allowBackup covers the first only;
          data_extraction_rules.xml both). No task affinity: another app's activity that names
          this app's package as its affinity can't be slipped into the app's task, over its

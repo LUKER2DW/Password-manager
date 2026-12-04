@@ -12,15 +12,18 @@
 //! (`vault_mobile::asset_links::Cached`).
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JClass, JObject, JString},
+    objects::{JByteArray, JClass, JObject, JString, JValue},
     sys::{jboolean, jbyteArray, jint, jobjectArray, jstring},
 };
 use vault_mobile::{
@@ -43,9 +46,14 @@ pub(crate) fn now() -> i64 {
 
 /// Asks the running app (on its UI thread) and waits for the answer; `None` when the app isn't
 /// running, its vault is locked, or it doesn't answer in time.
+pub(crate) static CONTROLLER_RUNNING: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn ask_app<T: Send + 'static>(
     ask: impl FnOnce(&Controller) -> Option<T> + Send + 'static,
 ) -> Option<T> {
+    if !CONTROLLER_RUNNING.load(Ordering::Acquire) {
+        return None;
+    }
     let (answer, answered) = mpsc::channel();
     slint::invoke_from_event_loop(move || {
         let found = CONTROLLER
@@ -218,25 +226,79 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openLogins<'local>(
 /// The locked vault's labels, scoped to this signed app or verified website.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_passwordvault_phone_Autofill_lockedLogins<'local>(
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_lockedAccounts<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
+    context: JObject<'local>,
+    home: JString<'local>,
     app: JString<'local>,
     signers: JByteArray<'local>,
     browser: jboolean,
     domain: JString<'local>,
     scheme: JString<'local>,
+    code: jboolean,
 ) -> jobjectArray {
     let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
         return ptr::null_mut();
     };
-    let Some(labels) = ask_app(move |c| c.autofill_locked_logins(&to)).map(Zeroizing::new) else {
+    let for_running = to.clone();
+    let labels = match ask_app(move |c| {
+        Some((
+            c.allows_cached_autofill_accounts(),
+            c.autofill_locked_accounts(&for_running, code != 0),
+        ))
+    }) {
+        Some((_, Some(labels))) => Some(labels),
+        Some((true, None)) => string(&mut env, &home).and_then(|home| {
+            cached_accounts(&mut env, &context, &PathBuf::from(home), &to, code != 0)
+        }),
+        None if !CONTROLLER_RUNNING.load(Ordering::Acquire) => {
+            string(&mut env, &home).and_then(|home| {
+                cached_accounts(&mut env, &context, &PathBuf::from(home), &to, code != 0)
+            })
+        }
+        Some((false, None)) | None => None,
+    };
+    let Some(labels) = labels.map(Zeroizing::new) else {
         return ptr::null_mut();
     };
     strings(
         &mut env,
         &labels.iter().map(String::as_str).collect::<Vec<_>>(),
     )
+}
+
+fn cached_accounts(
+    env: &mut JNIEnv,
+    context: &JObject,
+    home: &std::path::Path,
+    to: &Recipient,
+    code: bool,
+) -> Option<Vec<String>> {
+    let revision = autofill::account_label_revision(home, now())?;
+    let id = env.new_string(revision.vault_id()).ok()?;
+    let array = env
+        .call_static_method(
+            "org/passwordvault/phone/AutofillAccounts",
+            "load",
+            "(Landroid/content/Context;Ljava/lang/String;)[B",
+            &[JValue::Object(context), JValue::Object(&id)],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    if array.is_null() {
+        return None;
+    }
+    let array = JByteArray::from(array);
+    let data = bytes(env, &array).map(Zeroizing::new);
+    let _ = env.call_static_method(
+        "java/util/Arrays",
+        "fill",
+        "([BB)V",
+        &[JValue::Object(&array), JValue::Byte(0)],
+    );
+    revision.matching_accounts(&data?, to, code)
 }
 
 /// An already cached icon or the bundled site mark. The service supplies a verified host.
@@ -402,36 +464,33 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openCode<'local>(
     }
 }
 
-/// `Autofill.codesWithSecret`: title, username, current code of each login for the place with
-/// a time-based code, opening the vault with the device secret the fingerprint released.
+/// `Autofill.codeWithSecret`: the chosen login's code after the device releases its secret.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_passwordvault_phone_Autofill_codesWithSecret<'local>(
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_codeWithSecret<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     home: JString<'local>,
     secret: JByteArray<'local>,
+    item: JString<'local>,
     app: JString<'local>,
     signers: JByteArray<'local>,
     browser: jboolean,
     domain: JString<'local>,
     scheme: JString<'local>,
-) -> jobjectArray {
+) -> jstring {
     let home = PathBuf::from(string(&mut env, &home).unwrap_or_default());
+    let item = string(&mut env, &item).unwrap_or_default();
     let Some(secret) = bytes(&mut env, &secret).map(Zeroizing::new) else {
         return ptr::null_mut();
     };
     let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
         return ptr::null_mut();
     };
-    let Some(codes) = autofill::codes_with_secret(&home, &secret, &to, now()) else {
+    let Some(code) = autofill::code_with_secret(&home, &secret, &to, &item, now()) else {
         return ptr::null_mut();
     };
-    let flat: Vec<&str> = codes
-        .iter()
-        .flat_map(|c| [c.title.as_str(), c.username.as_str(), c.code.as_str()])
-        .collect();
-    strings(&mut env, &flat)
+    text(&mut env, &code.code)
 }
 
 /// `Autofill.isCodeField`: whether a text field takes a one-time code
@@ -559,27 +618,49 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_sameSite<'local>(
     jboolean::from(!top.is_empty() && !frame.is_empty() && autofill::same_site(&top, &frame))
 }
 
-/// `Autofill.NOT_SAVED`, `SAVED` and `SAVED_BESIDE`: what `Autofill.save` answers.
-const NOT_SAVED: jint = 0;
-const SAVED: jint = 1;
-const SAVED_BESIDE: jint = 2;
+// The caller must still be waiting when the UI claims the save. Once claimed, only the
+// UI can decide whether to save into the vault or the drop box and report the result.
+fn change_in_app<T, F>(change: F) -> Option<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Controller) -> Option<T> + Send + 'static,
+{
+    let (ready, start) = mpsc::sync_channel(0);
+    let (answer, answered) = mpsc::channel();
+    let (send_change, receive_change) = mpsc::sync_channel::<F>(0);
+    slint::invoke_from_event_loop(move || {
+        if ready.send(()).is_ok()
+            && let Ok(change) = receive_change.recv()
+        {
+            let saved = CONTROLLER
+                .with(|current| current.borrow().upgrade())
+                .and_then(|controller| change(&controller));
+            let _ = answer.send(saved);
+        }
+    })
+    .ok()?;
+    start.recv_timeout(WAIT).ok()?;
+    // Until the UI has accepted the operation, its values belong to this caller and are
+    // dropped on timeout even if the event loop is stalled.
+    send_change.send(change).ok()?;
+    answered.recv().ok().flatten()
+}
 
-/// `Autofill.linkOffer`: after a save, whether the app's new login could share one of its
-/// site's logins instead (the site lists the app, the vault has logins there for the account,
-/// none behind the item lock): its number, the site, the app's package, then four strings per
-/// login (title, username, website, and "1" when the passwords are the same); null when there
-/// is no offer.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_passwordvault_phone_Autofill_linkOffer<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
+fn save_reply(
+    env: &mut JNIEnv,
+    kept: Kept,
+    offer: Option<(u64, autofill::LinkOffer)>,
 ) -> jobjectArray {
-    let Some((number, offer)) = ask_app(|c| c.autofill_link_offer()) else {
-        return ptr::null_mut();
+    let status = if kept == Kept::AddedBeside {
+        "beside"
+    } else {
+        "saved"
+    };
+    let Some((number, offer)) = offer else {
+        return strings(env, &[status]);
     };
     let number = number.to_string();
-    let mut items: Vec<&str> = vec![&number, &offer.site, &offer.package];
+    let mut items: Vec<&str> = vec![status, &number, &offer.site, &offer.package];
     for choice in &offer.choices {
         items.extend([
             choice.title.as_str(),
@@ -588,7 +669,7 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_linkOffer<'local>(
             if choice.same_password { "1" } else { "0" },
         ]);
     }
-    strings(&mut env, &items)
+    strings(env, &items)
 }
 
 /// `Autofill.link`: the person's answer to offer `number` (`LinkActivity`), for the site's
@@ -610,7 +691,12 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_link<'local>(
         return 0;
     };
     let (link, take_password) = (link != 0, take_password != 0);
-    jint::from(ask_app(move |c| c.autofill_link(number, choice, link, take_password)) == Some(true))
+    if !CONTROLLER_RUNNING.load(Ordering::Acquire) {
+        return 0;
+    }
+    jint::from(
+        change_in_app(move |c| c.autofill_link(number, choice, link, take_password)) == Some(true),
+    )
 }
 
 /// `Autofill.save`: "Save to Vault?" from another app: into the open vault, or, while it is
@@ -628,21 +714,29 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_save<'local>(
     scheme: JString<'local>,
     username: JString<'local>,
     password: JString<'local>,
-) -> jint {
+) -> jobjectArray {
     let home = PathBuf::from(string(&mut env, &home).unwrap_or_default());
     let Some(from) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
-        return NOT_SAVED;
+        return ptr::null_mut();
     };
     let username = string(&mut env, &username).unwrap_or_default();
     let password = Zeroizing::new(string(&mut env, &password).unwrap_or_default());
-    let saved_open = {
-        let (from, username, password) = (from.clone(), username.clone(), password.clone());
-        ask_app(move |c| c.autofill_save(&from, &username, &password))
+    let keep_locked = |home: &Path, from: &Recipient, username: &str, password: &str| {
+        autofill::keep_locked(home, from, username, password).then_some((Kept::Added, None))
     };
-    match saved_open {
-        Some(Kept::AddedBeside) => SAVED_BESIDE,
-        Some(Kept::Same | Kept::Replaced | Kept::Added) => SAVED,
-        None if autofill::keep_locked(&home, &from, &username, &password) => SAVED,
-        None => NOT_SAVED,
+    let result = if CONTROLLER_RUNNING.load(Ordering::Acquire) {
+        change_in_app(move |controller| {
+            if !controller.is_unlocked() {
+                return keep_locked(&home, &from, &username, &password);
+            }
+            let kept = controller.autofill_save(&from, &username, &password)?;
+            Some((kept, controller.autofill_link_offer()))
+        })
+    } else {
+        keep_locked(&home, &from, &username, &password)
+    };
+    match result {
+        Some((kept, offer)) => save_reply(&mut env, kept, offer),
+        None => ptr::null_mut(),
     }
 }

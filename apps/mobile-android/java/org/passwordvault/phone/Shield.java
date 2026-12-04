@@ -9,8 +9,8 @@ import android.view.WindowManager;
 
 /**
  * What every window of the app gets, from its first frame (VaultActivity, AutofillActivity,
- * PasskeyActivity): no other app's overlay drawn over it while it shows, and nothing in it for
- * an accessibility service that isn't an accessibility tool.
+ * PasskeyActivity): no other app's overlay drawn over it while it shows.
+ * Nothing in it is exposed to an accessibility service that isn't an accessibility tool.
  *
  * Another app with the "display over other apps" permission could draw a window over the app's
  * that looks like part of it (a false unlock screen, a button laid over the real one) or that

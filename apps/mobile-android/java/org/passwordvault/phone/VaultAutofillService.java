@@ -10,7 +10,6 @@ import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.service.autofill.AutofillService;
-import android.service.autofill.CustomDescription;
 import android.service.autofill.Dataset;
 import android.service.autofill.FillCallback;
 import android.service.autofill.FillContext;
@@ -24,6 +23,7 @@ import android.view.autofill.AutofillId;
 import android.view.autofill.AutofillValue;
 import android.view.inputmethod.InlineSuggestionsRequest;
 import android.widget.Toast;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -38,8 +38,8 @@ import java.util.List;
  * - With the vault open in the app, each login saved for exactly that place is offered by its
  *   username and title; nothing secret leaves until one is chosen and the person confirms with
  *   a fingerprint or the phone's lock ({@link AutofillActivity}).
- * - With the vault locked, named login offers are kept in memory for quick unlock. If they
- *   aren't available, a generic offer lets the person authenticate and choose an account.
+ * - With the vault locked, only matching account labels kept in memory for quick unlock are
+ *   offered. After a restart, open Vault to make its accounts available again.
  * - On a new-password field, "Generate password" fills one made by the app's generator.
  * - On a one-time code's field, each login for that place with a time-based code is offered;
  *   the code is made and filled only once one is chosen and confirmed, never copied.
@@ -54,6 +54,7 @@ import java.util.List;
  * The app never fills itself.
  */
 public class VaultAutofillService extends AutofillService {
+    private static final String SAVE_PASSWORD_ORDER = "org.passwordvault.phone.SAVE_PASSWORD_ORDER";
     static {
         System.loadLibrary("vault_mobile_android");
     }
@@ -120,9 +121,9 @@ public class VaultAutofillService extends AutofillService {
         FillResponse.Builder response = new FillResponse.Builder();
         int shown = emailLogin ? addLogins(response, fields, place, inline, icon) : 0;
         String[] choices = Autofill.personal(place, fields.personalField, null);
-        if (choices == null) {
+        if (choices == null && !emailLogin) {
             Intent intent = asking(place, fields, null).putExtra(AutofillActivity.PERSONAL, fields.personalField);
-            String label = Autofill.word(this, emailLogin ? "autofill_unlock_contact" : "autofill_unlock");
+            String label = Autofill.word(this, "autofill_unlock");
             response.addDataset(confirmedField(fields.focusedField, intent, label,
                     place.shown(recipient), inline, shown++, icon));
         }
@@ -139,36 +140,33 @@ public class VaultAutofillService extends AutofillService {
 
     /** The offers for a one-time code's field: each login for the place that has a code. */
     private FillResponse respondCode(Fields fields, Place place, InlineSuggestionsRequest inline, Icon icon) {
-        FillResponse.Builder response = new FillResponse.Builder();
+        if (!Biometrics.available(this)) return null;
         // id, title, username for each login with a code (no code until one is chosen).
         String[] codes = Autofill.openCodes(place);
+        boolean quick = codes == null;
+        if (quick) codes = Autofill.lockedAccounts(this, place, true);
+        if (codes == null || codes.length == 0) return null;
+        FillResponse.Builder response = new FillResponse.Builder();
         String detail = Autofill.word(this, "autofill_code_detail");
-        if (codes == null) {
-            response.addDataset(lockedCode(fields, place, null,
-                    Autofill.word(this, "autofill_unlock"), detail, inline, 0, icon));
-            return response.build();
-        }
         int shown = 0;
         for (int i = 0; i + 2 < codes.length; i += 3) {
             String user = codes[i + 2];
             String first = user.isEmpty() ? codes[i + 1] : user;
-            response.addDataset(lockedCode(fields, place, codes[i], first,
-                    detail, inline, shown++, icon));
+            response.addDataset(codeOffer(fields, place, codes[i], quick,
+                    first.isEmpty() ? detail : first, first.isEmpty() ? null : detail,
+                    inline, shown++, icon));
         }
         return shown == 0 ? null : response.build();
     }
 
     private int addLogins(FillResponse.Builder response, Fields fields, Place place,
             InlineSuggestionsRequest inline, Icon icon) {
+        if (!Biometrics.available(this)) return 0;
         // id, title, username for each login (no passwords until one is chosen and confirmed).
         String[] logins = Autofill.openLogins(place);
         boolean quick = logins == null;
-        if (quick && Biometrics.available(this)) logins = Autofill.lockedLogins(place);
-        if (quick && (logins == null || logins.length == 0)) {
-            response.addDataset(loginOffer(fields, place, null, true, false,
-                    Autofill.word(this, "autofill_unlock"), null, inline, 0, icon));
-            return 1;
-        }
+        if (quick) logins = Autofill.lockedAccounts(this, place, false);
+        if (logins == null || logins.length == 0) return 0;
         int count = logins.length / 3;
         int direct = Math.min(count, MAX_DIRECT_ACCOUNTS);
         int slots = inline == null ? 0 : inline.getMaxSuggestionCount();
@@ -182,7 +180,8 @@ public class VaultAutofillService extends AutofillService {
             String second = user.isEmpty() || title.isEmpty() || title.equals(user) ? null : title;
             int chip = inlineOverflow && index >= slots - 1 ? -1 : index;
             response.addDataset(loginOffer(fields, place, logins[i], quick, false,
-                    first.isEmpty() ? Autofill.word(this, "autofill_unlock") : first, second, inline, chip, icon));
+                    first.isEmpty() ? Autofill.word(this, "autofill_saved_password") : first,
+                    second, inline, chip, icon));
         }
         if (picker) {
             response.addDataset(loginOffer(fields, place, null, quick, true,
@@ -232,18 +231,17 @@ public class VaultAutofillService extends AutofillService {
             if (optional.length > 0) {
                 save.setOptionalIds(optional);
             }
-            // A legacy package-only facet is rebound only through this explicit save. Show the
-            // complete signer that will be recorded so package text is never the whole identity.
-            if (place.app.equals(recipient)) {
-                save.setCustomDescription(new CustomDescription.Builder(
-                        Autofill.identity(this, recipient, place.currentSigner())).build());
-            }
+            // The prompt names the recipient. The save checks its signing identity again.
+            ArrayList<AutofillId> passwordOrder = fields.savePasswordOrder();
+            save.setCustomDescription(Autofill.saveDescription(this, place, recipient,
+                    fields.username, passwordOrder));
             response.setSaveInfo(save.build());
             // Comes back with the save: it is for this place and this password field.
             Bundle asked = new Bundle();
             place.write(asked);
             asked.putParcelable(AutofillActivity.PASSWORD, fields.password);
             asked.putParcelable(AutofillActivity.USERNAME, fields.username);
+            asked.putParcelableArrayList(SAVE_PASSWORD_ORDER, passwordOrder);
             response.setClientState(asked);
             any = true;
         }
@@ -278,9 +276,10 @@ public class VaultAutofillService extends AutofillService {
     }
 
     /** The code comes after the confirmation. */
-    private Dataset lockedCode(Fields fields, Place place, String item, String first,
+    private Dataset codeOffer(Fields fields, Place place, String item, boolean quick, String first,
             String second, InlineSuggestionsRequest inline, int index, Icon icon) {
-        Intent intent = asking(place, fields, item).putExtra(AutofillActivity.CODE, fields.code);
+        Intent intent = asking(place, fields, item).putExtra(AutofillActivity.CODE, fields.code)
+                .putExtra(AutofillActivity.QUICK, quick);
         return confirmedField(fields.code, intent, first, second, inline, index, icon);
     }
 
@@ -337,46 +336,51 @@ public class VaultAutofillService extends AutofillService {
         AutofillId password = state == null ? null : state.getParcelable(AutofillActivity.PASSWORD);
         Fields fields = password == null ? null : Fields.holding(structure, password,
                 state.getParcelable(AutofillActivity.USERNAME));
-        String typed = fields == null ? null : fields.savedPassword();
+        String typed = fields == null ? null
+                : fields.savedPassword(state.getParcelableArrayList(SAVE_PASSWORD_ORDER));
         if (fields != null && (typed == null || typed.isEmpty() || fields.framedByAnotherSite())) {
             callback.onSuccess();
             return;
         }
         String home = getFilesDir().getAbsolutePath();
         new Thread(() -> {
-            int saved = Autofill.NOT_SAVED;
             Place place = fields == null ? null : Place.of(this, app, fields);
             // Another app, or another page, than the one it was offered in: not saved.
-            if (place != null && place.same(Place.read(this, state))) {
-                String user = fields.usernameValue == null ? "" : fields.usernameValue;
-                saved = Autofill.save(home, place, user, typed);
+            if (place == null || !place.same(Place.read(this, state))) {
+                saveFailed(callback);
+                return;
             }
-            if (saved == Autofill.NOT_SAVED) {
-                callback.onFailure(Autofill.word(this, "autofill_not_saved"));
-                // Android only logs that message: the person is told here.
-                tell("autofill_not_saved");
+            String user = fields.usernameValue == null ? "" : fields.usernameValue;
+            String[] saved = Autofill.save(home, place, user, typed);
+            if (saved == null || saved.length == 0) {
+                saveFailed(callback);
                 return;
             }
             // A new login of an app its site lists, beside the site's own logins for that
             // account: the person is asked whether the app shares one of them instead.
-            String[] offer = saved == Autofill.SAVED ? Autofill.linkOffer() : null;
-            if (offer != null && offer.length >= 7 && (offer.length - 3) % 4 == 0) {
-                Intent asking = new Intent(this, LinkActivity.class)
-                        .putExtra(LinkActivity.NUMBER, offer[0])
-                        .putExtra(LinkActivity.SITE, offer[1])
-                        .putExtra(LinkActivity.APP, offer[2])
+            if (saved.length >= 8 && (saved.length - 4) % 4 == 0) {
+                Intent link = new Intent(this, LinkActivity.class)
+                        .putExtra(LinkActivity.NUMBER, saved[1])
+                        .putExtra(LinkActivity.SITE, saved[2])
+                        .putExtra(LinkActivity.APP, saved[3])
                         .putExtra(LinkActivity.CHOICES,
-                                java.util.Arrays.copyOfRange(offer, 3, offer.length));
-                PendingIntent pending = PendingIntent.getActivity(this, ++requests, asking,
+                                java.util.Arrays.copyOfRange(saved, 4, saved.length));
+                PendingIntent pending = PendingIntent.getActivity(this, ++requests, link,
                         PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 callback.onSuccess(pending.getIntentSender());
                 return;
             }
             callback.onSuccess();
-            if (saved == Autofill.SAVED_BESIDE) {
+            if ("beside".equals(saved[0])) {
                 tell("autofill_saved_beside");
             }
         }).start();
+    }
+
+    private void saveFailed(SaveCallback callback) {
+        callback.onFailure(Autofill.word(this, "autofill_not_saved"));
+        // Android only logs that message: the person is told here.
+        tell("autofill_not_saved");
     }
 
     private void tell(String word) {

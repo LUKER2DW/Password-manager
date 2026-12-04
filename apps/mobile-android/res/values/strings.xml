@@ -5,7 +5,13 @@
     <string name="autofill_label">Vault</string>
     <string name="autofill_unlock">Fill from Vault</string>
     <string name="autofill_choose_account">Choose account</string>
-    <string name="autofill_unlock_contact">Unlock Vault to fill a contact</string>
+    <string name="autofill_saved_password">Saved password</string>
+    <string name="autofill_save_username">Username</string>
+    <string name="autofill_save_password">Password</string>
+    <string name="autofill_save_mask" translatable="false">••••••••••</string>
+    <string name="autofill_save_destination">Login for %1$s</string>
+    <string name="autofill_show_password">Show password</string>
+    <string name="autofill_hide_password">Hide password</string>
     <string name="autofill_title">Fill from Vault</string>
     <string name="autofill_cancel">Cancel</string>
     <string name="autofill_nothing">No login in Vault is saved for this site or app.</string>
@@ -13,12 +19,10 @@
     <string name="autofill_open_app">Unlock Vault, then come back and tap the field again.</string>
     <string name="autofill_suggest">Generate password</string>
     <string name="autofill_suggest_detail">Strong password from Vault</string>
-    <string name="autofill_signer">Saving links this login to the app with this signing certificate (SHA-256).</string>
     <string name="autofill_not_saved">Vault couldn\'t save this login. Open Vault and try again.</string>
     <string name="autofill_saved_beside">Saved as a new login: the one you have is behind the item lock and stays as it is.</string>
     <string name="autofill_no_lock">Set a screen lock on the phone to fill from Vault: every fill asks for it.</string>
     <string name="autofill_code_detail">One-time code</string>
-    <string name="autofill_no_code">No login in Vault has a one-time code for this site or app.</string>
     <string name="autofill_link_title">Link this app to the %1$s login?</string>
     <string name="autofill_link_same">%2$s lists %1$s as its own app, and Vault already has a login for %2$s with this username and password. Linked, the app uses that login, its password and its one-time code; the login saved just now goes to the trash.</string>
     <string name="autofill_link_other">%2$s lists %1$s as its own app, and Vault already has a login for %2$s with this username, but another password. Linked, that login takes the password saved just now (its old one stays in its history) and the app uses it, with its one-time code; the login saved just now goes to the trash.</string>

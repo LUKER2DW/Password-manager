@@ -107,6 +107,7 @@ public class VaultCredentialService extends CredentialProviderService {
     @Override
     public void onClearCredentialStateRequest(ProviderClearCredentialStateRequest request,
             CancellationSignal cancel, OutcomeReceiver<Void, ClearCredentialException> callback) {
+        Passkeys.clearHeld();
         // No sign-in state is kept for a caller.
         callback.onResult(null);
     }

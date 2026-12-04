@@ -76,10 +76,17 @@ public class AutofillActivity extends Activity {
         String shown = place.shown(recipient);
         String title = Autofill.word(this, "autofill_title");
         String cancel = Autofill.word(this, "autofill_cancel");
+        // A suggestion may outlive the process that published it. Use the existing
+        // quick unlock for this request if that open vault is no longer available.
+        boolean quick = intent.getBooleanExtra(QUICK, false) || !Passkeys.vaultOpen();
 
         if (personal != null) {
             if (item == null) {
                 unlockForFill(title, shown, cancel, secret -> choosePersonal(place, fields, secret));
+                return;
+            }
+            if (quick) {
+                unlockForFill(title, shown, cancel, secret -> fillPersonal(place, fields, item, secret));
                 return;
             }
             Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
@@ -89,11 +96,11 @@ public class AutofillActivity extends Activity {
             return;
         }
         if (codeField != null) {
-            fillCode(place, item, title, shown, cancel);
+            fillCode(place, item, quick, title, shown, cancel);
             return;
         }
         boolean pickAccount = intent.getBooleanExtra(PICK_ACCOUNT, false);
-        if (!intent.getBooleanExtra(QUICK, false) && (item != null || pickAccount)) {
+        if (!quick && (item != null || pickAccount)) {
             Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
                 if (ok == null) {
                     refuse(error);
@@ -259,9 +266,13 @@ public class AutofillActivity extends Activity {
         return AutofillValue.forText(value);
     }
 
-    /** A one-time code's field: one login's code, or (the vault locked) the person picks one. */
-    private void fillCode(Place place, String item, String title, String shown, String cancel) {
-        if (item != null) {
+    /** The selected login's one-time code from the open or quick-unlocked vault. */
+    private void fillCode(Place place, String item, boolean quick, String title, String shown, String cancel) {
+        if (item == null) {
+            done(null);
+            return;
+        }
+        if (!quick) {
             Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
                 if (ok == null) {
                     refuse(error);
@@ -278,39 +289,10 @@ public class AutofillActivity extends Activity {
             return;
         }
         unlockForFill(title, shown, cancel, secret -> {
-            // title, username, code for each login with one.
-            String[] found = Autofill.codesWithSecret(getFilesDir().getAbsolutePath(), secret, place);
-            if (found == null) {
-                openApp();
-            } else {
-                chooseCode(found);
-            }
+            String value = Autofill.codeWithSecret(getFilesDir().getAbsolutePath(), secret, item, place);
+            if (value == null) done(null);
+            else code(value);
         });
-    }
-
-    private void chooseCode(String[] found) {
-        int count = found.length / 3;
-        if (count == 0) {
-            Toast.makeText(this, Autofill.word(this, "autofill_no_code"), Toast.LENGTH_LONG).show();
-            done(null);
-            return;
-        }
-        if (count == 1) {
-            code(found[2]);
-            return;
-        }
-        String[] names = new String[count];
-        for (int i = 0; i < count; i++) {
-            String user = found[i * 3 + 1];
-            names[i] = user.isEmpty() ? found[i * 3] : user + " · " + found[i * 3];
-        }
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(Autofill.word(this, "autofill_title"))
-                .setItems(names, (shown, which) -> code(found[which * 3 + 2]))
-                .setOnCancelListener(shown -> done(null))
-                .create();
-        Shield.guard(dialog);
-        dialog.show();
     }
 
     private void code(String code) {

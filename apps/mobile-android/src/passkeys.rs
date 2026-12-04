@@ -11,7 +11,12 @@
 //! UI thread, before anything is offered or made; every other question reads only the answer
 //! kept.
 
-use std::{path::PathBuf, ptr, sync::Mutex};
+use std::{
+    path::PathBuf,
+    ptr,
+    sync::{Condvar, Mutex},
+    time::{Duration, Instant},
+};
 
 use jni::{
     JNIEnv,
@@ -27,7 +32,33 @@ use crate::shell::{bytes, string};
 
 /// The passkeys read with a fingerprint while the vault was locked, until one is used or
 /// [`Held::FOR_SECONDS`] pass.
-static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+struct HeldCache {
+    entries: Vec<(Instant, Asker, Held)>,
+    expiring: bool,
+}
+
+static HELD: Mutex<HeldCache> = Mutex::new(HeldCache {
+    entries: Vec::new(),
+    expiring: false,
+});
+static HELD_CHANGED: Condvar = Condvar::new();
+const MAX_HELD: usize = 16;
+
+fn expire_held() {
+    let Ok(mut kept) = HELD.lock() else { return };
+    loop {
+        let now = Instant::now();
+        kept.entries.retain(|(until, _, _)| *until > now);
+        let Some(until) = kept.entries.iter().map(|(until, _, _)| *until).min() else {
+            kept.expiring = false;
+            return;
+        };
+        match HELD_CHANGED.wait_timeout(kept, until.saturating_duration_since(now)) {
+            Ok((lock, _)) => kept = lock,
+            Err(_) => return,
+        }
+    }
+}
 
 /// What the Java side's parts say of who asks.
 fn asker(env: &mut JNIEnv, app: &JString, signers: &JByteArray, origin: &JString) -> Asker {
@@ -55,16 +86,20 @@ fn caller(
     request: &str,
 ) -> Option<Caller> {
     let asker = asker(env, app, signers, origin);
+    resolved_caller(&asker, request)
+}
+
+fn resolved_caller(asker: &Asker, request: &str) -> Option<Caller> {
     match asset_links::folder() {
         Some(folder) => Caller::of_request(
-            &asker,
+            asker,
             request,
             &Cached {
                 folder: &folder,
                 now: now(),
             },
         ),
-        None => Caller::of_request(&asker, request, &NoLinks),
+        None => Caller::of_request(asker, request, &NoLinks),
     }
 }
 
@@ -266,27 +301,51 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_hold<'local>(
     signers: JByteArray<'local>,
     origin: JString<'local>,
     request: JString<'local>,
+    hash: JByteArray<'local>,
 ) -> jobjectArray {
     let home = PathBuf::from(string(&mut env, &home).unwrap_or_default());
     let Some(secret) = bytes(&mut env, &secret).map(Zeroizing::new) else {
         return ptr::null_mut();
     };
     let request = string(&mut env, &request).unwrap_or_default();
-    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
+    let from = asker(&mut env, &app, &signers, &origin);
+    let Some(to) = resolved_caller(&from, &request) else {
         return ptr::null_mut();
     };
     let now = now();
-    let Some((held, offers)) = Held::open(&home, &secret, &to, &request, now) else {
+    let hash = sent_hash(&mut env, &hash);
+    let Some((held, offers)) = Held::open(&home, &secret, &to, &request, hash.as_deref(), now)
+    else {
         return ptr::null_mut();
     };
-    if let Ok(mut kept) = HELD.lock() {
-        kept.retain(|h| h.fresh(now));
-        kept.push(held);
+    let until = Instant::now() + Duration::from_secs(Held::FOR_SECONDS as u64);
+    let Ok(mut kept) = HELD.lock() else {
+        return ptr::null_mut();
+    };
+    // Arrange expiry before making an entry available. This also wipes the keys when a
+    // chooser is abandoned and the provider receives no more callbacks.
+    if !kept.expiring {
+        if std::thread::Builder::new()
+            .name("passkey-expiry".into())
+            .spawn(expire_held)
+            .is_err()
+        {
+            return ptr::null_mut();
+        }
+        kept.expiring = true;
     }
+    kept.entries
+        .retain(|(expires, _, h)| *expires > Instant::now() && h.fresh(now));
+    if kept.entries.len() == MAX_HELD {
+        kept.entries.remove(0);
+    }
+    kept.entries.push((until, from, held));
+    HELD_CHANGED.notify_one();
+    drop(kept);
     offered(&mut env, &offers)
 }
 
-/// `Passkeys.signHeld`: one of the passkeys `hold` keeps answers; they all go once one has.
+/// `Passkeys.signHeld`: one matching request answers and is consumed.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_passwordvault_phone_Passkeys_signHeld<'local>(
@@ -301,7 +360,8 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_signHeld<'local>(
     hash: JByteArray<'local>,
 ) -> jstring {
     let request = string(&mut env, &request).unwrap_or_default();
-    let Some(to) = caller(&mut env, &app, &signers, &origin, &request) else {
+    let from = asker(&mut env, &app, &signers, &origin);
+    let Some(to) = resolved_caller(&from, &request) else {
         return ptr::null_mut();
     };
     let item = string(&mut env, &item).unwrap_or_default();
@@ -309,19 +369,40 @@ pub extern "system" fn Java_org_passwordvault_phone_Passkeys_signHeld<'local>(
     let hash = sent_hash(&mut env, &hash);
     let now = now();
     let answer = HELD.lock().ok().and_then(|mut kept| {
-        let answer = kept.iter().find_map(|held| {
-            held.assertion(&to, &item, &credential, &request, hash.as_deref(), now)
-        });
-        if answer.is_some() {
-            kept.clear();
-        } else {
-            kept.retain(|h| h.fresh(now));
-        }
-        answer
+        let at = Instant::now();
+        kept.entries
+            .retain(|(until, _, h)| *until > at && h.fresh(now));
+        let (index, answer) =
+            kept.entries
+                .iter()
+                .enumerate()
+                .find_map(|(index, (_, approved, held))| {
+                    if *approved != from {
+                        return None;
+                    }
+                    held.assertion(&to, &item, &credential, &request, hash.as_deref(), now)
+                        .map(|answer| (index, answer))
+                })?;
+        kept.entries.remove(index);
+        HELD_CHANGED.notify_one();
+        Some(answer)
     });
     match answer {
         Some(answer) => text(&mut env, &answer),
         None => ptr::null_mut(),
+    }
+}
+
+/// Android asked providers to clear the credential state for the completed session.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Passkeys_clearHeld(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) {
+    if let Ok(mut kept) = HELD.lock() {
+        kept.entries.clear();
+        HELD_CHANGED.notify_one();
     }
 }
 

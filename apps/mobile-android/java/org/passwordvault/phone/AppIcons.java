@@ -15,21 +15,38 @@ final class AppIcons {
 
     private AppIcons() {}
 
+    static boolean signedBy(Context context, String name, byte[] signer) {
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(
+                    name, PackageManager.GET_SIGNING_CERTIFICATES);
+            return matchesSigner(info, signer);
+        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private static boolean matchesSigner(PackageInfo info, byte[] signer) {
+        if (signer == null || signer.length != 32) return false;
+        byte[] installed = Place.signersOf(info);
+        for (int at = 0; at < installed.length; at += signer.length) {
+            if (Arrays.equals(signer, Arrays.copyOfRange(installed, at, at + signer.length))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static Bitmap load(Context context, String name, byte[] signer) {
-        if (signer == null || signer.length != 32) return null;
         try {
             PackageManager packages = context.getPackageManager();
             PackageInfo info = packages.getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES);
-            if (info.applicationInfo == null || info.applicationInfo.icon == 0) return null;
-            byte[] installed = Place.signersOf(info);
-            for (int at = 0; at < installed.length; at += signer.length) {
-                if (!Arrays.equals(signer, Arrays.copyOfRange(installed, at, at + signer.length))) continue;
-                Drawable icon = packages.getApplicationIcon(info.applicationInfo);
-                Bitmap pixels = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
-                icon.setBounds(0, 0, SIZE, SIZE);
-                icon.draw(new Canvas(pixels));
-                return pixels;
-            }
+            if (info.applicationInfo == null || info.applicationInfo.icon == 0
+                    || !matchesSigner(info, signer)) return null;
+            Drawable icon = packages.getApplicationIcon(info.applicationInfo);
+            Bitmap pixels = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+            icon.setBounds(0, 0, SIZE, SIZE);
+            icon.draw(new Canvas(pixels));
+            return pixels;
         } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
             // Removed, invisible to the package manager, or Android couldn't draw the icon.
         }

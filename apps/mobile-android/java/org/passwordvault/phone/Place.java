@@ -27,7 +27,6 @@ final class Place {
     private static final String DOMAIN = "org.passwordvault.phone.DOMAIN";
     private static final String SCHEME = "org.passwordvault.phone.SCHEME";
     private static final String SIGNERS = "org.passwordvault.phone.SIGNERS";
-    private static final char[] HEX = "0123456789ABCDEF".toCharArray();
 
     /** The app's package. */
     final String app;
@@ -93,22 +92,6 @@ final class Place {
     String shown(String recipient) {
         return domain == null || domain.isEmpty() || domain.equalsIgnoreCase(recipient)
                 ? recipient : recipient + " · " + domain;
-    }
-
-    /** The current signer's complete SHA-256 fingerprint, for an explicit app save prompt. */
-    String currentSigner() {
-        if (signers.length < 32) {
-            return "";
-        }
-        StringBuilder shown = new StringBuilder(95);
-        for (int i = 0; i < 32; i++) {
-            if (i > 0) {
-                shown.append(':');
-            }
-            int value = signers[i] & 0xff;
-            shown.append(HEX[value >>> 4]).append(HEX[value & 0x0f]);
-        }
-        return shown.toString();
     }
 
     private static byte[] signersOf(PackageManager packages, String app) {

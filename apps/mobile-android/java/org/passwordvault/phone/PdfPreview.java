@@ -12,17 +12,14 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.Arrays;
 
 /**
  * A PDF attached to an item, while its preview is drawn by Android's own renderer, which reads
- * it from a file descriptor. From Android 11 that is memory with no name (memfd): the decrypted
- * PDF touches no storage. Before that it is a file in the app's private cache, its name deleted
- * as soon as it is open. Either way it is overwritten when the preview closes, whatever failed
- * on the way.
+ * it from an anonymous memory descriptor. If that descriptor is unavailable, the preview
+ * fails. The copy is overwritten when the preview closes.
  *
  * How large and how many the pages are is decided in Rust (vault_mobile::system::PageBudget) and
  * held to here again, before a bitmap is made.
@@ -43,8 +40,8 @@ final class PdfPreview implements Closeable {
     private long drawnBytes;
 
     /** Opens {@code data}, which is wiped. What it needed is closed again when it can't. */
-    PdfPreview(File cache, byte[] data) throws IOException {
-        copy = copyOf(cache, data);
+    PdfPreview(byte[] data) throws IOException {
+        copy = copyOf(data);
         PdfRenderer opened = null;
         try {
             opened = new PdfRenderer(copy.reader);
@@ -132,14 +129,11 @@ final class PdfPreview implements Closeable {
 
     // ---- the decrypted bytes ----
 
-    private static Copy copyOf(File cache, byte[] data) throws IOException {
+    private static Copy copyOf(byte[] data) throws IOException {
         Copy copy = null;
         boolean written = false;
         try {
             copy = inMemory();
-            if (copy == null) {
-                copy = inFile(cache);
-            }
             ByteBuffer bytes = ByteBuffer.wrap(data);
             while (bytes.hasRemaining()) {
                 copy.channel.write(bytes);
@@ -154,8 +148,8 @@ final class PdfPreview implements Closeable {
         }
     }
 
-    /** Memory only this process can reach; null where the kernel has none (an old one). */
-    private static Copy inMemory() {
+    /** Memory only this process can reach. */
+    private static Copy inMemory() throws IOException {
         FileDescriptor memory = null;
         try {
             memory = Os.memfd_create(PREFIX, OsConstants.MFD_CLOEXEC);
@@ -165,27 +159,9 @@ final class PdfPreview implements Closeable {
             memory = null;
             return copy;
         } catch (Exception e) {
-            return null;
+            throw new IOException("could not create private memory for the PDF preview", e);
         } finally {
             closeQuietly(memory);
-        }
-    }
-
-    private static Copy inFile(File cache) throws IOException {
-        File path = File.createTempFile(PREFIX, SUFFIX, cache);
-        RandomAccessFile file = null;
-        try {
-            file = new RandomAccessFile(path, "rw");
-            Copy copy = new Copy(ParcelFileDescriptor.dup(file.getFD()), file.getChannel(), file);
-            file = null;
-            return copy;
-        } finally {
-            if (file != null) {
-                file.close();
-            }
-            // The bytes stay reachable only through the descriptors: stopped in the middle, the
-            // app leaves no file behind.
-            path.delete();
         }
     }
 
