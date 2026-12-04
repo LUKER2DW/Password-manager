@@ -977,6 +977,9 @@ export component AppWindow inherits Window {
     in property <int> health-score;
     // Logins with nothing to fix.
     in property <int> health-fine;
+    in property <bool> health-ready;
+    in property <string> leaks-date;
+    in property <int> leaks-cached;
     in property <bool> leaks-checked;
     in property <bool> leaks-checking;
     // The leak check under way: passwords checked of how many.
@@ -2533,6 +2536,9 @@ export component AppWindow inherits Window {
                 score: root.health-score;
                 fine: root.health-fine;
                 leaks-checked: root.leaks-checked;
+                local-ready: root.health-ready;
+                leaks-date: root.leaks-date;
+                leaks-cached: root.leaks-cached;
                 checking: root.leaks-checking;
                 checking-done: root.leaks-done;
                 checking-total: root.leaks-total;

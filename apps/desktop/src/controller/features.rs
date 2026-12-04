@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use vault_core::{
     GuardCheck, ItemData, ItemId, ItemKind, KdfMethod, KdfStrength, PasswordKdf, Unlock, Vault,
     VaultSettings,
@@ -568,6 +568,7 @@ impl Controller {
         app.set_panel(Panel::Health);
         self.set_error(error::NONE, "");
         self.refresh_health();
+        self.watch_leaks();
     }
 
     /// An edit invalidates any in-flight answer. The UI sees only the score and advice.
@@ -652,19 +653,32 @@ impl Controller {
     }
 
     /// Recomputes the report (strength of every login, reuse, age, expired cards).
-    /// Audits every password again. Reading the vault is quick and happens here; estimating
-    /// the strength of every password is not, so it runs off the UI thread and the page (and
-    /// the count in the index) updates when it is done.
+    /// Reuse the session’s report until the vault revision, item-lock state or day changes.
+    /// Strength estimates run off the UI thread while the previous results are visible.
     pub(super) fn refresh_health(&self) {
         let (input, runner, generation) = {
             let mut state = self.state.borrow_mut();
             let Some(session) = state.session.as_ref() else {
                 return;
             };
-            let input = health::collect(&session.vault, view::now_unix(), view::now_month_year());
+            let now = view::now_unix();
+            let key = (
+                session.vault.revision(),
+                session.vault.secrets_open(),
+                now.div_euclid(86400),
+            );
+            if state.health_key == Some(key) {
+                drop(state);
+                self.show_health();
+                return;
+            }
+            let input = health::collect(&session.vault, now, view::now_month_year());
+            state.health_key = input.is_ok().then_some(key);
             state.health_generation += 1;
             (input, state.runner, state.health_generation)
         };
+        self.show_cached_leaks();
+        self.show_health();
         let input = match input {
             Ok(input) => input,
             Err(err) => {
@@ -712,14 +726,12 @@ impl Controller {
         let mut entries: Vec<HealthEntry> = Vec::new();
         let (logins, healthy) = {
             let state = self.state.borrow();
-            let Some(report) = state.health.as_ref() else {
-                return;
-            };
-            for login in &report.logins {
-                if let Some(&count) = state.leaks.get(&login.id)
-                    && count > 0
-                {
-                    entries.push((0, login.id, format_count(count), 0, (-1, 0)));
+            let empty = health::HealthReport::default();
+            app.set_health_ready(state.health.is_some());
+            let report = state.health.as_ref().unwrap_or(&empty);
+            for (&id, &count) in &state.leaks {
+                if count > 0 {
+                    entries.push((0, id, format_count(count), 0, (-1, 0)));
                 }
             }
             for login in report.weak() {
@@ -769,16 +781,13 @@ impl Controller {
                 .filter(|(group, id, ..)| *group < 4 && !ignored.contains(&(*id, *group)))
                 .map(|(_, id, ..)| *id)
                 .collect();
-            let logins = report.logins.len();
-            (
-                logins,
-                logins
-                    - report
-                        .logins
-                        .iter()
-                        .filter(|h| troubled.contains(&h.id))
-                        .count(),
-            )
+            let logins: std::collections::HashSet<_> = report
+                .logins
+                .iter()
+                .map(|h| h.id)
+                .chain(state.leaks.keys().copied())
+                .collect();
+            (logins.len(), logins.difference(&troubled).count())
         };
         let mut counts = [0i32; 9];
         let mut ignored_count = 0;
@@ -1084,53 +1093,6 @@ impl Controller {
         }
     }
 
-    /// Asks the breach service about every login's password (k-anonymous; see health.rs).
-    pub(super) fn check_leaks(&self) {
-        let queries: Vec<(ItemId, BreachQuery)> = {
-            let state = self.state.borrow();
-            let Some(session) = state.session.as_ref() else {
-                return;
-            };
-            session
-                .vault
-                .item_ids()
-                .filter_map(|id| {
-                    let item = session.vault.get_item(&id).ok()?;
-                    (item.kind == ItemKind::Login
-                        && item.is_active()
-                        && !item.password.is_empty()
-                        && (state.secrets_open || !session.vault.guards(&item)))
-                    .then(|| (id, BreachQuery::new(&item.password)))
-                })
-                .collect()
-        };
-        if queries.is_empty() {
-            // Nothing to ask about, but logins behind the item lock may be why.
-            let locked = self.locked_logins();
-            if locked > 0 {
-                self.notify_long(notice::LEAKS_SKIPPED_LOCKED, &locked.to_string());
-            }
-            return;
-        }
-        if self.state.borrow().runner == Runner::Inline {
-            return; // no network in tests: they call finish_leak_check_with_skips directly
-        }
-        let app = self.app();
-        app.set_leaks_checking(true);
-        app.set_leaks_done(0);
-        app.set_leaks_total(i32::try_from(queries.len()).unwrap_or(i32::MAX));
-        let skipped = self.locked_logins();
-        // "Checking 25/200…": each answer counted on the UI thread as it comes.
-        let window = app.as_weak();
-        self.run_job(move || JobResult::LeaksChecked {
-            skipped,
-            result: vault_platform::leak_check::lookup_with_progress(&queries, |done, _| {
-                let done = i32::try_from(done).unwrap_or(i32::MAX);
-                let _ = window.upgrade_in_event_loop(move |app| app.set_leaks_done(done));
-            }),
-        });
-    }
-
     /// Logins whose password the item lock keeps closed right now.
     pub(super) fn locked_logins(&self) -> usize {
         let state = self.state.borrow();
@@ -1149,39 +1111,6 @@ impl Controller {
                 })
             })
             .count()
-    }
-
-    pub(super) fn finish_leak_check_with_skips(
-        &self,
-        result: Result<Vec<(ItemId, u64)>, String>,
-        skipped: usize,
-    ) {
-        let app = self.app();
-        app.set_leaks_checking(false);
-        app.set_leaks_total(0);
-        match result {
-            Ok(counts) => {
-                let found = counts.iter().filter(|(_, c)| *c > 0).count();
-                {
-                    let mut state = self.state.borrow_mut();
-                    state.leaks = counts.into_iter().collect();
-                }
-                app.set_leaks_checked(true);
-                self.refresh_health();
-                // Locked logins keep their passwords out of reach, so they weren't asked
-                // about: never an all-clear that leaves them out without saying so.
-                match (found, skipped) {
-                    (_, 0) => self.notify(notice::LEAKS_CHECKED, &found.to_string()),
-                    (0, locked) => {
-                        self.notify_long(notice::LEAKS_SKIPPED_LOCKED, &locked.to_string())
-                    }
-                    (found, _) => {
-                        self.notify_long(notice::LEAKS_FOUND_SOME_LOCKED, &found.to_string())
-                    }
-                }
-            }
-            Err(detail) => self.set_error(error::LEAK_CHECK, &detail),
-        }
     }
 
     // -----------------------------------------------------------------------------------------

@@ -9448,3 +9448,17 @@ msgstr "Um novo login com o mesmo usuário para o mesmo site (ou o mesmo nome) d
 msgctxt "WhatsNew"
 msgid "The sync button in the title bar turns while the vault syncs."
 msgstr "O botão de sincronizar na barra de título gira enquanto o cofre sincroniza."
+
+msgctxt "HealthPage"
+msgid "{n} saved result"
+msgid_plural "{n} saved results"
+msgstr[0] "{n} resultado salvo"
+msgstr[1] "{n} resultados salvos"
+
+msgctxt "HealthPage"
+msgid "Updated {}"
+msgstr "Atualizado em {}"
+
+msgctxt "HealthPage"
+msgid "Checking password strength and reuse…"
+msgstr "Verificando a força e a reutilização das senhas…"

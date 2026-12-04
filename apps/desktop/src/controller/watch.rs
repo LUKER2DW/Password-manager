@@ -4,25 +4,19 @@
 //! kept sealed per vault on this computer (`leak-watch-<vault id>.bin`, a vault subkey), Password
 //! health shows it, and a password that turns up in more breaches than before is told at once.
 
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
+use slint::ComponentHandle;
 use slint::TimerMode;
-use vault_core::{ItemId, ItemKind, health::BreachQuery};
-use vault_platform::{leak_check::LegacyWatch as Watch, paths};
+use vault_platform::{
+    leak_check::{Answers, Watch},
+    paths,
+};
 
-use super::{Controller, notice, syncing::off_thread, view};
+use super::{Controller, error, notice, syncing::off_thread, view};
 
 /// While the vault is open, how often the app looks whether a day has passed.
 const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
-
-/// The leak watch's check of every login: [`batch_default`], or a test's stand-in.
-pub(super) type Batch = fn(&[(usize, BreachQuery)]) -> Result<Vec<(usize, u64)>, String>;
-
-/// The leak watch's check of every login as the app makes it (the tests put a stand-in in its
-/// place).
-pub(super) fn batch_default(queries: &[(usize, BreachQuery)]) -> Result<Vec<(usize, u64)>, String> {
-    vault_platform::leak_check::lookup(queries)
-}
 
 fn watch_path(vault_id: &str) -> Option<PathBuf> {
     Some(
@@ -44,13 +38,6 @@ pub(super) fn reseal(vault: &vault_core::Vault, former: &vault_core::FormerKey) 
     }
 }
 
-/// What a check hands back.
-struct Checked {
-    vault_id: String,
-    keys: Vec<(String, ItemId)>,
-    found: Result<Vec<(usize, u64)>, String>,
-}
-
 impl Controller {
     /// At unlock: the watch looks now and then every hour while the vault is open.
     pub(super) fn start_leak_watch(&self) {
@@ -65,122 +52,146 @@ impl Controller {
         self.watch_leaks();
     }
 
-    /// The counts the last check found go to Password health; when a day has passed, all
-    /// logins are checked again (off the UI thread).
+    pub(super) fn restore_leaks(&self) {
+        let mut state = self.state.borrow_mut();
+        state.leak_cache = state
+            .session
+            .as_ref()
+            .and_then(|s| Some(Watch::load(&s.vault, &watch_path(&s.vault.id_hex())?)))
+            .unwrap_or_default();
+        drop(state);
+        self.show_cached_leaks();
+    }
+
+    pub(super) fn show_cached_leaks(&self) {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        let Some(session) = state.session.as_ref() else {
+            return;
+        };
+        state.leak_cache.retain_current(&session.vault);
+        state.leaks = state.leak_cache.counts().collect();
+        let app = self.app();
+        app.set_leaks_checked(!state.leaks.is_empty());
+        app.set_leaks_cached(state.leaks.len() as i32);
+        app.set_leaks_date(
+            state
+                .leak_cache
+                .last_update()
+                .map(|at| view::date_time(at, vault_platform::locale::utc_offset_minutes()))
+                .unwrap_or_default()
+                .into(),
+        );
+    }
+
     pub(super) fn watch_leaks(&self) {
-        if !self.state.borrow().settings.leak_watch {
+        if self.state.borrow().settings.leak_watch {
+            self.scan_leaks(false);
+        }
+    }
+
+    pub(super) fn check_leaks(&self) {
+        self.scan_leaks(true);
+    }
+
+    fn scan_leaks(&self, manual: bool) {
+        let app = self.app();
+        if app.get_leaks_checking() {
             return;
         }
-        let (vault_id, watch, queries) = {
+        let (scan, runner, batch) = {
             let state = self.state.borrow();
             let Some(session) = state.session.as_ref() else {
                 return;
             };
-            let vault = &session.vault;
-            let vault_id = vault.id_hex();
-            let watch = watch_path(&vault_id)
-                .and_then(|path| std::fs::read(path).ok())
-                .map(|sealed| Watch::open(vault, &sealed))
-                .unwrap_or_default();
-            let queries: Vec<(ItemId, BreachQuery)> = vault
-                .item_ids()
-                .filter_map(|id| {
-                    let item = vault.get_item(&id).ok()?;
-                    (item.kind == ItemKind::Login && item.is_active() && !item.password.is_empty())
-                        .then(|| (id, BreachQuery::new(&item.password)))
-                })
-                .collect();
-            (vault_id, watch, queries)
+            (
+                state
+                    .leak_cache
+                    .scan(&session.vault, state.secrets_open, manual, view::now_unix()),
+                state.runner,
+                state.leak_batch,
+            )
         };
-        self.show_watch(&watch);
-        if !watch.due(view::now_unix()) || queries.is_empty() {
+        if scan.is_empty() {
+            if manual && scan.skipped > 0 {
+                self.notify_long(notice::LEAKS_SKIPPED_LOCKED, &scan.skipped.to_string());
+            }
             return;
         }
-        let keys: Vec<(String, ItemId)> = queries
-            .iter()
-            .map(|(id, query)| (Watch::key(&id.to_hex(), query), *id))
-            .collect();
-        let indexed: Vec<(usize, BreachQuery)> = queries
-            .into_iter()
-            .enumerate()
-            .map(|(i, (_, query))| (i, query))
-            .collect();
-        let (runner, lookup) = {
-            let state = self.state.borrow();
-            (state.runner, state.leak_batch)
-        };
+        if runner == super::Runner::Inline && batch.is_none() {
+            return;
+        }
+        app.set_leaks_checking(true);
+        app.set_leaks_done(0);
+        app.set_leaks_total(scan.len() as i32);
+        let window = (runner != super::Runner::Inline).then(|| app.as_weak());
+        let ticket = self.job_ticket();
+        let epoch = ticket.epoch;
         off_thread(
             runner,
-            move || Checked {
-                vault_id,
-                keys,
-                found: lookup(&indexed),
+            move || {
+                scan.run(batch, |done| {
+                    if let Some(window) = &window {
+                        let _ = window.upgrade_in_event_loop(move |app| {
+                            if super::CURRENT
+                                .with(|c| c.borrow().upgrade())
+                                .is_some_and(|c| c.state.borrow().session_epoch == epoch)
+                            {
+                                app.set_leaks_done(done as i32);
+                            }
+                        });
+                    }
+                })
             },
-            |controller, checked| controller.leaks_watched(checked),
+            move |c, answers| {
+                if c.is_current_job(&ticket) {
+                    c.leaks_finished(answers, manual);
+                }
+            },
         );
     }
 
-    /// Password health shows what the watch found (every login it checked).
-    fn show_watch(&self, watch: &Watch) {
-        if watch.checked_at == 0 {
-            return;
-        }
-        let counts: HashMap<ItemId, u64> = watch
-            .counts
-            .iter()
-            .filter_map(|(key, count)| Some((ItemId::from_hex(key.split(':').next()?)?, *count)))
-            .collect();
-        self.state.borrow_mut().leaks = counts;
-        self.app().set_leaks_checked(true);
-        self.refresh_health();
-    }
-
-    fn leaks_watched(&self, checked: Checked) {
-        let Ok(found) = checked.found else {
-            return; // no network now: the next hour's look tries again
-        };
-        let mut watch = {
-            let state = self.state.borrow();
-            let Some(session) = state
-                .session
-                .as_ref()
-                .filter(|s| s.vault.id_hex() == checked.vault_id)
-            else {
+    fn leaks_finished(&self, answers: Answers, manual: bool) {
+        let app = self.app();
+        app.set_leaks_checking(false);
+        app.set_leaks_total(0);
+        let (newly, saved) = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let Some(session) = state.session.as_ref() else {
                 return;
             };
-            watch_path(&checked.vault_id)
-                .and_then(|path| std::fs::read(path).ok())
-                .map(|sealed| Watch::open(&session.vault, &sealed))
-                .unwrap_or_default()
+            let vault = &session.vault;
+            let newly = state.leak_cache.record(vault, &answers, view::now_unix());
+            let saved = watch_path(&vault.id_hex())
+                .is_some_and(|p| state.leak_cache.save(vault, &p).is_ok());
+            (newly, saved)
         };
-        let counts: Vec<(String, u64)> = found
-            .iter()
-            .filter_map(|(i, count)| Some((checked.keys.get(*i)?.0.clone(), *count)))
-            .collect();
-        let newly = watch.record(&counts, view::now_unix());
-        let sealed = {
-            let state = self.state.borrow();
-            state
-                .session
-                .as_ref()
-                .and_then(|session| watch.seal(&session.vault))
-        };
-        if let (Some(sealed), Some(path)) = (sealed, watch_path(&checked.vault_id)) {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
+        self.show_cached_leaks();
+        self.show_health();
+        if !saved {
+            self.set_error(error::LEAK_CHECK, "");
+        } else if let Some(detail) = answers.error {
+            if manual {
+                self.set_error(error::LEAK_CHECK, &detail);
             }
-            let _ = vault_core::storage::write_atomic(&path, &sealed);
-        }
-        self.show_watch(&watch);
-        if !newly.is_empty() {
-            self.notify_long(notice::LEAKS_NEW, &newly.len().to_string());
-            self.tell_windows_of_leaks(newly.len());
+        } else if manual {
+            let found = answers.positive();
+            match (found, answers.skipped) {
+                (_, 0) => self.notify(notice::LEAKS_CHECKED, &found.to_string()),
+                (0, skipped) => {
+                    self.notify_long(notice::LEAKS_SKIPPED_LOCKED, &skipped.to_string())
+                }
+                _ => self.notify_long(notice::LEAKS_FOUND_SOME_LOCKED, &found.to_string()),
+            }
+        } else if newly > 0 {
+            self.notify_long(notice::LEAKS_NEW, &newly.to_string());
+            self.tell_windows_of_leaks(newly);
         }
     }
 
-    /// The tests' stand-in for the breach service.
     #[cfg(test)]
-    pub(crate) fn set_leak_batch(&self, lookup: Batch) {
-        self.state.borrow_mut().leak_batch = lookup;
+    pub(crate) fn set_leak_batch(&self, lookup: vault_platform::leak_check::Batch) {
+        self.state.borrow_mut().leak_batch = Some(lookup);
     }
 }

@@ -7884,6 +7884,9 @@ export component HealthPage inherits Rectangle {
     // Logins with nothing to fix.
     in property <int> fine;
     in property <int> score;
+    in property <bool> local-ready;
+    in property <string> leaks-date;
+    in property <int> leaks-cached;
     in property <bool> leaks-checked;
     in property <bool> checking;
     in property <int> checking-done;
@@ -7970,7 +7973,7 @@ export component HealthPage inherits Rectangle {
                             Text {
                                 horizontal-stretch: 1;
                                 text: root.leaks-checked
-                                    ? @tr("Compared with 900+ million leaked passwords. Your passwords never left this computer.")
+                                    ? @tr("{n} saved result" | "{n} saved results" % root.leaks-cached) + " · " + @tr("Updated {}", root.leaks-date)
                                     : @tr("Not checked for leaks yet. Your passwords never leave this computer.");
                                 font-size: Theme.small;
                                 color: Theme.graphite;
@@ -7994,12 +7997,6 @@ export component HealthPage inherits Rectangle {
                                 enabled: !root.checking;
                                 clicked => { root.check-leaks(); }
                             }
-                            VerticalLayout {
-                                alignment: center;
-                                Hint {
-                                    text: @tr("Asks the Have I Been Pwned service (haveibeenpwned.com) whether each password appeared in a known breach. Your passwords never leave this computer: only the first 5 characters of each one's SHA-1 fingerprint are sent, and the service answers with hundreds of fingerprints that start the same way. The match is made here. Runs only when you click.");
-                                }
-                            }
                         }
                         ErrorText {
                             code: root.error-code;
@@ -8016,7 +8013,8 @@ export component HealthPage inherits Rectangle {
                         alignment: center;
                         spacing: 8px;
                         Text {
-                            text: root.logins == 0 ? @tr("No logins to check yet.")
+                            text: !root.local-ready ? @tr("Checking password strength and reuse…")
+                                : root.logins == 0 ? @tr("No logins to check yet.")
                                 : root.fine >= root.logins ? @tr("All {n} login looks fine." | "All {n} logins look fine." % root.logins)
                                 : @tr("{} of {} logins need nothing from you.", root.fine, root.logins);
                             font-size: Theme.lead;
@@ -8024,7 +8022,7 @@ export component HealthPage inherits Rectangle {
                             color: Theme.ink;
                             wrap: word-wrap;
                         }
-                        Text {
+                        if root.local-ready: Text {
                             text: root.logins == 0 ? @tr("Add some logins and their passwords are checked here, on this computer.")
                                 : root.urgent > 0 ? @tr("Change the leaked and reused passwords first: that is how accounts are usually taken over.")
                                 : root.fine < root.logins ? @tr("Nothing urgent: the rest can wait until you next sign in to those sites.")
@@ -8034,7 +8032,7 @@ export component HealthPage inherits Rectangle {
                             wrap: word-wrap;
                         }
                     }
-                    VerticalLayout {
+                    if root.local-ready: VerticalLayout {
                         alignment: center;
                         Rectangle {
                             width: 108px;

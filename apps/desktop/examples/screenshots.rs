@@ -1839,6 +1839,9 @@ fn main() {
         0,
     );
     app.invoke_open_health();
+    app.set_leaks_checked(true);
+    app.set_leaks_cached(app.get_health_logins());
+    app.set_leaks_date("2026-12-04 09:30".into());
     camera.shot("health", "Password health: weak, reused, old, expired");
     app.set_password_check_open(true);
     type_into(&app, 24, "password123");

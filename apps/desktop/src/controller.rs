@@ -575,10 +575,6 @@ enum JobResult {
         result:
             Result<vault_platform::postal_code::Address, vault_platform::postal_code::LookupError>,
     },
-    LeaksChecked {
-        skipped: usize,
-        result: Result<Vec<(ItemId, u64)>, String>,
-    },
     ExportVerified {
         session: Session,
     },
@@ -825,6 +821,7 @@ struct State {
     health_stale: bool,
     /// Counts audits started, so a result that arrives late is recognized and dropped.
     health_generation: u64,
+    health_key: Option<(u64, bool, i64)>,
     password_check_generation: u64,
     detail_visit: u64,
     detail_verified: Option<ItemId>,
@@ -874,7 +871,8 @@ struct State {
     /// Headless tests: a portable copy's `.vault` files, in place of the registry.
     vault_files_here: bool,
     /// The leak watch's check of every login (the tests put a stand-in in its place).
-    leak_batch: watch::Batch,
+    leak_cache: vault_platform::leak_check::Watch,
+    leak_batch: Option<vault_platform::leak_check::Batch>,
     sync: syncing::SyncStatus,
     /// Import: the place chosen, and which reviewed entries are ticked.
     import_source: Option<vault_import::Source>,
@@ -1160,6 +1158,7 @@ impl Controller {
                 health: None,
                 health_stale: false,
                 health_generation: 0,
+                health_key: None,
                 password_check_generation: 0,
                 detail_visit: 0,
                 detail_verified: None,
@@ -1187,7 +1186,8 @@ impl Controller {
                 service: None,
                 service_asked: Vec::new(),
                 vault_files_here: false,
-                leak_batch: watch::batch_default,
+                leak_cache: Default::default(),
+                leak_batch: None,
                 sync: syncing::SyncStatus::default(),
                 import_source: None,
                 import_include: Vec::new(),
@@ -2562,9 +2562,6 @@ impl Controller {
                 }
             }
             JobResult::ImportParsed { report } => self.import_parsed(report),
-            JobResult::LeaksChecked { result, skipped } => {
-                self.finish_leak_check_with_skips(result, skipped)
-            }
             JobResult::CepLooked { result } => self.cep_found(result),
             JobResult::ExportVerified { session } => self.export_verified(session),
             JobResult::QuickUnlockEnabled { session } => {
@@ -3496,11 +3493,16 @@ impl Controller {
             state.selected = None;
             state.editing = None;
             state.health = None;
+            state.health_key = None;
+            state.leak_cache = Default::default();
             state.health_ignored = None;
             state.leaks.clear();
             state.secrets_open = false;
         }
         app.set_leaks_checked(false);
+        app.set_leaks_checking(false);
+        app.set_leaks_cached(0);
+        app.set_leaks_date(SharedString::new());
         app.set_search_text(SharedString::new());
         app.set_category(0);
         app.set_panel(Panel::Detail);
@@ -3516,6 +3518,7 @@ impl Controller {
         self.show_screen(Screen::Vault);
         self.reset_history();
         self.restart_auto_lock();
+        self.restore_leaks();
         self.refresh_health();
         self.arm_master_session();
         self.keep_quick_unlock();
@@ -3937,6 +3940,8 @@ impl Controller {
             state.icon_images.clear();
             state.fetching_icons = None;
             state.health = None;
+            state.health_key = None;
+            state.leak_cache = Default::default();
             state.health_ids.clear();
             state.health_ignored = None;
             state.leaks.clear();
@@ -3959,6 +3964,9 @@ impl Controller {
             app.set_health_rows(ModelRc::default());
             app.set_import_rows(ModelRc::default());
             app.set_leaks_checked(false);
+            app.set_leaks_checking(false);
+            app.set_leaks_cached(0);
+            app.set_leaks_date(SharedString::new());
             app.set_vault_name(SharedString::new());
             app.set_vault_menu(false);
             app.set_alerts_panel(false);

@@ -176,7 +176,7 @@ fn a_check_behind_a_master_password_lock_asks_windows_hello_first() {
     let app = AppWindow::new().unwrap();
     apply_sketches(&app);
     let hello = Arc::new(super::FakeHello::default());
-    let _controller = Controller::install(
+    let controller = Controller::install(
         &app,
         path.clone(),
         Runner::Inline,
@@ -196,11 +196,23 @@ fn a_check_behind_a_master_password_lock_asks_windows_hello_first() {
     assert!(!app.get_secrets_open());
     app.invoke_open_health();
 
+    controller.set_leak_batch(|queries| Ok(queries.iter().map(|(i, _)| (*i, 3)).collect()));
     let before = hello.prompts.load(Ordering::SeqCst);
     app.invoke_check_leaks();
     assert!(!app.get_secret_prompt(), "no typed master password first");
     assert_eq!(hello.prompts.load(Ordering::SeqCst), before + 1);
     assert_eq!(app.get_error_code(), 0, "{}", app.get_error_detail());
+
+    assert_eq!(app.get_leaks_cached(), 1);
+    assert!(!app.get_leaks_date().is_empty());
+    app.invoke_lock();
+    assert!(!app.get_leaks_checked());
+    controller.set_leak_batch(|_| panic!("viewing cached results contacted the service"));
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    app.invoke_open_health();
+    assert!(app.get_leaks_checked());
+    assert_eq!(app.get_leaks_cached(), 1);
 
     // Hello cancelled: nothing opens, and nothing is typed in its place.
     app.invoke_lock_secrets();
