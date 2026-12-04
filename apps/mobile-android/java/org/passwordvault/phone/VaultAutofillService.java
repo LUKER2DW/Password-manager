@@ -38,8 +38,9 @@ import java.util.List;
  * - With the vault open in the app, each login saved for exactly that place is offered by its
  *   username and title; nothing secret leaves until one is chosen and the person confirms with
  *   a fingerprint or the phone's lock ({@link AutofillActivity}).
- * - With the vault locked, only matching account labels kept in memory for quick unlock are
- *   offered. After a restart, open Vault to make its accounts available again.
+ * - With the vault locked, the matching account labels kept for quick unlock are offered;
+ *   without any, one "Fill from Vault" offer that names no account: the fingerprint opens the
+ *   vault for that fill, or the app opens to be unlocked.
  * - On a new-password field, "Generate password" fills one made by the app's generator.
  * - On a one-time code's field, each login for that place with a time-based code is offered;
  *   the code is made and filled only once one is chosen and confirmed, never copied.
@@ -140,10 +141,11 @@ public class VaultAutofillService extends AutofillService {
 
     /** The offers for a one-time code's field: each login for the place that has a code. */
     private FillResponse respondCode(Fields fields, Place place, InlineSuggestionsRequest inline, Icon icon) {
-        if (!Biometrics.available(this)) return null;
         // id, title, username for each login with a code (no code until one is chosen).
         String[] codes = Autofill.openCodes(place);
         boolean quick = codes == null;
+        // Locked: the names kept for quick unlock, which only the fingerprint can use.
+        if (quick && !Biometrics.available(this)) return null;
         if (quick) codes = Autofill.lockedAccounts(this, place, true);
         if (codes == null || codes.length == 0) return null;
         FillResponse.Builder response = new FillResponse.Builder();
@@ -161,11 +163,18 @@ public class VaultAutofillService extends AutofillService {
 
     private int addLogins(FillResponse.Builder response, Fields fields, Place place,
             InlineSuggestionsRequest inline, Icon icon) {
-        if (!Biometrics.available(this)) return 0;
         // id, title, username for each login (no passwords until one is chosen and confirmed).
         String[] logins = Autofill.openLogins(place);
         boolean quick = logins == null;
-        if (quick) logins = Autofill.lockedAccounts(this, place, false);
+        if (quick && Biometrics.available(this)) logins = Autofill.lockedAccounts(this, place, false);
+        if (quick && (logins == null || logins.length == 0)) {
+            // Locked, with no names kept for this place: one offer that names nothing. Chosen,
+            // the fingerprint opens the vault for this fill (the person picks the account), or
+            // the app opens to be unlocked first ({@link AutofillActivity}).
+            response.addDataset(loginOffer(fields, place, null, true, false,
+                    Autofill.word(this, "autofill_unlock"), null, inline, 0, icon));
+            return 1;
+        }
         if (logins == null || logins.length == 0) return 0;
         int count = logins.length / 3;
         int direct = Math.min(count, MAX_DIRECT_ACCOUNTS);
