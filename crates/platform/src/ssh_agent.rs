@@ -230,8 +230,7 @@ impl Listener {
 
     /// Waits for the next client.
     pub fn accept(&mut self) -> Result<(Connection, Client)> {
-        let (file, client) = self.inner.accept()?;
-        Ok((Connection { file }, client))
+        self.inner.accept()
     }
 }
 
@@ -239,6 +238,23 @@ impl Listener {
 #[derive(Debug)]
 pub struct Connection {
     file: std::fs::File,
+    #[cfg(windows)]
+    _release: std::sync::mpsc::Sender<()>,
+}
+
+#[cfg(windows)]
+impl Drop for Connection {
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::System::Pipes::DisconnectNamedPipe;
+
+        // SAFETY: this clone of the server handle stays open for the call. The listener
+        // waits until this connection is dropped before connecting another client.
+        #[allow(unsafe_code)]
+        unsafe {
+            DisconnectNamedPipe(self.file.as_raw_handle().cast())
+        };
+    }
 }
 
 impl Read for Connection {
@@ -293,8 +309,7 @@ mod imp {
             },
             Pipes::{
                 ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
-                PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-                PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+                PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
             },
             Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         },
@@ -311,9 +326,9 @@ mod imp {
         Ok(format!(r"\\.\pipe\vault-ssh-agent-{}", user_sid()?))
     }
 
-    /// One instance of the pipe `name`, open to the signed-in user only. `first`: fails when
-    /// the name exists already.
-    fn instance(name: &str, first: bool) -> Result<File> {
+    /// Claims the pipe name once, with room for exactly one instance. OpenSSH clients
+    /// use GENERIC_WRITE, so the instance limit is what excludes competing servers.
+    fn instance(name: &str) -> Result<File> {
         let sddl = wide(&format!("D:P(A;;GA;;;{})", user_sid()?));
         let mut descriptor: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: `sddl` is a NUL-terminated UTF-16 buffer; `descriptor` receives a
@@ -336,12 +351,7 @@ mod imp {
             bInheritHandle: 0,
         };
         let wide_name = wide(name);
-        let open_mode = PIPE_ACCESS_DUPLEX
-            | if first {
-                FILE_FLAG_FIRST_PIPE_INSTANCE
-            } else {
-                0
-            };
+        let open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;
         // SAFETY: `wide_name` and `attributes` (with the descriptor it points to) are alive
         // for the call. The handle returned is owned by the `File` below, and the descriptor
         // is freed exactly once after the pipe has copied it.
@@ -351,7 +361,7 @@ mod imp {
                 wide_name.as_ptr(),
                 open_mode,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
+                1,
                 64 * 1024,
                 64 * 1024,
                 0,
@@ -371,19 +381,21 @@ mod imp {
     #[derive(Debug)]
     pub(super) struct Listener {
         name: String,
-        /// The instance the next client connects to.
+        /// The sole pipe instance, kept open while a client connects or disconnects.
         waiting: File,
+        active: Option<std::sync::mpsc::Receiver<()>>,
     }
 
     impl Listener {
         pub(super) fn bind(names: &[String]) -> Result<Self> {
             let mut last = None;
             for name in names {
-                match instance(name, true) {
+                match instance(name) {
                     Ok(waiting) => {
                         return Ok(Self {
                             name: name.clone(),
                             waiting,
+                            active: None,
                         });
                     }
                     Err(err) => last = Some(err),
@@ -396,7 +408,11 @@ mod imp {
             &self.name
         }
 
-        pub(super) fn accept(&mut self) -> Result<(File, Client)> {
+        pub(super) fn accept(&mut self) -> Result<(super::Connection, Client)> {
+            if let Some(done) = self.active.take() {
+                let _ = done.recv();
+            }
+            let file = self.waiting.try_clone()?;
             let handle: HANDLE = self.waiting.as_raw_handle().cast();
             // SAFETY: `handle` is this listener's pipe; a null OVERLAPPED means a blocking
             // wait.
@@ -409,11 +425,16 @@ mod imp {
                 return Err(std::io::Error::last_os_error())
                     .context("waiting on the SSH agent pipe");
             }
-            // The next client gets the next instance; this one is the connection's.
-            let next = instance(&self.name, false)?;
-            let connected = std::mem::replace(&mut self.waiting, next);
-            let client = client_of(&connected);
-            Ok((connected, client))
+            let client = client_of(&file);
+            let (release, done) = std::sync::mpsc::channel();
+            self.active = Some(done);
+            Ok((
+                super::Connection {
+                    file,
+                    _release: release,
+                },
+                client,
+            ))
         }
     }
 
@@ -637,7 +658,7 @@ mod imp {
         pub(super) fn name(&self) -> &str {
             ""
         }
-        pub(super) fn accept(&mut self) -> Result<(std::fs::File, Client)> {
+        pub(super) fn accept(&mut self) -> Result<(super::Connection, Client)> {
             bail!("the SSH agent is only on Windows for now")
         }
     }
@@ -822,8 +843,7 @@ mod tests {
         drop(second);
 
         let server = std::thread::spawn(move || {
-            // Two clients at once: each gets its own instance.
-            let mut threads = Vec::new();
+            // Two clients in order reuse the same server instance.
             for _ in 0..2 {
                 let (connection, client) = listener.accept().unwrap();
                 // This test's own program is the client.
@@ -832,20 +852,15 @@ mod tests {
                     program.canonicalize().unwrap(),
                     std::env::current_exe().unwrap().canonicalize().unwrap()
                 );
-                threads.push(std::thread::spawn(move || {
-                    serve(connection, |request| match request {
-                        Request::Identities => identities_answer(&[Identity {
-                            blob: b"blob".to_vec(),
-                            comment: "test key".into(),
-                        }]),
-                        Request::Sign { data, .. } => sign_response(&data),
-                        Request::Other(_) => failure(),
-                    })
-                    .unwrap();
-                }));
-            }
-            for thread in threads {
-                thread.join().unwrap();
+                serve(connection, |request| match request {
+                    Request::Identities => identities_answer(&[Identity {
+                        blob: b"blob".to_vec(),
+                        comment: "test key".into(),
+                    }]),
+                    Request::Sign { data, .. } => sign_response(&data),
+                    Request::Other(_) => failure(),
+                })
+                .unwrap();
             }
         });
         let open = || {
@@ -862,10 +877,11 @@ mod tests {
             panic!("the pipe never opened");
         };
         let mut first = open();
-        let mut second = open();
         write_message(&mut first, &[11]).unwrap();
         let listed = read_message(&mut first).unwrap().unwrap();
         assert_eq!(&listed[..5], &[12, 0, 0, 0, 1]);
+        drop(first);
+        let mut second = open();
         let mut sign = vec![13];
         sign.extend(string(b"blob"));
         sign.extend(string(b"hello"));
@@ -874,7 +890,6 @@ mod tests {
         let mut expected = vec![14];
         expected.extend(string(b"hello"));
         assert_eq!(read_message(&mut second).unwrap().unwrap(), expected);
-        drop(first);
         drop(second);
         server.join().unwrap();
     }

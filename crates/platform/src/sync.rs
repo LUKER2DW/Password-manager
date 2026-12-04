@@ -5,6 +5,7 @@
 //! they change here. Targets: a folder (here), our own server ([`server`]) and WebDAV
 //! ([`webdav`]).
 
+mod folder_access;
 #[cfg(test)]
 mod hostile;
 mod http;
@@ -13,13 +14,15 @@ pub mod webdav;
 
 use std::{
     collections::HashMap,
-    fs,
+    ffi::OsStr,
     io::Read,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, Result, bail};
+#[cfg(test)]
+use std::fs;
 use vault_core::{
     FormerKey, Keyfile, SecretKey, Unlock, Vault,
     sync::{DeviceId, MergeReport, SeenRevisions},
@@ -30,6 +33,7 @@ pub use server::{BackupInvite, ServerTarget};
 pub use webdav::WebDavTarget;
 
 use crate::{SyncPlace, SyncTo, secret_store};
+use folder_access::Directory;
 
 /// Copies bigger than this are not read. Synced website icons have their own 2 MiB payload
 /// limit (format v15), and a sync target isn't trusted to hand over something sane.
@@ -121,21 +125,23 @@ impl FolderTarget {
     /// files and links under its temporary names (a link itself, never what it points at) that
     /// were last written `age` ago or more, so one being written is left alone. Best effort:
     /// what can't be deleted is tried again after the next copy.
-    fn clear_leftovers(&self, device: DeviceId, age: Duration) {
-        let Ok(entries) = fs::read_dir(&self.devices) else {
+    fn clear_leftovers(dir: &Directory, device: DeviceId, age: Duration) {
+        let Ok(entries) = dir.names() else {
             return;
         };
         let now = SystemTime::now();
-        for entry in entries.flatten() {
-            let name = entry.file_name();
+        for name in entries {
             if !name
                 .to_str()
                 .is_some_and(|name| Self::is_temp_name(name, device))
             {
                 continue;
             }
-            // Of the entry itself: a link is not followed.
-            let Ok(meta) = entry.metadata() else {
+            if age.is_zero() {
+                let _ = dir.remove(&name);
+                continue;
+            }
+            let Ok(meta) = dir.read_file(&name).and_then(|file| file.metadata()) else {
                 continue;
             };
             let left_alone = meta
@@ -143,34 +149,14 @@ impl FolderTarget {
                 .ok()
                 .and_then(|at| now.duration_since(at).ok())
                 .is_some_and(|since| since >= age);
-            if left_alone && !meta.is_dir() {
-                let _ = fs::remove_file(entry.path());
+            if left_alone {
+                let _ = dir.remove(&name);
             }
         }
     }
 
-    /// The folders the copies go in, made if they aren't there yet. Links are refused before
-    /// they are made (nothing is made inside one) and after (one put there meanwhile).
-    fn make_folders(&self) -> Result<()> {
-        self.refuse_links()?;
-        fs::create_dir_all(&self.devices).context("creating the sync folder")?;
-        self.refuse_links()
-    }
-
-    /// Refuses to write when the vault's folder or its `devices` folder is a link: someone
-    /// else writing in the shared folder could otherwise have this device's copy written, or a
-    /// copy removed, in a folder of their choosing. The folder the person chose may be a link;
-    /// these two are made here and never are.
-    fn refuse_links(&self) -> Result<()> {
-        for dir in self.devices.ancestors().take(2) {
-            if fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
-                bail!(
-                    "{} is a link, not a folder: this device writes its copy only in a real folder",
-                    dir.display()
-                );
-            }
-        }
-        Ok(())
+    fn make_folders(&self) -> Result<Directory> {
+        Directory::open(&self.devices, true).context("opening the sync folder")
     }
 
     /// Writes `bytes` under `temp`, which must not exist yet, and renames it over `own`'s
@@ -178,22 +164,28 @@ impl FolderTarget {
     /// left as it is: the file is created new, never opened, so nothing is written through a
     /// link or into someone else's file. When writing or the rename fails, only the file made
     /// here is removed (removing a link removes the link, never what it points at).
+    #[cfg(test)]
     fn put_through(&self, temp: &Path, own: DeviceId, bytes: &[u8]) -> Result<()> {
+        let folder = self.make_folders()?;
+        self.put_in(&folder, temp, own, bytes)
+    }
+
+    fn put_in(&self, dir: &Directory, temp: &Path, own: DeviceId, bytes: &[u8]) -> Result<()> {
         use std::io::Write;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(temp)
+        let temp = temp.file_name().expect("sync temporary filename");
+        let name = format!("{}.vault", own.to_hex());
+        let mut file = dir
+            .create_file(temp)
             .context("writing to the sync folder")?;
         let written = file
             .write_all(bytes)
             .and_then(|()| file.sync_all())
             .and_then(|()| {
                 drop(file);
-                fs::rename(temp, self.path(own))
+                dir.replace(temp, OsStr::new(&name))
             });
         if let Err(err) = written {
-            let _ = fs::remove_file(temp);
+            let _ = dir.remove(temp);
             return Err(err).context("writing to the sync folder");
         }
         Ok(())
@@ -202,23 +194,20 @@ impl FolderTarget {
 
 impl Target for FolderTarget {
     fn list(&self) -> Result<Vec<Listed>> {
-        let entries = match fs::read_dir(&self.devices) {
-            Ok(entries) => entries,
+        let dir = match Directory::open(&self.devices, false) {
+            Ok(dir) => dir,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(err) => return Err(err).context("reading the sync folder"),
         };
         let mut devices = Vec::new();
-        for entry in entries {
-            let entry = entry.context("reading the sync folder")?;
+        for name in dir.names().context("reading the sync folder")? {
             // Only `<32 hex>.vault`: a cloud drive's "conflicted copy", a temporary file or
             // anything else someone put there is not a device's copy.
-            let name = entry.file_name();
             let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".vault")) else {
                 continue;
             };
             if let Some(device) = DeviceId::from_hex(stem)
-                && let Ok(meta) = entry.metadata()
-                && meta.is_file()
+                && let Ok(meta) = dir.read_file(&name).and_then(|file| file.metadata())
             {
                 let modified = meta
                     .modified()
@@ -237,7 +226,10 @@ impl Target for FolderTarget {
 
     fn get(&self, device: DeviceId) -> Result<Vec<u8>> {
         let path = self.path(device);
-        let file = fs::File::open(&path).with_context(|| format!("reading {}", path.display()))?;
+        let dir = Directory::open(&self.devices, false)?;
+        let file = dir
+            .read_file(path.file_name().expect("sync copy filename"))
+            .with_context(|| format!("reading {}", path.display()))?;
         let mut bytes = Vec::new();
         file.take(MAX_COPY_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_COPY_BYTES {
@@ -247,21 +239,26 @@ impl Target for FolderTarget {
     }
 
     fn put(&self, own: DeviceId, bytes: &[u8]) -> Result<()> {
-        self.make_folders()?;
+        let dir = self.make_folders()?;
         // Written beside it under a fresh name `list` ignores, then renamed over it.
-        self.put_through(&self.temp_path(own)?, own, bytes)?;
-        self.clear_leftovers(own, LEFTOVER_AGE);
+        self.put_in(&dir, &self.temp_path(own)?, own, bytes)?;
+        Self::clear_leftovers(&dir, own, LEFTOVER_AGE);
         Ok(())
     }
 
     fn remove(&self, device: DeviceId) -> Result<()> {
-        self.refuse_links()?;
-        match fs::remove_file(self.path(device)) {
+        let dir = match Directory::open(&self.devices, false) {
+            Ok(dir) => dir,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
+        let path = self.path(device);
+        match dir.remove(path.file_name().expect("sync copy filename")) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
             _ => {}
         }
         // It writes no copy here again, so nothing else would clear these.
-        self.clear_leftovers(device, Duration::ZERO);
+        Self::clear_leftovers(&dir, device, Duration::ZERO);
         Ok(())
     }
 }
@@ -286,9 +283,9 @@ pub fn watch_folder(
     let Ok(target) = FolderTarget::new(folder, vault_id) else {
         return;
     };
-    if target.make_folders().is_err() {
+    let Ok(_directory) = target.make_folders() else {
         return;
-    }
+    };
     let own_name = format!("{}.vault", own.to_hex());
     let (sender, events) = std::sync::mpsc::channel();
     let Ok(mut watcher) = notify::recommended_watcher(sender) else {
@@ -378,6 +375,14 @@ pub fn fetch(target: &dyn Target, own: DeviceId, known: &Tags) -> Result<Fetched
         match target.get(listed.device) {
             Ok(bytes) => {
                 bytes_read = bytes_read.saturating_add(bytes.len());
+                if bytes_read > MAX_ROUND_BYTES {
+                    fetched.unreadable.push((
+                        listed.device,
+                        "copies exceed this round's size limit".to_owned(),
+                    ));
+                    overflowed = true;
+                    continue;
+                }
                 if let Some(tag) = listed.tag {
                     fetched.tags.insert(listed.device, tag);
                 }
@@ -560,7 +565,7 @@ pub fn merge_reading(vault: &mut Vault, reading: &Reading, seen: &mut SeenRevisi
     let mut chosen: Vec<(DeviceId, &[u8], Option<u64>)> = Vec::new();
     for (_, fetched) in reading.answered() {
         for (device, bytes) in &fetched.copies {
-            let revision = vault.check_copy(bytes).ok();
+            let revision = vault.check_merge_copy(*device, bytes).ok();
             if let (Some(revision), Some(known)) = (revision, seen.revision(device))
                 && revision < known
             {
@@ -573,14 +578,11 @@ pub fn merge_reading(vault: &mut Vault, reading: &Reading, seen: &mut SeenRevisi
             }
         }
     }
-    let fetched = Fetched {
-        copies: chosen
-            .into_iter()
-            .map(|(device, bytes, _)| (device, bytes.to_vec()))
-            .collect(),
-        ..Fetched::default()
-    };
-    merge_all(vault, &fetched, seen)
+    merge_copies(
+        vault,
+        chosen.into_iter().map(|(device, bytes, _)| (device, bytes)),
+        seen,
+    )
 }
 
 /// The places this device's copy goes to after a round: those that answered and don't have
@@ -862,12 +864,27 @@ pub fn take_renewed_key(
 /// (`Vault::merge_from`): a place that hands one device's copy over as another's gets it
 /// refused, so what is said of each device is its own.
 pub fn merge_all(vault: &mut Vault, fetched: &Fetched, seen: &mut SeenRevisions) -> Round {
+    merge_copies(
+        vault,
+        fetched
+            .copies
+            .iter()
+            .map(|(device, bytes)| (*device, bytes.as_slice())),
+        seen,
+    )
+}
+
+fn merge_copies<'a>(
+    vault: &mut Vault,
+    copies: impl IntoIterator<Item = (DeviceId, &'a [u8])>,
+    seen: &mut SeenRevisions,
+) -> Round {
     let mut round = Round::default();
-    for (device, bytes) in &fetched.copies {
-        match vault.merge_from(*device, bytes, seen) {
+    for (device, bytes) in copies {
+        match vault.merge_from(device, bytes, seen) {
             Ok(report) => round.reports.push(report),
             Err(vault_core::Error::RemovedHere) => round.removed_here = true,
-            Err(err) => round.refused.push((*device, err)),
+            Err(err) => round.refused.push((device, err)),
         }
     }
     round
@@ -1315,6 +1332,31 @@ mod tests {
         assert_eq!(names(&devices), [format!("{}.vault", device(1).to_hex())]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_open_sync_directory_remains_the_same_directory_during_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let target = FolderTarget::new(root.path(), &"7".repeat(32)).unwrap();
+        let opened = target.make_folders().unwrap();
+        let previous = target.devices.with_file_name("previous-devices");
+        fs::rename(&target.devices, &previous).unwrap();
+        fs::create_dir(&target.devices).unwrap();
+        let own = device(1);
+        target
+            .put_in(
+                &opened,
+                &target.temp_path(own).unwrap(),
+                own,
+                b"sealed test data",
+            )
+            .unwrap();
+        assert!(!target.path(own).exists());
+        assert_eq!(
+            fs::read(previous.join(target.path(own).file_name().unwrap())).unwrap(),
+            b"sealed test data"
+        );
+    }
+
     #[test]
     fn temporary_names_are_fresh_and_never_listed() {
         let dir = tempfile::tempdir().unwrap();
@@ -1335,6 +1377,19 @@ mod tests {
         fs::create_dir_all(&target.devices).unwrap();
         fs::write(&one, b"half a copy").unwrap();
         assert!(target.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn folder_sync_creates_a_new_selected_destination_on_publish() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("sync").join("backup");
+        let target = FolderTarget::new(&folder, &"7".repeat(32)).unwrap();
+        let own = device(1);
+        assert!(target.list().unwrap().is_empty());
+        assert!(!folder.exists());
+
+        target.put(own, b"sealed test data").unwrap();
+        assert_eq!(target.get(own).unwrap(), b"sealed test data");
     }
 
     #[test]
@@ -1605,6 +1660,51 @@ mod tests {
         let mismatch = key_mismatch(&vault_id, &reading, &round, &state_a);
         assert_eq!(mismatch.behind, [b_id]);
         assert!(mismatch.renewed.is_empty());
+    }
+
+    #[test]
+    fn the_backup_may_supply_the_copy_for_its_actual_writer() {
+        use vault_core::{ItemData, KdfParams};
+
+        let secret = SecretKey::generate().unwrap();
+        let password = "test master password";
+        let mut local =
+            Vault::create(password, &secret, None, KdfParams::minimum().unwrap()).unwrap();
+        local.set_device(device(1));
+        let original = local.to_bytes().unwrap();
+        let mut remote = Vault::open(
+            &original,
+            Unlock::Password {
+                password,
+                secret_key: &secret,
+            },
+        )
+        .unwrap();
+        remote.set_device(device(2));
+        let id = remote
+            .add_item(&ItemData::login(
+                "From the backup",
+                "test",
+                "test password",
+                "https://example.test",
+            ))
+            .unwrap();
+        let genuine = remote.to_bytes().unwrap();
+        remote.set_device(device(3));
+        let other = remote.to_bytes().unwrap();
+        let reading = Reading {
+            main: Ok(Fetched {
+                copies: vec![(device(2), other)],
+                ..Fetched::default()
+            }),
+            backup: Some(Ok(Fetched {
+                copies: vec![(device(2), genuine)],
+                ..Fetched::default()
+            })),
+        };
+        let round = merge_reading(&mut local, &reading, &mut SeenRevisions::new());
+        assert!(round.changed());
+        assert_eq!(local.get_item(&id).unwrap().title, "From the backup");
     }
 
     #[test]

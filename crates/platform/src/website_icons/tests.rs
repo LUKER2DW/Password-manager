@@ -466,6 +466,7 @@ fn hosts_asked_for_a_site() {
     let public = |host: &str| Reach {
         host: host.into(),
         local: None,
+        port: None,
     };
     assert_eq!(
         hosts_to_try("github.com", &public("github.com")),
@@ -490,14 +491,19 @@ fn hosts_asked_for_a_site() {
         hosts_to_try("203.0.113.10", &public("203.0.113.10")),
         ["203.0.113.10"]
     );
-    let router = Reach {
-        host: "router.home.example".into(),
-        local: Some(vec!["192.168.1.1".parse().unwrap()]),
-    };
-    assert_eq!(
-        hosts_to_try("router.home.example", &router),
-        ["router.home.example"]
-    );
+    let router = Reach::of("192.168.1.1");
+    assert_eq!(hosts_to_try("192.168.1.1", &router), ["192.168.1.1"]);
+}
+
+#[test]
+fn local_icon_access_stays_at_the_saved_endpoint() {
+    let reach = Reach::of("127.0.0.1:8443");
+    let config = ureq::Agent::config_builder().proxy(None).build();
+    let resolve = |url: &str| reach.resolve(&url.parse().unwrap(), &config, Default::default());
+    assert!(resolve("https://127.0.0.1:8443/").is_ok());
+    assert!(resolve("https://127.0.0.1:8444/").is_err());
+    assert!(resolve("https://127.0.0.2:8443/").is_err());
+    assert!(!Reach::of("internal.example").is_local());
 }
 
 /// A request as the local server read it.

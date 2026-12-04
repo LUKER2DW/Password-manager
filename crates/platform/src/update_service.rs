@@ -390,15 +390,22 @@ const REOPEN_NOTE: &str = "reopen";
 
 /// Leaves the note that Vault is to be opened again after the install.
 pub fn mark_reopen() -> Result<()> {
+    use std::io::Write as _;
+
     let folder = prepare_folder()?;
-    std::fs::write(folder.join(REOPEN_NOTE), b"1")?;
+    std::fs::File::create_new(folder.join(REOPEN_NOTE))?.write_all(b"1")?;
     Ok(())
 }
 
 /// Takes the note away: whether one was there.
 pub fn take_reopen() -> bool {
-    let note = download_folder().join(REOPEN_NOTE);
-    note.is_file() && std::fs::remove_file(&note).is_ok()
+    let Ok(folder) = prepare_folder() else {
+        return false;
+    };
+    let note = folder.join(REOPEN_NOTE);
+    note.symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && !crate::files::is_link(&meta))
+        && std::fs::remove_file(&note).is_ok()
 }
 
 /// Opens `exe` (the installed app, in Program Files) for the person signed in at this
@@ -433,7 +440,7 @@ mod imp {
         Security::{
             Authorization::{
                 ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-                SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SetNamedSecurityInfoW,
+                SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SetSecurityInfo,
             },
             DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, IsWellKnownSid,
             OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID,
@@ -441,7 +448,7 @@ mod imp {
         },
         Storage::FileSystem::{
             FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            FILE_SHARE_READ,
+            FILE_SHARE_READ, FILE_SHARE_WRITE,
         },
         System::{
             Diagnostics::ToolHelp::{
@@ -555,7 +562,8 @@ mod imp {
         // Opened without following a link, then checked: a folder, not a reparse point, and
         // SYSTEM's or Administrators'.
         let handle = std::fs::OpenOptions::new()
-            .access_mode(0x0002_0000) // READ_CONTROL
+            .access_mode(0x0006_0000) // READ_CONTROL | WRITE_DAC
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(dir)
             .with_context(|| format!("opening {}", dir.display()))?;
@@ -572,11 +580,10 @@ mod imp {
                 dir.display()
             );
         }
-        drop(handle);
-        set_folder_access(dir)
+        set_folder_access(&handle, dir)
     }
 
-    fn set_folder_access(dir: &Path) -> Result<()> {
+    fn set_folder_access(handle: &File, dir: &Path) -> Result<()> {
         let sddl = wide(FOLDER_SDDL);
         let mut descriptor: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: `sddl` is NUL-terminated; `descriptor` receives a LocalAlloc block freed
@@ -596,10 +603,8 @@ mod imp {
         let mut present = 0;
         let mut defaulted = 0;
         let mut dacl = std::ptr::null_mut();
-        let path = wide(&dir.display().to_string());
         // SAFETY: `descriptor` is the block made above, alive until LocalFree; `dacl` points
-        // into it; `path` is NUL-terminated. The owner isn't set here (taking ownership needs
-        // a privilege): it was checked above.
+        // into it; `handle` is open with WRITE_DAC and identifies the directory checked above.
         #[allow(unsafe_code)]
         let status = unsafe {
             let got =
@@ -607,8 +612,8 @@ mod imp {
             let status = if got == 0 || present == 0 {
                 1
             } else {
-                SetNamedSecurityInfoW(
-                    path.as_ptr(),
+                SetSecurityInfo(
+                    handle.as_raw_handle().cast(),
                     SE_FILE_OBJECT,
                     DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                     std::ptr::null_mut(),

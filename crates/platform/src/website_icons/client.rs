@@ -253,6 +253,7 @@ fn registrable(host: &str) -> &str {
 fn agent(setup: &Setup, reach: &Reach, profile: Profile) -> ureq::Agent {
     let mut config = ureq::Agent::config_builder()
         .https_only(setup.scheme == "https")
+        .proxy(None)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(15)))
         .timeout_connect(Some(Duration::from_secs(6)))

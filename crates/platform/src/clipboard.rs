@@ -3,12 +3,36 @@
 use anyhow::{Context, Result};
 use zeroize::Zeroizing;
 
+// X11 selections belong to the process serving them. Keep the writer alive until the
+// application clears or replaces the copied value.
+#[cfg(target_os = "linux")]
+static CLIPBOARD_WRITER: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+fn copy_on_linux(text: &str) -> Result<()> {
+    let mut writer = CLIPBOARD_WRITER
+        .lock()
+        .map_err(|_| anyhow::anyhow!("clipboard unavailable"))?;
+    if writer.is_none() {
+        *writer = Some(arboard::Clipboard::new().context("opening the clipboard")?);
+    }
+    writer
+        .as_mut()
+        .expect("clipboard writer initialized")
+        .set_text(text)
+        .context("copying to the clipboard")
+}
+
 /// Copies a secret. On Windows it is excluded from clipboard history, cloud clipboard and
 /// clipboard monitors. The caller is responsible for calling [`clear_if`] later.
 pub fn copy_secret(text: &str) -> Result<()> {
-    let mut clipboard = arboard::Clipboard::new().context("opening the clipboard")?;
+    #[cfg(target_os = "linux")]
+    {
+        copy_on_linux(text)
+    }
     #[cfg(windows)]
     {
+        let mut clipboard = arboard::Clipboard::new().context("opening the clipboard")?;
         use arboard::SetExtWindows;
         clipboard
             .set()
@@ -18,14 +42,19 @@ pub fn copy_secret(text: &str) -> Result<()> {
             .text(text)
             .context("copying to the clipboard")
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
-        clipboard.set_text(text).context("copying to the clipboard")
+        arboard::Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set_text(text))
+            .context("copying to the clipboard")
     }
 }
 
 /// Copies non-secret text (e.g. a username) normally.
 pub fn copy_plain(text: &str) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    return copy_on_linux(text);
+    #[cfg(not(target_os = "linux"))]
     arboard::Clipboard::new()
         .and_then(|mut clipboard| clipboard.set_text(text))
         .context("copying to the clipboard")

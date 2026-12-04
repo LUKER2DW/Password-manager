@@ -15,7 +15,7 @@ use crate::paths;
 
 pub const DEFAULT_AUTO_LOCK_MINUTES: u32 = 5;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeviceState {
     #[serde(default)]
     vaults: BTreeMap<String, VaultState>,
@@ -57,7 +57,7 @@ pub const ITEM_LOCK_OPEN_CHOICES: [u32; 3] = [ITEM_LOCK_EACH_USE, 60, ITEM_LOCK_
 /// How many vault files the device remembers.
 pub const MAX_RECENT_VAULTS: usize = 8;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct VaultState {
     highest_revision: u64,
     /// Where the vault's keyfile was last found (a location, never the key).
@@ -578,12 +578,14 @@ impl DeviceState {
 
     pub fn load() -> Result<Self> {
         let path = paths::app_dir()?.join("state.json");
-        match fs::read(&path) {
+        let mut state = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .with_context(|| format!("reading {}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
-        }
+        }?;
+        state.keep_backup_revisions(&path);
+        Ok(state)
     }
 
     /// Like [`DeviceState::load`], for the apps: a state file that can't be read is never
@@ -601,27 +603,79 @@ impl DeviceState {
     fn load_or_set_aside_at(path: &std::path::Path) -> (Self, StateFile) {
         match fs::read(path) {
             Ok(bytes) => {
-                if let Ok(state) = serde_json::from_slice(&bytes) {
+                if let Ok(mut state) = serde_json::from_slice::<Self>(&bytes) {
+                    state.keep_backup_revisions(path);
                     return (state, StateFile::Read);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return (Self::default(), StateFile::Read);
+                let mut state = Self::default();
+                let status = if state.keep_backup_revisions(path) {
+                    StateFile::SetAside
+                } else {
+                    StateFile::Read
+                };
+                return (state, status);
             }
             Err(_) => {}
         }
-        if fs::rename(path, path.with_file_name("state.json.unreadable")).is_ok() {
-            (Self::default(), StateFile::SetAside)
+        let mut state = Self::default();
+        state.keep_backup_revisions(path);
+        let unreadable = path.with_file_name("state.json.unreadable");
+        if !unreadable.exists() && fs::rename(path, unreadable).is_ok() {
+            (state, StateFile::SetAside)
         } else {
             // Still there (held by another program, say): left alone, and not saved over.
-            (Self::default(), StateFile::Unreadable)
+            (state, StateFile::Unreadable)
         }
+    }
+
+    fn keep_revisions(&mut self, previous: Self) {
+        for (id, vault) in previous.vaults {
+            self.record_revision(&id, vault.highest_revision);
+        }
+    }
+
+    fn keep_backup_revisions(&mut self, path: &std::path::Path) -> bool {
+        let Ok(bytes) = fs::read(storage::backup_path(path)) else {
+            return false;
+        };
+        let Ok(previous) = serde_json::from_slice(&bytes) else {
+            return false;
+        };
+        self.keep_revisions(previous);
+        true
     }
 
     pub fn save(&self) -> Result<()> {
         let path = paths::app_dir()?.join("state.json");
         fs::create_dir_all(path.parent().expect("state path has a parent"))?;
-        storage::write_atomic(&path, &serde_json::to_vec_pretty(self)?).map_err(|e| anyhow!(e))
+        for _ in 0..4 {
+            let mut merged = self.clone();
+            merged.keep_backup_revisions(&path);
+            let committed = match fs::read(&path) {
+                Ok(bytes) => {
+                    merged.keep_revisions(serde_json::from_slice::<Self>(&bytes)?);
+                    storage::write_atomic_if_unchanged(
+                        &path,
+                        &storage::fingerprint(&bytes),
+                        &serde_json::to_vec_pretty(&merged)?,
+                    )
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    storage::write_new_copy(&path, &serde_json::to_vec_pretty(&merged)?)
+                }
+                Err(err) => return Err(err.into()),
+            };
+            match committed {
+                Ok(()) => return Ok(()),
+                Err(vault_core::Error::FileChanged) => {}
+                Err(vault_core::Error::Io(err))
+                    if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Err(anyhow!("device state kept changing while saving"))
     }
 
     pub fn check_rollback(&self, vault_id: &str, revision: u64) -> RollbackStatus {
@@ -1211,6 +1265,29 @@ mod tests {
         assert_eq!(
             fs::read(dir.path().join("state.json.unreadable")).unwrap(),
             b"{ damaged"
+        );
+    }
+
+    #[test]
+    fn a_readable_backup_keeps_the_revision_floor_after_state_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let mut backed_up = DeviceState::default();
+        backed_up.record_revision("test vault", 9);
+        fs::write(
+            storage::backup_path(&path),
+            serde_json::to_vec(&backed_up).unwrap(),
+        )
+        .unwrap();
+        fs::write(&path, b"invalid state").unwrap();
+        let (loaded, status) = DeviceState::load_or_set_aside_at(&path);
+        assert_eq!(status, StateFile::SetAside);
+        assert_eq!(
+            loaded.check_rollback("test vault", 8),
+            RollbackStatus::Older {
+                revision: 8,
+                highest_seen: 9,
+            }
         );
     }
 

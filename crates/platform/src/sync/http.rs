@@ -46,49 +46,16 @@ fn timeout() -> Duration {
 /// The most a server's certificate authority may weigh.
 const MAX_AUTHORITY_BYTES: usize = 16 * 1024;
 
-/// Where a plain `http://` address may lead. The two kinds of target send different things,
-/// so they are held to different rules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlainHttp {
-    /// The vault server: every request is signed with the device's own key, carries a time
-    /// and a nonce the server checks, and holds sealed copies only, never a password. Seen on
-    /// the way it gives nothing that opens the vault or lets anyone in, so this computer or a
-    /// Tailscale address (whose network encrypts) is accepted.
-    LoopbackOrTailscale,
-    /// WebDAV: every request carries the account's user name and password (Basic). That
-    /// address range is also used by carriers and other networks, and nothing in an address
-    /// proves the connection goes through a tunnel, so only this computer.
-    Loopback,
-}
-
 /// Checks a vault server address and returns it without a trailing `/`.
 ///
-/// `https://` always. Plain `http://` only to this computer or to a Tailscale address
-/// (100.64.0.0/10, fd7a:115c:a1e0::/48), where the network itself is encrypted: the server's
-/// requests are signed and carry no password (`PlainHttp::LoopbackOrTailscale`). No user name
-/// or password in the address, no query. The one fragment taken is `#pin=<64 hex>`: the
+/// Plain `http://` is allowed only on loopback. Remote connections need HTTPS because
+/// sync requests and responses carry enrollment invites and device metadata. No user name,
+/// password or query may appear in the address. The one fragment taken is `#pin=<64 hex>`: the
 /// SHA-256 of the certificate authority of a server with HTTPS of its own (`vault-server
 /// serve --tls`), which is then the only one trusted for that address.
 ///
 /// A WebDAV address goes through [`check_webdav_address`] instead.
 pub fn check_address(address: &str) -> Result<String> {
-    check(address, PlainHttp::LoopbackOrTailscale)
-}
-
-/// Checks a WebDAV address and returns it without a trailing `/`: as [`check_address`], but
-/// plain `http://` only to this computer (its requests carry the password, see
-/// `PlainHttp::Loopback`), and no `#pin=` (that is for the vault server).
-pub fn check_webdav_address(address: &str) -> Result<String> {
-    let checked = check(address, PlainHttp::Loopback)?;
-    if split_pin(&checked).1.is_some() {
-        bail!(
-            "a pinned certificate is for the vault server; use the WebDAV server's https:// address"
-        );
-    }
-    Ok(checked)
-}
-
-fn check(address: &str, plain: PlainHttp) -> Result<String> {
     let address = address.trim();
     let (address, pin) = match address.split_once('#') {
         Some((address, fragment)) => {
@@ -120,24 +87,24 @@ fn check(address: &str, plain: PlainHttp) -> Result<String> {
     if authority.contains('@') {
         bail!("put the user name in its own field, not in the address");
     }
-    if !secure {
-        match plain {
-            PlainHttp::LoopbackOrTailscale if !loopback(authority) && !tailscale(authority) => {
-                bail!(
-                    "use https:// (plain http:// is accepted only for this computer or a Tailscale address)"
-                )
-            }
-            PlainHttp::Loopback if !loopback(authority) => bail!(
-                "use the WebDAV server's https:// address: plain http:// would send the password \
-                 readable, so it is accepted only for this computer"
-            ),
-            _ => {}
-        }
+    if !secure && !loopback(authority) {
+        bail!("use https:// for a remote sync server (plain http:// is allowed only on loopback)");
     }
     Ok(match pin {
         Some(pin) => format!("{address}#pin={}", hex(&pin)),
         None => address.to_owned(),
     })
+}
+
+/// Checks a WebDAV address. Certificate pins are reserved for the vault server.
+pub fn check_webdav_address(address: &str) -> Result<String> {
+    let checked = check_address(address)?;
+    if split_pin(&checked).1.is_some() {
+        bail!(
+            "a pinned certificate is for the vault server; use the WebDAV server's https:// address"
+        );
+    }
+    Ok(checked)
 }
 
 /// The address with the pin typed in a field of its own, as `check_address` takes it. The pin
@@ -221,25 +188,6 @@ fn loopback(authority: &str) -> bool {
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Whether `authority` (host[:port]) is a Tailscale address.
-fn tailscale(authority: &str) -> bool {
-    match host(authority).map(str::parse::<IpAddr>) {
-        Some(Ok(IpAddr::V4(ip))) => tailscale_v4(ip),
-        Some(Ok(IpAddr::V6(ip))) => tailscale_v6(ip),
-        _ => false,
-    }
-}
-
-fn tailscale_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
-    a == 100 && (64..128).contains(&b)
-}
-
-fn tailscale_v6(ip: Ipv6Addr) -> bool {
-    let s = ip.segments();
-    s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
-}
-
 /// What a client sends, which decides whether a proxy may stand between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sends {
@@ -306,6 +254,7 @@ impl Literal {
             host.parse().into_iter().collect()
         };
         ips.into_iter()
+            .filter(IpAddr::is_loopback)
             .map(|ip| SocketAddr::new(ip, port))
             .collect()
     }
@@ -415,8 +364,8 @@ mod tests {
             "http://127.0.0.1:8750",
             "http://localhost:8750",
             "http://[::1]:8750",
-            "http://100.101.102.103:8750",
-            "http://[fd7a:115c:a1e0::1]:8750",
+            "https://100.101.102.103:8750",
+            "https://[fd7a:115c:a1e0::1]:8750",
             "https://192.168.1.10:8750#pin=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
         ] {
             assert!(check_address(good).is_ok(), "{good}");
@@ -503,9 +452,8 @@ mod tests {
             let err = check_webdav_address(bad).unwrap_err().to_string();
             assert!(err.contains("https://"), "{bad}: {err}");
         }
-        // The vault server keeps its own rule: signed requests, no password.
-        assert!(check_address("http://100.101.102.103:8750").is_ok());
-        assert!(check_address("http://[fd7a:115c:a1e0::1]:8750").is_ok());
+        assert!(check_address("http://100.101.102.103:8750").is_err());
+        assert!(check_address("http://[fd7a:115c:a1e0::1]:8750").is_err());
     }
 
     /// Where a plain http:// request goes is what the check read, not what a resolver says.
@@ -526,12 +474,12 @@ mod tests {
         }
         assert_eq!(at("http://127.0.0.1/dav"), ["127.0.0.1:80"]);
         assert_eq!(at("http://[::1]:8080/dav"), ["[::1]:8080"]);
-        assert_eq!(
-            at("http://100.101.102.103:8750"),
-            ["100.101.102.103:8750"],
-            "a Tailscale address"
-        );
-        for elsewhere in ["http://example.com/dav", "http://localhost.evil.example/"] {
+        for elsewhere in [
+            "http://100.101.102.103:8750",
+            "http://[fd7a:115c:a1e0::1]:8750",
+            "http://example.com/dav",
+            "http://localhost.evil.example/",
+        ] {
             assert!(at(elsewhere).is_empty(), "{elsewhere}");
         }
     }

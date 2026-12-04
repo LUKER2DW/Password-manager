@@ -9,6 +9,168 @@ use anyhow::{Context, Result};
 
 use crate::paths;
 
+/// Reads at most `limit` bytes from an opened regular file. Metadata is an early check
+/// only. The same limit applies if the file grows after it is opened.
+pub fn read_limited(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::{self, Read as _};
+
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || is_link(&meta) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a regular file",
+        ));
+    }
+    let too_large = || io::Error::new(io::ErrorKind::InvalidData, "file exceeds the size limit");
+    if meta.len() > limit as u64 {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+/// Publishes a new plaintext file with private permissions and leaves occupied paths intact.
+pub fn write_private_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::{Read as _, Seek as _};
+
+    let name = format!(
+        ".vault-inject-{}.tmp",
+        vault_core::sync::DeviceId::generate()?.to_hex()
+    );
+    let staged = path.with_file_name(name);
+    let mut file = create_private(&staged)?;
+    let result = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        file.rewind()?;
+        let mut checked = zeroize::Zeroizing::new([0u8; 4096]);
+        for chunk in bytes.chunks(checked.len()) {
+            let read = &mut checked[..chunk.len()];
+            file.read_exact(read)?;
+            if read != chunk {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "private file read-back differs",
+                ));
+            }
+        }
+        if file.read(&mut checked[..1])? != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "private file read-back differs",
+            ));
+        }
+        drop(file);
+        std::fs::hard_link(&staged, path)
+    })();
+    let _ = std::fs::remove_file(staged);
+    result.with_context(|| format!("saving private output to {}", path.display()))
+}
+
+#[cfg(unix)]
+fn create_private(path: &Path) -> Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    Ok(std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?)
+}
+
+#[cfg(windows)]
+fn create_private(path: &Path) -> Result<std::fs::File> {
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree},
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            SECURITY_ATTRIBUTES,
+        },
+        Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL},
+    };
+
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    anyhow::ensure!(!name[..name.len() - 1].contains(&0), "invalid output path");
+    let sid = crate::browser_link::user_sid()?;
+    let policy: Vec<u16> = format!("D:P(A;;FA;;;{sid})")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: the policy is terminated and descriptor receives a LocalAlloc-owned pointer.
+    #[allow(unsafe_code)]
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            policy.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+    // SAFETY: the path and security descriptor are readable through the creation call.
+    #[allow(unsafe_code)]
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    let error = (handle == INVALID_HANDLE_VALUE).then(std::io::Error::last_os_error);
+    // SAFETY: the creation call has finished using the descriptor and it is freed once.
+    #[allow(unsafe_code)]
+    unsafe {
+        LocalFree(descriptor);
+    }
+    if let Some(error) = error {
+        return Err(error.into());
+    }
+    // SAFETY: the successful creation returned an owned file handle.
+    #[allow(unsafe_code)]
+    let file = unsafe { std::fs::File::from_raw_handle(handle.cast()) };
+    Ok(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn create_private(_: &Path) -> Result<std::fs::File> {
+    anyhow::bail!("this platform cannot create a private output file")
+}
+
 /// Seals the file at `path` again under the vault's key, after a renewal of the vault key
 /// (`Vault::renew_key`, `Vault::adopt_key`): all of it was sealed with `Vault::seal_local` for
 /// `purpose` under `former`. Its `.bak` copy (still under the former key) goes. A file that

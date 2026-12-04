@@ -6,6 +6,7 @@
 pub mod asset_links;
 pub mod autostart;
 pub mod autotype;
+pub mod backups;
 pub mod browser_link;
 pub mod browsers;
 pub mod cli_link;

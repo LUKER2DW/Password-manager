@@ -99,14 +99,23 @@ fn checked_host(host: &str) -> Option<String> {
 }
 
 fn agent(https_only: bool) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .https_only(https_only)
+        .proxy(None)
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(TIMEOUT))
         .user_agent("vault-password-manager")
-        .build()
-        .into()
+        .build();
+    if https_only {
+        ureq::Agent::with_parts(
+            config,
+            ureq::unversioned::transport::DefaultConnector::default(),
+            crate::website_icons::PublicAddresses,
+        )
+    } else {
+        config.into()
+    }
 }
 
 fn get(agent: &ureq::Agent, address: &str) -> Result<Vec<u8>, FetchError> {
@@ -151,6 +160,16 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn the_issuer_agent_cannot_use_a_proxy_or_a_private_address() {
+        let agent = agent(true);
+        assert!(agent.config().proxy().is_none());
+        assert!(matches!(
+            get(&agent, "https://127.0.0.1/.well-known/assetlinks.json"),
+            Err(FetchError::Network(_))
+        ));
+    }
 
     /// A server on a local port that answers one request with `answer`; its address.
     fn serve_once(answer: Vec<u8>) -> String {

@@ -413,9 +413,8 @@ fn a_redirect_is_never_followed_and_the_other_address_hears_nothing() {
     assert!(elsewhere.asked().is_empty(), "{:?}", elsewhere.asked());
 }
 
-/// An address that isn't allowed (plain http:// to anything but this computer, or for the vault
-/// server a Tailscale address) is refused before anything is sent, also when it comes inside an
-/// invite line.
+/// Plain HTTP to a non-loopback address is refused before sending anything, including when
+/// the address comes from an invite line.
 #[test]
 fn plain_http_elsewhere_is_refused_before_anything_is_sent() {
     let hostile = Hostile::start(|_| full(200, ""));
@@ -425,6 +424,8 @@ fn plain_http_elsewhere_is_refused_before_anything_is_sent() {
         format!("http://localhost.:{port}"),
         format!("http://127.0.0.1.example.com:{port}"),
         "http://192.168.1.10:8750".to_owned(),
+        "http://100.101.102.103:8750".to_owned(),
+        "http://[fd7a:115c:a1e0::1]:8750".to_owned(),
         "http://example.com".to_owned(),
     ] {
         assert!(
@@ -449,16 +450,6 @@ fn plain_http_elsewhere_is_refused_before_anything_is_sent() {
             "{address}"
         );
     }
-    // WebDAV sends its password: plain http:// not even to a Tailscale address.
-    assert!(
-        WebDavTarget::new(
-            &format!("http://100.101.102.103:{port}/dav"),
-            VAULT,
-            DAV_USER,
-            DAV_PASSWORD
-        )
-        .is_err()
-    );
     assert!(hostile.asked().is_empty(), "{:?}", hostile.asked());
 }
 

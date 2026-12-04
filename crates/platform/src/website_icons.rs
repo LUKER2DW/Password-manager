@@ -44,7 +44,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, VecDeque},
     io::Cursor,
-    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -307,7 +307,8 @@ fn valid_pixels(pixels: &[u8]) -> bool {
     pixels.len() == (ICON_SIZE * ICON_SIZE * 4) as usize && !picture::is_banner(pixels)
 }
 
-fn synced_png(pixels: &[u8]) -> Option<Vec<u8>> {
+/// Encodes a normalized icon for the bounded, synced table in the vault.
+pub fn synced_png(pixels: &[u8]) -> Option<Vec<u8>> {
     use image::ImageEncoder as _;
     let picture = image::RgbaImage::from_raw(ICON_SIZE, ICON_SIZE, pixels.to_vec())?;
     let encode = |picture: &image::RgbaImage| {
@@ -562,30 +563,29 @@ fn untrusted_or_unreachable(setup: &Setup, url: &str, why: NoAnswer, reach: &Rea
 /// Which addresses one fetch may reach. A site on the internet can't send the fetcher into
 /// this computer or the local network: the links in its page and its redirects reach public
 /// addresses only, checked as each name is looked up (so a name that is made to point home
-/// halfway is caught too). A site saved with a local address (a router, a NAS) is asked at the
-/// addresses its name had when the fetch began, and what its page links to may be local too.
+/// halfway is caught too). A saved local IP or localhost may be reached at its saved port.
 #[derive(Debug, Clone)]
 struct Reach {
     /// The saved site's host, lowercase, without brackets.
     host: String,
     /// Where a local site is; `None` for a site on the internet.
     local: Option<Vec<IpAddr>>,
+    port: Option<u16>,
 }
 
 impl Reach {
     /// For a site given as `host[:port]`.
     fn of(site: &str) -> Self {
-        let host = bare_host(split_port(site).map_or(site, |(host, _)| host));
+        let (host, port) = split_port(site).unwrap_or((site, None));
+        let host = bare_host(host);
         let local = if let Ok(ip) = host.parse::<IpAddr>() {
             (!is_public(ip)).then(|| vec![ip])
+        } else if host == "localhost" {
+            Some(vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()])
         } else {
-            let found: Vec<IpAddr> = (host.as_str(), 443)
-                .to_socket_addrs()
-                .map(|all| all.map(|address| address.ip()).collect())
-                .unwrap_or_default();
-            (!found.is_empty() && !found.iter().copied().any(is_public)).then_some(found)
+            None
         };
-        Self { host, local }
+        Self { host, local, port }
     }
 
     fn is_local(&self) -> bool {
@@ -607,20 +607,38 @@ impl Resolver for Reach {
         timeout: ureq::unversioned::transport::NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let host = uri.host().map(bare_host).unwrap_or_default();
+        let default_port = if uri.scheme_str() == Some("http") {
+            80
+        } else {
+            443
+        };
+        let port = uri.port_u16().unwrap_or(default_port);
         if let Some(local) = &self.local
             && host == self.host
+            && port == self.port.unwrap_or(default_port)
         {
-            let port = uri.port_u16().unwrap_or(443);
             let mut pinned = self.empty();
             for ip in local.iter().take(16) {
                 pinned.push(SocketAddr::new(*ip, port));
             }
             return Ok(pinned);
         }
+        PublicAddresses.resolve(uri, config, timeout)
+    }
+}
+
+/// Filters the addresses returned to the connector, so it connects to one it checked.
+#[derive(Debug)]
+pub(crate) struct PublicAddresses;
+
+impl Resolver for PublicAddresses {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let found = DefaultResolver::default().resolve(uri, config, timeout)?;
-        if self.is_local() {
-            return Ok(found);
-        }
         let mut public = self.empty();
         for address in found.iter().filter(|address| is_public(address.ip())) {
             public.push(*address);

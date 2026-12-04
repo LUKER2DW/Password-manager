@@ -152,23 +152,20 @@ pub fn pipe_name() -> Result<String> {
     crate::browser_link::cli_pipe_name()
 }
 
-/// Whether `program` is the desktop app's own program, the only one the command talks to:
-/// named so, and signed as the command is (`signature::same_signer_as_me`: a no-op until the
-/// programs are signed, then another signer or a changed copy is refused).
+/// Whether `program` is the desktop app installed beside this command, with the same signer.
 pub fn is_desktop_app(program: &Path) -> bool {
-    has_name(program, "vault-desktop.exe") && crate::signature::same_signer_as_me(program)
+    crate::install_mode::is_desktop_beside_me(program)
 }
 
-/// Whether `program` is the `vault` command, the only program the app hears on this pipe:
-/// named `vault.exe` (anywhere: it may be copied), and signed as the app is.
+/// Whether `program` is the command installed beside this desktop app, with the same signer.
 pub fn is_command(program: &Path) -> bool {
-    has_name(program, "vault.exe") && crate::signature::same_signer_as_me(program)
-}
+    use crate::install_mode::{COMMAND_PROGRAM, is_program_in};
 
-fn has_name(program: &Path, name: &str) -> bool {
-    program
-        .file_name()
-        .is_some_and(|file| file.to_string_lossy().eq_ignore_ascii_case(name))
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(COMMAND_PROGRAM)))
+        .is_some_and(|expected| is_program_in(program, &expected))
+        && crate::signature::same_signer_as_me(program)
 }
 
 /// Sends `request` to the desktop app and waits for its answer (the person may take up to
@@ -222,25 +219,15 @@ mod tests {
         };
         assert_eq!(values[0].as_str(), "s3cret");
         assert!(!format!("{answer:?}").contains("s3cret"));
-        // By name (any case); the signature check needs a real file, so a path that isn't one
-        // is never taken.
-        assert!(has_name(
-            Path::new(r"C:\Apps\Vault-Desktop.EXE"),
-            "vault-desktop.exe"
-        ));
         assert!(!is_desktop_app(Path::new(r"C:\Apps\vault.exe")));
         assert!(!is_desktop_app(Path::new(
             r"C:\Apps\missing\vault-desktop.exe"
         )));
         assert!(!is_command(Path::new(r"C:\Apps\vault-desktop.exe")));
-        // A real unsigned program named so passes while this build is unsigned too.
+        // A binary with the right name in another directory does not qualify.
         let dir = tempfile::tempdir().unwrap();
         let command = dir.path().join("vault.exe");
         std::fs::write(&command, b"MZ test program").unwrap();
-        let unsigned_build = !matches!(
-            crate::signature::own_signer(),
-            crate::signature::Signer::Signed(_)
-        );
-        assert_eq!(is_command(&command), unsigned_build);
+        assert!(!is_command(&command));
     }
 }
