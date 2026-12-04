@@ -19,6 +19,7 @@ filesystem policy** beyond atomic writes.
 | `vault.rs` | `Vault`: open, create, items, folders, settings, history, save; checking a copy against the current serialized state (`check_saved_copy`); renewing the vault key and taking a renewed one (`renew_key`, `adopt_key`, CRYPTO.md §3.8) |
 | `vault/merge.rs` | Folding another device's copy into this one (`Vault::merge`; `merge_from` for a copy found under a device's name, which the sync rounds use; SYNC.md §4) |
 | `vault/fields.rs` | Per-field edit clocks and deterministic field selection (format v16) |
+| `vault/similar.rs` | Logins a new one would repeat (`Vault::similar_logins`: same username and a site in common, or same name without a site), asked about before the apps save a copy |
 | `sync.rs` | What sync needs from the vault: writers, tombstones, devices, revisions |
 | `item.rs` | `ItemData`, `ItemSummary`, folders, recovery codes, password history, attachments |
 | `card.rs` | Payment cards: Luhn, brand detection, expiry, masking |

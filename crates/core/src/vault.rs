@@ -27,6 +27,7 @@ use crate::{
 
 pub(crate) mod fields;
 mod merge;
+mod similar;
 
 /// A time for a change to something merged by "newest wins": now, but never earlier than the
 /// last change to it, so a clock that is behind can't make a new change look old.
