@@ -20,7 +20,10 @@
   id in its test: changing them is a release of its own, signed with a key the apps already
   take (docs/CODE_SIGNING.md, "Changing the keys"). A test never uses them: tests sign with
   keys of their own (`releases::testing`, the `test-signing` feature).
+- The Windows release job checks the committed v18 fixture in release mode. It must open,
+  save, reopen and sync before packaging proceeds.
 - Release checklist for a change of key (the manifest's or the APK's, docs/CODE_SIGNING.md):
   the release signed by the new key comes **at least 7 days after** the release that carried
   it (the apps read only the latest release; one that missed the carrier can't take the next).
-  The release workflow warns when it is sooner.
+  The release workflow verifies the previous manifest before reading its keys and refuses
+  to publish a rotation before that interval has elapsed.

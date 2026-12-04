@@ -16,7 +16,7 @@ filesystem policy** beyond atomic writes.
 | `encoding.rs` | Crockford Base32 for the printed keys |
 | `padding.rs` | Length-hiding padding for items and body |
 | `format.rs` | File envelope, header, body, and the layouts of older versions |
-| `vault.rs` | `Vault`: open, create, items, folders, settings, history, save; renewing the vault key and taking a renewed one (`renew_key`, `adopt_key`, CRYPTO.md §3.8) |
+| `vault.rs` | `Vault`: open, create, items, folders, settings, history, save; checking a copy against the current serialized state (`check_saved_copy`); renewing the vault key and taking a renewed one (`renew_key`, `adopt_key`, CRYPTO.md §3.8) |
 | `vault/merge.rs` | Folding another device's copy into this one (`Vault::merge`; `merge_from` for a copy found under a device's name, which the sync rounds use; SYNC.md §4) |
 | `vault/fields.rs` | Per-field edit clocks and deterministic field selection (format v16) |
 | `sync.rs` | What sync needs from the vault: writers, tombstones, devices, revisions |
@@ -28,6 +28,8 @@ filesystem policy** beyond atomic writes.
 | `generator.rs` | Passwords and passphrases (uniform sampling, word lists) |
 | `health.rs` | Strength (zxcvbn), reuse, age, what a login's site offers that it doesn't use (`Advice`), an email or account login that could be excluded from the browser and agents (`Advice::Critical`, U100), the k-anonymous breach query, and the one-factor floor (`holds_alone`, CRYPTO.md §3.3.1) |
 | `site_lists.rs` | The sites that offer one-time codes and those that take passkeys, lists bundled in `data/` (2FA Directory, Passkeys Directory) and compared offline; websites saved without HTTPS |
+| `app_address.rs` | Android package and signing certificate in saved and imported app addresses, distinct from website URLs |
+| `website_icons.rs` | Size limits, lookup and merge for compressed website icons in the sealed body (v15) |
 | `attempts.rs` | Unlock attempts on one device: the count, the growing wait, its two clocks (THREAT_MODEL.md); the same for the item lock's wrong answers, waiting from the third |
 | `sealed_export.rs` | An export sealed under a password of its own (`.vaultx`) |
 | `drop_box.rs` | Logins saved from the browser while locked, sealed to a public key only the open vault reads |
@@ -36,6 +38,6 @@ filesystem policy** beyond atomic writes.
 | `passkey.rs` | Passkeys in logins: ES256 keys, authenticator data, attestation, signatures (CRYPTO.md §3.7) |
 | `hardware_key.rs` | A hardware key as a factor (designed, CRYPTO.md §3.13): its slot sealing the vault's hardware factor, and the factor's key; not in the file format yet |
 | `totp.rs` | RFC 6238 one-time codes, RFC 4226 counter-based ones (`otpauth://hotp/`), five-character codes (`encoder=steam`), links made from an export's parts (`LinkParts`) |
-| `storage.rs` | Atomic file writes with a `.bak` copy |
+| `storage.rs` | Verified file staging and atomic backups. Vault creation preserves occupied destinations. Conditional replacement uses a directory lock and compares the previous fingerprint. `write_vault_before_commit` lets recovery verify the kept key after staging and before retiring the kit |
 | `random.rs` | OS randomness |
 | `memory.rs` | Keys in memory: the `KeyShield` a program installs (the vault key, the guard key, the Secret Key and the keyfile kept encrypted between uses), and `clear_stack`, called after a key is hashed and when the vault locks |

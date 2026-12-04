@@ -89,7 +89,7 @@ vault run --env-file .env -- ./deploy.sh
 
 # A template
 echo 'password = "{{ vault://Database/password }}"' > app.toml.tpl
-vault inject --in app.toml.tpl --out app.toml     # written 0600 on Linux
+vault inject --in app.toml.tpl --out app.toml     # creates a new private file
 ```
 
 - Variables already in the environment whose value is a reference are filled too; later
@@ -251,10 +251,10 @@ master password every time, unless a session answers instead.
 
 - **The Secret Key** is kept by the credential store under a key in the TPM where there is one
   (CRYPTO.md §2.2.1), as the desktop app keeps it.
-- **The desktop app answers first.** With the app unlocked and Settings → Security → "The
-  vault command" on, `vault read`, `run`, `inject` and `clip` ask it over its pipe (this user's
-  only, local only), and the app asks the person (its window names the program and the
-  secrets). Nothing is kept by the command.
+- **The desktop app answers unscoped references.** With its CLI connection enabled, the
+  command installed beside it can ask for one invocation at a time. The app names the
+  command and the requested fields before prompting. Explicit vault or keyfile options
+  select the local vault. The Git helper uses the saved HTTPS origin, including its port.
 - **Without the app** (a server, a computer where it isn't installed, or closed), `vault
   unlock` starts the agent (§4.4) on a named pipe of this user's; else each command asks for
   the master password.

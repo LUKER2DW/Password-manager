@@ -94,7 +94,7 @@ libraries mitigate.
 - **Sync:** each device writes only its own sealed copy and merges the others with the key it
   already holds; the target never supplies a key or a hashing parameter. Server requests are
   signed per device (Ed25519), the body's SHA-256 included, so an upload is checked before
-  it is read; plain `http://` is allowed only to this computer or a Tailscale address. The
+  it is read. Remote sync requires HTTPS, including on a tailnet. The
   server caps open connections, handshakes, header and write times, and copies served at
   once, per address and in all.
 - **What reaches the network:** website icons reach public sites only at public addresses

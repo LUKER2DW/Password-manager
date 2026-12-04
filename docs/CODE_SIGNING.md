@@ -89,8 +89,8 @@ lineage). Hence, for any change of key, the manifest's or the APK's:
 
 1. a release that carries the new key, still signed by the old one (for the APK: the phone's
    check that takes a rotated certificate);
-2. **at least 7 days later**, the release signed by the new key. The release workflow warns
-   when the latest release, signed by another key or naming another certificate, is younger.
+2. **at least 7 days later**, the release signed by the new key. The release workflow verifies
+   the previous signed manifest and rejects early changes to its signing key or APK certificate.
 
 If the primary leaks, the backup goes into the environment (`make-manifest-keys.ps1 -SetSecrets
 -Backup`) at once and signs a release whose `RELEASE_KEYS` no longer lists the old primary; a new

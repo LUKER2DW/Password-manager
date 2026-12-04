@@ -158,6 +158,9 @@ The extension's tests, fuzzing, and the APK and browser builds: [testing.md](doc
 3. **Typed secrets never enter Slint strings.** Password fields are `SecretField`, whose
    keystrokes go straight to Rust (`Secrets` global → `SecretBuffer`); the UI only knows the
    length. A secret is shown as text only while the user asked to see it, and cleared after.
+   The Android system's autofill save dialog is an explicit exception to clearing on hide.
+   It starts masked and can retain a single hidden cleartext copy of the submitted password
+   until the dialog closes. The copy is created by Android and does not enter Slint.
 4. **No `unsafe`** except in `platform`, `desktop` and `mobile-android` (lint level `deny`),
    each block with `#[allow(unsafe_code)]` and a `// SAFETY:` comment. Every other crate
    forbids it.

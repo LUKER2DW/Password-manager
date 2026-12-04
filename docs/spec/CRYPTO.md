@@ -437,6 +437,13 @@ file          = unlock-<vault id>.json next to the vault: { sealed_key: device_u
 - Autofill's fingerprint path opens the vault file with `device_unlock` for one fill and
   drops it (`vault_mobile::autofill`).
 
+The phone can retain autofill account labels across process restarts while quick unlock is
+current. `autofill-accounts-<vault id>.bin` holds AES-256-GCM ciphertext with a random IV
+and the vault id as associated data. Its separate Android Keystore key requires an unlocked
+phone. The plaintext contains labels and matching rules, the encrypted vault's exact file
+hash, and a hash of the hardware-sealed enrollment. It contains no vault key, password, or
+one-time code. The service checks the hashes and quick unlock's freshness before using it.
+
 ### 3.5 Saving from the browser while the vault is locked (drop box)
 
 Kept **outside** the vault file, per vault, in `<app dir>/browser-drop-<vault id>.bin`, made at
@@ -518,12 +525,10 @@ parts.secret_key = seal(K_secret_key, secret_key)
   file. The vault key itself is not changed: an old copy of the file still opens with that
   copy's parts (as with a changed master password), and the vault key it gives opens every
   newer copy too. Renewing the vault key (§3.8) is what ends that.
-- Parts work once. Parts typed on a device may have been seen there, so once they have
-  opened the vault (two of them bringing back the Secret Key, then the master password; or
-  all three for a new master password) the apps remove the whole slot
-  (`Vault::clear_recovery_parts`) and offer a new kit at once: the desktop right after the
-  unlock or on the recovery's kit page, the command line by printing new parts with the
-  recovery. A vault without the slot is a valid v8 file (as before the first kit).
+- After recovery with two or three parts, the apps keep a usable recovery slot until the
+  device can read back the Secret Key. They then retire or replace the slot in a conditional
+  write and offer a new kit. The CLI keeps the old parts usable when two parts are used on a
+  device without a keyring. A vault without the slot is a valid v8 file.
 - Not added: a word chosen or drawn per part, needed with it. Read with its part, a short
   word adds at most a few bits that the slot's quick HKDF opens offline in moments; kept in
   memory, it is one more thing to forget, in the one place meant for when memory fails. The

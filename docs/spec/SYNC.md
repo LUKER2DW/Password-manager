@@ -434,8 +434,8 @@ x-vault-body-sha256: hex(SHA-256(body))   (not signed itself: it is the last lin
 ```
 
 `x-vault-body-sha256` lets the server check the whole signature before it reads a large
-body; a body that doesn't match it is refused (400 `not_what_was_signed`). Requests without
-it (older apps) are still taken, a copy with a lighter check first (see `PUT` below).
+body. A copy upload needs this header (401 `body_digest_required` when absent or invalid).
+A body that differs from its signed digest is refused with 400 `not_what_was_signed`.
 
 The server refuses a request when the device isn't enrolled for that vault, the signature
 doesn't verify (strict verification, no weak keys), the time is more than 5 minutes off, or
@@ -447,11 +447,15 @@ the signature verified, so strangers can't fill the cache).
 | `POST /v1/enroll` | `{invite, vault, device, key, name, time, signature}` (at most 4 KiB): the new device signs `"vault-sync-v1/enroll\n" vault device key name time hex(digest(invite))` with the key it enrolls, proving it holds it. The invite is used up. The invite is checked first: without a good one the answer is always 401 `invite`, so a stranger learns nothing of the vault. With one, a device id already enrolled is refused (409 `already_enrolled`): a device that lost its key joins as a new device, so an invite can't take another device's place. |
 | `GET /v1/vaults/{v}/devices` | `{copies: [{device, tag, size}], seq}` |
 | `GET /v1/vaults/{v}/devices/{d}` | the copy (`ETag`, `If-None-Match` → 304) |
-| `PUT /v1/vaults/{v}/devices/{d}` | only `d` = the signer; optional `If-Match`. With `x-vault-body-sha256` the copy is read only once the signature verifies, one upload per device at a time. Without it, only once the headers name `d`, enrolled, at a time close to now, one such upload at a time in all; then the signature over it is checked |
+| `PUT /v1/vaults/{v}/devices/{d}` | only `d` = the signer, with optional `If-Match`. The signature must verify against `x-vault-body-sha256` before the copy is read. Only one upload per device can run at a time |
 | `DELETE /v1/vaults/{v}/devices/{d}` | takes device `d` out: its key and its copy |
 | `GET /v1/vaults/{v}/enrolled` | the devices allowed in, with when each was last heard from |
 | `POST /v1/vaults/{v}/invites` | a one-time invite for one more device, good for an hour |
 | `GET /v1/vaults/{v}/changes?after=N&wait=S` | answers as soon as the change counter isn't `N`, or after `S` ≤ 60 seconds |
+
+Copy listings and new downloads require the copy's writer to remain enrolled. If an
+interrupted removal leaves its file on disk, the server excludes that file and reserves
+its ID until cleanup.
 
 Invites are 128 random bits; the server stores only `SHA-256("vault-sync-v1/invite\n" ‖
 invite)` and compares in constant time. An admin invite (`vault-server invite`) starts any
@@ -488,8 +492,7 @@ listing.
 The device's Ed25519 key is made on the device and kept in the OS credential store (per vault
 and device); the server only gets the public half. Limits (per device, per failing address,
 sizes, devices, invites) are listed in [../SERVER.md](../SERVER.md). The client refuses
-redirects, `http://` except to this computer or a Tailscale address (its requests are signed
-and carry no password; WebDAV, which sends one, gets `http://` only to this computer), and
+redirects, cleartext HTTP outside loopback, and
 answers bigger than a copy can be (a listing 1 MiB, a refusal's reason 4 KiB). Every request
 has 90 seconds in all, its answer's body included (15 to connect), so a server that answers
 slowly or never stops can't hold a round. A long-poll is asked at most once a second, whatever

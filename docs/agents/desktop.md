@@ -7,7 +7,7 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 
 | File | Role |
 |---|---|
-| `src/controller.rs` | Wires every callback, background jobs, timers, state |
+| `src/controller.rs` | Wires every callback, background jobs, timers, state, and synced site and signed Android app icons. Verifies staged vault saves and records automatic encrypted backups from the normal save path |
 | `src/controller/features.rs` | Generator, password history, health, vault-wide and unsaved-password leak checks, import review, vault settings, unlock protection (hash method and level) |
 | `src/controller/folders.rs` | Folder dialog (create, settings, picture preview, delete) and reordering |
 | `src/controller/protection.rs` | Keyfile (unlock, set, remove), the item lock, and fresh checks for identity and bank-account detail visits |
@@ -63,6 +63,7 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `ui/tray.slint` | The notification area's menu window |
 | `ui/whats_new.slint` | Each version's notes (`WhatsNew.releases`, through `@tr()`), the What's new card and the one-time "how this copy runs" notice |
 | `installer/vault.iss` | The Inno Setup installer (per-machine, the update service, the uninstaller), separate add-on and shortcut pages, and a keep-or-change upgrade. It stops the update service and closes desktop, native host, CLI and MCP processes matched by their installed path before replacing files. |
+| `installer/check-install-path.ps1` | Checks the owners, access lists and reparse points of the service installation path. Setup, CI and release run the check or its regression tests with Windows PowerShell. |
 | `portable/README.txt` | The portable zip's README |
 | `ui/welcome.slint`, `vault.slint`, `pages.slint`, `kit.slint`, `app.slint` | Screens; right-click menus live in `app.slint` |
 | `ui/brand/` | The logo, the lock screen's scene and the open vault's texture |

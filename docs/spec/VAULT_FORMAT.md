@@ -93,7 +93,7 @@ struct DisplayHints {
 }
 
 struct WebsiteIcon {
-    key: [u8; 32],          // SHA-256 of the platform's UTF-8 icon cache key
+    key: [u8; 32],          // SHA-256 of a website or signed app icon's UTF-8 cache key
     fetched_at: i64,       // Unix seconds recorded when entering the sealed table
     png: Vec<u8>,         // 64 × 64 RGBA or 32 × 32 RGBA PNG, up to 8 KiB
 }
@@ -493,11 +493,23 @@ When an item's password changes, `Vault::update_item` moves the old one into
 
 ## 6. Rules
 
-- Saves compare the file with the one last read just before replacing it
-  (`storage::write_atomic_if_unchanged`, which keeps as `.bak` the very bytes it compared;
-  the CLI and the desktop use it), and refuse when another writer changed it.
-- Writes are atomic: write `vault.tmp`, flush to disk, keep the previous file as `vault.bak`,
-  then rename over the original.
+- A save compares the exact bytes last authenticated or committed with what is on disk.
+  The comparison, backup, and replacement share a directory-level file lock
+  (`.vault-write.lock`) across cooperating writers. Keep the empty lock file in place
+  while vaults in that directory are in use. The check refuses a changed or missing
+  destination. Creation publishes without replacing an existing path.
+- Atomic writes flush a new temporary file to disk and read it back to verify its bytes.
+  On success, the write keeps the previous file as `vault.bak` and renames the temporary file
+  over the original. The backup is also staged before replacement. A failed read-back
+  leaves the vault and its backup intact.
+- A new vault serialization must also open under the vault key and match the vault in memory
+  before it replaces the file. The check opens the body and outer item records and compares
+  all serialized state, including the number and exact bytes of the encrypted item records.
+  Guarded secrets stay sealed with the item guard's own key.
+- Before a save replaces an older format of the same vault, it keeps the original encrypted
+  bytes beside the file as `<name>.v<old version>.vault`. A conflicting copy of that name
+  stays in place and the new snapshot gets a digest in its name. If the snapshot fails, the
+  save leaves the original in place. Snapshots live outside automatic backup rotation.
 - Item ids are unique within a vault, and so are folder ids; duplicates make the vault invalid.
 - Clients remember the highest `(vault_id, revision)` they have seen and warn if a file with a
   lower revision is opened (rollback).

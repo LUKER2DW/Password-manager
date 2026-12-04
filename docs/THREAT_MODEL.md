@@ -57,7 +57,7 @@ was removed. It is done on a computer (the desktop app's Emergency kit page or
 | A8 | Malware while the vault is **unlocked**, running as the user | Reads process memory, screen, clipboard | **Mitigated only**, see §3 |
 | A9 | Malware with administrator/kernel privileges | Full control of the machine | **No**, no software can defend against this |
 | A10 | Someone on the network who reaches the sync server, with no device key | Floods it, opens connections and never finishes a request, sends huge or slow requests, guesses invites, races requests, uses a leaked admin invite | **Yes**: unsigned requests and failures are rate-limited per address (an IPv6 /64 counts as one), a copy is read only once its whole signature is checked (64 KiB for any other body), open connections are capped in all and per address and closed when the headers or the reading of an answer stall, requests in flight and their time are capped (also per client, and a body other than a copy's must arrive within 15 seconds), copies and app packages are sent from their files a piece at a time, behind a proxy (`tailscale serve` or `funnel`, Caddy) clients are counted by the address the proxy names (`--proxied`, only where nothing else reaches the port), invites are 128 random bits used once under one lock, an admin invite only starts a new vault, an enrolled device's place can't be taken by another enrollment (docs/SERVER.md, "How it holds up"). A server opened to the internet (`serve --funnel`, docs/SERVER.md "Running it publicly") meets this adversary from anywhere: the same holds, and a large flood from many addresses can still slow sync for a while (§4) |
-| A11 | A website saved in the vault, with the website icons on | Its page links to, or redirects to, this computer or the local network (a router's page, a service on localhost) | **Yes**: a site on the internet makes the icon fetcher reach public addresses only, checked at each name lookup; a site saved with a local address is asked only where its name pointed when the fetch began |
+| A11 | A website saved in the vault, with the website icons on | Its page links to, or redirects to, this computer or the local network (a router's page, a service on localhost) | **Yes**: the connector checks resolved addresses directly, with proxies disabled. A saved local IP or localhost grants access only to that local endpoint. Digital Asset Links allows public addresses exclusively |
 | A12 | Someone who takes a token of the project's GitHub account, pushes to it, or tampers with its releases or its CI | Swaps or adds a file in a release, publishes a release of their own making, runs a workflow, hides a release | **Partially**: the apps take a release, and any file of it, only with its manifest signed by the manifest key (CRYPTO.md §9), which only a release run on `main` gets, after the maintainer's approval for that run (admins included); the workflow checks the signature with the apps' own keys before publishing, and published releases are immutable. **Not stopped**: whoever holds the whole account, approval included, or the maintainer's signing folder with its passwords, can sign a release the apps take; anyone in control of GitHub can withhold one (docs/CODE_SIGNING.md) |
 | A13 | A program running as a standard user on a computer where Vault is installed | Talks to the update service's pipe, squats its name, plants files or links in `%ProgramData%`, races the installer's download, hopes for an older release | **Yes**: the service takes no path, link or argument from anyone, only a signed, newer release's own installer, into a folder only SYSTEM and Administrators can write, checked again through a handle nobody can write while it starts (§2.2) |
 
@@ -136,7 +136,7 @@ in place.
   while that handle is open, and the system's own image section keeps it unchanged afterwards.
   Only SYSTEM and Administrators can write in the folder in the first place.
 - **What it runs.** Only that file, with fixed arguments (`/VERYSILENT /SUPPRESSMSGBOXES
-  /NORESTART /SP- /FORCECLOSEAPPLICATIONS /LOG=<the folder>\install.log`), never anything a
+  /NORESTART /SP- /FORCECLOSEAPPLICATIONS`, with a fresh log name in the protected folder), never anything a
   client said. An installer that ends without installing is not run again by itself (Install
   now still may), so a broken release can't loop.
 - **DLL planting.** The service's program is in Program Files (administrators only); it loads
@@ -848,8 +848,8 @@ On top of that:
   on, the app listens on a named pipe only this Windows user may open, remote clients refused.
   Any program of the user may ask, so nothing is given without the person: each request is
   shown with the asking program's full path, what it is for and which items' fields, and
-  answered only after Allow (once, or for 10 minutes for the same program asking the same
-  things; forgotten when the vault locks). Nothing is given while the vault is locked, nor from
+  answered once after approval for that request. Turning the connection off cancels the
+  pending request. Nothing is given while the vault is locked, nor from
   an item waiting for the item lock; a counter-based code is never given. The command talks
   only to `vault-desktop.exe`, so a program that took the pipe's name first learns which items
   are asked for, not their values. What this doesn't cover: a program running as the person
@@ -1042,10 +1042,23 @@ On top of that:
   addresses the site's file names; the answer kept for a day means an app the site stops
   listing keeps its logins up to a day, and an app linked to a login keeps it until the person
   removes it from the login (the item page lists it; the editor removes it).
+- **Revealing a password in Android's save dialog**: Android uses the first filled field in
+  the same order Vault uses to choose the password to save. The system transforms that one
+  submitted value into a hidden view. The prompt starts masked, and the eye toggles whether
+  the cleartext view is visible. The cleartext view is marked sensitive for accessibility
+  on Android 14 and later and excluded from view-state saving. Hiding it leaves the
+  system-owned copy in memory until the dialog closes.
+  This is the exception in AGENTS.md §4.1.3. Vault does not receive the value for saving
+  until the person accepts the dialog.
+- **Account labels after Android restarts Vault**: when device quick unlock is current,
+  Android's Keystore encrypts the local account labels under a key available only while the
+  device is unlocked. The cache contains no password, code, or vault key. The exact encrypted
+  vault file and quick-unlock enrollment must still match before a verified recipient gets
+  names. The fill opens the vault only after the same device authentication as before.
 - **Previews of attached files on the phone**: pictures and text are decoded in the app's own
-  memory. A PDF is drawn by Android's renderer, which needs a file: the decrypted PDF sits in
-  the app's private cache (closed to other apps) while its pages are drawn, then is overwritten
-  and deleted, and a leftover is wiped at the next start. Nothing is handed to another app.
+  memory. Android's renderer reads an anonymous memory descriptor. If the descriptor can't
+  be made, the preview stops. The app wipes the memory when drawing ends and cleans up
+  files left by older versions. Nothing is handed to another app.
   Residual risk: the renderer is Android's code, run on whatever PDF was attached.
 - **The phone's keyboard** sees every key typed in any field it serves, as in any app. The app
   asks it, in every field, not to learn what is typed (`IME_FLAG_NO_PERSONALIZED_LEARNING`),

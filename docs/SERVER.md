@@ -108,11 +108,10 @@ is reachable nowhere else (not even on the machine's own network).
 2. `TS_AUTHKEY=tskey-auth-… docker compose -f apps/server/compose.tailscale.yaml up -d`
 3. `docker compose -f apps/server/compose.tailscale.yaml exec vault-server vault-server invite --address https://vault.<your-tailnet>.ts.net --no-pin`
 
-Plain `http://` is accepted by the apps only to this computer or to a Tailscale address
-(`100.64.0.0/10`), where WireGuard already encrypts the traffic. Anything else must be
-`https://`. (That is for this server, whose requests are signed and carry no password. A
-WebDAV place, which sends its password with every request, must be `https://` unless it is on
-this computer.)
+The apps accept `http://` on loopback only. Remote sync (Vault server and WebDAV)
+requires `https://` to protect device metadata and enrollment invitations or WebDAV
+credentials. On a tailnet, use the HTTPS name shown by `tailscale serve` or the server's
+pinned HTTPS address. Change any existing remote HTTP target before updating the client.
 
 ### Behind a proxy (`--proxied`)
 
@@ -344,9 +343,8 @@ and a list plus one upload after each change.
 
 - **Nothing big from strangers.** An upload is read only once its whole signature is checked:
   the app sends the copy's SHA-256 with the request (it is what the signature covers), and
-  the copy that arrives must match it. (An older app that doesn't send it gets the lighter
-  check first, its device named and enrolled and its clock right, then waits for the one
-  slot such copies share and costs its address one try until its signature is checked.)
+  the copy that arrives must match it. Update clients that omit the digest before upgrading
+  the server. Uncached listings hash files in bounded chunks and share two scan slots.
   Every other body is at most 64 KiB, so an address that isn't a device can make the server
   read almost nothing, and its failures count against its allowance.
 - **No connection held forever.** A client has 30 seconds to send a request's headers and is

@@ -5,6 +5,9 @@ analytics, no crash reports and no advertising, and the project runs no server o
 vault is one encrypted file on your devices; it goes only where you sync it, and it opens only
 with your master password and your Secret Key, which never leave your devices.
 
+Automatic backups are encrypted vault copies in the app's local `backups` folder. The app
+only syncs the live vault, and each backup opens with the credentials it was saved with.
+
 What does leave a device is listed below, all of it: where it goes, when, and how to turn it
 off. Anything not listed here is not sent.
 
@@ -63,11 +66,11 @@ which apps may use its sign-ins (Digital Asset Links): without it, an app could 
 website and be handed its login. The site sees the request as any visit (the phone's address
 and the time); it learns that some app on the phone asked for its sign-in, not which login.
 
-While quick unlock is available, the running Vault app can keep account labels in memory
-when it locks. Android's autofill UI can show them for the verified website or signed app
-they belong to. This list contains no passwords or codes and is never written to disk.
-The lock screen in Vault does not show the list. Autofill uses installed app icons and
-site icons already cached or bundled with Vault.
+While quick unlock is current, Android can show account labels for their verified sites or
+signed apps after Vault's process restarts. The local label cache contains no passwords or
+codes. Android Keystore protects it with a key usable only while the phone is unlocked.
+The cache stays on the phone. Verified Android app icons can sync with the encrypted vault,
+alongside the website icons. The app draws them locally from the installed packages.
 
 ## The browser extension
 

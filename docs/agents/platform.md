@@ -50,7 +50,8 @@ type for this user on Windows (icon, opens in the app; `file_types.rs`), startin
 the `vault` command's requests to the open app (`cli_link.rs`, on the browser link's pipe code), the registry calls these share (`registry.rs`), locking with Windows
 (`session_watch.rs`: session lock, user switch, sign-out, sleep), the process's own hardening
 (`process.rs`: DLLs from System32 only), file helpers and
-secure wiping (`files.rs`), app paths (`paths.rs`), the apps' updates from GitHub's releases
+secure wiping (`files.rs`), app paths (`paths.rs`), local rotating encrypted vault copies
+(`backups.rs`), the apps' updates from GitHub's releases
 (`updates.rs`: the release list, taken only with its manifest signed, and the phone's package
 and the extension's zip checked against that manifest; `self_update.rs`: the desktop app's
 program downloaded, checked against that manifest and swapped in place of the running one,
@@ -62,8 +63,9 @@ whether a peer is signed as this program is (`signature.rs`, no network),
 what the app and the update service say (`update_service.rs`: fixed commands over a pipe owned by
 SYSTEM, the machine-wide choices, the protected download folder), sync targets and one sync
 round (`sync.rs`: the folder target, fetch, merge, this device joining the vault;
-`sync/server.rs` the sync server client, `sync/webdav.rs` WebDAV, `sync/http.rs` which
-addresses are allowed). The server key and the WebDAV password live in the credential store
+`sync/folder_access.rs` anchors file operations to the opened sync directory;
+`sync/server.rs` the sync server client, `sync/webdav.rs` WebDAV, `sync/http.rs` enforces
+HTTPS for remote sync). The server key and the WebDAV password live in the credential store
 (`secret_store.rs`), the place in device state (`SyncTo`).
 
 For an installed Windows copy, `paths::new_vault_directory` honors the per-user Documents/Vaults installer preference. Device state stays in the app directory.

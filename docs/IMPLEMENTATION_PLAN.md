@@ -57,7 +57,11 @@ Rules:
 - ✅ Vault header with key slots (password slot, recovery slot)
 - ✅ Items encrypted individually (own random key), whole body encrypted and padded
 - ✅ Create / unlock / save / add / get / update / delete / list / change password / recovery slot
-- ✅ Atomic file writes + one backup generation
+- ✅ Atomic file writes verify the temporary file before replacing the vault or its `.bak`.
+  Fresh vault files are also authenticated and compared with the current vault in memory.
+- ✅ Local rotating encrypted backups from regular saves. Keep the latest ten generations,
+  one per UTC day for thirty days and one per UTC month for twelve months. Saves that upgrade
+  a format preserve the original encrypted file beside the active vault.
 - ✅ Revision counter in the body (rollback *detection* needs the client-side memory from M3)
 - ✅ Property tests: random and mutated files never panic and are never accepted
 - ✅ `cargo-fuzz` targets for the file parser and a copy merged into an open vault, every day
@@ -537,8 +541,9 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   listed as privileged) and for apps (their own `android:apk-key-hash:` origin), after a
   fingerprint or the phone's lock; with the vault locked, fingerprint unlock opens the file
   for the request (the passkeys read stay ready for a minute, for that caller only; a passkey
-  made is written back only over the very file read). ⬜ tried on a device; ⬜ passwords
-  through the Credential Manager (autofill serves them)
+  made is written back only over the very file read). ✅ Android 16 device test in a signed
+  native fixture: create, select the account, and verify the sign-in signature. Browser
+  coverage is still pending. ⬜ Passwords through the Credential Manager (autofill serves them).
 - ✅ Updates of the app from the project's releases on GitHub (the default) or the person's own
   server (`vault-server publish-app`, or the server following the releases), checked against
   the release, installed by Android only when signed like the app; looked for every hour
@@ -602,6 +607,15 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
     `Cargo.lock`, Dependabot holds jni at 0.21 until the Android code moves; if-addrs 0.15,
     notify 9, resvg 0.49 and base64 0.23 taken; the code scanning alerts triaged (false
     positives and test code dismissed with their reason).
+- Local security review follow-up: authenticated upload admission and remote HTTPS, safe
+  vault creation and conditional replacement, recovery that preserves access across
+  credential-store failure, and approval for each CLI request. Android saves bind the
+  result and any link offer to the submitting invocation. Stable release still needs
+  native Windows and Android checks and validation of release protection settings.
+- Pending-control remediation covers per-operation CLI proof, enrolled-writer visibility,
+  anchored folder sync, retained recovery factors, decoded-size limits, and private staged
+  publication. The Installer now checks the Program Files path before registering LocalSystem.
+  MCP binds the browser at connection approval and rechecks the same document before submit.
 - ✅ Renewing the vault key (CRYPTO.md §3.8, SYNC.md §4.7): a new vault key, Secret Key and
   kit with the master password kept, every item key wrapped again under the new key
   (`Vault::renew_key`), so that an old copy opened with old factors or an old kit no longer
@@ -1934,6 +1948,20 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   more accounts than direct offers, the account picker shows all matches. App icons and local
   website icons brand suggestions, with the Vault icon as a fallback. Password generation is
   offered in new-password fields.
+  Login and time-based code suggestions require matching account metadata, including when the
+  vault is locked. Signed Android addresses from password exports use the same package and
+  certificate checks as addresses created in Vault.
+  On Android 16 with Gboard, a native fixture offered the two matching imported accounts and
+  one time-based code. Another package with the same signer received no login suggestion.
+  Chrome 158 filled the chosen username and password and the local HTTPS fixture accepted
+  them. The phone also reclaimed the Vault process during a native confirmation test. After
+  process death, Keystore-encrypted account labels let the service offer matching accounts
+  while quick unlock and the exact vault revision are current. An in-flight offer can use
+  that quick unlock to finish after device authentication. Tapping a signed Android app row
+  can open its verified launcher, and its locally drawn icon syncs in the encrypted vault.
+  An Android 16 test killed the demo process and then filled both native form fields after
+  device authentication. The rebuilt dialog revealed and hid both the login password and
+  a new password. Android marked an edited autofilled value as **Update**.
   Follow the [Android test procedure](MOBILE.md#setting-up-and-checking-android-autofill).
 - ⬜ U95. Review the browser extension with the desktop vault locked. Map what the app and
   extension allow while the vault is open or locked and while the app is closed or the
