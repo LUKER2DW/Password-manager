@@ -127,10 +127,16 @@ Rules:
   synced image or a sealed local download before asking the website. Up to 256 icons and
   8 KiB per PNG are kept in the vault. The sealed local cache keeps extra downloads and
   per-device fetch results.
-- ✅ Leak watch (desktop and phone, off until turned on): every login's password checked once
-  a day while the vault is open (k-anonymous), counts kept sealed per vault on the device,
-  a password found in more breaches than before told at once (Password health on the
-  desktop, a mark in the phone's list)
+- ✅ Manual and daily leak checks share an encrypted result cache per vault and device.
+  Password health restores the results and last update time even when the watch is off.
+  With the watch on, opening the page also refreshes missing, changed and day-old results
+  in the background. Skipped or unreachable logins retain their last matching results.
+- ✅ The extension offers explicit passkeys in its verified corner card. Typed checks and
+  browsers without verified frame visibility use its own window. Password suggestions stay
+  bound to the field that requested them, and a later sign-in can offer to save again.
+- ✅ Android delays saving a username-only screen until the password step and rechecks the
+  signed app and web recipient before combining them. Forms that disappear can trigger
+  the system save prompt while their activity remains open.
 - ⬜ Leak checks against offline lists (the breach service's downloadable corpus, or other
   lists), with nothing sent
 - ⬜ Accessibility pass

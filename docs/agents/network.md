@@ -8,7 +8,7 @@ and in docs/PRIVACY.md (what each app sends).
 5. **No network in `core`.** Network use anywhere is opt-in and per action: website icons
    (setting, off by default), the leak check (button; k-anonymous, 5 hex chars of SHA-1,
    padded, for saved logins or a password typed into Password health) and the leak watch
-   (the same check once a day; setting, off by default), an icon
+   (checks missing or changed items and refreshes day-old results while open, including on entry to Password health; setting, off by default), an icon
    site or picture link chosen for an item or folder, a Brazilian CEP looked up on a click
    (`vault_platform::postal_code`, the eight digits only), a website's Digital Asset Links
    file when an app on the phone asks to fill a login or use a passkey for that site (one
