@@ -285,6 +285,8 @@ export struct LinkedApp {
     package: string,  // com.example.app
     confirmed: bool,  // saved with its signing certificate: the phone fills it
     address: string,  // the address as the item keeps it
+    icon: image,
+    has-icon: bool,
 }
 
 // A bank account's statement header (view::BankSlip): a picture of the account, its details
@@ -923,6 +925,7 @@ export global Messages {
         if (code == 314) { return @tr("A browser login is ready for review in Pending saves."); }
         if (code == 315 && arg == "0") { return @tr("Another program changed the file of logins saved while the vault was locked, so it was made anew. Logins saved in it since the last unlock may be lost. Settings → Security → Security log has the line."); }
         if (code == 315) { return @tr("Logins saved while the vault was locked included {} that Vault didn't write: another program on this computer added them. None of them changed a saved login; any one added stands on its own. Settings → Security → Security log has the line.", arg); }
+        if (code == 316) { return @tr("Vault saved. The automatic backup could not finish."); }
         if (code == 312) { return @tr("The AI agent signed in with {}.", arg); }
         if (code == 153) { return @tr("Auto-type stopped: “{}” changed or another window took the keyboard. Nothing more was typed.", arg); }
         if (code == 154) { return @tr("Auto-type stopped: Ctrl, Alt, Shift or the Windows key was held. Let go and try again."); }

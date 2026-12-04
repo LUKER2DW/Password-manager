@@ -19,8 +19,8 @@ use vault_platform::{DeviceState, files, paths, quick_unlock, secret_store, sync
 use zeroize::Zeroizing;
 
 use super::{
-    Controller, JobResult, Session, browser, dialog, drop_box, error, field, file_hash,
-    file_unchanged, generated, notice, show_kit_parts, watch,
+    Controller, JobResult, Session, browser, dialog, drop_box, error, field, file_hash, generated,
+    notice, show_kit_parts, watch,
 };
 
 /// What [`write_new_key`] couldn't do.
@@ -30,7 +30,7 @@ enum NotKept {
     /// The new Secret Key couldn't be kept here; the file was put back as it was.
     PutBack(String),
     /// Neither: the file opens with the new factors only, and this computer doesn't hold them.
-    OnlyNew(String),
+    OnlyNew([u8; 32], String),
 }
 
 /// Writes `vault` (its key just renewed, or taken) over the file while it still holds `read`,
@@ -40,25 +40,24 @@ fn write_new_key(
     read: &[u8],
     vault: &mut Vault,
     secret_key: &SecretKey,
-) -> Result<(), NotKept> {
+) -> Result<[u8; 32], NotKept> {
     let bytes = vault
         .to_bytes()
         .map_err(|err| NotKept::NotWritten(error::OTHER, err.to_string()))?;
-    storage::write_atomic_if_unchanged(path, &file_hash(read), &bytes).map_err(
-        |err| match err {
-            CoreError::FileChanged => NotKept::NotWritten(error::CHANGED_OUTSIDE, String::new()),
-            other => NotKept::NotWritten(error::FILE, other.to_string()),
-        },
-    )?;
+    storage::write_vault(path, &bytes, vault, Some(&file_hash(read))).map_err(|err| match err {
+        CoreError::FileChanged => NotKept::NotWritten(error::CHANGED_OUTSIDE, String::new()),
+        other => NotKept::NotWritten(error::FILE, other.to_string()),
+    })?;
+    let written = file_hash(&bytes);
     if let Err(err) = secret_store::store(&vault.id_hex(), secret_key) {
         return Err(
-            match storage::write_atomic_if_unchanged(path, &file_hash(&bytes), read) {
+            match storage::write_atomic_if_unchanged(path, &written, read) {
                 Ok(()) => NotKept::PutBack(err.to_string()),
-                Err(back) => NotKept::OnlyNew(format!("{err}; {back}")),
+                Err(back) => NotKept::OnlyNew(written, format!("{err}; {back}")),
             },
         );
     }
-    Ok(())
+    Ok(written)
 }
 
 fn failed(code: i32, detail: String, session: Session) -> JobResult {
@@ -71,17 +70,10 @@ fn failed(code: i32, detail: String, session: Session) -> JobResult {
 
 /// The job behind the Kit page's "Renew the vault key" (off the UI thread), once the master
 /// password typed for it was checked: `password` is the one that opens the vault now.
-pub(super) fn renew(
-    path: &Path,
-    expected: Option<[u8; 32]>,
-    password: &str,
-    mut session: Session,
-) -> JobResult {
-    if !file_unchanged(path, expected) {
-        return failed(error::CHANGED_OUTSIDE, String::new(), session);
-    }
+pub(super) fn renew(path: &Path, password: &str, mut session: Session) -> JobResult {
     let read = match storage::read(path) {
-        Ok(read) => read,
+        Ok(read) if file_hash(&read) == session.file_hash => read,
+        Ok(_) => return failed(error::CHANGED_OUTSIDE, String::new(), session),
         Err(err) => return failed(error::FILE, err.to_string(), session),
     };
     let before = session.vault.unlock_id();
@@ -103,9 +95,9 @@ pub(super) fn renew(
         }
         Err(err) => return failed(error::OTHER, err.to_string(), session),
     };
-    let not_kept = match write_new_key(path, &read, &mut session.vault, &secret_key) {
-        Ok(()) => None,
-        Err(NotKept::OnlyNew(why)) => Some(why),
+    let (written, not_kept) = match write_new_key(path, &read, &mut session.vault, &secret_key) {
+        Ok(written) => (written, None),
+        Err(NotKept::OnlyNew(written, why)) => (written, Some(why)),
         Err(NotKept::NotWritten(code, detail)) => {
             let _ = session.vault.put_back_key(snapshot, former);
             return failed(code, detail, session);
@@ -121,6 +113,7 @@ pub(super) fn renew(
         state.record_revision(&id, session.vault.revision());
         let _ = state.save();
     }
+    session.file_hash = written;
     session.secret_key = secret_key;
     JobResult::KeyRenewed {
         session,
@@ -134,17 +127,14 @@ pub(super) fn renew(
 /// ones sealed under a key renewed on another device, `secret_key` is the one from its new kit.
 pub(super) fn take(
     path: &Path,
-    expected: Option<[u8; 32]>,
     password: &str,
     secret_key: SecretKey,
     copies: &[(DeviceId, Vec<u8>)],
     mut session: Session,
 ) -> JobResult {
-    if !file_unchanged(path, expected) {
-        return failed(error::CHANGED_OUTSIDE, String::new(), session);
-    }
     let read = match storage::read(path) {
-        Ok(read) => read,
+        Ok(read) if file_hash(&read) == session.file_hash => read,
+        Ok(_) => return failed(error::CHANGED_OUTSIDE, String::new(), session),
         Err(err) => return failed(error::FILE, err.to_string(), session),
     };
     let mut state = match DeviceState::load() {
@@ -172,9 +162,9 @@ pub(super) fn take(
         }
         Err(err) => return failed(error::OTHER, err.to_string(), session),
     };
-    let not_kept = match write_new_key(path, &read, &mut session.vault, &secret_key) {
-        Ok(()) => None,
-        Err(NotKept::OnlyNew(why)) => Some(why),
+    let (written, not_kept) = match write_new_key(path, &read, &mut session.vault, &secret_key) {
+        Ok(written) => (written, None),
+        Err(NotKept::OnlyNew(written, why)) => (written, Some(why)),
         Err(NotKept::NotWritten(code, detail)) => {
             let _ = session.vault.put_back_key(snapshot, former);
             return failed(code, detail, session);
@@ -186,6 +176,7 @@ pub(super) fn take(
     };
     state.record_revision(&session.vault.id_hex(), session.vault.revision());
     let _ = state.save();
+    session.file_hash = written;
     session.secret_key = secret_key;
     JobResult::KeyRenewed {
         session,
@@ -246,11 +237,8 @@ impl Controller {
         let Some(session) = self.state.borrow_mut().session.take() else {
             return;
         };
-        let (path, expected) = {
-            let state = self.state.borrow();
-            (state.path.clone(), state.file_hash)
-        };
-        self.run_job(move || take(&path, expected, &password, secret_key, &copies, session));
+        let path = self.state.borrow().path.clone();
+        self.run_job(move || take(&path, &password, secret_key, &copies, session));
     }
 
     /// The vault key changed here (renewed on the Kit page, or taken in Settings → Sync).
@@ -271,7 +259,6 @@ impl Controller {
             self.turn_off_quick_unlock(&session.vault.id_hex());
         }
         self.state.borrow_mut().session = Some(session);
-        self.remember_file();
         self.refresh_locked_fill();
         let renewed_here = parts.is_some();
         self.log_now(

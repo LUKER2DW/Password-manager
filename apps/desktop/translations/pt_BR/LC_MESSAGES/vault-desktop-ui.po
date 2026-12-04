@@ -2015,8 +2015,12 @@ msgid "Add to favorites"
 msgstr "Adicionar aos favoritos"
 
 msgctxt "AppWindow"
-msgid "Delete…"
-msgstr "Apagar…"
+msgid "Delete for good"
+msgstr "Apagar de vez"
+
+msgctxt "AppWindow"
+msgid "Move to the trash"
+msgstr "Mover para a lixeira"
 
 msgctxt "PairingDialog"
 msgid "Connect the browser extension?"
@@ -2211,8 +2215,8 @@ msgid "Server address, or the whole vaultsync: line"
 msgstr "Endereço do servidor, ou a linha vaultsync: inteira"
 
 msgctxt "ServerJoinDialog"
-msgid "Where your vault-server answers: https://, or http:// with a Tailscale address (100.x.y.z)."
-msgstr "Onde o seu vault-server responde: https://, ou http:// com um endereço do Tailscale (100.x.y.z)."
+msgid "Use the server's HTTPS address. HTTP works only on this computer."
+msgstr "Use o endereço HTTPS do servidor. HTTP funciona apenas neste computador."
 
 msgctxt "ServerJoinDialog"
 msgid "vault-server serve --tls prints it after pin=: 64 letters and digits. With it this computer trusts that server's certificate and no other."
@@ -9376,3 +9380,7 @@ msgstr "Verificando {}/{}…"
 msgctxt "PasswordCheck"
 msgid "Check"
 msgstr "Verificar"
+
+msgctxt "Messages"
+msgid "Vault saved. The automatic backup could not finish."
+msgstr "Cofre salvo. Não foi possível concluir o backup automático."

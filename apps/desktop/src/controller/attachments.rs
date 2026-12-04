@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// The largest key file read: a private key is a few kilobytes.
-const MAX_KEY_FILE: u64 = 64 * 1024;
+const MAX_KEY_FILE: usize = 64 * 1024;
 
 /// A login's passkeys as the item page and the editor list them.
 pub(super) fn passkey_rows(passkeys: &[vault_core::Passkey]) -> Vec<PasskeyRow> {
@@ -232,10 +232,8 @@ impl Controller {
     }
 
     pub(crate) fn ssh_load_from(&self, path: &Path) {
-        let read = std::fs::metadata(path)
+        let read = vault_platform::files::read_limited(path, MAX_KEY_FILE)
             .ok()
-            .filter(|meta| meta.len() <= MAX_KEY_FILE)
-            .and_then(|_| std::fs::read(path).ok())
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .map(Zeroizing::new);
         match read {
@@ -263,19 +261,21 @@ impl Controller {
     }
 
     pub(crate) fn file_add_from(&self, path: &Path) {
-        let too_big = std::fs::metadata(path)
-            .map(|meta| meta.len() > Attachment::MAX_BYTES as u64)
-            .unwrap_or(false);
-        if too_big || self.state.borrow().editor_files.len() >= Attachment::MAX_PER_ITEM {
+        if self.state.borrow().editor_files.len() >= Attachment::MAX_PER_ITEM {
             return self.set_error(error::FILE_TOO_LARGE, "");
         }
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let file = std::fs::read(path)
-            .map_err(|err| err.to_string())
-            .and_then(|data| Attachment::new(&name, data).map_err(|err| err.to_string()));
+        let data = match vault_platform::files::read_limited(path, Attachment::MAX_BYTES) {
+            Ok(data) => data,
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                return self.set_error(error::FILE_TOO_LARGE, "");
+            }
+            Err(err) => return self.set_error(error::FILE, &err.to_string()),
+        };
+        let file = Attachment::new(&name, data).map_err(|err| err.to_string());
         match file {
             Ok(file) => {
                 self.state.borrow_mut().editor_files.push(file);
@@ -433,7 +433,7 @@ impl Controller {
         else {
             return;
         };
-        if let Err(err) = std::fs::write(&path, &file.data) {
+        if let Err(err) = vault_platform::files::write_private_new(&path, &file.data) {
             self.set_error(error::FILE, &err.to_string());
         }
     }

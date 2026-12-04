@@ -334,6 +334,7 @@ mod notice {
     pub const RECOVERY_CODE_COPIED: i32 = 18;
     pub const IMPORTED: i32 = 19;
     pub const BACKUP_SAVED: i32 = 20;
+    pub const AUTOMATIC_BACKUP_FAILED: i32 = 316;
     pub const EXPORTED: i32 = 21;
     pub const SOURCE_WIPED: i32 = 22;
     pub const HISTORY_CLEARED: i32 = 24;
@@ -526,6 +527,8 @@ pub enum Runner {
 struct Session {
     vault: Vault,
     secret_key: SecretKey,
+    /// Fingerprint of the exact vault bytes this session authenticated or committed.
+    file_hash: [u8; 32],
     /// The keyfile the vault was opened with (or found where this device remembers it, after
     /// a Windows Hello unlock); needed to check or change the master password.
     keyfile: Option<vault_core::Keyfile>,
@@ -586,6 +589,8 @@ enum JobResult {
     },
     Recovered {
         session: Session,
+        read_revision: u64,
+        retire_parts: bool,
     },
     /// The password slot was rewritten: a new master password, or (with `kdf_seconds`) the
     /// same one at a new Argon2id cost, which took that long to open again.
@@ -762,7 +767,6 @@ struct State {
     export_keyfile: Option<(String, Zeroizing<Vec<u8>>)>,
     /// SHA-256 of the vault file as this window last read or wrote it; a different file on disk
     /// means someone else changed it, and saving would silently overwrite their change.
-    file_hash: Option<[u8; 32]>,
     /// Extra fields while an item is being edited (card details excluded).
     edit_fields: Vec<CustomField>,
     /// The hidden extra field typed in field::HIDDEN_FIELD now, by its place in `edit_fields`.
@@ -896,7 +900,6 @@ struct State {
     /// what was allowed for a while (program, what, until when).
     cli_listener: Option<cli_link::Listener>,
     cli_pending: Option<cli_link::Pending>,
-    cli_allowed: Vec<(PathBuf, cli_link::Asked, std::time::Instant)>,
     /// AI agents (Settings → Security): the pipe, the connection, a question, a fill.
     ai: ai_agents::AiState,
     /// The master password session: when it ends, and the fills made while locked.
@@ -1126,7 +1129,6 @@ impl Controller {
                 codes_shown: None,
                 auth: Vec::new(),
                 codes_in_clear: std::collections::HashSet::new(),
-                file_hash: None,
                 recent_paths: Vec::new(),
                 edit_fields: Vec::new(),
                 hidden_active: None,
@@ -1200,7 +1202,6 @@ impl Controller {
                 desktop: autotype::system(),
                 cli_listener: None,
                 cli_pending: None,
-                cli_allowed: Vec::new(),
                 ai: ai_agents::AiState::default(),
                 master: master_session::MasterSession::default(),
                 locked_fill: None,
@@ -1656,12 +1657,13 @@ impl Controller {
         on!(on_copy_code, |c, index| c
             .copy_from_selected(CopyWhat::RecoveryCode(index)));
         on!(on_toggle_code_used, |c, index| c.toggle_code_used(index));
-        on!(on_delete_item, |c| c.trash_selected());
+        on!(on_delete_item, |c| c.remove_selected(DetailAction::Trash));
         on!(on_restore_item, |c| c.change_selected(
             |vault, id| vault.restore_item(id),
             notice::RESTORED
         ));
-        on!(on_delete_for_good, |c| c.delete_selected());
+        on!(on_delete_for_good, |c| c
+            .remove_selected(DetailAction::DeleteForGood));
         on!(on_toggle_archive, |c| c.toggle_archive());
         on!(on_new_from_template, |c| c.new_from_template());
         on!(on_restore_version, |c, index| c.restore_version(index));
@@ -2225,7 +2227,50 @@ impl Controller {
                 app.set_onboarding_step(3);
                 self.state.borrow_mut().pending = Some(session);
             }
-            JobResult::Recovered { session } => {
+            JobResult::Recovered {
+                mut session,
+                read_revision,
+                retire_parts,
+            } => {
+                let id = session.vault.id_hex();
+                let (state, _) = DeviceState::load_or_set_aside();
+                if let RollbackStatus::Older {
+                    revision,
+                    highest_seen,
+                } = state.check_rollback(&id, read_revision)
+                {
+                    self.set_error(error::ROLLBACK, &format!("{revision} < {highest_seen}"));
+                    return;
+                }
+                let path = self.state.borrow().path.clone();
+                let recovered = save_recovery(
+                    &path,
+                    &mut session.vault,
+                    session.file_hash,
+                    retire_parts,
+                    || {
+                        secret_store::store(&id, &session.secret_key)?;
+                        anyhow::ensure!(
+                            secret_store::load(&id)?.as_ref() == Some(&session.secret_key),
+                            "the recovered Secret Key could not be read back"
+                        );
+                        Ok(())
+                    },
+                );
+                let recovered = match recovered {
+                    Ok(recovered) => recovered,
+                    Err(err) => {
+                        let (code, detail) = self.core_error(&err);
+                        self.set_error(code, &detail);
+                        return;
+                    }
+                };
+                session.file_hash = recovered.hash;
+                let _ = vault_platform::keyfile::remember_path(&id, None);
+                let state_error = device::record_revision(&id, session.vault.revision()).err();
+                quick_unlock::forget(&id);
+                let _ = quick_unlock::record_password_unlock(&session.vault);
+                security::unlocked(&session.vault, security_log::how::RECOVERY);
                 self.forget_review();
                 app.set_quick_unlock_on(false);
                 self.clear_secret(field::MASTER);
@@ -2241,9 +2286,18 @@ impl Controller {
                 app.set_onboarding_step(3);
                 self.state.borrow_mut().pending = Some(session);
                 self.show_screen(Screen::Onboarding);
+                if let Some(detail) = state_error {
+                    self.notify_long(notice::DEVICE_STATE_NOT_SAVED, &detail.to_string());
+                }
+                if let Some(detail) = recovered.key_error {
+                    self.notify_long(notice::SECRET_KEY_NOT_KEPT, &detail);
+                }
+                if let Some(detail) = recovered.retire_error {
+                    self.set_error(error::FILE, &detail);
+                }
             }
             JobResult::Unlocked {
-                session,
+                mut session,
                 typed_secret_key,
                 used_parts,
                 seconds,
@@ -2264,7 +2318,44 @@ impl Controller {
                     self.set_error(error::ROLLBACK, &format!("{revision} < {highest_seen}"));
                     return;
                 }
-                device_state.record_revision(&id, revision);
+                if used_parts {
+                    let path = self.state.borrow().path.clone();
+                    let expected = session.file_hash;
+                    let key = &session.secret_key;
+                    let retired = session.vault.change_unlock(|vault| {
+                        vault.clear_recovery_parts();
+                        let bytes = vault.to_bytes()?;
+                        storage::write_vault_before_commit(
+                            &path,
+                            &bytes,
+                            vault,
+                            Some(&expected),
+                            || {
+                                secret_store::settle(&id, key)
+                                    .map_err(|err| std::io::Error::other(err.to_string()))?;
+                                let kept = secret_store::load(&id)
+                                    .map_err(|err| std::io::Error::other(err.to_string()))?;
+                                if kept.as_ref() != Some(key) {
+                                    return Err(std::io::Error::other(
+                                        "the recovered Secret Key could not be read back",
+                                    )
+                                    .into());
+                                }
+                                Ok(())
+                            },
+                        )?;
+                        Ok(file_hash(&bytes))
+                    });
+                    match retired {
+                        Ok(hash) => session.file_hash = hash,
+                        Err(err) => {
+                            let (code, detail) = self.core_error(&err);
+                            self.set_error(code, &detail);
+                            return;
+                        }
+                    }
+                }
+                device_state.record_revision(&id, session.vault.revision());
                 // A newer version of the apps opened this vault here before: this one may be
                 // an old copy put back with a fault fixed since. It opens all the same (the
                 // person must reach their vault), and says so once the vault is shown.
@@ -2294,7 +2385,8 @@ impl Controller {
                 app.set_use_parts(false);
                 self.enter_vault(session);
                 if used_parts {
-                    self.retire_used_parts();
+                    app.set_vault_recovery(0);
+                    app.set_parts_used(true);
                 }
                 if let Some(highest) = older {
                     self.notify_long(notice::OLDER_APP, &highest);
@@ -2320,7 +2412,6 @@ impl Controller {
                 let id = session.vault.id_hex();
                 let had_quick_unlock = quick_unlock::is_enrolled(&id);
                 self.state.borrow_mut().session = Some(session);
-                self.remember_file();
                 if had_quick_unlock {
                     self.turn_off_quick_unlock(&id);
                 }
@@ -2400,7 +2491,7 @@ impl Controller {
                         self.sync_guard_state();
                         self.save_item();
                     }
-                    AfterUnlock::CliAllow(choice) => self.cli_allowed(choice),
+                    AfterUnlock::CliAllow(at) => self.cli_allowed(at),
                     AfterUnlock::AiAllow { request, choice } => self.ai_allowed(request, choice),
                     AfterUnlock::PendingBrowserSave(id) => {
                         if self.app().get_pending_saves_open()
@@ -2450,7 +2541,6 @@ impl Controller {
                 let id = session.vault.id_hex();
                 let had_quick_unlock = quick_unlock::is_enrolled(&id);
                 self.state.borrow_mut().session = Some(session);
-                self.remember_file();
                 if had_quick_unlock {
                     self.turn_off_quick_unlock(&id);
                 }
@@ -2556,7 +2646,6 @@ impl Controller {
                 app.set_vault_recovery(2);
                 self.state.borrow_mut().session = Some(session);
                 self.refresh_kit_lock();
-                self.remember_file();
                 self.notify(notice::PARTS_ISSUED, "");
             }
             JobResult::UnlockFailed {
@@ -2723,17 +2812,18 @@ impl Controller {
                 let bytes = vault
                     .to_bytes()
                     .map_err(|e| (error::OTHER, e.to_string()))?;
-                storage::write_atomic(&path, &bytes).map_err(|e| (error::FILE, e.to_string()))?;
                 secret_store::store(&vault.id_hex(), &secret_key)
                     .map_err(|e| (error::OTHER, e.to_string()))?;
-                device::record_revision(&vault.id_hex(), vault.revision())
+                storage::write_vault(&path, &bytes, &vault, None)
                     .map_err(|e| (error::FILE, e.to_string()))?;
+                let _ = device::record_revision(&vault.id_hex(), vault.revision());
                 let _ = quick_unlock::record_password_unlock(&vault);
                 Ok(JobResult::Created {
                     session: Session {
                         vault,
                         secret_key,
                         keyfile: None,
+                        file_hash: file_hash(&bytes),
                     },
                     parts,
                 })
@@ -2915,6 +3005,7 @@ impl Controller {
                             vault,
                             secret_key,
                             keyfile: keyfile.map(|(key, _)| key),
+                            file_hash: file_hash(&bytes),
                         },
                         typed_secret_key: typed,
                         used_parts,
@@ -2979,25 +3070,6 @@ impl Controller {
         }
     }
 
-    /// Two parts just brought back the Secret Key and the vault is open: they stop working,
-    /// and a new kit is offered.
-    fn retire_used_parts(&self) {
-        let had_parts = {
-            let mut state = self.state.borrow_mut();
-            let Some(session) = state.session.as_mut() else {
-                return;
-            };
-            let had = session.vault.has_recovery_parts();
-            session.vault.clear_recovery_parts();
-            had
-        };
-        if had_parts && self.save_vault() {
-            let app = self.app();
-            app.set_vault_recovery(0);
-            app.set_parts_used(true);
-        }
-    }
-
     /// New recovery parts without asking for the master password again: right after a
     /// recovery (the vault waiting on the kit screen) or right after unlocking with parts.
     fn new_parts_now(&self) {
@@ -3006,19 +3078,18 @@ impl Controller {
             let made = {
                 let mut state = self.state.borrow_mut();
                 let path = state.path.clone();
-                let Some(Session {
-                    vault, secret_key, ..
-                }) = state.pending.as_mut()
-                else {
+                let Some(session) = state.pending.as_mut() else {
                     return;
                 };
-                (|| -> vault_core::Result<RecoveryParts> {
+                session.vault.change_unlock(|vault| {
                     let parts = RecoveryParts::generate()?;
-                    vault.set_recovery_parts(&parts, secret_key)?;
-                    storage::write_atomic(&path, &vault.to_bytes()?)?;
+                    vault.set_recovery_parts(&parts, &session.secret_key)?;
+                    let bytes = vault.to_bytes()?;
+                    storage::write_vault(&path, &bytes, vault, Some(&session.file_hash))?;
+                    session.file_hash = file_hash(&bytes);
                     let _ = device::record_revision(&vault.id_hex(), vault.revision());
                     Ok(parts)
-                })()
+                })
             };
             match made {
                 Ok(parts) => {
@@ -3145,8 +3216,8 @@ impl Controller {
                     CoreError::NoMatchingSlot => (error::RECOVERY_KEY, String::new()),
                     other => (error::OTHER, other.to_string()),
                 })?;
-                // The old Secret Key may be lost or exposed: always issue a new one. The
-                // recovery parts keep working and bring back the new one.
+                let read_revision = vault.revision();
+                // The old Secret Key may be lost or exposed: always issue a new one.
                 let secret_key =
                     SecretKey::generate().map_err(|e| (error::OTHER, e.to_string()))?;
                 let kdf = vault.kdf_params().clone();
@@ -3154,30 +3225,15 @@ impl Controller {
                 vault
                     .change_password(&password, &secret_key, None, &kdf)
                     .map_err(|e| (error::OTHER, e.to_string()))?;
-                // Recovery parts work once: the ones just typed stop working (new ones are
-                // offered with the new kit).
-                if matches!(with, With::Parts(_)) {
-                    vault.clear_recovery_parts();
-                }
-                let _ = vault_platform::keyfile::remember_path(&vault.id_hex(), None);
-                let bytes = vault
-                    .to_bytes()
-                    .map_err(|e| (error::OTHER, e.to_string()))?;
-                storage::write_atomic(&path, &bytes).map_err(|e| (error::FILE, e.to_string()))?;
-                secret_store::store(&vault.id_hex(), &secret_key)
-                    .map_err(|e| (error::OTHER, e.to_string()))?;
-                device::record_revision(&vault.id_hex(), vault.revision())
-                    .map_err(|e| (error::FILE, e.to_string()))?;
-                // The new password revoked any device unlock; drop its file too.
-                quick_unlock::forget(&vault.id_hex());
-                let _ = quick_unlock::record_password_unlock(&vault);
-                security::unlocked(&vault, security_log::how::RECOVERY);
                 Ok(JobResult::Recovered {
                     session: Session {
                         vault,
                         secret_key,
                         keyfile: None,
+                        file_hash: file_hash(&bytes),
                     },
+                    read_revision,
+                    retire_parts: matches!(with, With::Parts(_)),
                 })
             })();
             result.unwrap_or_else(|(code, detail)| JobResult::Failed {
@@ -3295,6 +3351,7 @@ impl Controller {
                             vault,
                             secret_key,
                             keyfile,
+                            file_hash: file_hash(&bytes),
                         },
                         typed_secret_key: false,
                         used_parts: false,
@@ -3434,7 +3491,6 @@ impl Controller {
             state.vault_open = true;
             state.unsaved = false;
             state.summaries_stale = true;
-            state.file_hash = None;
             state.selected = None;
             state.editing = None;
             state.health = None;
@@ -3446,7 +3502,6 @@ impl Controller {
         app.set_search_text(SharedString::new());
         app.set_category(0);
         app.set_panel(Panel::Detail);
-        self.remember_file();
         self.adopt_device_icon();
         self.show_vault_name();
         if let Ok(mut device_state) = DeviceState::load() {
@@ -3876,7 +3931,6 @@ impl Controller {
             state.totp = None;
             state.auth.clear();
             state.codes_in_clear.clear();
-            state.file_hash = None;
             state.icons = IconCache::default();
             state.icon_images.clear();
             state.fetching_icons = None;
@@ -4284,6 +4338,16 @@ impl Controller {
         // website, plain fields, notes) and nothing secret leaves Rust.
         let locked = self.detail_locked(id, &item);
         let private_detail = self.whole_item(&item);
+        // The menu offers what the item holds, locked or not; a locked item's entries ask
+        // its check first (Windows Hello, else the lock's PIN or password).
+        let sealed = item.sealed.as_ref();
+        app.set_detail_menu_username(!item.username.is_empty());
+        app.set_detail_menu_password(
+            !item.password.is_empty() || sealed.is_some_and(|sealed| sealed.has_password),
+        );
+        app.set_detail_menu_totp(
+            !item.totp.is_empty() || sealed.is_some_and(|sealed| sealed.has_totp),
+        );
         if locked && private_detail {
             let mut header = ItemData::new(item.kind, &item.title);
             header.icon_url = std::mem::take(&mut item.icon_url);
@@ -4345,7 +4409,9 @@ impl Controller {
             .map(|u| SharedString::from(u.as_str()))
             .collect();
         app.set_detail_urls(ModelRc::from(Rc::new(VecModel::from(urls))));
-        app.set_detail_apps(editor::app_rows(&item.urls));
+        app.set_detail_apps(editor::app_rows(&item.urls, |url| {
+            self.cached_app_icon(url)
+        }));
         // Not for a template: it is never filled or changed on a site.
         // Only where the bundled lists know the site's change-password page: a guess at its
         // `/.well-known/change-password` leads nowhere on most sites.
@@ -4865,10 +4931,8 @@ impl Controller {
         let Some((id, item)) = self.selected_item_raw() else {
             return;
         };
-        if self.whole_item(&item) && self.detail_locked(id, &item) {
-            return;
-        }
-        // What a locked item still shows can be copied; its secrets cannot.
+        // What a locked item still shows can be copied; its secrets cannot until its check
+        // passes, asked now. A whole locked item shows nothing, so everything asks.
         let visible = match what {
             CopyWhat::Username => true,
             // A secure note's text is its secret; other notes show while locked.
@@ -4878,7 +4942,7 @@ impl Controller {
                 .any(|f| i32::try_from(f.index) == Ok(index) && !f.hideable),
             _ => false,
         };
-        if !visible && self.item_locked(&item) {
+        if self.detail_locked(id, &item) && (!visible || self.whole_item(&item)) {
             self.request_selected_action(secret_action::DetailAction::Copy(what));
             return;
         }
@@ -4976,47 +5040,31 @@ impl Controller {
     }
 
     fn save_vault(&self) -> bool {
-        if self.changed_outside() {
-            self.state.borrow_mut().unsaved = true;
-            self.set_error(error::CHANGED_OUTSIDE, "");
-            self.notify_long(notice::NOT_SAVED, "");
-            return false;
-        }
         let result = {
             let mut state = self.state.borrow_mut();
             state.summaries_stale = true;
             let path = state.path.clone();
-            // Compared again right before the rename: a save by someone else while this one
-            // was being written is noticed too (a file that is gone is written again).
-            let expected = state.file_hash.filter(|_| path.exists());
             match state.session.as_mut() {
                 Some(session) => session.vault.to_bytes().and_then(|bytes| {
-                    match expected {
-                        Some(read) => storage::write_atomic_if_unchanged(&path, &read, &bytes)?,
-                        None => storage::write_atomic(&path, &bytes)?,
-                    }
-                    Ok((
-                        session.vault.id_hex(),
-                        session.vault.revision(),
-                        file_hash(&bytes),
-                    ))
+                    storage::write_vault(&path, &bytes, &session.vault, Some(&session.file_hash))?;
+                    session.file_hash = file_hash(&bytes);
+                    Ok((session.vault.id_hex(), session.vault.revision(), bytes))
                 }),
                 None => return false,
             }
         };
         match result {
-            Ok((id, revision, hash)) => {
-                {
-                    let mut state = self.state.borrow_mut();
-                    state.file_hash = Some(hash);
-                    state.unsaved = false;
-                }
+            Ok((id, revision, bytes)) => {
+                self.state.borrow_mut().unsaved = false;
                 let _ = device::record_revision(&id, revision);
                 // Keep the index's count of problems current (cheap: no network).
                 self.state.borrow_mut().health_stale = true;
                 self.refresh_locked_fill();
                 if self.app().get_error_code() == error::CHANGED_OUTSIDE {
                     self.set_error(error::NONE, "");
+                }
+                if vault_platform::backups::record(&id, &bytes).is_err() {
+                    self.notify_long(notice::AUTOMATIC_BACKUP_FAILED, "");
                 }
                 self.sync_after_save();
                 true
@@ -5031,21 +5079,13 @@ impl Controller {
         }
     }
 
-    /// Remembers the vault file as it is on disk now (after opening it, or after a background
-    /// job wrote it).
-    fn remember_file(&self) {
-        let path = self.state.borrow().path.clone();
-        let hash = std::fs::read(&path).ok().map(|bytes| file_hash(&bytes));
-        self.state.borrow_mut().file_hash = hash;
-    }
-
-    /// Whether the file on disk differs from the one this window last read or wrote.
+    /// Whether a mutation would overwrite bytes other than the open session's last save.
     fn changed_outside(&self) -> bool {
-        let (path, expected) = {
-            let state = self.state.borrow();
-            (state.path.clone(), state.file_hash)
-        };
-        !file_unchanged(&path, expected)
+        let state = self.state.borrow();
+        state
+            .session
+            .as_ref()
+            .is_none_or(|session| !file_unchanged(&state.path, &session.file_hash))
     }
 
     fn toggle_favorite(&self) {
@@ -5066,12 +5106,34 @@ impl Controller {
         }
     }
 
+    /// "Move to the trash" or "Delete for good" on the selected item. An item waiting for the
+    /// item lock asks its check first (Windows Hello where the lock uses it, else the lock's
+    /// PIN or password) and the action resumes on the same item and revision afterwards.
+    fn remove_selected(&self, what: DetailAction) {
+        let Some((id, item)) = self.selected_item_raw() else {
+            return;
+        };
+        if self.detail_locked(id, &item) {
+            if let Some(stamp) = self.stamp(id) {
+                let visit = self.state.borrow().detail_visit;
+                self.request_action(SecretAction::Detail(id, visit, stamp, what));
+            }
+            return;
+        }
+        if what == DetailAction::DeleteForGood {
+            self.delete_selected();
+        } else {
+            self.trash_selected();
+        }
+    }
+
     /// Puts the selected item in the trash (format v11): it leaves the lists and can be
     /// restored for 30 days.
     fn trash_selected(&self) {
         let Some((id, item)) = self.selected_item() else {
             return;
         };
+        let guarded = self.selected_guarded();
         let trashed = self
             .state
             .borrow_mut()
@@ -5084,6 +5146,8 @@ impl Controller {
             self.refresh_list();
             self.show_detail();
             self.notify(notice::TRASHED, &item.title);
+            // A locked item's check was spent on it: with one use, the lock closes again.
+            self.spend_use(guarded);
         }
     }
 
@@ -5184,10 +5248,17 @@ impl Controller {
         self.open_editor_with(None, template.from_template());
     }
 
+    /// Deletes the selected item for good. Only an item already in the trash goes this way:
+    /// anything else is moved to the trash instead, whichever control asked.
     fn delete_selected(&self) {
         let Some((id, item)) = self.selected_item() else {
             return;
         };
+        if item.trashed_at == 0 {
+            self.trash_selected();
+            return;
+        }
+        let guarded = self.selected_guarded();
         let removed = self
             .state
             .borrow_mut()
@@ -5200,6 +5271,7 @@ impl Controller {
             self.refresh_list();
             self.show_detail();
             self.notify(notice::DELETED, &item.title);
+            self.spend_use(guarded);
         }
     }
 
@@ -6224,7 +6296,9 @@ impl Controller {
                 .map(|url| url.as_str())
                 .unwrap_or_default(),
         ));
-        app.set_ed_apps(editor::app_rows(&item.urls));
+        app.set_ed_apps(editor::app_rows(&item.urls, |url| {
+            self.cached_app_icon(url)
+        }));
         app.set_ed_new_app(SharedString::new());
         app.set_ed_adding_app(false);
         // A line icon chosen for it (`glyph:`), else a site or picture chosen as its icon.
@@ -6972,7 +7046,7 @@ impl Controller {
     /// file" button calls this after its dialog; tests and the screenshot tool call it directly.)
     pub fn start_import(&self, path: PathBuf) {
         let app = self.app();
-        let bytes = match std::fs::read(&path) {
+        let bytes = match files::read_limited(&path, vault_import::MAX_INPUT_BYTES) {
             Ok(bytes) => Zeroizing::new(bytes),
             Err(err) => {
                 self.set_error(error::IMPORT, &err.to_string());
@@ -7078,17 +7152,18 @@ impl Controller {
         };
         let target = self.import_target();
         let include = std::mem::take(&mut self.state.borrow_mut().import_include);
-        let outcome = self
-            .state
-            .borrow_mut()
-            .session
-            .as_mut()
-            .map(|s| report.add_selected(&mut s.vault, &include, &target));
+        let (before, was_unsaved, outcome) = {
+            let mut state = self.state.borrow_mut();
+            let was_unsaved = state.unsaved;
+            let Some(session) = state.session.as_mut() else {
+                return;
+            };
+            let before = session.vault.snapshot();
+            let outcome = report.add_selected(&mut session.vault, &include, &target);
+            (before, was_unsaved, outcome)
+        };
         match outcome {
-            Some(Ok(outcome)) => {
-                if !self.save_vault() {
-                    return;
-                }
+            Ok(outcome) if self.save_vault() => {
                 let app = self.app();
                 app.set_import_added(i32::try_from(outcome.added).unwrap_or(i32::MAX));
                 app.set_import_stage(3);
@@ -7096,11 +7171,22 @@ impl Controller {
                 self.notify(notice::IMPORTED, &outcome.added.to_string());
                 self.start_icon_fetch();
             }
-            Some(Err(err)) => {
-                let (code, detail) = self.core_error(&err);
-                self.set_error(code, &detail);
+            failed => {
+                let mut state = self.state.borrow_mut();
+                if let Some(session) = state.session.as_mut() {
+                    session.vault.roll_back(before);
+                }
+                state.unsaved = was_unsaved;
+                if let Some(pending) = state.pending_import.as_mut() {
+                    pending.report = Some(report);
+                }
+                state.import_include = include;
+                drop(state);
+                if let Err(err) = failed {
+                    let (code, detail) = self.core_error(&err);
+                    self.set_error(code, &detail);
+                }
             }
-            None => {}
         }
     }
 
@@ -7167,7 +7253,13 @@ impl Controller {
                 return;
             }
         };
-        if self.state.borrow().file_hash != Some(file_hash(&bytes)) {
+        if self
+            .state
+            .borrow()
+            .session
+            .as_ref()
+            .is_none_or(|session| session.file_hash != file_hash(&bytes))
+        {
             self.set_error(error::CHANGED_OUTSIDE, "");
             return;
         }
@@ -7543,7 +7635,12 @@ impl Controller {
                 .save_file(),
         };
         let Some(target) = target else { return };
-        match std::fs::write(&target, text.as_slice()) {
+        let written = if protected {
+            storage::write_new_copy(&target, text.as_slice()).map_err(anyhow::Error::from)
+        } else {
+            files::write_private_new(&target, text.as_slice())
+        };
+        match written {
             Ok(()) => {
                 self.log_now(security_log::kind::EXPORTED, extension);
                 self.notify(notice::EXPORTED, &target.display().to_string());
@@ -8191,6 +8288,11 @@ impl Controller {
             visual.glyph_bg = look.background;
             return visual;
         }
+        if !chosen && let Some(image) = self.cached_app_icon(url) {
+            visual.image = image;
+            visual.has_image = true;
+            return visual;
+        }
         let wanted = chosen || self.state.borrow().settings.website_icons;
         if let Some(image) = key
             .filter(|_| wanted)
@@ -8217,6 +8319,10 @@ impl Controller {
         ));
         state.icon_images.insert(key.to_owned(), image.clone());
         Some(image)
+    }
+
+    fn cached_app_icon(&self, address: &str) -> Option<Image> {
+        self.cached_icon(&vault_core::app_address::icon_key(address)?)
     }
 
     /// An item's icon in a list: as [`Controller::icon_for`], and a bank account's bank (its
@@ -8470,10 +8576,7 @@ impl Controller {
         let Some(session) = self.state.borrow_mut().session.take() else {
             return;
         };
-        let (path, expected) = {
-            let state = self.state.borrow();
-            (state.path.clone(), state.file_hash)
-        };
+        let path = self.state.borrow().path.clone();
         self.run_job(move || {
             let mut session = session;
             if let Err(failure) = verify_current(&path, &current, &session) {
@@ -8483,7 +8586,7 @@ impl Controller {
                     session: Some(session),
                 };
             }
-            if !file_unchanged(&path, expected) {
+            if !file_unchanged(&path, &session.file_hash) {
                 return JobResult::Failed {
                     code: error::CHANGED_OUTSIDE,
                     detail: String::new(),
@@ -8505,10 +8608,12 @@ impl Controller {
                 }
                 changed?;
                 let bytes = vault.to_bytes()?;
-                storage::write_atomic(&path, &bytes)
+                storage::write_vault(&path, &bytes, vault, Some(&session.file_hash))?;
+                Ok(file_hash(&bytes))
             });
             match outcome {
-                Ok(()) => {
+                Ok(hash) => {
+                    session.file_hash = hash;
                     let _ =
                         device::record_revision(&session.vault.id_hex(), session.vault.revision());
                     JobResult::PasswordChanged {
@@ -8545,10 +8650,7 @@ impl Controller {
         let Some(session) = self.state.borrow_mut().session.take() else {
             return;
         };
-        let (path, expected) = {
-            let state = self.state.borrow();
-            (state.path.clone(), state.file_hash)
-        };
+        let path = self.state.borrow().path.clone();
         self.run_job(move || {
             let mut session = session;
             if let Err(failure) = verify_current(&path, &current, &session) {
@@ -8560,7 +8662,7 @@ impl Controller {
             }
             match action {
                 KitAction::Show => JobResult::KitVerified { session },
-                KitAction::RenewKey => renew::renew(&path, expected, &current, session),
+                KitAction::RenewKey => renew::renew(&path, &current, session),
                 KitAction::Export => {
                     // The master password just typed also opens locked secrets for the
                     // export, when the item lock kept a copy of its key for it.
@@ -8568,7 +8670,7 @@ impl Controller {
                     JobResult::ExportVerified { session }
                 }
                 KitAction::NewParts => {
-                    if !file_unchanged(&path, expected) {
+                    if !file_unchanged(&path, &session.file_hash) {
                         return JobResult::Failed {
                             code: error::CHANGED_OUTSIDE,
                             detail: String::new(),
@@ -8581,11 +8683,12 @@ impl Controller {
                         let parts = RecoveryParts::generate()?;
                         vault.set_recovery_parts(&parts, secret_key)?;
                         let bytes = vault.to_bytes()?;
-                        storage::write_atomic(&path, &bytes)?;
-                        Ok(parts)
+                        storage::write_vault(&path, &bytes, vault, Some(&session.file_hash))?;
+                        Ok((parts, file_hash(&bytes)))
                     });
                     match outcome {
-                        Ok(parts) => {
+                        Ok((parts, hash)) => {
+                            session.file_hash = hash;
                             let _ = device::record_revision(
                                 &session.vault.id_hex(),
                                 session.vault.revision(),
@@ -8644,17 +8747,13 @@ fn hide_kit_keys(app: &AppWindow) {
     app.set_kit_pdf_password(SharedString::new());
 }
 
-/// Writes a protected kit file, then reads it back: done only when it opens with the
-/// password the kit page shows. A file that doesn't is removed.
+/// Verifies the kit's protection and publishes it only after an exact staged read-back.
 fn write_kit_file(path: &std::path::Path, bytes: &[u8], pdf_password: &str) -> anyhow::Result<()> {
-    std::fs::write(path, bytes)?;
-    let opens = std::fs::read(path)
-        .map(Zeroizing::new)
-        .is_ok_and(|back| kit_pdf::open_protected(&back, pdf_password).is_some());
-    if !opens {
-        let _ = std::fs::remove_file(path);
-        anyhow::bail!("the saved file doesn't open with the PDF password");
-    }
+    anyhow::ensure!(
+        kit_pdf::open_protected(bytes, pdf_password).is_some(),
+        "the generated kit doesn't open with the PDF password"
+    );
+    storage::write_new_copy(path, bytes)?;
     Ok(())
 }
 
@@ -8702,7 +8801,7 @@ enum AfterUnlock {
     SaveItem,
     /// Answer the vault command's question as allowed (1 once, 2 for 10 minutes): the
     /// person was checked for it.
-    CliAllow(i32),
+    CliAllow(std::time::Instant),
     /// Approve the AI agent's fill shown (the login chosen in it): the person was checked.
     AiAllow {
         request: std::time::Instant,
@@ -8802,15 +8901,85 @@ fn file_hash(bytes: &[u8]) -> [u8; 32] {
     storage::fingerprint(bytes)
 }
 
+struct RecoverySave {
+    hash: [u8; 32],
+    key_error: Option<String>,
+    retire_error: Option<String>,
+}
+
+/// Keeps the previous recovery kit usable across a crash or credential-store failure.
+/// The recovery slot is retired only after the replacement Secret Key can be read back.
+fn save_recovery(
+    path: &std::path::Path,
+    vault: &mut Vault,
+    expected: [u8; 32],
+    retire_parts: bool,
+    keep_key: impl FnOnce() -> anyhow::Result<()>,
+) -> vault_core::Result<RecoverySave> {
+    let bytes = vault.to_bytes()?;
+    storage::write_vault(path, &bytes, vault, Some(&expected))?;
+    let mut saved = RecoverySave {
+        hash: file_hash(&bytes),
+        key_error: keep_key().err().map(|err| err.to_string()),
+        retire_error: None,
+    };
+    if retire_parts && saved.key_error.is_none() {
+        let retired = vault.change_unlock(|vault| {
+            vault.clear_recovery_parts();
+            let bytes = vault.to_bytes()?;
+            storage::write_vault(path, &bytes, vault, Some(&saved.hash))?;
+            Ok(file_hash(&bytes))
+        });
+        match retired {
+            Ok(hash) => saved.hash = hash,
+            Err(err) => saved.retire_error = Some(err.to_string()),
+        }
+    }
+    Ok(saved)
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_credential_write_keeps_the_recovery_kit_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.vault");
+    let original_key = SecretKey::generate().unwrap();
+    let parts = RecoveryParts::generate().unwrap();
+    let kdf = KdfParams::minimum().unwrap();
+    let mut vault = Vault::create("old test password", &original_key, None, kdf.clone()).unwrap();
+    vault.set_recovery_parts(&parts, &original_key).unwrap();
+    let original = vault.to_bytes().unwrap();
+    storage::write_vault(&path, &original, &vault, None).unwrap();
+
+    let new_key = SecretKey::generate().unwrap();
+    vault
+        .change_password("new test password", &new_key, None, &kdf)
+        .unwrap();
+    let saved = save_recovery(&path, &mut vault, file_hash(&original), true, || {
+        anyhow::bail!("the test credential store refused the key");
+    })
+    .unwrap();
+    assert!(saved.key_error.is_some());
+    let bytes = storage::read(&path).unwrap();
+    assert_eq!(file_hash(&bytes), saved.hash);
+    let unlock = || Unlock::Parts(vault_core::PartLabel::ALL.map(|label| parts.part(label)));
+    assert!(Vault::open(&bytes, unlock()).is_ok());
+
+    let saved = save_recovery(&path, &mut vault, saved.hash, true, || Ok(())).unwrap();
+    assert!(saved.retire_error.is_none());
+    let bytes = storage::read(&path).unwrap();
+    assert_eq!(file_hash(&bytes), saved.hash);
+    assert!(matches!(
+        Vault::open(&bytes, unlock()),
+        Err(CoreError::NoMatchingSlot)
+    ));
+}
+
 /// Whether the vault file still holds what this window last read or wrote (`expected`).
 /// Background jobs that write the file themselves check it too, so no path overwrites
 /// someone else's save (AGENTS.md §4.1, rule 7).
-fn file_unchanged(path: &std::path::Path, expected: Option<[u8; 32]>) -> bool {
-    match (expected, std::fs::read(path)) {
-        (Some(expected), Ok(bytes)) => file_hash(&bytes) == expected,
-        // Deleted or unreadable, or never read: writing it again is the safe move.
-        _ => true,
-    }
+fn file_unchanged(path: &std::path::Path, expected: &[u8; 32]) -> bool {
+    storage::read(path).is_ok_and(|bytes| file_hash(&bytes) == *expected)
 }
 
 /// Shows a generated secret's strength: bits and the estimated time to crack it.

@@ -1,6 +1,6 @@
 //! Auto-type (controller/autotype.rs) into a desktop in memory: the window's title shown with
 //! the countdown, username, Tab and password typed into it (never Enter), nothing when it changed
-//! meanwhile or the login waits for the item lock, and the lock cancelling a countdown.
+//! meanwhile, the item lock asked first for a locked login, and the lock cancelling a countdown.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -21,7 +21,6 @@ const MASTER: i32 = 0;
 const REPROMPT: i32 = 11;
 const AUTOTYPE_DONE: i32 = 152;
 const AUTOTYPE_CHANGED: i32 = 153;
-const SECRETS_LOCKED: i32 = 37;
 
 /// A window called "Remote Desktop" behind the app; what reached it.
 struct FakeDesktop {
@@ -156,14 +155,20 @@ fn auto_type_types_a_login_into_the_window_shown() {
     assert_eq!(app.get_notice_code(), AUTOTYPE_CHANGED);
     *desktop.title.borrow_mut() = "Remote Desktop".into();
 
-    // Behind the item lock: refused until the lock is open.
+    // Behind the item lock: offered all the same (the list's menu too), it asks the lock's
+    // PIN first (Windows Hello when that is on); refused, nothing; passed, the countdown.
     select("B Guarded");
+    assert!(app.get_detail_locked() && app.get_detail_menu_password());
     app.invoke_auto_type();
-    assert_eq!(app.get_error_code(), SECRETS_LOCKED);
+    assert!(app.get_secret_prompt());
     assert_eq!(app.get_autotype_title(), "");
-    type_into(&app, REPROMPT, "2468");
-    app.invoke_unlock_item();
+    app.invoke_secret_prompt_answer(false);
+    assert_eq!(app.get_autotype_title(), "");
+    assert!(desktop.typed.borrow().is_empty());
     app.invoke_auto_type();
+    type_into(&app, REPROMPT, "2468");
+    app.invoke_secret_prompt_answer(true);
+    assert!(!app.get_secret_prompt());
     assert_eq!(app.get_autotype_title(), "Remote Desktop");
     controller.autotype_now();
     assert_eq!(received(&desktop), "test.user\ttest pässword B Guarded");
@@ -182,7 +187,9 @@ fn auto_type_types_a_login_into_the_window_shown() {
     assert_eq!(received(&desktop), "test.user\ttest pässword B Guarded");
     assert!(!app.get_secrets_open(), "one use, spent");
     app.invoke_auto_type();
-    assert_eq!(app.get_error_code(), SECRETS_LOCKED);
+    assert!(app.get_secret_prompt(), "asks again");
+    app.invoke_secret_prompt_answer(false);
+    assert_eq!(app.get_autotype_title(), "");
     app.invoke_item_lock_open_for(2);
 
     // Locking cancels a countdown.

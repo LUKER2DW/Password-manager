@@ -78,6 +78,8 @@ struct Connection {
     name: String,
     program: PathBuf,
     vault_id: String,
+    /// The sole browser pairing present when the person approved this connection.
+    browser: Option<[u8; 8]>,
     approved: bool,
     automatic: bool,
     automatic_save: bool,
@@ -152,6 +154,8 @@ struct Job {
     picked: Option<[u8; 8]>,
     /// The login or code was handed to the extension (once).
     handed: bool,
+    document: Option<String>,
+    handed_stamp: Option<[u8; 32]>,
     presence_only: bool,
     automatic: bool,
     /// For a login of the rotation list (allowed by the list, not by a question).
@@ -464,6 +468,7 @@ impl Controller {
         }
         let replaced = previous == Some(false);
         self.state.borrow_mut().ai.connection = Some(Connection {
+            browser: None,
             key: pending.key,
             code: pending.code.clone(),
             name: name.clone(),
@@ -576,6 +581,12 @@ impl Controller {
     /// one that replaced it meanwhile).
     pub(super) fn ai_connect_verified(&self, code: &str) {
         self.app().set_busy(false);
+        let browser = self.open_browser_connections().and_then(|browsers| {
+            let [only] = browsers.as_slice() else {
+                return None;
+            };
+            Some(only.id())
+        });
         let accepted = {
             let mut state = self.state.borrow_mut();
             let vault_id = state.session.as_ref().map(|session| session.vault.id_hex());
@@ -586,6 +597,7 @@ impl Controller {
                         && vault_id.as_ref() == Some(&connection.vault_id) =>
                 {
                     connection.approved = true;
+                    connection.browser = browser;
                     connection.code.zeroize();
                     connection.until = Instant::now() + agents::CONNECTED_FOR;
                     Some((connection.name.clone(), connection.until))
@@ -1424,6 +1436,8 @@ impl Controller {
             reply,
             picked: None,
             handed: false,
+            document: None,
+            handed_stamp: None,
             presence_only,
             automatic,
             scoped: false,
@@ -1515,8 +1529,19 @@ impl Controller {
             ("agent_job", Asked::AgentJob { peek, take }) => {
                 self.ai_job_for_extension(pairing, peek, take.as_deref())
             }
-            ("agent_fill", Asked::AgentFill { job, url }) => {
-                self.ai_fill_for_extension(&job, &url, pairing)
+            ("agent_fill", Asked::AgentFill { job, url, document }) => {
+                if document.len() == 32 && document.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    self.ai_fill_for_extension(&job, &url, pairing, document)
+                } else {
+                    bad()
+                }
+            }
+            ("agent_continue", Asked::AgentContinue { job, url, document }) => {
+                if self.ai_may_submit(&job, &url, pairing, &document) {
+                    Zeroizing::new(br#"{"type":"agent_continue"}"#.to_vec())
+                } else {
+                    bad()
+                }
             }
             ("agent_save", Asked::AgentSave { .. }) => {
                 Zeroizing::new(br#"{"type":"error","code":"no_match"}"#.to_vec())
@@ -1578,10 +1603,11 @@ impl Controller {
                 .filter(|c| state.settings.ai_agents && c.approved && c.until > Instant::now());
             let session = connection
                 .filter(|c| {
-                    state
-                        .session
-                        .as_ref()
-                        .is_some_and(|session| session.vault.id_hex() == c.vault_id)
+                    c.browser == Some(pairing)
+                        && state
+                            .session
+                            .as_ref()
+                            .is_some_and(|session| session.vault.id_hex() == c.vault_id)
                 })
                 .map(|c| {
                     let id: String = c
@@ -1681,12 +1707,21 @@ impl Controller {
     }
 
     /// `agent_fill`: the approved login or code, once, for a tab still on the job's origin.
-    fn ai_fill_for_extension(&self, id: &str, url: &str, pairing: [u8; 8]) -> Zeroizing<Vec<u8>> {
+    fn ai_fill_for_extension(
+        &self,
+        id: &str,
+        url: &str,
+        pairing: [u8; 8],
+        document: String,
+    ) -> Zeroizing<Vec<u8>> {
         let refused = || Zeroizing::new(br#"{"type":"error","code":"no_match"}"#.to_vec());
         let Ok(page) = Origin::of_page(url) else {
             return refused();
         };
         if let Some(generated) = self.take_generated_job(id, &page, url, pairing) {
+            if let Some(job) = self.state.borrow_mut().ai.job.as_mut() {
+                job.document = Some(document);
+            }
             let response = Response::Change(ChangeCredentials {
                 origin: page.as_str().to_owned(),
                 username: String::new(),
@@ -1724,7 +1759,7 @@ impl Controller {
         if (scoped || what == What::Change) && !self.scope_covers(&item_id) {
             return refused();
         }
-        let item = {
+        let (item, stamp) = {
             let state = self.state.borrow();
             let Some(session) = state.session.as_ref() else {
                 return refused();
@@ -1732,6 +1767,7 @@ impl Controller {
             let vault = &session.vault;
             let connected = state.ai.connection.as_ref().is_some_and(|connection| {
                 connection.approved
+                    && connection.browser == Some(pairing)
                     && connection.until > Instant::now()
                     && connection.vault_id == vault.id_hex()
                     && (!automatic || connection.automatic)
@@ -1761,7 +1797,7 @@ impl Controller {
             {
                 return refused();
             }
-            item
+            (item, vault.item_stamp(&item_id))
         };
         if self.agent_certificate_verified(page.as_str()) != Some(true) {
             return refused();
@@ -1801,6 +1837,8 @@ impl Controller {
         };
         if let Some(job) = self.state.borrow_mut().ai.job.as_mut() {
             job.handed = true;
+            job.document = Some(document);
+            job.handed_stamp = stamp;
         }
         self.ai_log_request(
             kind::AI_GAVE,
@@ -1812,6 +1850,48 @@ impl Controller {
             },
         );
         super::pending_saves::encode(&response).unwrap_or_else(refused)
+    }
+
+    fn ai_may_submit(&self, id: &str, url: &str, pairing: [u8; 8], document: &str) -> bool {
+        let Ok(page) = Origin::of_page(url) else {
+            return false;
+        };
+        let state = self.state.borrow();
+        let (Some(session), Some(connection), Some(job)) =
+            (&state.session, &state.ai.connection, &state.ai.job)
+        else {
+            return false;
+        };
+        if !state.settings.ai_agents
+            || !state.settings.browser_extension
+            || !connection.approved
+            || connection.browser != Some(pairing)
+            || connection.until <= Instant::now()
+            || connection.vault_id != session.vault.id_hex()
+            || (job.automatic && !connection.automatic)
+            || job.id != id
+            || job.picked != Some(pairing)
+            || job.origin != page
+            || !job.handed
+            || job.document.as_deref() != Some(document)
+            || rules::refused(&state.settings.site_rules, fill_kind(job.what), url)
+        {
+            return false;
+        }
+        let Some((item, _)) = &job.login else {
+            return job.what == What::Generate;
+        };
+        let item = *item;
+        let scope = job.scoped || job.what == What::Change;
+        let vault = &session.vault;
+        let unchanged = job.handed_stamp.is_some() && job.handed_stamp == vault.item_stamp(&item);
+        let still_reaches = vault.get_item(&item).is_ok_and(|data| {
+            !data.is_critical()
+                && vault.reaches_browser(&data, Some(pairing))
+                && item_matches(&data.urls, &page)
+        });
+        drop(state);
+        unchanged && still_reaches && (!scope || self.scope_covers(&item))
     }
 
     /// Releases a reviewed password once to the paired extension for the approved origin.
@@ -1836,6 +1916,7 @@ impl Controller {
                 || !state.settings.ai_agents
                 || !state.settings.browser_extension
                 || !connection.approved
+                || connection.browser != Some(pairing)
                 || connection.until <= Instant::now()
                 || connection.vault_id != vault.id_hex()
                 || rules::refused(&state.settings.site_rules, "fill", url)

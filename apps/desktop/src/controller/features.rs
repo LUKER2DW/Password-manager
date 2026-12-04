@@ -1490,10 +1490,7 @@ impl Controller {
         let Some(session) = self.state.borrow_mut().session.take() else {
             return;
         };
-        let (path, expected) = {
-            let state = self.state.borrow();
-            (state.path.clone(), state.file_hash)
-        };
+        let path = self.state.borrow().path.clone();
         self.run_job(move || {
             let mut session = session;
             if let Err((code, detail)) = super::verify_current(&path, &current, &session) {
@@ -1504,7 +1501,7 @@ impl Controller {
                     card: 1,
                 };
             }
-            if !super::file_unchanged(&path, expected) {
+            if !super::file_unchanged(&path, &session.file_hash) {
                 return JobResult::KdfFailed {
                     code: error::CHANGED_OUTSIDE,
                     detail: String::new(),
@@ -1532,11 +1529,12 @@ impl Controller {
                 };
                 Vault::open(&bytes, unlock)?;
                 let seconds = started.elapsed().as_secs_f64();
-                vault_core::storage::write_atomic(&path, &bytes)?;
-                Ok(seconds)
+                vault_core::storage::write_vault(&path, &bytes, vault, Some(&session.file_hash))?;
+                Ok((seconds, super::file_hash(&bytes)))
             });
             match outcome {
-                Ok(seconds) => {
+                Ok((seconds, hash)) => {
+                    session.file_hash = hash;
                     let _ = vault_platform::device::record_revision(
                         &session.vault.id_hex(),
                         session.vault.revision(),

@@ -1,9 +1,8 @@
 //! The `vault` command's requests (`vault run`, `vault inject`, `vault git-credential`), heard
 //! on a pipe of this user's while Settings → Security → "The vault command" is on (off by
 //! default; `vault_platform::cli_link`). Each request is shown to the person, with the program
-//! that asks and what for, and answered only once they allow it; "Allow for 10 minutes" answers
-//! the same program asking for the same things again without a question, until then or until
-//! the vault locks. Nothing is given while the vault is locked, nor from an item waiting for
+//! that asks and what for, and answered after approval for that request. Nothing is given
+//! while the vault is locked, nor from an item waiting for
 //! the item lock.
 
 use std::{
@@ -17,6 +16,7 @@ use std::{
 };
 
 use slint::{ModelRc, SharedString, VecModel};
+use vault_browser::origin::Origin;
 use vault_core::{ItemData, ItemId, ItemKind, site_lists};
 use vault_platform::{
     browser_link,
@@ -24,9 +24,6 @@ use vault_platform::{
 };
 
 use super::{AfterUnlock, Controller, Runner, error, field, protection};
-
-/// How long "Allow for 10 minutes" lasts.
-const ALLOWED_FOR: Duration = Duration::from_secs(600);
 
 /// What a request names in the open vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,8 +36,8 @@ pub(super) enum Asked {
 
 /// A request shown to the person, waiting for their answer.
 pub(super) struct Pending {
-    program: PathBuf,
     asked: Asked,
+    stamps: Vec<[u8; 32]>,
     reply: mpsc::Sender<Answer>,
     at: Instant,
 }
@@ -128,6 +125,7 @@ impl Controller {
     /// Settings → Security → "The vault command": the pipe listens while it is on. Not in
     /// tests (they hand requests to [`Controller::cli_request`] themselves).
     pub(super) fn apply_cli_link(&self) {
+        self.cli_forget();
         let on = {
             let state = self.state.borrow();
             state.settings.cli_link && state.runner != Runner::Inline
@@ -226,8 +224,9 @@ impl Controller {
                 url,
                 username,
             } => {
-                let host = site_lists::host_of(url)
-                    .ok_or_else(|| Answer::NotFound { what: url.clone() })?;
+                let origin =
+                    Origin::of_page(url).map_err(|_| Answer::NotFound { what: url.clone() })?;
+                let host = origin.as_str();
                 let candidates: Vec<ItemId> = self
                     .state
                     .borrow()
@@ -244,8 +243,7 @@ impl Controller {
                         item.urls
                             .iter()
                             .any(|saved| {
-                                saved.trim().to_ascii_lowercase().starts_with("https://")
-                                    && site_lists::host_of(saved).as_deref() == Some(host.as_str())
+                                Origin::of_page(saved.trim()).ok().as_ref() == Some(&origin)
                             })
                             .then_some((id, item))
                     })
@@ -254,16 +252,20 @@ impl Controller {
                 if found.len() > 1 {
                     return Err(Answer::Error {
                         detail: format!(
-                            "{} logins for {host}: put the username in the remote's address                              (https://user@{host}/…)",
+                            "{} logins for {host}: specify the username in the remote's address",
                             found.len()
                         ),
                     });
                 }
                 let Some((id, item)) = found.pop() else {
-                    return Err(Answer::NotFound { what: host });
+                    return Err(Answer::NotFound {
+                        what: host.to_owned(),
+                    });
                 };
                 if item.password.is_empty() {
-                    return Err(Answer::NotFound { what: host });
+                    return Err(Answer::NotFound {
+                        what: host.to_owned(),
+                    });
                 }
                 Ok((
                     Asked::Login(id),
@@ -305,16 +307,23 @@ impl Controller {
         }
     }
 
-    /// A request of the vault command's: answered at once when the vault can't (locked,
-    /// nothing found) or when the same program was allowed the same things for a while;
-    /// otherwise shown to the person, the window brought forward.
+    fn cli_item_stamps(&self, asked: &Asked) -> Option<Vec<[u8; 32]>> {
+        let state = self.state.borrow();
+        let vault = &state.session.as_ref()?.vault;
+        match asked {
+            Asked::Fields(fields) => fields.iter().map(|(id, _)| vault.item_stamp(id)).collect(),
+            Asked::Login(id) => vault.item_stamp(id).map(|stamp| vec![stamp]),
+        }
+    }
+
+    /// Shows a request from the vault command when the open vault can answer it.
     pub(crate) fn cli_request(
         &self,
         program: PathBuf,
         request: Request,
         reply: mpsc::Sender<Answer>,
     ) {
-        if self.state.borrow().cli_pending.is_some() {
+        if !self.state.borrow().settings.cli_link || self.state.borrow().cli_pending.is_some() {
             let _ = reply.send(Answer::Denied); // one question at a time
             return;
         }
@@ -329,16 +338,10 @@ impl Controller {
                 return;
             }
         };
-        let allowed = self
-            .state
-            .borrow()
-            .cli_allowed
-            .iter()
-            .any(|(who, what, until)| who == &program && what == &asked && *until > Instant::now());
-        if allowed {
-            let _ = reply.send(self.cli_answer(&asked));
+        let Some(stamps) = self.cli_item_stamps(&asked) else {
+            let _ = reply.send(Answer::Locked);
             return;
-        }
+        };
         let app = self.app();
         app.set_cli_program(SharedString::from(program.display().to_string()));
         app.set_cli_purpose(SharedString::from(purpose));
@@ -368,8 +371,8 @@ impl Controller {
         app.set_cli_asking(true);
         let at = Instant::now();
         self.state.borrow_mut().cli_pending = Some(Pending {
-            program,
             asked,
+            stamps,
             reply,
             at,
         });
@@ -387,37 +390,48 @@ impl Controller {
                     .as_ref()
                     .is_some_and(|pending| pending.at == at);
                 if late {
-                    controller.cli_answer_pending(0);
+                    controller.cli_answer_pending(false);
                 }
             }
         });
     }
 
-    /// The person's answer to the vault command: 0 no; 1 yes this once, 2 yes for 10 minutes,
-    /// each only after the check (Windows Hello, else what the item lock takes, typed in the
-    /// question), which answers through [`Controller::cli_allowed`].
+    /// Approve one request after the check, or deny it.
     pub(super) fn cli_decide(&self, choice: i32) {
-        if self.state.borrow().cli_pending.is_none() {
+        let Some(at) = self
+            .state
+            .borrow()
+            .cli_pending
+            .as_ref()
+            .map(|pending| pending.at)
+        else {
             return;
-        }
-        if choice == 0 {
-            self.cli_answer_pending(0);
+        };
+        if choice != 1 {
+            self.cli_answer_pending(false);
             return;
         }
         if self.app().get_cli_hello() {
-            self.unlock_secrets_hello(AfterUnlock::CliAllow(choice));
+            self.unlock_secrets_hello(AfterUnlock::CliAllow(at));
         } else {
-            self.unlock_secrets(AfterUnlock::CliAllow(choice));
+            self.unlock_secrets(AfterUnlock::CliAllow(at));
         }
     }
 
     /// The check passed: the question is answered as allowed.
-    pub(super) fn cli_allowed(&self, choice: i32) {
-        self.clear_secret(field::REPROMPT);
-        self.cli_answer_pending(choice);
+    pub(super) fn cli_allowed(&self, at: Instant) {
+        let current = self
+            .state
+            .borrow()
+            .cli_pending
+            .as_ref()
+            .map(|pending| pending.at);
+        if current == Some(at) {
+            self.cli_answer_pending(true);
+        }
     }
 
-    fn cli_answer_pending(&self, choice: i32) {
+    fn cli_answer_pending(&self, allowed: bool) {
         let Some(pending) = self.state.borrow_mut().cli_pending.take() else {
             return;
         };
@@ -425,27 +439,20 @@ impl Controller {
         let app = self.app();
         app.set_cli_asking(false);
         app.set_cli_lines(ModelRc::default());
-        let answer = if choice == 0 {
-            Answer::Denied
-        } else {
+        let answer = if allowed
+            && self.state.borrow().settings.cli_link
+            && pending.at.elapsed() < cli_link::ANSWER_TIME
+            && self.cli_item_stamps(&pending.asked).as_ref() == Some(&pending.stamps)
+        {
             self.cli_answer(&pending.asked)
+        } else {
+            Answer::Denied
         };
-        if choice == 2 && matches!(answer, Answer::Values { .. } | Answer::Login { .. }) {
-            self.state.borrow_mut().cli_allowed.push((
-                pending.program,
-                pending.asked,
-                Instant::now() + ALLOWED_FOR,
-            ));
-        }
         let _ = pending.reply.send(answer);
     }
 
-    /// The vault locked: a question waiting is answered no, and what was allowed for a while
-    /// is forgotten.
+    /// Cancels the pending request when the vault locks or the connection changes.
     pub(super) fn cli_forget(&self) {
-        if self.state.borrow().cli_pending.is_some() {
-            self.cli_answer_pending(0);
-        }
-        self.state.borrow_mut().cli_allowed.clear();
+        self.cli_answer_pending(false);
     }
 }

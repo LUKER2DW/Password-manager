@@ -161,6 +161,8 @@ component FieldRow inherits VerticalLayout {
     in property <length> label-width: 174px;
     // Icon name from icons.slint ("key", "user"…).
     in property <string> icon: "tag";
+    in property <image> picture;
+    in property <bool> has-picture;
     in property <string> hint;
     in property <string> value;
     in property <bool> mono: false;
@@ -214,7 +216,13 @@ component FieldRow inherits VerticalLayout {
             alignment: start;
             VerticalLayout {
                 alignment: center;
-                FieldIcon { name: root.icon; size: 26px; }
+                if !root.has-picture: FieldIcon { name: root.icon; size: 26px; }
+                if root.has-picture: Image {
+                    source: root.picture;
+                    width: 26px;
+                    height: 26px;
+                    image-fit: contain;
+                }
             }
             Text {
                 text: root.label;
@@ -1389,6 +1397,8 @@ export component DetailPage inherits Rectangle {
                 label-width: root.facts-label-width;
                 label: @tr("Android app");
                 icon: "phone";
+                picture: linked.icon;
+                has-picture: linked.has-icon;
                 value: linked.package;
                 hint: linked.confirmed ? "" : @tr("Filled on the phone once a login is saved from this app there: that proves the app's signature.");
                 QuietButton {
@@ -2156,7 +2166,7 @@ export component DetailPage inherits Rectangle {
                                 text: @tr("Move to the trash");
                                 icon: "trash";
                                 danger: true;
-                                enabled: !root.locked;
+                                // A locked item asks its check first (the controller).
                                 clicked => { root.delete(); }
                             }
                         }
@@ -2176,7 +2186,6 @@ export component DetailPage inherits Rectangle {
                     outlined: true;
                     text: @tr("Delete for good");
                     tint: Theme.seal;
-                    enabled: !root.locked;
                     clicked => { root.confirming-delete = true; }
                 }
             }

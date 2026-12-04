@@ -692,12 +692,6 @@ export component CliAskDialog inherits Modal {
             outlined: true;
             clicked => { root.decide(0); }
         }
-        QuietButton {
-            text: @tr("Allow for 10 minutes");
-            outlined: true;
-            enabled: root.hello || root.typed;
-            clicked => { root.decide(2); }
-        }
         Button {
             text: @tr("Allow once");
             enabled: root.hello || root.typed;
@@ -1481,7 +1475,7 @@ export component ServerJoinDialog inherits Modal {
         icon: "server";
         placeholder: "https://vault.your-network.ts.net";
         text <=> root.address;
-        hint: @tr("Where your vault-server answers: https://, or http:// with a Tailscale address (100.x.y.z).");
+        hint: @tr("Use the server's HTTPS address. HTTP works only on this computer.");
         init => { self.focus(); }
     }
     LineField {

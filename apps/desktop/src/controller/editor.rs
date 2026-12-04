@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use vault_core::{
     CustomField, ItemData, ItemId, ItemKind, identity, ssh,
     totp::{Totp, TotpAlgorithm},
@@ -19,13 +19,21 @@ use crate::{
 };
 
 /// The Android apps among a login's addresses, as the item page and the editor show them.
-pub(super) fn app_rows(urls: &[String]) -> ModelRc<LinkedApp> {
+pub(super) fn app_rows(
+    urls: &[String],
+    icon: impl Fn(&str) -> Option<Image>,
+) -> ModelRc<LinkedApp> {
     let rows: Vec<LinkedApp> = view::linked_apps(urls)
         .into_iter()
-        .map(|row| LinkedApp {
-            package: row.package.into(),
-            confirmed: row.confirmed,
-            address: row.address.into(),
+        .map(|row| {
+            let image = icon(&row.address);
+            LinkedApp {
+                package: row.package.into(),
+                confirmed: row.confirmed,
+                address: row.address.into(),
+                has_icon: image.is_some(),
+                icon: image.unwrap_or_default(),
+            }
         })
         .collect();
     ModelRc::from(Rc::new(VecModel::from(rows)))
@@ -132,6 +140,7 @@ impl Controller {
                 package: package.into(),
                 confirmed: false,
                 address: address.into(),
+                ..LinkedApp::default()
             });
         }
         app.set_ed_apps(ModelRc::from(Rc::new(VecModel::from(rows))));

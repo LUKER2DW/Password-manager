@@ -87,10 +87,7 @@ impl Controller {
         let Some(session) = self.state.borrow_mut().session.take() else {
             return;
         };
-        let (path, expected) = {
-            let state = self.state.borrow();
-            (state.path.clone(), state.file_hash)
-        };
+        let path = self.state.borrow().path.clone();
         self.run_job(move || {
             let mut session = session;
             let failed = |code: i32, detail: String, session| JobResult::KdfFailed {
@@ -102,7 +99,7 @@ impl Controller {
             if let Err((code, detail)) = super::verify_current(&path, &current, &session) {
                 return failed(code, detail, session);
             }
-            if !super::file_unchanged(&path, expected) {
+            if !super::file_unchanged(&path, &session.file_hash) {
                 return failed(error::CHANGED_OUTSIDE, String::new(), session);
             }
             let new = match (what, &target) {
@@ -135,10 +132,12 @@ impl Controller {
                     },
                 };
                 Vault::open(&bytes, unlock)?;
-                storage::write_atomic(&path, &bytes)
+                storage::write_vault(&path, &bytes, vault, Some(&session.file_hash))?;
+                Ok(super::file_hash(&bytes))
             });
             match outcome {
-                Ok(()) => {
+                Ok(hash) => {
+                    session.file_hash = hash;
                     let id = session.vault.id_hex();
                     let _ = vault_platform::device::record_revision(&id, session.vault.revision());
                     let _ = keyfile::remember_path(&id, target.as_deref());

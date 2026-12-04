@@ -645,7 +645,7 @@ impl Controller {
         // An AI agent's fill, approved in the app (`ai_agents.rs`).
         if matches!(
             kind.as_str(),
-            "agent_job" | "agent_fill" | "agent_save" | "agent_done"
+            "agent_job" | "agent_fill" | "agent_continue" | "agent_save" | "agent_done"
         ) {
             return self.ai_extension(&kind, request, pairing);
         }

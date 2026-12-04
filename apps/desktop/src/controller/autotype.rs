@@ -7,7 +7,8 @@
 //! shown first with a 3-second countdown and Cancel; then the app brings that window forward
 //! and types, only while it is still the same window. The login's secrets are reached
 //! through `selected_item()` when asked and read again when the countdown ends, so a login
-//! behind the item lock types nothing until the lock is open, and locking cancels it.
+//! behind the item lock types nothing until the lock is open: asking for it asks the lock's
+//! check first (Windows Hello, else its PIN or password), and locking cancels it.
 
 use std::rc::Rc;
 
@@ -19,7 +20,7 @@ use vault_platform::{
 };
 use zeroize::Zeroizing;
 
-use super::{Controller, error, notice};
+use super::{Controller, error, notice, secret_action};
 
 /// Seconds counted down before typing.
 const COUNTDOWN: i32 = 3;
@@ -52,7 +53,11 @@ impl Controller {
     /// starts the countdown, showing that window's title.
     pub(super) fn auto_type(&self) {
         let Some((id, item)) = self.selected_item() else {
-            if self.selected_item_raw().is_some() {
+            // A locked login asks its check first (Windows Hello, else the lock's PIN or
+            // password), then starts here again.
+            if self.selected_item_raw().is_some()
+                && !self.request_selected_action(secret_action::DetailAction::AutoType)
+            {
                 self.set_error(error::SECRETS_LOCKED, "");
             }
             return;

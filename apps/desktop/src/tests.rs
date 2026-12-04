@@ -175,6 +175,58 @@ impl Drop for ForgetOnDrop {
 }
 
 #[test]
+fn the_desktop_displays_an_android_app_icon_from_a_synced_vault() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let path = dir.path().join("desktop.vault");
+    let key = SecretKey::generate().unwrap();
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let id = vault.id_hex();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let _cleanup = ForgetOnDrop(id.clone());
+    secret_store::store(&id, &key).unwrap();
+
+    let sync = dir.path().join("sync");
+    let devices = sync.join(&id).join("devices");
+    std::fs::create_dir_all(&devices).unwrap();
+    let phone = vault_core::sync::DeviceId::from_bytes([0x42; 16]);
+    vault.set_device(phone);
+    let address = format!("androidapp://{}@com.example.demo", "07".repeat(32));
+    vault
+        .add_item(&ItemData::login(
+            "Phone login",
+            "demo",
+            "test-password",
+            &address,
+        ))
+        .unwrap();
+    let icon_key = vault_core::app_address::icon_key(&address).unwrap();
+    let pixels = [42, 120, 190, 255].repeat(64 * 64);
+    let icon = vault_platform::website_icons::synced_png(&pixels).unwrap();
+    assert!(vault.remember_website_icon(&icon_key, icon));
+    std::fs::write(
+        devices.join(format!("{}.vault", phone.to_hex())),
+        vault.to_bytes().unwrap(),
+    )
+    .unwrap();
+
+    let app = AppWindow::new().unwrap();
+    let controller = Controller::install(&app, path, Runner::Inline, None).unwrap();
+    type_into(&app, 0, PASSWORD);
+    app.invoke_unlock();
+    assert_eq!(app.get_screen(), Screen::Vault);
+    controller.sync_start(sync);
+    let row = app.get_items().row_data(0).unwrap();
+    assert_eq!(row.title, "Phone login");
+    assert!(row.has_icon);
+    app.invoke_select(0);
+    let linked = app.get_detail_apps().row_data(0).unwrap();
+    assert_eq!(linked.package, "com.example.demo");
+    assert!(linked.has_icon);
+}
+
+#[test]
 fn whole_app_flow_headless() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
@@ -562,6 +614,8 @@ fn whole_app_flow_headless() {
             refs: vec![Reference::parse(&format!("vault://{item}/password")).unwrap()],
         };
         let (reply, answer) = std::sync::mpsc::channel();
+        app.set_cli_link(true);
+        app.invoke_settings_changed();
         controller.cli_request(program.clone(), get("GitHub"), reply.clone());
         assert!(app.get_cli_asking(), "asked first");
         assert_eq!(
@@ -589,14 +643,18 @@ fn whole_app_flow_headless() {
         controller.cli_request(program.clone(), get("GitHub"), reply.clone());
         app.invoke_cli_decide(0);
         assert!(matches!(answer.try_recv().unwrap(), Answer::Denied));
-        // Allowed for 10 minutes: the same program, the same things, no question.
+        // Another invocation always needs its own approval.
         controller.cli_request(program.clone(), get("GitHub"), reply.clone());
-        type_into(&app, 11, PASSWORD);
-        app.invoke_cli_decide(2);
-        assert!(matches!(answer.try_recv().unwrap(), Answer::Values { .. }));
+        assert!(app.get_cli_asking());
+        assert!(answer.try_recv().is_err());
+        app.set_cli_link(false);
+        app.invoke_settings_changed();
         controller.cli_request(program.clone(), get("GitHub"), reply.clone());
         assert!(!app.get_cli_asking());
-        assert!(matches!(answer.try_recv().unwrap(), Answer::Values { .. }));
+        assert!(matches!(answer.try_recv().unwrap(), Answer::Denied));
+        assert!(matches!(answer.try_recv().unwrap(), Answer::Denied));
+        app.set_cli_link(true);
+        app.invoke_settings_changed();
         // Another program is asked about again.
         controller.cli_request(
             std::path::PathBuf::from(r"C:\other.exe"),
@@ -617,6 +675,19 @@ fn whole_app_flow_headless() {
             url: "https://github.com".into(),
             username: username.map(str::to_owned),
         };
+        controller.cli_request(
+            program.clone(),
+            Request::Login {
+                purpose: "Git test".into(),
+                url: "https://github.com:8443".into(),
+                username: None,
+            },
+            reply.clone(),
+        );
+        assert!(matches!(
+            answer.try_recv().unwrap(),
+            Answer::NotFound { .. }
+        ));
         controller.cli_request(program.clone(), login(Some("someone-else")), reply.clone());
         assert!(matches!(
             answer.try_recv().unwrap(),
@@ -1636,7 +1707,7 @@ fn whole_app_flow_headless() {
         // The login only for a tab on that origin, and only once.
         let fill_for = |url: &str| {
             json(ask(&format!(
-                r#"{{"type":"agent_fill","job":"{id}","url":"{url}"}}"#
+                r#"{{"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":"{id}","url":"{url}"}}"#
             )))
         };
         assert_eq!(
@@ -1645,7 +1716,7 @@ fn whole_app_flow_headless() {
         );
         assert_eq!(
             json(ask(
-                r#"{"type":"agent_fill","job":"0000","url":"https://github.com/"}"#
+                r#"{"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":"0000","url":"https://github.com/"}"#
             ))["code"],
             "no_match"
         );
@@ -1654,6 +1725,19 @@ fn whole_app_flow_headless() {
         assert_eq!(filled["username"], "hubot");
         assert_eq!(filled["password"], "gh-item-pass");
         assert_eq!(fill_for("https://github.com/login")["code"], "no_match");
+        let submit_for = |document: &str| {
+            json(ask(&format!(
+                r#"{{"type":"agent_continue","job":"{id}","url":"https://github.com/login","document":"{document}"}}"#
+            )))
+        };
+        assert_eq!(
+            submit_for("11111111111111111111111111111111")["type"],
+            "error"
+        );
+        assert_eq!(
+            submit_for("0123456789abcdef0123456789abcdef")["type"],
+            "agent_continue"
+        );
         ask(&format!(
             r#"{{"type":"agent_done","job":"{id}","outcome":"submitted"}}"#
         ));
@@ -1672,7 +1756,7 @@ fn whole_app_flow_headless() {
         let job = json(ask(r#"{"type":"agent_job"}"#));
         let id = job["job"]["id"].as_str().unwrap().to_owned();
         let code = json(ask(&format!(
-            r#"{{"type":"agent_fill","job":"{id}","url":"https://github.com/sessions/two-factor"}}"#
+            r#"{{"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":"{id}","url":"https://github.com/sessions/two-factor"}}"#
         )));
         assert_eq!(code["type"], "code");
         assert_eq!(code["code"].as_str().unwrap().len(), 6);
@@ -1695,7 +1779,7 @@ fn whole_app_flow_headless() {
             app.invoke_site_rule_added("github.com".into());
             app.invoke_site_rule_toggled("github.com".into(), 2, true);
             let refused = json(ask(&format!(
-                r#"{{"type":"agent_fill","job":"{id}","url":"https://github.com/login"}}"#
+                r#"{{"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":"{id}","url":"https://github.com/login"}}"#
             )));
             assert_eq!(refused["code"], "no_match");
             ask(&format!(
@@ -1810,7 +1894,7 @@ fn whole_app_flow_headless() {
         );
         assert_eq!(
             json(ask(&format!(
-                r#"{{"type":"agent_fill","job":"{id}","url":"https://github.com/login"}}"#
+                r#"{{"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":"{id}","url":"https://github.com/login"}}"#
             )))["code"],
             "no_match"
         );
@@ -2691,7 +2775,8 @@ fn whole_app_flow_headless() {
     let previous_notice = app.get_notice_code();
     app.invoke_copy_username();
     assert_eq!(app.get_notice_code(), previous_notice);
-    // No route reaches the secrets: reveal, copy, edit and delete do nothing.
+    // No route reaches the secrets: reveal, copy and edit do nothing, and delete asks the
+    // item's check before anything happens.
     app.invoke_reveal();
     assert_eq!(app.get_revealed_password(), "");
     app.invoke_copy_password();
@@ -2700,8 +2785,12 @@ fn whole_app_flow_headless() {
     assert_ne!(app.get_notice_code(), 3);
     app.invoke_edit_item();
     assert_eq!(app.get_panel(), Panel::Detail);
+    let trash = app.get_counts().row_data(10);
     app.invoke_delete_item();
-    assert_eq!(app.get_total_items(), 1);
+    assert!(app.get_secret_prompt(), "the item's check is asked");
+    app.invoke_secret_prompt_answer(false);
+    assert_eq!(app.get_total_items(), 1, "refused: still there");
+    assert_eq!(app.get_counts().row_data(10), trash, "and not in the trash");
     // The Authenticator still lists its code, masked and not copyable.
     assert_eq!(app.get_totp_count(), 1);
     app.invoke_open_authenticator();
@@ -2833,6 +2922,7 @@ fn whole_app_flow_headless() {
     assert!(!app.get_secret_prompt());
     assert!(!app.get_revealed_password().is_empty());
     app.invoke_lock_secrets();
+    check_locked_item_removal(&app);
     // The extension: the PIN typed in its window opens the one login asked for, on the same
     // count of wrong tries.
     let listed = ask(r#"{"type":"logins","url":"https://github.com/"}"#);
@@ -4375,7 +4465,9 @@ fn mcp_automatic_saving_requires_consent_and_keeps_password_history() {
     let announced = ask(json!({"type":"agent_job","peek":true}));
     let announced_id = announced["job"]["id"].as_str().unwrap();
     assert!(announced["session"].is_string());
-    let premature = ask(json!({"type":"agent_fill","job":announced_id,"url":url}));
+    let premature = ask(
+        json!({"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":announced_id,"url":url}),
+    );
     assert_eq!(
         premature["code"], "no_match",
         "observing does not claim a fill"
@@ -4383,7 +4475,11 @@ fn mcp_automatic_saving_requires_consent_and_keeps_password_history() {
     assert!(ask(json!({"type":"agent_job","take":"old-job"}))["job"].is_null());
     let job = ask(json!({"type":"agent_job","take":announced_id}))["job"].clone();
     assert_eq!(job["what"], "generate");
-    let fill = |site| ask(json!({"type":"agent_fill","job":job["id"],"url":site}));
+    let fill = |site| {
+        ask(
+            json!({"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":job["id"],"url":site}),
+        )
+    };
     assert_eq!(fill("https://other.example")["code"], "no_match");
     let approved = fill(url);
     assert_eq!(approved["current"], "");
@@ -4814,8 +4910,9 @@ fn an_agents_password_changes_are_saved_before_they_are_typed() {
     assert_eq!(read_vault().get_item(&item).unwrap().password, "password1");
     let typed = job();
     assert_eq!(typed["what"], "change");
-    let handed =
-        ask(json!({"type":"agent_fill","job":typed["id"],"url":"https://login.example/account"}));
+    let handed = ask(
+        json!({"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":typed["id"],"url":"https://login.example/account"}),
+    );
     assert_eq!(handed["type"], "change", "{handed}");
     assert_eq!(handed["current"], "password1");
     assert_eq!(handed["new"], pending.as_str());
@@ -4827,8 +4924,9 @@ fn an_agents_password_changes_are_saved_before_they_are_typed() {
     // A retry types the same pending password.
     let retry = change();
     let typed = job();
-    let handed =
-        ask(json!({"type":"agent_fill","job":typed["id"],"url":"https://login.example/account"}));
+    let handed = ask(
+        json!({"type":"agent_fill","document":"0123456789abcdef0123456789abcdef","job":typed["id"],"url":"https://login.example/account"}),
+    );
     assert_eq!(handed["new"], pending.as_str(), "never a second password");
     done(&typed, "no_change_form");
     assert!(matches!(retry.try_recv().unwrap(), Answer::Filled { .. }));
@@ -6088,4 +6186,87 @@ fn yes_if_asked(app: &AppWindow) {
     if app.get_confirm_kind() != 0 {
         app.invoke_confirm_answered(true);
     }
+}
+
+/// With the item lock's PIN ("4821") closed over GitHub: moving it to the trash asks the PIN
+/// and goes on after it, "Delete for good" asks it too, and an item outside the trash is never
+/// deleted for good, only moved there. GitHub is back in the list, locked, at the end.
+fn check_locked_item_removal(app: &AppWindow) {
+    let select = |title: &str| {
+        let row = app
+            .get_items()
+            .iter()
+            .position(|row| row.title == title)
+            .expect("listed");
+        app.invoke_select(i32::try_from(row).unwrap());
+    };
+    let restore = || {
+        app.invoke_select_category(10);
+        select("GitHub");
+        assert!(app.get_detail_trashed());
+        app.invoke_restore_item();
+        assert_eq!(app.get_notice_code(), 126);
+        app.invoke_select_category(0);
+        select("GitHub");
+    };
+    let total = app.get_total_items();
+    let trash = app.get_counts().row_data(10).unwrap();
+    app.invoke_select_category(0);
+    select("GitHub");
+    assert!(app.get_detail_locked());
+
+    // Move to the trash: the PIN first, then the trash (never deleted).
+    app.invoke_delete_item();
+    assert!(app.get_secret_prompt());
+    assert_eq!(app.get_total_items(), total, "nothing before the check");
+    type_into(app, 11, "4821");
+    app.invoke_secret_prompt_answer(true);
+    assert!(!app.get_secret_prompt());
+    assert_eq!(app.get_notice_code(), 125, "in the trash");
+    assert_eq!(app.get_total_items(), total - 1);
+    assert_eq!(app.get_counts().row_data(10), Some(trash + 1));
+
+    // In the trash and locked again: deleting it for good asks the PIN; refused, it stays.
+    app.invoke_lock_secrets();
+    app.invoke_select_category(10);
+    select("GitHub");
+    assert!(app.get_detail_trashed() && app.get_detail_locked());
+    app.invoke_delete_for_good();
+    assert!(app.get_secret_prompt());
+    app.invoke_secret_prompt_answer(false);
+    assert_eq!(app.get_counts().row_data(10), Some(trash + 1), "kept");
+    restore();
+    assert_eq!(app.get_total_items(), total);
+
+    // "Delete for good" on an item outside the trash (the list's menu used to offer it): after
+    // the PIN it goes to the trash, never straight out of the vault.
+    app.invoke_lock_secrets();
+    assert!(app.get_detail_locked());
+    app.invoke_delete_for_good();
+    assert!(app.get_secret_prompt());
+    type_into(app, 11, "4821");
+    app.invoke_secret_prompt_answer(true);
+    assert_eq!(
+        app.get_notice_code(),
+        125,
+        "moved to the trash, not deleted"
+    );
+    assert_eq!(app.get_counts().row_data(10), Some(trash + 1));
+    restore();
+    assert_eq!(app.get_total_items(), total);
+    app.invoke_lock_secrets();
+    assert!(app.get_detail_locked());
+
+    // The list's menu offers the locked login's username and password too (each asks the PIN
+    // when clicked), and Edit asks it and opens the editor after it.
+    assert!(app.get_detail_menu_username() && app.get_detail_menu_password());
+    app.invoke_edit_item();
+    assert!(app.get_secret_prompt());
+    type_into(app, 11, "4821");
+    app.invoke_secret_prompt_answer(true);
+    assert!(!app.get_secret_prompt());
+    assert_eq!(app.get_panel(), Panel::Editor);
+    app.invoke_cancel_edit();
+    app.invoke_lock_secrets();
+    assert!(app.get_detail_locked());
 }

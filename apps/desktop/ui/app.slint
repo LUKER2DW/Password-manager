@@ -1047,6 +1047,11 @@ export component AppWindow inherits Window {
     in property <bool> detail-favorite;
     in property <string> detail-username;
     in property <bool> detail-has-password;
+    // What the item holds, for its right-click menu: offered while the item is locked too (a
+    // whole locked item's page shows none of it), and asked for its check when clicked.
+    in property <bool> detail-menu-username;
+    in property <bool> detail-menu-password;
+    in property <bool> detail-menu-totp;
     // The login holds a pending password from an AI agent's change, not settled yet; the
     // person uses it or keeps the current one.
     in property <bool> detail-pending-change;
@@ -3139,25 +3144,25 @@ export component AppWindow inherits Window {
             MenuEntry {
                 text: root.detail-kind == 1 ? @tr("Copy name on card") : @tr("Copy username");
                 icon: "user";
-                enabled: root.detail-username != "";
+                enabled: root.detail-menu-username;
                 clicked => { root.copy-username(); }
             }
             MenuEntry {
                 text: root.detail-kind == 1 ? @tr("Copy PIN") : @tr("Copy password");
                 icon: "key";
-                enabled: root.detail-has-password && !root.detail-locked;
+                enabled: root.detail-menu-password;
                 clicked => { root.copy-password(); }
             }
             if root.detail-kind == 0: MenuEntry {
                 text: @tr("Auto-type into the window behind");
                 icon: "keyboard";
-                enabled: root.detail-has-password && !root.detail-locked;
+                enabled: root.detail-menu-password;
                 clicked => { root.auto-type(); }
             }
             MenuEntry {
                 text: @tr("Copy one-time code");
                 icon: "clock";
-                enabled: root.totp-code != "" && !root.detail-locked;
+                enabled: root.detail-menu-totp;
                 clicked => { root.copy-totp(); }
             }
             MenuEntry {
@@ -3170,7 +3175,6 @@ export component AppWindow inherits Window {
             MenuEntry {
                 text: @tr("Edit");
                 icon: "pencil";
-                enabled: !root.detail-locked;
                 clicked => { root.edit-item(); }
             }
             MenuEntry {
@@ -3179,12 +3183,19 @@ export component AppWindow inherits Window {
                 clicked => { root.toggle-favorite(); }
             }
             MenuRule { }
+            // Into the trash first, as on the item page; only an item already there is offered
+            // for good, behind its confirmation. A locked item asks its check (the controller).
             MenuEntry {
-                text: @tr("Delete…");
+                text: root.detail-trashed ? @tr("Delete for good") : @tr("Move to the trash");
                 icon: "trash";
                 danger: true;
-                enabled: !root.detail-locked;
-                clicked => { root.confirming-delete = true; }
+                clicked => {
+                    if root.detail-trashed {
+                        root.confirming-delete = true;
+                    } else {
+                        root.delete-item();
+                    }
+                }
             }
         }
     }

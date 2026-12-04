@@ -11,6 +11,12 @@ pub(super) enum DetailAction {
     Field(i32),
     Edit,
     Copy(CopyWhat),
+    /// "Move to the trash" on a locked item, resumed after its check.
+    Trash,
+    /// "Delete for good" (an item already in the trash), resumed after its check.
+    DeleteForGood,
+    /// Auto-type from the item's menu, its countdown started after the check.
+    AutoType,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,9 +130,7 @@ impl Controller {
         if !self.detail_locked(id, &item) {
             return false;
         }
-        if !self.whole_item(&item)
-            && let Some(stamp) = self.stamp(id)
-        {
+        if let Some(stamp) = self.stamp(id) {
             let visit = self.state.borrow().detail_visit;
             self.request_action(SecretAction::Detail(id, visit, stamp, what));
         }
@@ -185,17 +189,34 @@ impl Controller {
             return;
         }
         match action {
-            SecretAction::Detail(_, _, _, what) => match what {
+            SecretAction::Detail(id, _, _, what) => match what {
                 DetailAction::Password => self.reveal(),
                 DetailAction::Field(i) => self.reveal_field(i),
                 DetailAction::Edit => {
-                    if let SecretAction::Detail(id, _, _, _) = action {
-                        self.state.borrow_mut().detail_verified = Some(id);
-                        self.open_editor(Some(id));
-                    }
+                    self.state.borrow_mut().detail_verified = Some(id);
+                    self.open_editor(Some(id));
                 }
                 DetailAction::Code => self.detail_toggle_code(),
-                DetailAction::Copy(what) => self.copy_from_selected(what),
+                // From the item's menu too: a whole locked item (or a bank item) opens for
+                // the rest of this visit, as after its own check, and its page shows it.
+                DetailAction::Copy(_) | DetailAction::AutoType => {
+                    if self.state.borrow().detail_verified != Some(id) {
+                        self.state.borrow_mut().detail_verified = Some(id);
+                        self.show_detail();
+                    }
+                    match what {
+                        DetailAction::Copy(what) => self.copy_from_selected(what),
+                        _ => self.auto_type(),
+                    }
+                }
+                DetailAction::Trash | DetailAction::DeleteForGood => {
+                    self.state.borrow_mut().detail_verified = Some(id);
+                    if what == DetailAction::Trash {
+                        self.trash_selected();
+                    } else {
+                        self.delete_selected();
+                    }
+                }
             },
             SecretAction::Code(id, _, copy) => {
                 let index = self
