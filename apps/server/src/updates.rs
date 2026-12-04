@@ -21,7 +21,7 @@
 //! the vaults or the devices. Off unless the owner sets it.
 
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -30,7 +30,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 use vault_sync_wire::{
     self as wire, AppRelease,
@@ -373,9 +373,27 @@ fn beside(exe: &Path, tag: &str) -> PathBuf {
 /// (a running program may be renamed on Linux and on Windows); puts the old one back when the
 /// swap fails half way.
 pub fn swap_in(exe: &Path, program: &[u8], version: &str) -> Result<()> {
-    let new = beside(exe, "new");
     let old = beside(exe, "old");
-    std::fs::write(&new, program).with_context(|| format!("writing {}", new.display()))?;
+    let parent = exe
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".vault-server-");
+    if cfg!(windows) {
+        builder.suffix(".exe");
+    }
+    let mut staged = builder
+        .tempfile_in(parent)
+        .context("staging the new server")?;
+    staged
+        .write_all(program)
+        .context("writing the new server")?;
+    staged
+        .as_file()
+        .sync_all()
+        .context("flushing the new server")?;
+    let new = staged.into_temp_path();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -386,9 +404,13 @@ pub fn swap_in(exe: &Path, program: &[u8], version: &str) -> Result<()> {
         .arg("--version")
         .output()
         .context("running the new program")?;
+    ensure!(
+        said.status.success(),
+        "the new server exited with {}",
+        said.status
+    );
     let said = String::from_utf8_lossy(&said.stdout);
     if !said.split_whitespace().any(|word| word == version) {
-        let _ = std::fs::remove_file(&new);
         bail!(
             "the new program says {:?}, not version {version}",
             said.trim()
@@ -396,7 +418,7 @@ pub fn swap_in(exe: &Path, program: &[u8], version: &str) -> Result<()> {
     }
     let _ = std::fs::remove_file(&old);
     std::fs::rename(exe, &old).with_context(|| format!("moving {} aside", exe.display()))?;
-    if let Err(err) = std::fs::rename(&new, exe) {
+    if let Err(err) = new.persist(exe) {
         let _ = std::fs::rename(&old, exe);
         return Err(err).with_context(|| format!("putting the new program at {}", exe.display()));
     }

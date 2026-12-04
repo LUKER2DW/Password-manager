@@ -63,15 +63,13 @@ const REQUEST_TIME: Duration = Duration::from_secs(90);
 /// Copies read at once (each up to 64 MB, held in memory until written), and per device.
 const UPLOADS: usize = 4;
 const UPLOADS_PER_DEVICE: usize = 1;
-/// Copies read at once from an older app that doesn't send the body's digest: their signature
-/// can only be checked once the copy has arrived, so they get a slot of their own and can't
-/// hold up the others.
-const UNCHECKED_UPLOADS: usize = 1;
 /// The longest a copy may take to arrive.
 const UPLOAD_TIME: Duration = Duration::from_secs(60);
 /// Copies and app packages held in memory to be sent at once, and per device.
 const DOWNLOADS: usize = 4;
 const DOWNLOADS_PER_DEVICE: usize = 2;
+/// Concurrent filesystem scans for listings that have no current cache entry.
+const LISTINGS: usize = 2;
 /// Keys kept by the rate limits before the full ones are dropped; past twice this, all of
 /// them are (a flood from many addresses resets the counts rather than the server's memory).
 const MAX_BUCKETS: usize = 10_000;
@@ -86,7 +84,6 @@ pub struct Server {
     waits: PerKey,
     uploading: PerKey,
     downloading: PerKey,
-    touched: Mutex<HashMap<String, i64>>,
     /// The change counter starts at the server's start time in milliseconds, so it never goes
     /// backwards across restarts and devices need not store anything about the server.
     start_seq: u64,
@@ -97,8 +94,8 @@ pub struct Server {
     /// the address the proxy puts last in `X-Forwarded-For`, not by the connection's.
     proxied: bool,
     uploads: Semaphore,
-    unchecked_uploads: Semaphore,
     downloads: Arc<Semaphore>,
+    listings: Arc<Semaphore>,
 }
 
 #[derive(Debug)]
@@ -111,6 +108,7 @@ struct LiveVault {
     /// generation: a copy removed by `vault-server remove`, a process of its own that can't
     /// clear this, moves the generation too.
     copies: Mutex<Option<(String, Vec<Copy>)>>,
+    listing: tokio::sync::Mutex<()>,
 }
 
 impl Server {
@@ -138,14 +136,13 @@ impl Server {
             waits: PerKey::default(),
             uploading: PerKey::default(),
             downloading: PerKey::default(),
-            touched: Mutex::default(),
             start_seq: now_millis(),
             in_flight: Semaphore::new(MAX_IN_FLIGHT),
             clients: PerKey::default(),
             proxied,
             uploads: Semaphore::new(UPLOADS),
-            unchecked_uploads: Semaphore::new(UNCHECKED_UPLOADS),
             downloads: Arc::new(Semaphore::new(DOWNLOADS)),
+            listings: Arc::new(Semaphore::new(LISTINGS)),
         })
     }
 
@@ -160,6 +157,7 @@ impl Server {
                     write: tokio::sync::Mutex::new(()),
                     seq: watch::Sender::new(self.start_seq),
                     copies: Mutex::new(None),
+                    listing: tokio::sync::Mutex::new(()),
                 })
             })
             .clone()
@@ -203,6 +201,34 @@ impl Server {
     async fn generation(&self, vault: &str) -> Answer<String> {
         let (store, vault) = (self.store.clone(), vault.to_owned());
         blocking(move || store.generation(&vault)).await
+    }
+
+    async fn listing(&self, vault: &str, live: &LiveVault) -> Answer<Vec<Copy>> {
+        let generation = self.generation(vault).await?;
+        if let Some(copies) = self.kept_listing(live, &generation) {
+            return Ok(copies);
+        }
+        let _refresh = live.listing.lock().await;
+        let generation = self.generation(vault).await?;
+        if let Some(copies) = self.kept_listing(live, &generation) {
+            return Ok(copies);
+        }
+        let slot = self
+            .listings
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Refused(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
+        let (store, id) = (self.store.clone(), vault.to_owned());
+        let (at, copies) = blocking(move || {
+            let _slot = slot;
+            store.listing(&id)
+        })
+        .await?;
+        // The store takes the generation before scanning. A concurrent write moves it
+        // forward, causing the next request to refresh this result.
+        *live.copies.lock().unwrap() = Some((at, copies.clone()));
+        Ok(copies)
     }
 }
 
@@ -443,15 +469,6 @@ fn count_against(server: &Server, address: &SocketAddr) -> Answer<()> {
     }
 }
 
-/// Gives back what [`count_against`] took, once the request turned out to be a device's.
-fn give_back(server: &Server, address: &SocketAddr) {
-    server
-        .addresses
-        .lock()
-        .unwrap()
-        .give_back(&neighbourhood(address.ip()).to_string());
-}
-
 /// Whether a request's time is close enough to the server's clock (computed without
 /// overflow, whatever number the request carries).
 fn close_to_now(time: i64) -> bool {
@@ -497,23 +514,10 @@ async fn authorize_digest(
                 return Err(Refused(StatusCode::TOO_MANY_REQUESTS, "slow_down"));
             }
             let now = unix_now();
-            let key = format!("{vault}/{}", device.device);
-            let due = {
-                let mut touched = server.touched.lock().unwrap();
-                let last = touched.get(&key).copied().unwrap_or(device.seen_at);
-                let due = now - last >= TOUCH_EVERY;
-                if due {
-                    touched.insert(key, now);
-                }
-                due
-            };
-            if due {
-                let (store, vault, id) = (
-                    server.store.clone(),
-                    vault.to_owned(),
-                    device.device.clone(),
-                );
-                blocking(move || store.touch(&vault, &id, now)).await?;
+            if now.saturating_sub(device.seen_at) >= TOUCH_EVERY {
+                let (store, vault, signer) =
+                    (server.store.clone(), vault.to_owned(), device.clone());
+                blocking(move || store.touch(&vault, &signer, now, TOUCH_EVERY)).await?;
             }
             Ok(device)
         }
@@ -655,20 +659,16 @@ async fn list(
     // The counter before the listing: a change after it moves the counter past this one, so
     // the device that waits from here hears of it.
     let seq = *live.seq.borrow();
-    let generation = server.generation(&vault).await?;
-    let copies = match server.kept_listing(&live, &generation) {
-        Some(copies) => copies,
-        None => {
-            let store = server.store.clone();
-            let id = vault.clone();
-            let (at, copies) = blocking(move || store.listing(&id)).await?;
-            // Kept with the generation read before the copies: if a change came in between,
-            // the next listing sees a newer generation and reads them again.
-            *live.copies.lock().unwrap() = Some((at, copies.clone()));
-            copies
-        }
-    };
-    still_enrolled(&server, &vault, &signer).await?;
+    let mut copies = server.listing(&vault, &live).await?;
+    let store = server.store.clone();
+    let devices = blocking(move || store.devices(&vault)).await?;
+    if !devices
+        .iter()
+        .any(|entry| entry.device == signer.device && entry.key == signer.key)
+    {
+        return Err(revoked());
+    }
+    copies.retain(|copy| devices.iter().any(|entry| entry.device == copy.device));
     Ok(Json(Copies { copies, seq }))
 }
 
@@ -771,37 +771,6 @@ async fn app_package(
         .into_response())
 }
 
-/// Before a copy is read from an older app that doesn't send the body's digest: the request
-/// must name this copy's device, enrolled in this vault, at a time close to now. Its signature
-/// can only be checked once the copy has arrived.
-async fn before_upload(
-    server: &Arc<Server>,
-    vault: &str,
-    device: &str,
-    headers: &HeaderMap,
-) -> Answer<()> {
-    let unauthorized = |why| Refused(StatusCode::UNAUTHORIZED, why);
-    if !wire::is_id(vault) || !wire::is_id(device) {
-        return Err(Refused(StatusCode::NOT_FOUND, "not_found"));
-    }
-    let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
-    let signer = text(wire::header::DEVICE).ok_or(unauthorized("unsigned"))?;
-    if signer != device {
-        return Err(Refused(StatusCode::FORBIDDEN, "not_your_copy"));
-    }
-    let time: i64 = text(wire::header::TIME)
-        .and_then(|t| t.parse().ok())
-        .ok_or(unauthorized("unsigned"))?;
-    if !close_to_now(time) {
-        return Err(unauthorized("clock"));
-    }
-    let (store, vault, device) = (server.store.clone(), vault.to_owned(), device.to_owned());
-    blocking(move || store.device(&vault, &device))
-        .await?
-        .ok_or_else(revoked)?;
-    Ok(())
-}
-
 async fn put_copy(
     State(server): State<Arc<Server>>,
     ConnectInfo(address): ConnectInfo<SocketAddr>,
@@ -809,6 +778,9 @@ async fn put_copy(
     request: axum::extract::Request,
 ) -> Answer<Json<serde_json::Value>> {
     let (parts, body) = request.into_parts();
+    if !wire::is_id(&vault) || !wire::is_id(&device) {
+        return Err(Refused(StatusCode::NOT_FOUND, "not_found"));
+    }
     let declared = parts
         .headers
         .get(header::CONTENT_LENGTH)
@@ -817,46 +789,29 @@ async fn put_copy(
     if declared.is_some_and(|n| n > wire::MAX_COPY_BYTES) {
         return Err(Refused(StatusCode::PAYLOAD_TOO_LARGE, "too_large"));
     }
-    let digest = parts
+    let Some(digest) = parts
         .headers
         .get(wire::header::BODY_SHA256)
         .and_then(|v| v.to_str().ok())
         .filter(|d| wire::is_body_digest(d))
-        .map(str::to_owned);
-    // With the body's digest the whole signature is checked before the copy is read. An older
-    // app's copy gets the lighter check, costs its address one try until its signature is
-    // checked, and waits for the one slot such copies share.
-    let (checked, _mine, _reading) = match &digest {
-        Some(digest) => {
-            let signer = authorize_digest(&server, &address, &vault, &parts, digest).await?;
-            if signer.device != device {
-                return Err(Refused(StatusCode::FORBIDDEN, "not_your_copy"));
-            }
-            let mine = server
-                .uploading
-                .take(&format!("{vault}/{device}"), UPLOADS_PER_DEVICE)
-                .ok_or(Refused(StatusCode::TOO_MANY_REQUESTS, "slow_down"))?;
-            let reading = server
-                .uploads
-                .acquire()
-                .await
-                .map_err(|_| Refused(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
-            (Some(signer), Some(mine), reading)
-        }
-        None => {
-            if let Err(refused) = before_upload(&server, &vault, &device, &parts.headers).await {
-                count_against(&server, &address)?;
-                return Err(refused);
-            }
-            count_against(&server, &address)?;
-            let reading = server
-                .unchecked_uploads
-                .acquire()
-                .await
-                .map_err(|_| Refused(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
-            (None, None, reading)
-        }
+    else {
+        count_against(&server, &address)?;
+        return Err(Refused(StatusCode::UNAUTHORIZED, "body_digest_required"));
     };
+    // Authenticate the digest and authorize the destination before reserving body capacity.
+    let signer = authorize_digest(&server, &address, &vault, &parts, digest).await?;
+    if signer.device != device {
+        return Err(Refused(StatusCode::FORBIDDEN, "not_your_copy"));
+    }
+    let _mine = server
+        .uploading
+        .take(&format!("{vault}/{device}"), UPLOADS_PER_DEVICE)
+        .ok_or(Refused(StatusCode::TOO_MANY_REQUESTS, "slow_down"))?;
+    let _reading = server
+        .uploads
+        .acquire()
+        .await
+        .map_err(|_| Refused(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
     let body = match tokio::time::timeout(
         UPLOAD_TIME,
         axum::body::to_bytes(body, wire::MAX_COPY_BYTES),
@@ -867,23 +822,8 @@ async fn put_copy(
         Ok(Err(_)) => return Err(Refused(StatusCode::PAYLOAD_TOO_LARGE, "too_large")),
         Err(_) => return Err(Refused(StatusCode::REQUEST_TIMEOUT, "too_slow")),
     };
-    let signer = match (checked, &digest) {
-        // The copy that came must be the one signed.
-        (Some(signer), Some(digest)) => {
-            if wire::body_digest(&body) != *digest {
-                return Err(Refused(StatusCode::BAD_REQUEST, "not_what_was_signed"));
-            }
-            signer
-        }
-        _ => {
-            let signer = authorize(&server, &address, &vault, &parts, &body).await?;
-            give_back(&server, &address);
-            signer
-        }
-    };
-    // A device writes only its own copy.
-    if signer.device != device {
-        return Err(Refused(StatusCode::FORBIDDEN, "not_your_copy"));
+    if wire::body_digest(&body) != digest {
+        return Err(Refused(StatusCode::BAD_REQUEST, "not_what_was_signed"));
     }
     if body.is_empty() {
         return Err(Refused(StatusCode::BAD_REQUEST, "empty"));
@@ -1229,13 +1169,6 @@ impl Buckets {
             false
         }
     }
-
-    /// Puts back a token [`Buckets::take`] took.
-    fn give_back(&mut self, key: &str) {
-        let burst = self.burst;
-        let entry = self.level(key);
-        entry.0 = (entry.0 + 1.0).min(burst);
-    }
 }
 
 pub fn unix_now() -> i64 {
@@ -1274,8 +1207,6 @@ mod tests {
         let mut slow = Buckets::new(1.0, 0.0001);
         assert!(slow.take("y"));
         assert!(!slow.take("y"));
-        slow.give_back("y");
-        assert!(slow.take("y"), "given back");
         assert!(slow.take("z"));
     }
 

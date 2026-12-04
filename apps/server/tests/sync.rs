@@ -388,10 +388,29 @@ fn send(
     signed: &wire::Signed,
     body: &[u8],
 ) -> u16 {
+    let digest = (method == "PUT").then(|| (wire::header::BODY_SHA256, wire::body_digest(body)));
+    send_headers(
+        agent,
+        url,
+        method,
+        path,
+        signed.headers().into_iter().chain(digest),
+        body,
+    )
+}
+
+fn send_headers(
+    agent: &ureq::Agent,
+    url: &str,
+    method: &str,
+    path: &str,
+    headers: impl IntoIterator<Item = (&'static str, String)>,
+    body: &[u8],
+) -> u16 {
     let mut request = ureq::http::Request::builder()
         .method(method)
         .uri(format!("{url}{path}"));
-    for (name, value) in signed.headers() {
+    for (name, value) in headers {
         request = request.header(name, value);
     }
     agent
@@ -450,6 +469,27 @@ fn strangers_replays_and_confused_devices_are_refused() {
     let own = format!("/v1/vaults/{vault}/devices/{me}");
     let (status, request) = signed(&agent, &running.url, &key, &me, "PUT", &own, b"copy");
     assert_eq!(status, 200);
+    let next = key.sign_request(&me, "PUT", &own, b"next copy", request.time);
+    assert_eq!(
+        send_headers(
+            &agent,
+            &running.url,
+            "PUT",
+            &own,
+            next.headers(),
+            b"next copy"
+        ),
+        401
+    );
+    let headers = next
+        .headers()
+        .into_iter()
+        .chain([(wire::header::BODY_SHA256, wire::body_digest(b"next copy"))]);
+    assert_eq!(
+        send_headers(&agent, &running.url, "PUT", &own, headers, b"other"),
+        400
+    );
+    assert_eq!(server.get(device).unwrap(), b"copy");
     let mut fresh = request.clone();
     fresh.nonce = wire::new_nonce();
     assert_eq!(

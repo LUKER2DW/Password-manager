@@ -98,11 +98,39 @@ pub fn admin_invite(data: &Path, hours: i64, vault: Option<&str>) -> Result<(Str
 pub fn link_address(data: &Path, address: &str, pin: bool) -> Result<String> {
     use sha2::Digest as _;
     let address = address.trim().trim_end_matches('/');
-    if !address.starts_with("https://") && !address.starts_with("http://") {
-        anyhow::bail!("the address starts with https:// (or http:// for a Tailscale address)");
+    let (base, given_pin) = match address.split_once('#') {
+        Some((base, pin)) => {
+            let pin = pin
+                .strip_prefix("pin=")
+                .filter(|pin| pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| anyhow::anyhow!("invalid certificate pin"))?;
+            anyhow::ensure!(base.starts_with("https://"), "a pin requires HTTPS");
+            (base.trim_end_matches('/'), Some(pin))
+        }
+        None => (address, None),
+    };
+    let uri: ureq::http::Uri = base.parse()?;
+    anyhow::ensure!(
+        uri.query().is_none() && !uri.authority().is_some_and(|a| a.as_str().contains('@')),
+        "the sync address must not contain credentials or a query"
+    );
+    match (uri.scheme_str(), uri.host()) {
+        (Some("https"), Some(_)) => {}
+        (Some("http"), Some(host))
+            if host.eq_ignore_ascii_case("localhost")
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback()) => {}
+        _ => anyhow::bail!(
+            "use https:// for a remote sync server (plain http:// is allowed only on loopback)"
+        ),
     }
-    if !pin || address.contains("#pin=") || !address.starts_with("https://") {
-        return Ok(address.to_owned());
+    if let Some(given_pin) = given_pin {
+        return Ok(format!("{base}#pin={}", given_pin.to_ascii_lowercase()));
+    }
+    if !pin || !base.starts_with("https://") {
+        return Ok(base.to_owned());
     }
     match std::fs::read(data.join("tls").join("authority.der")) {
         Ok(authority) => {

@@ -34,7 +34,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use vault_sync_wire::{self as wire, AppRelease, Copy, releases::SignedManifest};
@@ -174,7 +174,13 @@ impl Store {
     /// as newer than it is: at worst it is read again.
     pub fn listing(&self, vault: &str) -> Result<(String, Vec<Copy>)> {
         let generation = self.generation(vault)?;
-        Ok((generation, self.copies(vault)?))
+        let devices = self.devices(vault)?;
+        let files = self
+            .copy_files(vault)?
+            .into_iter()
+            .filter(|(id, _)| devices.iter().any(|entry| entry.device == *id))
+            .collect();
+        Ok((generation, read_copies(files)?))
     }
 
     /// Notes, under the lock, that a copy of `vault` was just written or removed.
@@ -235,7 +241,9 @@ impl Store {
     pub fn enroll(&self, vault: &str, device: Device) -> Result<()> {
         let _changing = self.changing()?;
         let mut devices = self.devices(vault)?;
-        if devices.iter().any(|d| d.device == device.device) {
+        if devices.iter().any(|d| d.device == device.device)
+            || self.has_copy_path(vault, &device.device)?
+        {
             bail!("already enrolled");
         }
         if devices.len() >= MAX_DEVICES {
@@ -276,7 +284,9 @@ impl Store {
         } else {
             return Ok(Err(Refusal::Invite));
         };
-        if devices.iter().any(|d| d.device == device.device) {
+        if devices.iter().any(|d| d.device == device.device)
+            || self.has_copy_path(vault, &device.device)?
+        {
             return Ok(Err(Refusal::AlreadyEnrolled));
         }
         if devices.len() >= MAX_DEVICES {
@@ -293,10 +303,14 @@ impl Store {
 
     /// Notes when a device was last heard from. Only a device still enrolled: one removed
     /// meanwhile, by a request or by `vault-server remove`, isn't written back.
-    pub fn touch(&self, vault: &str, device: &str, at: i64) -> Result<()> {
+    pub fn touch(&self, vault: &str, signer: &Device, at: i64, interval: i64) -> Result<()> {
         let _changing = self.changing()?;
         let mut devices = self.devices(vault)?;
-        if let Some(entry) = devices.iter_mut().find(|d| d.device == device) {
+        if let Some(entry) = devices.iter_mut().find(|d| {
+            d.device == signer.device
+                && d.key == signer.key
+                && at.saturating_sub(d.seen_at) >= interval
+        }) {
             entry.seen_at = at;
             self.write_devices(vault, &devices)?;
         }
@@ -398,15 +412,30 @@ impl Store {
     /// meanwhile is a file of its own (renamed over this one), so what is sent is what was
     /// tagged.
     pub fn open_copy(&self, vault: &str, device: &str) -> Result<Option<Opened>> {
+        let Some(writer) = self.device(vault, device)? else {
+            return Ok(None);
+        };
         let Some(mut file) = open_if_there(&self.copy_path(vault, device)?)? else {
             return Ok(None);
         };
         let (size, digest) = digest_of(&mut file)?;
+        if !self.still_enrolled(vault, &writer)? {
+            return Ok(None);
+        }
         Ok(Some(Opened {
             file,
             size,
             tag: wire::hex(&digest[..16]),
         }))
+    }
+
+    /// A previously revoked id cannot be enrolled over a copy still awaiting cleanup.
+    fn has_copy_path(&self, vault: &str, device: &str) -> Result<bool> {
+        match self.copy_path(vault, device)?.symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err.into()),
+        }
     }
 
     /// The tag of `device`'s copy ([`wire::tag`]), read a piece at a time.
@@ -695,6 +724,10 @@ fn digest_of(file: &mut fs::File) -> Result<(u64, [u8; 32])> {
         }
         hasher.update(&piece[..read]);
         size += read as u64;
+        ensure!(
+            size <= wire::MAX_COPY_BYTES as u64,
+            "vault copy exceeds the size limit"
+        );
     }
     file.rewind()?;
     Ok((size, hasher.finalize().into()))
@@ -705,15 +738,15 @@ fn digest_of(file: &mut fs::File) -> Result<(u64, [u8; 32])> {
 fn read_copies(files: Vec<(String, PathBuf)>) -> Result<Vec<Copy>> {
     let mut copies = Vec::with_capacity(files.len());
     for (device, path) in files {
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        let Some(mut file) = open_if_there(&path)? else {
+            continue;
         };
+        let (size, digest) =
+            digest_of(&mut file).with_context(|| format!("checking copy at {}", path.display()))?;
         copies.push(Copy {
             device,
-            tag: wire::tag(&bytes),
-            size: bytes.len() as u64,
+            tag: wire::hex(&digest[..16]),
+            size,
         });
     }
     Ok(copies)
@@ -1000,7 +1033,7 @@ mod tests {
         );
         assert!(!store.take_invite(&vault, &id('9'), 50).unwrap());
         // Nor does it note that it was seen.
-        store.touch(&vault, &phone.device, 99).unwrap();
+        store.touch(&vault, &phone, 99, 0).unwrap();
         assert_eq!(store.devices(&vault).unwrap(), std::slice::from_ref(&pc));
 
         // Enrolled again with another key, the old key's request is still refused.
@@ -1224,10 +1257,36 @@ mod tests {
         assert!(store.remove(&vault, &phone.device).is_err());
         assert_eq!(store.devices(&vault).unwrap(), [], "its key is out");
         assert_eq!(store.copies(&vault).unwrap().len(), 1);
+        assert!(store.open_copy(&vault, &phone.device).unwrap().is_none());
+        assert!(
+            store.enroll(&vault, phone.clone()).is_err(),
+            "the orphaned id is reserved until cleanup"
+        );
         // Out of the way again: the next try finishes it.
         fs::remove_dir_all(&generation).unwrap();
         assert!(store.remove(&vault, &phone.device).unwrap());
         assert!(store.copies(&vault).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_revoked_enrollment_cannot_update_the_same_ids_new_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let vault = id('a');
+        let before = device('b', "00");
+        store.enroll(&vault, before.clone()).unwrap();
+        store.remove(&vault, &before.device).unwrap();
+        let replacement = device('b', "11");
+        store.enroll(&vault, replacement.clone()).unwrap();
+        store.touch(&vault, &before, 99, 0).unwrap();
+        assert_eq!(
+            store
+                .device(&vault, &replacement.device)
+                .unwrap()
+                .unwrap()
+                .seen_at,
+            replacement.seen_at
+        );
     }
 
     /// A copy deleted between the folder's listing and its reading (an admin removal beside a

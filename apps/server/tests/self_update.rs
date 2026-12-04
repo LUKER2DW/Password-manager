@@ -12,7 +12,13 @@ fn a_checked_program_takes_the_old_ones_place() {
         "vault-server"
     };
     let exe = dir.path().join(name);
+    let other = dir.path().join(if cfg!(windows) {
+        "vault-server.new.exe"
+    } else {
+        "vault-server.new"
+    });
     std::fs::write(&exe, b"the old program").unwrap();
+    std::fs::write(&other, b"unrelated file").unwrap();
     let program = std::fs::read(env!("CARGO_BIN_EXE_vault-server")).unwrap();
 
     // It says another version: refused, the old program left where it was.
@@ -27,4 +33,5 @@ fn a_checked_program_takes_the_old_ones_place() {
         "vault-server.old"
     });
     assert_eq!(std::fs::read(old).unwrap(), b"the old program");
+    assert_eq!(std::fs::read(other).unwrap(), b"unrelated file");
 }
