@@ -1195,7 +1195,7 @@ environment, never its command line. The release workflow signs with the primary
 gets the sealed key and its password only after the maintainer's approval, and checks the
 signature against `RELEASE_KEYS` with the apps' own code before anything is published.
 
-The APK itself is signed with the app's Android key (APK Signature Scheme v2 and v3; from 0.7.1
+The APK itself is signed with the app's Android key (APK Signature Scheme v2 and v3; from 0.7.2
 on, scheme v3 alone with a proof-of-rotation lineage from the first key to the second, the
 first without the rollback capability). Before handing an update to Android's installer the
 phone requires the package to be this app and newer, and its signers to be the installed app's

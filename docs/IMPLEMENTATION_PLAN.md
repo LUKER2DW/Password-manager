@@ -653,7 +653,7 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
   on main through a day of pushes), its review comments' script tested and tightened
   (dereferences aren't comments, annotations and attributes are passed over); cargo-deny as a
   pinned binary on the repository's toolchain; one cache for the fuzz targets;
-  `tools/ci-local.ps1` runs the same checks before a push. Left: 0.7.1 signed by the second keys
+  `tools/ci-local.ps1` runs the same checks before a push. Left: 0.7.2 signed by the second keys
   (docs/CODE_SIGNING.md, "The 0.7.0 rotation": the lineage, `RELEASE_CERTIFICATE`, the first
   pair out of `RELEASE_KEYS`, the secrets swapped), at least 7 days after 0.7.0; a device test of
   an update from a 0.7.0 build to a rotated one.

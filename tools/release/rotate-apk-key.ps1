@@ -22,7 +22,7 @@
 # through this process's environment only, never a command line, and nothing secret is printed.
 #
 #   .\tools\release\rotate-apk-key.ps1 -NewStore <path to the new release key .p12>
-#   .\tools\release\rotate-apk-key.ps1 -NewStore <…> -SetSecrets   (when 0.7.1 is released)
+#   .\tools\release\rotate-apk-key.ps1 -NewStore <…> -SetSecrets   (when 0.7.2 is released)
 #
 # Needs Android Studio's Java (or JAVA_HOME) and the Android build tools 33 or newer
 # (ANDROID_HOME, else %LOCALAPPDATA%\Android\Sdk). -SetSecrets needs gh, signed in as the

@@ -17,7 +17,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 | The Windows programs (`vault-desktop.exe`, `vault.exe`, `vault-mcp.exe`, `vault-updater.exe`, `vault-server-windows-x64.exe`); once signed, the app and `vault-mcp.exe` take each other only signed by the same certificate (`vault_platform::signature`) | Authenticode, certificate by SignPath Foundation (**pending**) | Windows; the release workflow (`apps/desktop/check-exe.ps1 -Authenticode`) |
 | The installer (`Vault-Setup-<version>.exe`) and its uninstaller | Authenticode, the same (**pending**): Inno Setup signs both as it builds them when `/DSignTool=<name>` is passed (`apps/desktop/installer/vault.iss`), the programs inside signed before | Windows (the UAC prompt names the publisher); the update service, which until then takes the installer only by the signed manifest's SHA-256 |
 | The portable zip (`Vault-portable-<version>.zip`) | Not itself: its programs are, once the above is in place; the zip is listed in the signed manifest | The person, with the manifest (`minisign -Vm`) or `gh attestation verify` |
-| The phone app (`vault-mobile-android-<version>.apk`) | The app's Android release key (below): through 0.7.0 the certificate SHA-256 `5b8f1f7929a87c7bdd1a0b5b0e188fa16d0b06926f230f6ade0f85a5c9b1e971`; from 0.7.1 on `3420cd1eff20a6f5809a6503e6b226a4f4db0d0ace9cd8e00e0615a1d62a57fd`, with the proof that the first signed over to it (APK Signature Scheme v3) | The release workflow; Android; and the phone app itself before it hands an update to Android's installer |
+| The phone app (`vault-mobile-android-<version>.apk`) | The app's Android release key (below): through 0.7.1 the certificate SHA-256 `5b8f1f7929a87c7bdd1a0b5b0e188fa16d0b06926f230f6ade0f85a5c9b1e971`; from 0.7.2 on `3420cd1eff20a6f5809a6503e6b226a4f4db0d0ace9cd8e00e0615a1d62a57fd`, with the proof that the first signed over to it (APK Signature Scheme v3) | The release workflow; Android; and the phone app itself before it hands an update to Android's installer |
 | Where each file was built | GitHub's provenance attestations (Sigstore), made by the release workflow | `gh attestation verify` |
 
 The browser extension is not signed by the browsers' stores yet ([ROADMAP.md](ROADMAP.md),
@@ -38,14 +38,15 @@ each secret half sealed under a password of its own:
 
 The apps carry the public keys (`RELEASE_KEYS` in `crates/sync-wire/src/releases.rs`) and take
 a release signed by any one of them. 0.7.0 hands over from the first pair to a second
-(below, "Changing the keys"): it carries both pairs and is signed by the first primary;
-0.7.1 is signed by the second primary and carries the second pair alone.
+(below, "Changing the keys"): it carries both pairs and is signed by the first primary, as
+is 0.7.1 (fixes only, out before the week had passed); 0.7.2 is signed by the second primary
+and carries the second pair alone.
 
 | Key | Public key (minisign) | Key id | Signs |
 |---|---|---|---|
-| Primary | `RWSndgLlUDNC6ypkHYrU6huKvBIjB1NkqPrNZAxeq8lqD5oFT7IiFAAl` | `EB423350E50276A7` | 0.7.1 and later |
+| Primary | `RWSndgLlUDNC6ypkHYrU6huKvBIjB1NkqPrNZAxeq8lqD5oFT7IiFAAl` | `EB423350E50276A7` | 0.7.2 and later |
 | Backup | `RWQYkrqP7jjLhUn84WMsy9J3MR35vNcbUkWTCkss8Lx3G2fnMO9KOKet` | `85CB38EE8FBA9218` | never, unless the primary leaks |
-| First primary | `RWReLe32tsx24bYUvenBoZVNm003L9xbTNGaaXtyh5kDyZpELASGbiQ2` | `E176CCB6F6ED2D5E` | 0.7.0 and earlier; trusted through 0.7.0 |
+| First primary | `RWReLe32tsx24bYUvenBoZVNm003L9xbTNGaaXtyh5kDyZpELASGbiQ2` | `E176CCB6F6ED2D5E` | 0.7.1 and earlier; trusted through 0.7.1 |
 | First backup | `RWSXK3mZxG4g0UHPMFIxmn8I8dgQY79re11UuU/brRlNNIkGS7O6GyNM` | `D1206EC499792B97` | never; trusted through 0.7.0 |
 
 The signed (trusted) comment of each signature is `vault-release v<version>`: a signature is
@@ -72,7 +73,7 @@ primary; the release workflow builds the APK unsigned and "Sign and publish" sig
 manifest names is the same one, or the first of the APK's lineage. Every run also signs the APK
 with keys made for it alone, both ways, through the same script.
 
-From 0.7.1 on the APK is signed by the second key (`3420cd1e…`), with scheme v3 alone (the app
+From 0.7.2 on the APK is signed by the second key (`3420cd1e…`), with scheme v3 alone (the app
 needs Android 12, and v3 counts from Android 9) and the lineage committed in
 `apps/mobile-android/signing/lineage.bin`: the first key (`5b8f1f79…`) signs over to the second
 and loses the rollback capability, so an APK signed by the first key alone is never taken again.
@@ -99,9 +100,9 @@ release they would take.
 
 **The 0.7.0 rotation** (hygiene: no key was exposed). The maintainer made a second manifest pair
 and a second APK key offline. 0.7.0 lists both manifest pairs and ships the phone's check for a
-rotated certificate; it is signed as before, by the first primary and the first APK key. 0.7.1,
-at least 7 days after 0.7.0, is signed by the second primary and the second APK key with its
-lineage, and lists the second pair alone. The steps, in order:
+rotated certificate; it is signed as before, by the first primary and the first APK key, and
+so is 0.7.1 (fixes only). 0.7.2, at least 7 days after 0.7.0, is signed by the second primary
+and the second APK key with its lineage, and lists the second pair alone. The steps, in order:
 
 1. Release 0.7.0 as usual (the `release` environment holds the first primary and the first APK
    key).
@@ -112,7 +113,7 @@ lineage, and lists the second pair alone. The steps, in order:
    certificates against the ones above, makes the lineage with `apksigner rotate` (rollback
    off), checks it and writes `apps/mobile-android/signing/lineage.bin`. Nothing secret is
    printed or put on a command line.
-3. For 0.7.1, in one commit: the lineage; `RELEASE_CERTIFICATE` in release.yml set to
+3. For 0.7.2, in one commit: the lineage; `RELEASE_CERTIFICATE` in release.yml set to
    `3420cd1eff20a6f5809a6503e6b226a4f4db0d0ace9cd8e00e0615a1d62a57fd`; `RELEASE_KEYS` without
    the first pair (and the pinned ids in `the_trusted_keys_are_the_ones_pinned`, CRYPTO.md §9,
    the table above).
@@ -120,8 +121,8 @@ lineage, and lists the second pair alone. The steps, in order:
    -Force` (the second APK key: `ANDROID_SIGNING_STORE`, `ANDROID_SIGNING_PASSWORD`) and
    `make-manifest-keys.ps1 -Dir <the second pair's folder> -SetSecrets`
    (`RELEASE_MANIFEST_KEY`, `RELEASE_MANIFEST_PASSWORD`).
-5. Release 0.7.1, no sooner than 7 days after 0.7.0. "Sign and publish" refuses an APK a
-   phone on 0.7.0 wouldn't take, and a manifest the apps wouldn't.
+5. Release 0.7.2, no sooner than 7 days after 0.7.0. "Sign and publish" refuses an APK a
+   phone on 0.7.0 or 0.7.1 wouldn't take, and a manifest the apps wouldn't.
 
 ## Roles
 
