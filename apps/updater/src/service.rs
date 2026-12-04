@@ -43,8 +43,6 @@ const SHARE_READ: u32 = 0x1;
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 /// How long the loop sleeps between turns.
 const TURN: Duration = Duration::from_secs(20);
-/// The installer's own log, in the download folder.
-const INSTALL_LOG: &str = "install.log";
 /// The app, in the folder the service is installed in, opened again after an install the
 /// person asked for.
 const APP_PROGRAM: &str = "vault-desktop.exe";
@@ -222,7 +220,7 @@ impl Machine for System {
     fn run_installer(&mut self, path: &Path) -> Result<(), String> {
         let folder = path.parent().ok_or("no folder")?;
         let mut log = OsString::from("/LOG=");
-        log.push(folder.join(INSTALL_LOG));
+        log.push(folder.join(format!("install-{}.log", vault_sync_wire::new_nonce())));
         // Fixed arguments: silent, no reboot, the programs closed if one started meanwhile.
         let child = std::process::Command::new(path)
             .args([
@@ -264,6 +262,10 @@ impl Machine for System {
 
     fn mark_reopen(&mut self) {
         let _ = update_service::mark_reopen();
+    }
+
+    fn clear_reopen(&mut self) {
+        update_service::take_reopen();
     }
 
     fn reopen(&mut self) {

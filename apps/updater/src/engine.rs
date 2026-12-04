@@ -67,6 +67,8 @@ pub trait Machine {
     /// Leaves the note that Vault is to be opened again once the install is done (the person
     /// closed it to take the update).
     fn mark_reopen(&mut self);
+    /// Discards the note when the installer couldn't start.
+    fn clear_reopen(&mut self);
     /// Opens Vault again for the person, when the note was left (taken away either way).
     fn reopen(&mut self);
 }
@@ -352,6 +354,9 @@ impl<M: Machine> Engine<M> {
         match started {
             Ok(()) => self.set(|status| status.phase = Phase::Installing),
             Err(_) => {
+                if asked {
+                    self.machine().clear_reopen();
+                }
                 self.failed = Some(ready.version.clone());
                 self.set(|status| status.install_asked = false);
                 self.fail(Failure::Installer);

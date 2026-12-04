@@ -154,6 +154,10 @@ impl Machine for Fake {
         self.reopen_note = true;
     }
 
+    fn clear_reopen(&mut self) {
+        self.reopen_note = false;
+    }
+
     fn reopen(&mut self) {
         if std::mem::take(&mut self.reopen_note) {
             self.reopened += 1;
@@ -388,6 +392,21 @@ fn with_looking_by_itself_off_it_looks_only_when_asked() {
     s.ask(Command::Check);
     s.engine.tick(FIRST_LOOK.as_secs() * 100 + 1);
     assert_eq!(s.fake().downloads, 1);
+}
+
+#[test]
+fn refusing_to_start_the_installer_clears_the_reopen_note() {
+    let key = TestKey::new();
+    let mut s = setup(Fake::new(release_2(&key)), &key);
+    s.ask(Command::AutoInstall(false));
+    s.engine.tick(FIRST_LOOK.as_secs());
+    assert_eq!(s.status().phase, Phase::Ready);
+    s.fake().run_fails = true;
+    s.ask(Command::Install);
+    s.engine.tick(FIRST_LOOK.as_secs() + 1);
+    assert_eq!(s.status().phase, Phase::Failed);
+    assert!(!s.fake().reopen_note);
+    assert_eq!(s.fake().reopened, 0);
 }
 
 #[test]
