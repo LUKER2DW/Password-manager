@@ -60,10 +60,11 @@ AppCopyright=GPL-3.0-or-later
 VersionInfoVersion={#Version}.0
 VersionInfoProductName={#AppName}
 VersionInfoDescription=Vault password manager setup
-DefaultDirName={autopf}\Vault
+DefaultDirName={commonpf64}\Vault
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-UsePreviousAppDir=yes
+UsePreviousAppDir=no
+DisableDirPage=yes
 DirExistsWarning=no
 ; For the whole computer, into Program Files: administrators only.
 PrivilegesRequired=admin
@@ -142,6 +143,8 @@ ptbr.ProgramBusy=O instalador não conseguiu substituir %1. Encerre o Vault pela
 
 en.UpdaterBusy=The update service is still using %1. Stop VaultUpdater and retry.
 ptbr.UpdaterBusy=O serviço de atualização ainda está usando %1. Pare o VaultUpdater e tente novamente.
+en.UnsafeInstallPath=Setup needs the protected Vault folder under Program Files. It could not verify the folder's owner and permissions. Vault data was left in place.
+ptbr.UnsafeInstallPath=O instalador precisa da pasta protegida do Vault em Arquivos de Programas. Não foi possível verificar o proprietário e as permissões da pasta. Os dados do Vault foram mantidos.
 
 en.VaultsTitle=Vault folder
 ptbr.VaultsTitle=Pasta dos cofres
@@ -165,6 +168,7 @@ Name: "cli\path"; Description: "{cm:CliOnPath}"; Flags: unchecked
 Name: "mcp"; Description: "{cm:Mcp}"; Flags: unchecked
 
 [Files]
+Source: "check-install-path.ps1"; Flags: dontcopy
 Source: "..\assets\vaults.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "vaults-folder.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\vault-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: CheckProgramReplacement('vault-desktop.exe')
@@ -226,7 +230,7 @@ var
   PreviousTasks, InstalledDir, InstalledVersion, OriginalAddons: string;
   ChoicesCaptured, OriginalShortcut, PreviousVaultFolder: Boolean;
   UpdatePage, ShortcutPage, VaultsPage: TInputOptionWizardPage;
-  UpdaterStopped: Boolean;
+  UpdaterDisabled: Boolean;
 
 function InitializeSetup(): Boolean;
 begin
@@ -380,6 +384,23 @@ begin
     Result := -1;
 end;
 
+procedure RemovePathEntry(Dir: string); forward;
+
+function CheckInstallPath(RequireUpdater: Boolean): Boolean;
+var
+  Programs, Params: string;
+begin
+  Programs := ExpandConstant('{commonpf64}');
+  Result := False;
+  if CompareText(RemoveBackslashUnlessRoot(ExpandConstant('{app}')), AddBackslash(Programs) + 'Vault') <> 0 then
+    exit;
+  ExtractTemporaryFile('check-install-path.ps1');
+  Params := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{tmp}\check-install-path.ps1') + '" -ProgramFilesPath "' + Programs + '"';
+  if RequireUpdater then Params := Params + ' -RequireUpdater';
+  Result := RunSystem('WindowsPowerShell\v1.0\powershell.exe', Params) = 0;
+end;
+
 { Closing the desktop window may only send it to the notification area. The native host,
   CLI agent and MCP server can also run without a window. Match the full image path on
   the same process handle used to stop it, so PID reuse cannot select another program. }
@@ -504,19 +525,30 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
 begin
-  if not UpdaterStopped then
-    UpdaterStopped := RunSystem('net.exe', 'stop {#Service}') = 0;
+  Result := CustomMessage('UnsafeInstallPath');
+  if not CheckInstallPath(False) then exit;
+  if not UpdaterDisabled then
+  begin
+    { Disable any older registration before replacing its path. A failed migration
+      leaves the service disabled instead of restarting a binary from the old location. }
+    Code := RunSystem('sc.exe', 'config {#Service} start= disabled');
+    if (Code <> 0) and (Code <> 1060) then
+    begin
+      Result := FmtMessage(CustomMessage('ServiceFailed'), [IntToStr(Code)]);
+      exit;
+    end;
+    if Code = 0 then RunSystem('net.exe', 'stop {#Service}');
+    UpdaterDisabled := True;
+  end;
+  if Existing and (CompareText(RemoveBackslashUnlessRoot(InstalledDir), ExpandConstant('{app}')) <> 0) then
+    RemovePathEntry(InstalledDir);
   Result := PrepareProgramReplacement('vault-updater.exe');
   if Result = '' then Result := PrepareProgramReplacement('vault-desktop.exe');
   if Result = '' then Result := PrepareProgramReplacement('vault.exe');
   if Result = '' then Result := PrepareProgramReplacement('vault-mcp.exe');
-end;
-
-procedure DeinitializeSetup();
-begin
-  { If Setup stops before the post-install service setup, bring the old service back. }
-  if UpdaterStopped then RunSystem('net.exe', 'start {#Service}');
 end;
 
 { The update service made, or pointed at this installation again, then started. }
@@ -525,6 +557,11 @@ var
   BinPath: string;
   Code: Integer;
 begin
+  if not CheckInstallPath(True) then
+  begin
+    SuppressibleMsgBox(CustomMessage('UnsafeInstallPath'), mbError, MB_OK, IDOK);
+    Abort();
+  end;
   BinPath := '"\"' + ExpandConstant('{app}') + '\vault-updater.exe\" service"';
   Code := RunSystem('sc.exe', 'config {#Service} binPath= ' + BinPath + ' start= auto obj= LocalSystem');
   if Code <> 0 then
@@ -590,7 +627,6 @@ begin
     ConfigureVaultFolder();
     RemoveOldShortcut();
     SetUpService();
-    UpdaterStopped := False;
   end;
 end;
 
@@ -653,19 +689,36 @@ end;
 
 { This installation taken off the machine's PATH. }
 procedure RemoveFromPath();
+begin
+  RemovePathEntry(ExpandConstant('{app}'));
+end;
+
+procedure RemovePathEntry(Dir: string);
 var
-  Path, Dir: string;
+  Path, Remaining, Entry, Kept: string;
   At: Integer;
+  Changed: Boolean;
 begin
   if not RegQueryStringValue(HKLM, 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path', Path) then
     exit;
-  Dir := ExpandConstant('{app}');
-  At := Pos(';' + Uppercase(Dir), Uppercase(Path));
-  if At > 0 then
+  Remaining := Path;
+  Changed := False;
+  Dir := RemoveBackslashUnlessRoot(Trim(Dir));
+  while Remaining <> '' do
   begin
-    Delete(Path, At, Length(Dir) + 1);
-    RegWriteExpandStringValue(HKLM, 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path', Path);
+    At := Pos(';', Remaining);
+    if At = 0 then At := Length(Remaining) + 1;
+    Entry := Copy(Remaining, 1, At - 1);
+    Delete(Remaining, 1, At);
+    if CompareText(RemoveBackslashUnlessRoot(Trim(Entry)), Dir) = 0 then Changed := True
+    else if Entry <> '' then
+    begin
+      if Kept <> '' then Kept := Kept + ';';
+      Kept := Kept + Entry;
+    end;
   end;
+  if Changed then
+    RegWriteExpandStringValue(HKLM, 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path', Kept);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
