@@ -1660,6 +1660,19 @@ msgctxt "PhoneWindow"
 msgid "Folders"
 msgstr ""
 
+#: ui/app.slint:3195
+msgctxt "PhoneWindow"
+msgid ""
+"The item lock works as on the computer: a locked login shows with its "
+"secrets masked and asks for your fingerprint or PIN before one is shown or "
+"copied. Password health's Check looks every password up, and the vault "
+"counts down before it locks itself. Autofill fills a login only in its own "
+"app or site, and deleting moves an item to the trash first. Remote sync now "
+"needs HTTPS. Update every device before saving a vault in the new format "
+"(v18), and install this version before the next one, which is signed with "
+"new keys."
+msgstr ""
+
 #: ui/app.slint:3190
 msgctxt "PhoneWindow"
 msgid ""

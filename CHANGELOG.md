@@ -6,6 +6,13 @@ never use the apps with real passwords yet.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
+The browser extension must be 0.6.0 or newer (the app hands it 0.7.0). This version saves
+vaults in format v18: devices still on 0.6.1 or older stop syncing that vault until they
+update. Remote sync now needs HTTPS. Install this version before 0.7.1, the first one signed
+by the new keys (see "New signing keys" below).
+
 ### Added
 - **AI agents can sign in for you without seeing a password.** An agent that drives your
   browser (Claude Code with Claude in Chrome, Codex) asks the app through `vault-mcp.exe`, the
@@ -46,6 +53,14 @@ never use the apps with real passwords yet.
 - **Phone: the vault says when it is about to lock by itself.** The last 30 seconds count
   down at the bottom of the screen, and the unlock screen says after how many minutes
   without use it locked.
+- **Phone: Android autofill shows whose login it is.** Each suggestion carries its account
+  and the app's own icon, with a picker when an app or site has several logins. A login is
+  filled only in the app or site it belongs to (its package and signing certificate, or its
+  HTTPS address), and saving one from an app names that app first.
+- **KeePass import brings tags and groups.** A KeePass database's tags, attachments and groups
+  (as folders) come in, and the KDBX export writes native tags.
+- **The sync server can update itself.** An opt-in timer on the host installs a new release
+  only after checking the release's signed manifest and the image's build attestation.
 
 ### Security
 - **The master password session.** Windows Hello now stands in for your master password for
@@ -79,6 +94,16 @@ never use the apps with real passwords yet.
   keys; the next version, at least a week later, is the first one signed by the new keys. Update
   to this version before that one: a copy that skips it has to be installed again by hand.
   docs/CODE_SIGNING.md lists the new keys and certificate.
+- **Fixes from the security audit of 2026-12-04.** A save is read back and checked before it
+  replaces the vault file, with encrypted backups kept in the app's own folder. While the
+  vault is locked, the phone's autofill offers only the account names kept for that, and never
+  a critical item (marked, or a bank's). An AI agent's fill belongs to the connection that
+  approved it and to that page, and is checked again before the page is sent. Imports refuse
+  files over their size limit before reading them. The sync server checks an upload's signed
+  digest before taking its body, and a removed device can't be enrolled again over its old
+  copy.
+- **Releases refuse a key change too soon.** A release signed by a new key less than 7 days
+  after the one that carried it now fails instead of only warning.
 
 ### Changed
 - **Website icons for nearly every site:** the icon fetch now asks each site as a browser
@@ -95,6 +120,18 @@ never use the apps with real passwords yet.
   scanning of main is no longer cancelled by the next push, the phone app's resources and Java
   are checked on every push, caches aren't filled by pull requests, and downloads are retried.
   `tools/ci-local.ps1` runs the same checks before a push.
+- **Remote sync needs HTTPS.** Plain `http://` works only on this computer (loopback);
+  a server or WebDAV elsewhere, a tailnet included, needs an `https://` address.
+- **Delete moves to the trash first.** On the desktop and the phone an item outside the trash
+  goes to the trash; "Delete for good" is offered only there. A locked item's actions (edit,
+  move to the trash, auto-type, the menu's copies) ask its check first, and on the phone the
+  item lock is asked again after an item is removed.
+- **The installer installs only in Program Files.** A custom folder is refused, and the
+  folder is checked before anything is copied. Moving an older install there turns off its
+  old update service and takes its folder off the PATH.
+- **Vault formats v15 to v18:** website icons kept in the vault, so every device shows the same
+  one; sync combines changes to different fields of one item; an item can be marked critical
+  (never offered to the browser or an agent); "Lock every item" saved in the vault.
 
 ## [0.6.1] - 2026-11-30
 

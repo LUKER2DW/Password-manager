@@ -5397,6 +5397,10 @@ msgid "The app's package name, as its page in the store shows it after id=. Noth
 msgstr "O nome de pacote do app, como a página dele na loja mostra depois de id=. Nada é preenchido nesse app ainda: na primeira vez que você entrar nele, salve o login quando o Android perguntar. O Android então mostra a assinatura do app, e a partir daí este login é preenchido só nesse app."
 
 msgctxt "PhoneWindow"
+msgid "The item lock works as on the computer: a locked login shows with its secrets masked and asks for your fingerprint or PIN before one is shown or copied. Password health's Check looks every password up, and the vault counts down before it locks itself. Autofill fills a login only in its own app or site, and deleting moves an item to the trash first. Remote sync now needs HTTPS. Update every device before saving a vault in the new format (v18), and install this version before the next one, which is signed with new keys."
+msgstr "A trava de itens funciona como no computador: um login travado aparece com os segredos ocultos e pede a digital ou o PIN antes de mostrar ou copiar um deles. O Verificar da Saúde das senhas consulta todas as senhas, e o cofre faz uma contagem regressiva antes de se bloquear sozinho. O preenchimento automático preenche um login só no app ou site dele, e apagar manda o item primeiro para a lixeira. A sincronização remota agora exige HTTPS. Atualize todos os aparelhos antes de salvar um cofre no novo formato (v18) e instale esta versão antes da próxima, que vem assinada com chaves novas."
+
+msgctxt "PhoneWindow"
 msgid "Save bank accounts, copy a Pix key or IBAN, and link cards to their account. Update every device before saving a vault in the new format (v14). Confirm on your phone to fill an address or payment card, or a document or bank field on a supported HTTPS page."
 msgstr "Salve contas bancárias, copie uma chave Pix ou um IBAN e vincule cartões à conta. Atualize todos os aparelhos antes de salvar o cofre no novo formato (v14). Confirme no celular para preencher um endereço ou cartão, ou um campo de documento ou conta bancária em uma página HTTPS compatível."
 
