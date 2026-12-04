@@ -277,6 +277,11 @@ jobs:
         run: rustup show active-toolchain
       - name: Build
         run: cargo build --release --locked -p vault-desktop -p vault-cli -p vault-mcp -p vault-server -p vault-updater
+      - name: Verify existing v18 vaults
+        run: cargo test --release --locked -p vault-core --test format_v18
+      - name: Installer access policy
+        shell: powershell
+        run: apps/desktop/installer/check-install-path.test.ps1
       # ASLR, DEP, Control Flow Guard and DLLs from System32 only (.cargo/config.toml) in every
       # exe, or nothing ships.
       # And the version information (apps/windows-version-info.rs). -Authenticode joins once the
@@ -557,18 +562,25 @@ jobs:
             echo "::error::The release before can't be read: $answer"
             exit 1
           fi
-          tag=$(printf '%s' "$answer" | jq -r .tagName)
+          tag=$(printf '%s' "$answer" | jq -er .tagName)
+          if ! printf '%s' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::The previous release tag is invalid"
+            exit 1
+          fi
           before="$RUNNER_TEMP/before"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$before" \
             --pattern manifest.json --pattern manifest.json.minisig
-          certificate=$(jq -r .android_certificate_sha256 "$before/manifest.json")
+          ./target/release/vault-release verify \
+            --manifest "$before/manifest.json" --version "${tag#v}"
+          certificate=$(jq -er .android_certificate_sha256 "$before/manifest.json")
           if ! printf '%s' "$certificate" | grep -Eqx '[0-9a-f]{64}'; then
             echo "::error::$tag's manifest names no certificate"
             exit 1
           fi
           {
             echo "tag=$tag"
-            echo "date=$(printf '%s' "$answer" | jq -r .publishedAt)"
+            echo "date=$(printf '%s' "$answer" | jq -er .publishedAt)"
+            echo "signed-date=$(jq -er .date "$before/manifest.json")"
             echo "certificate=$certificate"
             echo "signature=$before/manifest.json.minisig"
           } >> "$GITHUB_OUTPUT"
@@ -656,6 +668,7 @@ jobs:
         env:
           BEFORE_TAG: ${{ steps.before.outputs.tag }}
           BEFORE_DATE: ${{ steps.before.outputs.date }}
+          BEFORE_SIGNED_DATE: ${{ steps.before.outputs.signed-date }}
           BEFORE_CERTIFICATE: ${{ steps.before.outputs.certificate }}
           BEFORE_SIGNATURE: ${{ steps.before.outputs.signature }}
         run: |
@@ -674,11 +687,14 @@ jobs:
             echo "Same keys as $BEFORE_TAG."
             exit 0
           fi
-          age=$(( ($(date -u +%s) - $(date -u -d "$BEFORE_DATE" +%s)) / 86400 ))
-          if [ "$age" -lt 7 ]; then
-            echo "::warning::This release changes $changed only $age days after $BEFORE_TAG: apps that missed $BEFORE_TAG can't take it (docs/CODE_SIGNING.md)"
+          published=$(date -u -d "$BEFORE_DATE" +%s)
+          signed=$(date -u -d "$BEFORE_SIGNED_DATE" +%s)
+          now=$(date -u +%s)
+          if (( now - published < 7 * 86400 || now - signed < 7 * 86400 )); then
+            echo "::error::This release changes $changed before $BEFORE_TAG has been available for seven days (docs/CODE_SIGNING.md)"
+            exit 1
           else
-            echo "This release changes $changed, $age days after $BEFORE_TAG."
+            echo "This release changes $changed, at least seven days after $BEFORE_TAG."
           fi
 
       - name: Files

@@ -2016,8 +2016,6 @@ dependencies = [
 [[package]]
 name = "keepass"
 version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8025344cf174f72cccbac2a99640a8d1e82cf46922d57e06a45a32e49edfed16"
 dependencies = [
  "aes 0.9.4",
  "base64 0.23.1",
@@ -2040,7 +2038,7 @@ dependencies = [
  "salsa20 0.11.0",
  "secrecy",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "twofish",
  "uuid",
@@ -2498,7 +2496,7 @@ dependencies = [
  "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -2524,7 +2522,7 @@ dependencies = [
  "fiat-crypto 0.3.0",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -2642,9 +2640,9 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -3143,7 +3141,7 @@ dependencies = [
  "pkcs1 0.8.0",
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "signature 3.0.0",
  "spki 0.8.1",
  "zeroize",
@@ -3345,7 +3343,7 @@ dependencies = [
  "cfg-if",
  "pbkdf2 0.13.0",
  "salsa20 0.11.0",
- "sha2 0.11.2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -3400,7 +3398,7 @@ dependencies = [
  "num",
  "once_cell",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "zbus",
 ]
 
@@ -3521,9 +3519,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -4139,7 +4137,7 @@ dependencies = [
  "psl",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "unicode-normalization",
  "unicode-script",
  "url",
@@ -4154,6 +4152,7 @@ name = "vault-core"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "base64 0.23.1",
  "chacha20poly1305",
  "crypto_box",
  "ecdsa 0.17.0",
@@ -4161,6 +4160,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hmac 0.13.0",
+ "libc",
  "p256 0.14.0",
  "p384 0.14.0",
  "pbkdf2 0.13.0",
@@ -4169,10 +4169,11 @@ dependencies = [
  "scrypt",
  "serde",
  "sha1",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "ssh-encoding",
  "ssh-key",
  "subtle",
+ "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
  "web-time",
@@ -4212,7 +4213,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "vault-core",
  "zeroize",
@@ -4247,10 +4248,11 @@ dependencies = [
  "quick-xml",
  "raw-window-handle",
  "resvg",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "ssh-encoding",
  "subtle",
  "ureq",
@@ -4270,7 +4272,7 @@ dependencies = [
  "minisign-verify",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.1",
  "subtle",
  "zeroize",
 ]

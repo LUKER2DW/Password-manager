@@ -31,6 +31,8 @@ exclude = ["fuzz", "vendor"]
 i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
 # zxcvbn with its optimizer comparing floating-point guess counts past u64 (vendor/README.md).
 zxcvbn = { path = "vendor/zxcvbn" }
+# Bound decompression before parsing imported databases.
+keepass = { path = "vendor/keepass" }
 
 [workspace.package]
 edition = "2024"

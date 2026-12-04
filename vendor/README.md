@@ -24,3 +24,11 @@ when the lock file doesn't take this copy, or when the copy lacks the flag.
 ## zxcvbn 3.1.1 (MIT)
 
 The optimizer in `src/scoring.rs` compares floating-point guess counts. This keeps the pattern search and its logarithmic strength estimate working beyond the upstream u64 saturation point. The public integer count remains saturated for compatibility. The app bounds input length before scoring.
+
+## keepass 0.17.0 (MIT)
+
+The crates.io sources from archive SHA-256
+`8025344cf174f72cccbac2a99640a8d1e82cf46922d57e06a45a32e49edfed16`
+limit decoded database data to 64 MiB. KDBX 3 attachments compressed within the XML share
+a separate 64 MiB budget. Keep these checks when updating the crate and review upstream
+advisories for the pinned version.

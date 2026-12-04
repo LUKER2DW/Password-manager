@@ -61,6 +61,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Installer access policy
+        shell: powershell
+        run: apps/desktop/installer/check-install-path.test.ps1
       # The memory test (apps/desktop/tests/memory.rs: the app's memory read after it locks) is
       # part of the run above; when something failed, it runs again with its log shown, which
       # says what was found where.
@@ -163,6 +166,8 @@ jobs:
       # The libraries written without Windows in mind; the apps aren't built on Linux yet.
       - name: Tests
         run: cargo test -p vault-core -p vault-sync-wire --locked
+      - name: Host updater tests
+        run: python3 -IB apps/server/tests/test_release_updater.py
 
   fuzz-targets:
     name: Fuzz targets compile

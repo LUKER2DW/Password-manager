@@ -97,3 +97,4 @@ bench = false
 # zxcvbn as the workspace builds it (vendor/README.md).
 [patch.crates-io]
 zxcvbn = { path = "../vendor/zxcvbn" }
+keepass = { path = "../vendor/keepass" }

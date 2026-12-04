@@ -4011,8 +4011,6 @@ dependencies = [
 [[package]]
 name = "keepass"
 version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8025344cf174f72cccbac2a99640a8d1e82cf46922d57e06a45a32e49edfed16"
 dependencies = [
  "aes 0.9.4",
  "base64 0.23.1",
@@ -5471,9 +5469,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pin-utils"
@@ -8154,6 +8152,7 @@ name = "vault-core"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "base64 0.23.1",
  "chacha20poly1305",
  "crypto_box",
  "ecdsa 0.17.0",
@@ -8161,6 +8160,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hmac 0.13.0",
+ "libc",
  "p256 0.14.0",
  "p384 0.14.0",
  "pbkdf2 0.13.0",
@@ -8341,6 +8341,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "raw-window-handle",
  "resvg 0.50.0",
+ "rustix 1.1.6",
  "rustls",
  "serde",
  "serde_json",

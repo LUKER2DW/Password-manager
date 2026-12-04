@@ -45,3 +45,5 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.93
+# LLVM's GPL-compatible NCSA licence applies to the fuzz harness only.
+exceptions = [{ crate = "libfuzzer-sys", allow = ["NCSA"] }]
