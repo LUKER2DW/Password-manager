@@ -26,7 +26,7 @@ lock's PIN; an SSH private key asks every time, and protected detail visits and 
 an identity's and an SSH key's sections, the setup key and its live code, the CEP look-up, a
 code linked to a login), `extra_fields.rs` (the editor's extra fields: added, renamed,
 hidden, removed; a hidden one typed in the secure field), `folders.rs`, `health.rs`
-(password health and the unsaved-password check), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
+(the session’s password health report and the unsaved-password check), `watch.rs` (manual and daily leak checks and their sealed per-vault results), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
 for other apps from the open vault), `security.rs` (the security log on the phone). `prefs.rs` is the
 phone's own settings file, `bio.rs` a vault's fingerprint unlock file and the item lock's fingerprint copy (`item-lock-<vault id>.json`, its own hardware key; Settings → Security → Item lock, saved by `settings.rs`), `autofill.rs` which
 logins belong to the app or site asking, including signed app addresses from password exports.
@@ -49,7 +49,8 @@ client-data hash and actively expires it. The Java side is in
 `java/org/passwordvault/phone/`: `VaultActivity` (Android's `NativeActivity` plus the file
 picker, "save as", Back, screenshots, updates), `AppIcons` (drawing a verified installed app's icon), `Biometrics` (the Keystore key behind the
 fingerprint), `VaultAutofillService`, `AutofillActivity`, `Autofill`, `Fields` and `Place`
-(autofill, the Android save prompt and who would receive a login), `AutofillAccounts` (local
+(autofill, the Android save prompt, same-recipient two-screen logins, and who would receive a login),
+`PasswordFields` (the new password and its confirmation for Android saves), `AutofillAccounts` (local
 Keystore-encrypted account labels), `VaultCredentialService`,
 `PasskeyActivity` and
 `Passkeys` (passkeys through the Credential Manager, Android 14+), `PdfPreview` and `Wipe`

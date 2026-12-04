@@ -532,6 +532,12 @@ or the master password is due.
    phone's authentication. Android uses the returned dataset once. A later selection requires
    a new confirmation.
 
+For a username and password entered on separate screens, Android can keep the first fill
+context until the password is submitted. Vault uses that username only when the signed app,
+website and scheme still match. The save prompt can also appear after a sign-in form
+disappears in an activity that stays open. On a change form the new password is required,
+and filled confirmation fields must agree.
+
 Android's save prompt shows the form's username when available and a fixed password mask.
 A secondary line after the password names the destination. The eye toggles the password
 in the same Android dialog. Android retains its hidden copy until the dialog closes. The
@@ -545,8 +551,8 @@ quick unlock is current. After the vault has been opened, Android's Keystore pro
 copy of the account labels for the exact file and enrollment. The service can offer these
 after a process restart without opening the vault app. The cache has no passwords or one-time
 codes. Each fill still needs the phone's authentication. A changed file or stale quick unlock
-invalidates the saved labels. Login and code fields get no Vault account suggestion when
-there is no matching entry.
+invalidates the saved labels. When the locked vault has no matching account labels, login fields can still offer
+**Fill from Vault**. Code fields require a matching code account.
 Suggestions use an installed app's icon, or the verified site's cached icon or bundled mark.
 When there is no icon available, the Vault icon is shown. Autofill makes no icon requests.
 

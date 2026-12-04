@@ -9,7 +9,6 @@ import android.view.View;
 import android.view.ViewStructure.HtmlInfo;
 import android.view.autofill.AutofillId;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -222,33 +221,30 @@ final class Fields {
     }
 
     /** The other password fields, which Android should watch for the save as well. */
-    AutofillId[] otherPasswords() {
-        return passwords.size() <= 1 ? new AutofillId[0]
-                : passwords.subList(1, passwords.size()).toArray(new AutofillId[0]);
+    AutofillId[] otherPasswords(AutofillId required) {
+        List<AutofillId> optional = new ArrayList<>(passwords);
+        optional.remove(required);
+        return optional.toArray(new AutofillId[0]);
     }
 
     /** The order in which the save prompt and the save itself pick a filled password field. */
     ArrayList<AutofillId> savePasswordOrder() {
-        LinkedHashSet<AutofillId> candidates = new LinkedHashSet<>();
-        for (int i = 0; i < passwords.size(); i++) {
-            if (newPassword.get(i)) candidates.add(passwords.get(i));
+        ArrayList<AutofillId> candidates = new ArrayList<>();
+        for (int index : PasswordFields.saveOrder(newPassword)) {
+            candidates.add(passwords.get(index));
         }
-        int count = passwords.size();
-        if (count >= 3) candidates.add(passwords.get(count - 2));
-        if (password != null) candidates.add(password);
-        return new ArrayList<>(candidates);
+        return candidates;
     }
 
-    /** The first filled candidate still in this form. Older requests have no stored order. */
+    /** Only accept candidates belonging to this form. A filled confirmation must agree. */
     String savedPassword(List<AutofillId> candidates) {
         List<AutofillId> order = candidates == null ? savePasswordOrder() : candidates;
+        List<String> values = new ArrayList<>();
         for (AutofillId candidate : order) {
             int index = passwords.indexOf(candidate);
-            if (index < 0) continue;
-            String value = passwordValues.get(index);
-            if (value != null && !value.isEmpty()) return value;
+            if (index >= 0) values.add(passwordValues.get(index));
         }
-        return null;
+        return PasswordFields.matchingValue(values);
     }
 
     /** The fields found, for an offer that covers them all. */
@@ -366,7 +362,7 @@ final class Fields {
         }
         String type = node.getClassName();
         return type == null || type.endsWith("EditText") || type.endsWith("TextField")
-                || node.getAutofillHints() != null;
+                || node.getAutofillHints() != null || node.getInputType() != InputType.TYPE_NULL;
     }
 
     private static boolean isPassword(ViewNode node) {
@@ -408,7 +404,7 @@ final class Fields {
             return true;
         }
         String complete = htmlAttribute(node, "autocomplete");
-        if (complete != null && (complete.contains("username") || complete.contains("email"))) {
+        if (complete != null && (hasToken(complete, "username") || hasToken(complete, "email"))) {
             return true;
         }
         int input = node.getInputType();
@@ -427,6 +423,10 @@ final class Fields {
             }
         }
         return false;
+    }
+
+    private static boolean hasToken(String hints, String token) {
+        return java.util.Arrays.asList(hints.toLowerCase(Locale.ROOT).split("\\s+")).contains(token);
     }
 
     private static boolean hinted(ViewNode node, String hint) {

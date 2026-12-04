@@ -60,7 +60,8 @@ public class VaultAutofillService extends AutofillService {
         System.loadLibrary("vault_mobile_android");
     }
 
-    private static int requests;
+    private static final String PREVIOUS_USERNAME = "org.passwordvault.phone.PREVIOUS_USERNAME";
+    private static final java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
     private static final int MAX_DIRECT_ACCOUNTS = 5;
 
     @Override
@@ -106,7 +107,7 @@ public class VaultAutofillService extends AutofillService {
                 FillResponse response = recipient == null ? null
                         : fields.asksForPersonal() ? respondPersonal(fields, place, recipient, inline, icon)
                         : fields.asksForCode() ? respondCode(fields, place, inline, icon)
-                        : respond(fields, place, recipient, inline, icon);
+                        : respond(fields, place, recipient, inline, icon, contexts);
                 if (!cancel.isCanceled()) callback.onSuccess(response);
             } catch (Exception e) {
                 if (!cancel.isCanceled()) callback.onFailure(null);
@@ -122,13 +123,14 @@ public class VaultAutofillService extends AutofillService {
         FillResponse.Builder response = new FillResponse.Builder();
         int shown = emailLogin ? addLogins(response, fields, place, inline, icon) : 0;
         String[] choices = Autofill.personal(place, fields.personalField, null);
+        if (emailLogin) delayUsernameSave(response, fields);
         if (choices == null && !emailLogin) {
             Intent intent = asking(place, fields, null).putExtra(AutofillActivity.PERSONAL, fields.personalField);
             String label = Autofill.word(this, "autofill_unlock");
             response.addDataset(confirmedField(fields.focusedField, intent, label,
                     place.shown(recipient), inline, shown++, icon));
         }
-        if (choices == null || choices.length < 2) return shown == 0 ? null : response.build();
+        if (choices == null || choices.length < 2) return shown == 0 && !emailLogin ? null : response.build();
         for (int i = 0; i + 1 < choices.length; i += 2) {
             String title = choices[i + 1];
             Intent intent = asking(place, fields, choices[i])
@@ -200,8 +202,34 @@ public class VaultAutofillService extends AutofillService {
         return direct + (picker ? 1 : 0);
     }
 
+    // Android can return the first screen's FillContext with a later password request.
+    // Keep the field id and verified recipient only; read its value after the system's save prompt.
+    private void delayUsernameSave(FillResponse.Builder response, Fields fields) {
+        response.setSaveInfo(new SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME,
+                new AutofillId[] {fields.username}).setFlags(SaveInfo.FLAG_DELAY_SAVE).build());
+    }
+
+    private AutofillId previousUsername(List<FillContext> contexts, Place place) {
+        if (contexts.size() > 1) {
+            FillContext earlier = contexts.get(contexts.size() - 2);
+            Fields first = usernameStep(earlier, earlier.getFocusedId(), place);
+            // Stop at a different screen or recipient; do not reuse an older account.
+            return first == null ? null : first.username;
+        }
+        return null;
+    }
+
+    private Fields usernameStep(FillContext context, AutofillId id, Place place) {
+        AssistStructure structure = context.getStructure();
+        if (structure.getActivityComponent() == null
+                || !place.app.equals(structure.getActivityComponent().getPackageName())) return null;
+        Fields first = Fields.find(structure, id);
+        return first != null && id.equals(first.username) && first.password == null
+                && !first.framedByAnotherSite() && place.same(Place.of(this, place.app, first)) ? first : null;
+    }
+
     private FillResponse respond(Fields fields, Place place, String recipient,
-            InlineSuggestionsRequest inline, Icon icon) {
+            InlineSuggestionsRequest inline, Icon icon, List<FillContext> contexts) {
         FillResponse.Builder response = new FillResponse.Builder();
         boolean newPassword = fields.offersNewPassword();
         int shown = newPassword ? 0 : addLogins(response, fields, place, inline, icon);
@@ -227,11 +255,15 @@ public class VaultAutofillService extends AutofillService {
                 response.addDataset(suggestion.build());
                 any = true;
             }
+            AutofillId previous = fields.username == null ? previousUsername(contexts, place) : null;
             int types = SaveInfo.SAVE_DATA_TYPE_PASSWORD
-                    | (fields.username != null ? SaveInfo.SAVE_DATA_TYPE_USERNAME : 0);
-            SaveInfo.Builder save = new SaveInfo.Builder(types, new AutofillId[] {fields.password});
+                    | (fields.username != null || previous != null ? SaveInfo.SAVE_DATA_TYPE_USERNAME : 0);
+            ArrayList<AutofillId> passwordOrder = fields.savePasswordOrder();
+            AutofillId required = passwordOrder.get(0);
+            SaveInfo.Builder save = new SaveInfo.Builder(types, new AutofillId[] {required})
+                    .setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE);
             // The username and the other password fields: what is saved may be the new one.
-            AutofillId[] others = fields.otherPasswords();
+            AutofillId[] others = fields.otherPasswords(required);
             AutofillId[] optional = new AutofillId[others.length + (fields.username != null ? 1 : 0)];
             System.arraycopy(others, 0, optional, 0, others.length);
             if (fields.username != null) {
@@ -241,9 +273,8 @@ public class VaultAutofillService extends AutofillService {
                 save.setOptionalIds(optional);
             }
             // The prompt names the recipient. The save checks its signing identity again.
-            ArrayList<AutofillId> passwordOrder = fields.savePasswordOrder();
             save.setCustomDescription(Autofill.saveDescription(this, place, recipient,
-                    fields.username, passwordOrder));
+                    fields.username != null ? fields.username : previous, passwordOrder));
             response.setSaveInfo(save.build());
             // Comes back with the save: it is for this place and this password field.
             Bundle asked = new Bundle();
@@ -251,7 +282,11 @@ public class VaultAutofillService extends AutofillService {
             asked.putParcelable(AutofillActivity.PASSWORD, fields.password);
             asked.putParcelable(AutofillActivity.USERNAME, fields.username);
             asked.putParcelableArrayList(SAVE_PASSWORD_ORDER, passwordOrder);
+            if (previous != null) asked.putParcelable(PREVIOUS_USERNAME, previous);
             response.setClientState(asked);
+            any = true;
+        } else if (fields.username != null && fields.username.equals(fields.focusedField)) {
+            delayUsernameSave(response, fields);
             any = true;
         }
         return any ? response.build() : null;
@@ -320,7 +355,7 @@ public class VaultAutofillService extends AutofillService {
         // Android adds the form to this intent when the offer is chosen: it must stay mutable.
         // What is put here stays as it is: an intent filled in keeps its own extras.
         int flags = PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_MUTABLE;
-        return PendingIntent.getActivity(this, ++requests, intent, flags);
+        return PendingIntent.getActivity(this, requests.incrementAndGet(), intent, flags);
     }
 
     @Override
@@ -360,6 +395,12 @@ public class VaultAutofillService extends AutofillService {
                 return;
             }
             String user = fields.usernameValue == null ? "" : fields.usernameValue;
+            AutofillId previous = state.getParcelable(PREVIOUS_USERNAME);
+            if (fields.username == null && previous != null) {
+                Fields first = contexts.size() > 1
+                        ? usernameStep(contexts.get(contexts.size() - 2), previous, place) : null;
+                if (first != null && first.usernameValue != null) user = first.usernameValue;
+            }
             String[] saved = Autofill.save(home, place, user, typed);
             if (saved == null || saved.length == 0) {
                 saveFailed(callback);
@@ -374,7 +415,7 @@ public class VaultAutofillService extends AutofillService {
                         .putExtra(LinkActivity.APP, saved[3])
                         .putExtra(LinkActivity.CHOICES,
                                 java.util.Arrays.copyOfRange(saved, 4, saved.length));
-                PendingIntent pending = PendingIntent.getActivity(this, ++requests, link,
+                PendingIntent pending = PendingIntent.getActivity(this, requests.incrementAndGet(), link,
                         PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 callback.onSuccess(pending.getIntentSender());
                 return;
