@@ -11,7 +11,7 @@ globalThis.chrome = {
 };
 
 const { fillProblem, jobOf, pickTab, reviewSave } = await import("../agent-jobs.js");
-const { clearAgentFill, fillCode, fillLogin, sendFilled } = await import("../fill.js");
+const { bindAgentDocument, clearAgentFill, fillCode, fillLogin, sendFilled } = await import("../fill.js");
 
 const ID = "0123456789abcdef0123456789abcdef";
 
@@ -254,6 +254,29 @@ test("session cleanup clears its own fill even before submit, and preserves user
     assert.equal(input, undefined);
   } finally {
     globalThis.setTimeout = realTimeout;
+  }
+});
+
+test("the fill and submit stay in the document checked before handoff", () => {
+  const originalTimer = globalThis.setTimeout;
+  try {
+    const form = { elements: [], attributes: { method: "post" } };
+    const password = new Input("password", form);
+    const send = new Button();
+    form.elements.push(password, send);
+    const origin = "https://test.example";
+    page(origin, password, form.elements);
+    const document = bindAgentDocument(origin);
+    const permit = { document, until: Date.now() + 5000 };
+    assert.equal(fillLogin(origin, "", "synthetic", null, ID, { ...permit, until: 0 }), "wrong_page");
+    assert.equal(fillLogin(origin, "", "synthetic", null, ID, permit), "password");
+    bindAgentDocument(origin);
+    assert.equal(sendFilled(origin, ID, true, permit), "wrong_page");
+    assert.equal(send.clicks, 0);
+    clearAgentFill(origin, ID);
+    assert.equal(password.value, "");
+  } finally {
+    globalThis.setTimeout = originalTimer;
   }
 });
 

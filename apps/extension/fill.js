@@ -30,7 +30,19 @@
  * @param {string} [agentJob] the approved fill an AI agent asked for
  * @returns {"both" | "password" | "username" | "none" | "wrong_page" | "choose_field" | "insecure_form"}
  */
-export function fillLogin(expectedOrigin, username, password, offerId, agentJob) {
+/**
+ * Identifies the live top-level document in this extension's isolated world.
+ * A navigation creates a different world even when its URL is on the same origin.
+ */
+export function bindAgentDocument(expectedOrigin) {
+  if (window.top !== window || window.location.origin !== expectedOrigin || window.origin !== expectedOrigin) return;
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  globalThis.VaultAgentDocument = id;
+  return id;
+}
+
+export function fillLogin(expectedOrigin, username, password, offerId, agentJob, permit) {
+  if (permit && (permit.document !== globalThis.VaultAgentDocument || Date.now() > permit.until)) return "wrong_page";
   // The tab may have moved on between the click and now: never type into another site,
   // and never into a frame. A sandboxed document (its own origin opaque, "null", while its
   // address still names the site) is not the site either.
@@ -214,7 +226,8 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob)
  * @param {string} [agentJob] the approved fill an AI agent asked for
  * @returns {"filled" | "none" | "wrong_page" | "choose_field" | "insecure_form"}
  */
-export function fillCode(expectedOrigin, code, offerId, agentJob) {
+export function fillCode(expectedOrigin, code, offerId, agentJob, permit) {
+  if (permit && (permit.document !== globalThis.VaultAgentDocument || Date.now() > permit.until)) return "wrong_page";
   // As fillLogin: the top frame of the site itself, not a sandboxed document at its address.
   if (window.top !== window || window.location.origin !== expectedOrigin || window.origin !== expectedOrigin) {
     return "wrong_page";
@@ -343,7 +356,8 @@ export function fillCode(expectedOrigin, code, offerId, agentJob) {
  * @param {string} [username] the login's username
  * @returns {"both" | "new_only" | "no_change_form" | "password_rules" | "wrong_page" | "insecure_form"}
  */
-export function fillChange(expectedOrigin, current, next, agentJob, username = "", newOnly = false) {
+export function fillChange(expectedOrigin, current, next, agentJob, username = "", newOnly = false, permit) {
+  if (permit && (permit.document !== globalThis.VaultAgentDocument || Date.now() > permit.until)) return "wrong_page";
   if (window.top !== window || window.location.origin !== expectedOrigin || window.origin !== expectedOrigin) {
     return "wrong_page";
   }
@@ -458,7 +472,8 @@ export function fillChange(expectedOrigin, current, next, agentJob, username = "
  * @param {string} job the approved fill just made in this document
  * @returns {"submitted" | "filled" | "wrong_page"}
  */
-export function sendFilled(expectedOrigin, job, submit = true) {
+export function sendFilled(expectedOrigin, job, submit = true, permit) {
+  if (permit && (permit.document !== globalThis.VaultAgentDocument || Date.now() > permit.until)) return "wrong_page";
   if (window.top !== window || window.location.origin !== expectedOrigin || window.origin !== expectedOrigin) {
     return "wrong_page";
   }

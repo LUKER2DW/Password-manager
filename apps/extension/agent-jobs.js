@@ -21,7 +21,7 @@
 // Nothing is drawn in pages: agent.js keeps the cards out while an agent drives the browser.
 
 import { agentChosen, agentDetected, ask, manualAgentChosen, originOf, pendingSave, selectConnection, updateDetectedAgent } from "./app.js";
-import { clearAgentFill, fillChange, fillCode, fillLogin, sendFilled } from "./fill.js";
+import { bindAgentDocument, clearAgentFill, fillChange, fillCode, fillLogin, sendFilled } from "./fill.js";
 
 const HOST = "vault.desktop.browser_host";
 /** How often the app is asked while an agent is connected; and while none is. */
@@ -190,26 +190,40 @@ async function runJob(job, connection, session) {
   }
   await clearTabFill(tab.id);
   if (activeSession !== session) return;
-  let reply = await send({ type: "agent_fill", job: job.id, url: tab.url });
+  let target = { tabId: tab.id, frameIds: [0] };
+  let document;
+  try {
+    const [bound] = await chrome.scripting.executeScript({
+      target, func: bindAgentDocument, args: [job.origin],
+    });
+    document = bound?.result;
+    if (typeof bound?.documentId === "string" && bound.documentId) {
+      target = { tabId: tab.id, documentIds: [bound.documentId] };
+    }
+  } catch {
+    return done("wrong_page");
+  }
+  if (typeof document !== "string" || activeSession !== session) return done("wrong_page");
+  const fillPermit = { document, until: Date.now() + 5000 };
+  let reply = await send({ type: "agent_fill", job: job.id, url: tab.url, document });
   const generate = job.what === "generate";
   const kind = job.what === "code" ? "code" : job.what === "change" || generate ? "change" : "fill";
   if (reply.type !== kind) return done("refused");
   const origin = reply.origin;
   if (origin !== job.origin) return done("wrong_page");
   const args = kind === "code"
-    ? [origin, reply.code, null, job.id]
+    ? [origin, reply.code, null, job.id, fillPermit]
     : kind === "change"
-      ? [origin, reply.current, reply.new, job.id, typeof reply.username === "string" ? reply.username : "", generate]
-      : [origin, reply.username, reply.password, null, job.id];
+      ? [origin, reply.current, reply.new, job.id, typeof reply.username === "string" ? reply.username : "", generate, fillPermit]
+      : [origin, reply.username, reply.password, null, job.id, fillPermit];
   // The answer holds the secret: only `args` keeps it, until it is typed.
   reply = undefined;
   let result;
   try {
-    const now = await chrome.tabs.get(tab.id);
-    if (activeSession !== session || originOf(now.url) !== origin) return done("wrong_page");
+    if (activeSession !== session) return done("wrong_page");
     fills.set(tab.id, { id: job.id, origin });
     const [typed] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id, frameIds: [0] },
+      target,
       func: kind === "code" ? fillCode : kind === "change" ? fillChange : fillLogin,
       args,
     });
@@ -234,17 +248,26 @@ async function runJob(job, connection, session) {
   }
   let sent;
   try {
+    const submitPermit = { document, until: Date.now() + 5000 };
+    const allowed = await send({ type: "agent_continue", job: job.id, url: tab.url, document });
+    if (activeSession !== session || allowed?.type !== "agent_continue") {
+      await clearTabFill(tab.id);
+      return done("refused");
+    }
     const [answer] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id, frameIds: [0] },
+      target,
       func: sendFilled,
-      args: [origin, job.id, !generate],
+      args: [origin, job.id, !generate, submitPermit],
     });
     sent = answer?.result;
   } catch {
     await clearTabFill(tab.id);
     return done("wrong_page");
   }
-  if (["wrong_page", "wrong_account", "insecure_form"].includes(sent)) return done(sent);
+  if (["wrong_page", "wrong_account", "insecure_form"].includes(sent)) {
+    await clearTabFill(tab.id);
+    return done(sent);
+  }
   if (result === "username" && sent === "submitted") return done("username_only");
   return done(sent === "submitted" ? "submitted" : "filled");
 }
