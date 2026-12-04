@@ -8,7 +8,7 @@ use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use slint::TimerMode;
 use vault_core::{ItemId, ItemKind, health::BreachQuery};
-use vault_platform::{leak_check::Watch, paths};
+use vault_platform::{leak_check::LegacyWatch as Watch, paths};
 
 use super::{Controller, notice, syncing::off_thread, view};
 

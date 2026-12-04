@@ -14,7 +14,7 @@ opened each vault here and unlock attempts (`device.rs`), clipboard that stays o
 screen-capture blocking (`screen.rs`), typed secrets (`secure_buffer.rs`) kept in one area
 locked in RAM, and the Windows key shield (`secure_memory.rs`), the global allocator that wipes
 every block it frees (`wiping_alloc.rs`),
-the leak check and the leak watch's sealed memory (`leak_check.rs`), a Brazilian address
+the leak check and its per-item sealed result cache for manual and automatic checks (`leak_check.rs`), a Brazilian address
 found from its CEP on a click (`postal_code.rs`, ViaCEP), a website's Digital Asset Links file fetched for the phone (`asset_links.rs`), a site's certificate checked against Windows'
 trust store before the extension fills there (`site_check.rs`),
 Windows Hello quick unlock (`quick_unlock.rs`; its files sealed at rest with the vault key, so

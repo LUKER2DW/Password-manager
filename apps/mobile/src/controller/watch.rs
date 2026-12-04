@@ -17,7 +17,7 @@ mod native {
     use std::collections::HashSet;
 
     use vault_core::{ItemId, ItemKind, health::BreachQuery};
-    use vault_platform::leak_check::Watch;
+    use vault_platform::leak_check::LegacyWatch as Watch;
     use web_time::Instant;
 
     use slint::ComponentHandle;
