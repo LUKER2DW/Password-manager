@@ -9432,3 +9432,19 @@ msgstr "Já existe no cofre um login com este usuário para o mesmo site (ou com
 msgctxt "AppWindow"
 msgid "Save anyway"
 msgstr "Salvar mesmo assim"
+
+msgctxt "WhatsNew"
+msgid "Windows Hello comes first when a locked item is checked, and a login you already have is asked about before it is saved again."
+msgstr "O Windows Hello vem primeiro quando um item travado é verificado, e um login que você já tem é perguntado antes de ser salvo de novo."
+
+msgctxt "WhatsNew"
+msgid "Password health's Check, an export or the kit behind the item lock ask Windows Hello first, at the first click; the master password or PIN only where Hello can't answer."
+msgstr "O Verificar da Saúde das senhas, uma exportação ou o kit atrás da trava de itens pedem o Windows Hello primeiro, já no primeiro clique; a senha mestra ou o PIN só onde o Hello não pode responder."
+
+msgctxt "WhatsNew"
+msgid "A new login with the same username for the same site (or the same name) as one you have asks first: Save anyway, or cancel and change the one you have."
+msgstr "Um novo login com o mesmo usuário para o mesmo site (ou o mesmo nome) de um que você já tem pergunta antes: Salvar mesmo assim, ou cancelar e alterar o que você já tem."
+
+msgctxt "WhatsNew"
+msgid "The sync button in the title bar turns while the vault syncs."
+msgstr "O botão de sincronizar na barra de título gira enquanto o cofre sincroniza."

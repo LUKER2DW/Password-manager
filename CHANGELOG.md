@@ -6,6 +6,35 @@ never use the apps with real passwords yet.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-04
+
+Fixes for the phone's autofill, Password health and the item lock's check. Signed with the same
+keys as 0.7.0: the new keys come with 0.7.2, at least a week after 0.7.0, so install 0.7.0 or
+this version before that one. Same vault format as 0.7.0 (v18).
+
+### Fixed
+- **The phone's autofill offers "Fill from Vault" again while the vault is locked.** Since
+  0.7.0 a locked vault offered only the account names kept for fingerprint unlock, and nothing
+  at all without them, so most forms in apps and browsers got no offer. Chosen, the offer opens
+  the vault with your fingerprint (or the app) and you pick the login. With the vault open, the
+  offers no longer depend on the phone having a fingerprint set up.
+- **Windows Hello comes first for a locked item's check on the desktop.** Password health's
+  Check, an export or the kit asked for the master password or the PIN at the first click and
+  only called Windows Hello at the second; an item lock checked with the master password now
+  takes the vault's Windows Hello there too. What you type is asked only where Hello can't answer.
+- **The phone's Password health Check** shows its progress ("Checking 40/120…") and asks the
+  item lock first, so locked logins are checked too; declined, it checks the others and says
+  how many it left out.
+- **The phone asks your fingerprint or face before the PIN** when a locked item's secrets are
+  shown, as it already did for a copy; the PIN or password comes last.
+
+### Changed
+- **A login you already have is asked about before it is saved again:** a new login with the
+  same username for the same site (or, without a site, the same name) as one in the vault asks
+  "Save anyway" first, on the desktop and the phone. Android's "Save to Vault?" updates the
+  login you have instead of adding a copy, and so do logins saved while the vault was locked.
+- The desktop's sync button turns while the vault syncs.
+
 ## [0.7.0] - 2026-12-04
 
 The browser extension must be 0.6.0 or newer (the app hands it 0.7.0). This version saves

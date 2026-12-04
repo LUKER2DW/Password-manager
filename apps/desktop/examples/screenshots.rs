@@ -1471,8 +1471,8 @@ fn main() {
     // An installed copy: the update service holds the new version, ready once Vault closes.
     app.set_install_mode(1);
     app.set_update_state(3);
-    app.set_update_version("0.7.0".into());
-    app.set_install_version("0.7.0".into());
+    app.set_update_version("0.7.1".into());
+    app.set_install_version("0.7.1".into());
     app.set_restart_asking(true);
     camera.shot(
         "installed-close-and-install",
@@ -1501,7 +1501,7 @@ fn main() {
     app.set_how_it_runs(0);
     app.set_install_mode(0);
     // What's new after an update: the alert, and its card.
-    app.set_whats_new_version("0.7.0".into());
+    app.set_whats_new_version("0.7.1".into());
     app.set_whats_new_first(0);
     app.set_whats_new_count(2);
     app.set_alerts_panel(true);

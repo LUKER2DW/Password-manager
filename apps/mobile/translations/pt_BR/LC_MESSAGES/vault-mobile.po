@@ -6279,3 +6279,7 @@ msgstr "Verificação de vazamentos concluída: {} encontradas em vazamentos con
 msgctxt "PhoneWindow"
 msgid "Checking {}/{}…"
 msgstr "Verificando {}/{}…"
+
+msgctxt "PhoneWindow"
+msgid "Autofill offers “Fill from Vault” again while the vault is locked, in apps and in browsers. Password health's Check shows its progress and asks the item lock first, your fingerprint before the PIN, as does showing a locked item's secrets. Saving a login you already have asks first, and Android's “Save to Vault?” updates the login you have instead of adding a copy."
+msgstr "O preenchimento automático volta a oferecer “Preencher com o Vault” com o cofre bloqueado, em apps e navegadores. O Verificar da Saúde das senhas mostra o progresso e pede a trava de itens primeiro, a digital antes do PIN, assim como mostrar os segredos de um item travado. Salvar um login que você já tem pergunta antes, e o “Salvar no Vault?” do Android atualiza o login que você tem em vez de criar uma cópia."

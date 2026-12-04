@@ -37,6 +37,13 @@ export global WhatsNew {
     }
     out property <[DesktopNotes]> releases: [
         {
+            version: "0.7.1",
+            summary: @tr("Windows Hello comes first when a locked item is checked, and a login you already have is asked about before it is saved again."),
+            points: "• " + @tr("Password health's Check, an export or the kit behind the item lock ask Windows Hello first, at the first click; the master password or PIN only where Hello can't answer.")
+                + "\n• " + @tr("A new login with the same username for the same site (or the same name) as one you have asks first: Save anyway, or cancel and change the one you have.")
+                + "\n• " + @tr("The sync button in the title bar turns while the vault syncs."),
+        },
+        {
             version: "0.7.0",
             summary: @tr("AI agents can sign in for you without seeing a password, and the vault is harder to open or change behind your back."),
             points: "• " + @tr("AI agents: an agent that drives your browser can ask Vault to sign in to a site. You pick the login and approve with Windows Hello, the extension fills the page, and the agent never sees the password. Off by default: Settings → Security → AI agents, with the MCP server chosen in the installer.")
