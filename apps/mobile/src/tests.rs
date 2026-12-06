@@ -1035,11 +1035,9 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
     );
     assert!(app.get_items().row_data(0).unwrap().locked);
     app.set_place(Place::Codes);
-    assert_eq!(
-        app.get_codes().row_data(0).unwrap().code,
-        "",
-        "no digits behind the lock"
-    );
+    let locked_code = app.get_codes().row_data(0).unwrap();
+    assert!(locked_code.locked && locked_code.hidden && locked_code.eye);
+    assert_eq!(locked_code.code, "••• •••", "no digits behind the lock");
     app.set_place(Place::Items);
     app.invoke_open_item(0);
     assert_eq!(app.get_d_check(), 2, "the PIN is asked for");
@@ -4646,11 +4644,9 @@ fn one_time_codes_show_after_the_phone_asks_until_hidden_again() {
     assert!(mail.hidden && mail.eye);
     assert_eq!(mail.code, DOTS);
     assert!(code_row(app, "Bank").hidden);
-    assert_eq!(
-        code_row(app, "Sealed").code,
-        "",
-        "behind the item lock: as before"
-    );
+    let sealed = code_row(app, "Sealed");
+    assert!(sealed.hidden && sealed.eye && sealed.locked);
+    assert_eq!(sealed.code, DOTS);
     app.invoke_toggle_code_at(code_index(app, "Mail"));
     assert_eq!(system.asked(), 7);
     assert!(code_row(app, "Mail").hidden);
@@ -4713,6 +4709,30 @@ fn one_time_codes_show_after_the_phone_asks_until_hidden_again() {
     assert!(!mail.hidden && !mail.eye);
     assert_eq!(mail.code, code_now("JBSWY3DPEHPK3PXP"));
     assert_eq!(system.asked(), asked);
+
+    // The locked code can be used from the list without opening its login.
+    let sealed = code_index(app, "Sealed");
+    app.invoke_toggle_code_at(sealed);
+    assert_eq!(app.get_confirming(), 20);
+    assert_eq!(code_row(app, "Sealed").code, DOTS);
+    type_secret(app, 2, ITEM_PIN);
+    app.invoke_confirmed(20);
+    assert_eq!(app.get_place(), Place::Codes);
+    let shown = code_row(app, "Sealed");
+    assert!(shown.locked && !shown.hidden);
+    assert_eq!(shown.code, code_now("GEZDGNBVGY3TQOJQ"));
+    assert_eq!(shown.period, 30);
+    controller.codes_run_out();
+    let masked = code_row(app, "Sealed");
+    assert!(masked.hidden && masked.left > 0);
+    assert_eq!(masked.code, DOTS);
+    app.set_notice_code(0);
+    app.invoke_copy_code(sealed);
+    assert_eq!((app.get_confirming(), app.get_notice_code()), (20, 0));
+    type_secret(app, 2, ITEM_PIN);
+    app.invoke_confirmed(20);
+    assert_eq!(app.get_notice_code(), 5);
+    assert!(code_row(app, "Sealed").hidden);
 }
 
 #[test]

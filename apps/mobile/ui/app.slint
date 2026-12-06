@@ -150,9 +150,10 @@ export struct CodeRow {
     counter: bool,      // counter-based: a new code on Next, not with the time
     title: string,
     account: string,
-    code: string,       // "" while the item is locked; dots while it waits for its eye
+    code: string,       // dots while the code waits for confirmation
     hidden: bool,       // every use asks: dots until the eye, and again once the code runs out
     eye: bool,          // every use asks: the row has an eye to show or hide its code
+    locked: bool,       // the row asks for the item lock before a code can be used
     left: int,
     period: int,
     initial: string,
@@ -3203,6 +3204,7 @@ export component PhoneWindow inherits Window {
     callback folder-delete();
     // About: the versions and what each brought (the newest first).
     property <[Release]> releases: [
+        { version: "0.7.2", notes: @tr("Android autofill separates sign-in forms and can save logins entered across two screens. Choose how long the master password session lasts in Security. In Authenticator, tap an eye or copy a protected code to confirm it there. Password health remembers the last check results. This update is signed with the new keys. Update through 0.7.1 first if you are on 0.6.1 or earlier.") },
         { version: "0.7.1", notes: @tr("Autofill offers “Fill from Vault” again while the vault is locked, in apps and in browsers. Password health's Check shows its progress and asks the item lock first, your fingerprint before the PIN, as does showing a locked item's secrets. Saving a login you already have asks first, and Android's “Save to Vault?” updates the login you have instead of adding a copy.") },
         { version: "0.7.0", notes: @tr("The item lock works as on the computer: a locked login shows with its secrets masked and asks for your fingerprint or PIN before one is shown or copied. Password health's Check looks every password up, and the vault counts down before it locks itself. Autofill fills a login only in its own app or site, and deleting moves an item to the trash first. Remote sync now needs HTTPS. Update every device before saving a vault in the new format (v18), and install this version before the next one, which is signed with new keys.") },
         { version: "0.6.1", notes: @tr("Save bank accounts, copy a Pix key or IBAN, and link cards to their account. Update every device before saving a vault in the new format (v14). Confirm on your phone to fill an address or payment card, or a document or bank field on a supported HTTPS page.") },
@@ -4757,7 +4759,7 @@ export component PhoneWindow inherits Window {
                                                             overflow: elide;
                                                         }
                                                         Text {
-                                                            text: row.code == "" ? @tr("Locked: open the login first") : row.code;
+                                                            text: row.code;
                                                             font-family: row.code != "" ? Theme.mono-font : Theme.ui-font;
                                                             font-size: row.code != "" ? Theme.headline : Theme.body;
                                                             color: row.code == "" ? Theme.graphite
@@ -4765,7 +4767,7 @@ export component PhoneWindow inherits Window {
                                                             letter-spacing: row.code != "" ? 1px : 0px;
                                                         }
                                                     }
-                                                    if row.code != "" && !row.counter: HorizontalLayout {
+                                                    if row.code != "" && row.period > 0 && !row.counter: HorizontalLayout {
                                                         spacing: 8px;
                                                         Text {
                                                             text: @tr("{}s", row.left);
@@ -4780,7 +4782,7 @@ export component PhoneWindow inherits Window {
                                                             pie := Countdown { size: 26px; left: row.left; period: row.period; }
                                                         }
                                                     }
-                                                    if row.code != "" && row.counter: VerticalLayout {
+                                                    if row.code != "" && row.counter && !row.locked: VerticalLayout {
                                                         alignment: center;
                                                         QuietButton { text: @tr("Next"); icon: "refresh"; clicked => { root.next-code-at(index); } }
                                                     }

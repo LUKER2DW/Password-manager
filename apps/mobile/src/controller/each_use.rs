@@ -56,12 +56,15 @@ pub(super) enum Use {
     /// The open item's one-time code, and one on the Codes page: shown until that code runs
     /// out (the next time step, or a counter-based code's next one).
     ShowCode,
-    ShowCodeOf(ItemId),
     /// The item page's copy buttons (`copy`'s `what`: 1 password, 2 code, 5 card number,
     /// 6 security code).
     Copy(i32),
-    /// A code on the Codes page.
-    CopyCode(ItemId),
+    /// One code on the Codes page. A guarded use goes through the item's own check.
+    CodeOf {
+        id: ItemId,
+        copy: bool,
+        locked: bool,
+    },
     /// The item opened in the editor, every field of it on screen.
     Edit,
     /// An attached file: View, and Save (handed to the shell's "save as").
@@ -99,8 +102,7 @@ impl Use {
     fn on_item_page(self) -> bool {
         !matches!(
             self,
-            Self::CopyCode(_)
-                | Self::ShowCodeOf(_)
+            Self::CodeOf { .. }
                 | Self::ShowGenerated
                 | Self::CopyGenerated(_)
                 | Self::ShowEditField(_)
@@ -121,12 +123,16 @@ impl Use {
         )
     }
 
+    fn is_locked_code(self) -> bool {
+        matches!(self, Self::CodeOf { locked: true, .. })
+    }
+
     /// What the check's title says it is for (app.slint `Words.use-title`).
     fn words(self) -> i32 {
         match self {
             Self::ShowPassword => 1,
             Self::Copy(1) => 2,
-            Self::Copy(2) | Self::CopyCode(_) => 3,
+            Self::Copy(2) | Self::CodeOf { copy: true, .. } => 3,
             Self::ShowCard => 4,
             Self::ShowCardCode => 18,
             Self::Copy(5) => 5,
@@ -137,7 +143,7 @@ impl Use {
             Self::SaveFile(_) => 10,
             Self::ShowGenerated => 11,
             Self::CopyGenerated(_) => 12,
-            Self::ShowCode | Self::ShowCodeOf(_) => 13,
+            Self::ShowCode | Self::CodeOf { copy: false, .. } => 13,
             Self::ShowField(_) => 14,
             Self::CopyField(_) => 15,
             Self::ShowSetupKey | Self::EditSetupKey => 16,
@@ -190,13 +196,57 @@ pub(super) struct CodeNow {
     pub(super) hidden: bool,
 }
 
+/// Public clock details learned while the setup key is available.
+#[derive(Clone, Copy)]
+pub(super) struct CodeClock {
+    pub(super) period: u64,
+    pub(super) counter: bool,
+    digits: usize,
+}
+
+impl CodeClock {
+    pub(super) fn of(totp: &Totp) -> Self {
+        Self {
+            period: totp.period().max(1),
+            counter: totp.is_counter_based(),
+            digits: usize::try_from(totp.digits()).unwrap_or(6),
+        }
+    }
+
+    pub(super) fn left(self, now: u64) -> u64 {
+        if self.counter {
+            0
+        } else {
+            self.period - now % self.period
+        }
+    }
+
+    pub(super) fn mask(clock: Option<Self>) -> String {
+        dots(clock.map_or(6, |clock| clock.digits))
+    }
+}
+
+/// Only the current revealed code survives reopening the item lock for one use.
+pub(super) struct LockedCode {
+    pub(super) id: ItemId,
+    pub(super) value: Zeroizing<String>,
+    clock: CodeClock,
+    step: u64,
+}
+
+impl LockedCode {
+    pub(super) fn current(&self, now: u64) -> bool {
+        self.clock.counter || now / self.clock.period == self.step
+    }
+}
+
 /// Which code of `totp` is the current one at `now` (Unix seconds): its time step, or the
 /// counter of a counter-based code.
 fn which_code(totp: &Totp, now: u64) -> u64 {
     totp.counter().unwrap_or(now / totp.period().max(1))
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     u64::try_from(view::now_unix()).unwrap_or(0)
 }
 
@@ -382,7 +432,7 @@ impl Controller {
                 .vault
                 .as_ref()
                 .zip(match act {
-                    Use::CopyCode(id) | Use::ReplaceSetupKey(id) => Some(id),
+                    Use::CodeOf { id, .. } | Use::ReplaceSetupKey(id) => Some(id),
                     Use::ShowEditField(_) | Use::UnhideField(_) | Use::EditSetupKey => {
                         state.editing
                     }
@@ -528,6 +578,9 @@ impl Controller {
                 Use::ReplaceSetupKey(id) => {
                     state.link_to == Some(id) && self.app().get_page() == super::Page::Editor
                 }
+                Use::CodeOf { id, .. } => {
+                    self.app().get_place() == super::Place::Codes && state.code_ids.contains(&id)
+                }
                 _ => true,
             }
     }
@@ -585,6 +638,16 @@ impl Controller {
         }
         self.set_error(error::NONE, "");
         self.close_sheet(sheet::USE_CHECK);
+        if let Some(waiting) = waiting.filter(|waiting| waiting.act.is_locked_code()) {
+            self.state.borrow_mut().each_use = None;
+            if self.still_for(&waiting) {
+                self.check_passed();
+                self.finish_locked_code(waiting.act, !was_open);
+            } else if !was_open {
+                self.relock_after_code();
+            }
+            return;
+        }
         // An item the lock covers stays open for the rest of its visit, as after "Show the
         // secrets" (a wrong try before this one closed it); for anything else the lock opened
         // only for this use.
@@ -681,9 +744,12 @@ impl Controller {
                     self.show_code_now(id);
                 }
             }
-            Use::ShowCodeOf(id) => self.show_code_now(id),
+            Use::CodeOf { locked: true, .. } => self.finish_locked_code(act, false),
+            Use::CodeOf {
+                id, copy: false, ..
+            } => self.show_code_now(id),
             Use::Copy(what) => self.copy_now(what),
-            Use::CopyCode(id) => self.copy_code_now(id),
+            Use::CodeOf { id, copy: true, .. } => self.copy_code_now(id),
             Use::Edit => {
                 let selected = self.state.borrow().selected;
                 self.open_editor(selected);
@@ -818,10 +884,17 @@ impl Controller {
     ) {
         let waiting = self.state.borrow().each_use;
         let Some(waiting) = waiting.filter(|waiting| {
-            (waiting.opens || waiting.act == Use::CheckLeaks) && self.still_for(waiting)
+            (waiting.opens || waiting.act.is_locked_code() || waiting.act == Use::CheckLeaks)
+                && self.still_for(waiting)
         }) else {
             return;
         };
+        let was_open = self
+            .state
+            .borrow()
+            .vault
+            .as_ref()
+            .is_some_and(Vault::secrets_open);
         let opened = match secret {
             Ok(secret) => {
                 let lock = bio::read_item_lock(&self.folder(), id);
@@ -861,28 +934,92 @@ impl Controller {
         if !waiting.act.fresh() {
             self.check_passed();
         }
+        if waiting.act.is_locked_code() {
+            return self.finish_locked_code(waiting.act, !was_open);
+        }
         self.show_item();
         self.use_now(waiting.act);
     }
 
-    /// A code on the Codes page, copied: asked first, unless it waits for the item lock.
+    /// A code on the Codes page, copied after its check.
     pub(super) fn copy_code(&self, index: i32) {
-        let id = {
+        if let Ok(row) = usize::try_from(index) {
+            self.use_code_at(row, true);
+        }
+    }
+
+    fn use_code_at(&self, row: usize, copy: bool) {
+        let selected = {
             let state = self.state.borrow();
-            let Some(vault) = state.vault.as_ref() else {
+            let Some((vault, &id)) = state.vault.as_ref().zip(state.code_ids.get(row)) else {
                 return;
             };
-            usize::try_from(index)
+            vault
+                .get_item(&id)
                 .ok()
-                .and_then(|index| state.code_ids.get(index).copied())
-                .filter(|id| {
-                    vault
-                        .get_item(id)
-                        .is_ok_and(|item| self.check_for(vault, &item) == 0)
+                .map(|item| (id, self.check_for(vault, &item)))
+        };
+        if let Some((id, check)) = selected {
+            let act = Use::CodeOf {
+                id,
+                copy,
+                locked: check != 0,
+            };
+            if check == 0 {
+                self.ask_first(act);
+            } else {
+                self.ask_item_lock_first(act, check);
+            }
+        }
+    }
+
+    fn relock_after_code(&self) {
+        if let Some(vault) = self.state.borrow_mut().vault.as_mut() {
+            vault.lock_secrets();
+        }
+        self.publish_generated();
+    }
+
+    /// Reads one code after its item check, then restores a lock opened just for that use.
+    fn finish_locked_code(&self, act: Use, relock: bool) {
+        let Use::CodeOf {
+            id,
+            copy,
+            locked: true,
+        } = act
+        else {
+            return;
+        };
+        let code = {
+            let state = self.state.borrow();
+            state
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.get_item(&id).ok())
+                .filter(|item| item.is_active())
+                .and_then(|item| Totp::parse(&item.totp).ok())
+                .map(|totp| {
+                    let clock = CodeClock::of(&totp);
+                    let step = which_code(&totp, now());
+                    LockedCode {
+                        id,
+                        value: totp.code_for(step),
+                        clock,
+                        step,
+                    }
                 })
         };
-        if let Some(id) = id {
-            self.ask_first(Use::CopyCode(id));
+        if relock {
+            self.relock_after_code();
+        }
+        if let Some(code) = code {
+            self.state.borrow_mut().code_clocks.insert(id, code.clock);
+            if copy {
+                self.copy_secret(&code.value, notice::CODE_COPIED);
+            } else {
+                self.state.borrow_mut().locked_code = Some(code);
+            }
+            self.refresh_codes();
         }
     }
 
@@ -979,6 +1116,13 @@ impl Controller {
     /// list.
     pub(super) fn forget_spent_codes(&self) {
         let mut state = self.state.borrow_mut();
+        if state
+            .locked_code
+            .as_ref()
+            .is_some_and(|code| !code.current(now()))
+        {
+            state.locked_code = None;
+        }
         if state.codes_shown.is_empty() {
             return;
         }
@@ -993,13 +1137,12 @@ impl Controller {
 
     /// The app left the screen: every code shown goes back to dots.
     pub(super) fn hide_codes_on_leaving(&self) {
-        let ids: Vec<ItemId> = self
-            .state
-            .borrow_mut()
-            .codes_shown
-            .drain(..)
-            .map(|(id, _)| id)
-            .collect();
+        let ids = {
+            let mut state = self.state.borrow_mut();
+            let mut ids: Vec<_> = state.codes_shown.drain(..).map(|(id, _)| id).collect();
+            ids.extend(state.locked_code.take().map(|code| code.id));
+            ids
+        };
         for id in ids {
             self.show_codes_again(id);
         }
@@ -1026,29 +1169,19 @@ impl Controller {
         };
         let hidden = self.app().get_codes().row_data(row).map(|row| row.hidden);
         match hidden {
-            Some(true) => {
-                let open = {
-                    let state = self.state.borrow();
-                    state.vault.as_ref().is_some_and(|vault| {
-                        vault
-                            .get_item(&id)
-                            .is_ok_and(|item| self.check_for(vault, &item) == 0)
-                    })
-                };
-                if open {
-                    self.ask_first(Use::ShowCodeOf(id));
-                }
-            }
+            Some(true) => self.use_code_at(row, false),
             Some(false) => self.hide_code(id),
             None => {}
         }
     }
 
     fn hide_code(&self, id: ItemId) {
-        self.state
-            .borrow_mut()
-            .codes_shown
-            .retain(|(shown, _)| *shown != id);
+        let mut state = self.state.borrow_mut();
+        state.codes_shown.retain(|(shown, _)| *shown != id);
+        if state.locked_code.as_ref().is_some_and(|code| code.id == id) {
+            state.locked_code = None;
+        }
+        drop(state);
         self.show_codes_again(id);
     }
 
@@ -1056,6 +1189,7 @@ impl Controller {
     /// and the screens are drawn again as each second does (a shown code stays shown).
     #[cfg(test)]
     pub(crate) fn codes_run_out(&self) {
+        self.state.borrow_mut().locked_code = None;
         for (_, which) in &mut self.state.borrow_mut().codes_shown {
             *which = which.wrapping_sub(1);
         }

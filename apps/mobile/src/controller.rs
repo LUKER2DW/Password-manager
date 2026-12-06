@@ -11,6 +11,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     time::Duration,
@@ -662,6 +663,10 @@ struct State {
     /// (its time step, or a counter-based code's counter). Dots again once it isn't the
     /// current one.
     codes_shown: Vec<(ItemId, u64)>,
+    /// Clock metadata from setup keys available during this vault session.
+    code_clocks: BTreeMap<ItemId, each_use::CodeClock>,
+    /// A single guarded code shown from the Codes page until its time step ends.
+    locked_code: Option<each_use::LockedCode>,
     confirm_delete: bool,
     generated: Zeroizing<String>,
     /// What this app put on the clipboard, and when it takes it back.
@@ -893,6 +898,8 @@ impl Controller {
                 code_note_lines: Vec::new(),
                 person_check: None,
                 codes_shown: Vec::new(),
+                code_clocks: BTreeMap::new(),
+                locked_code: None,
                 confirm_delete: false,
                 generated: Zeroizing::new(String::new()),
                 copied: None,
@@ -2544,6 +2551,7 @@ impl Controller {
             state.each_use = None;
             state.checked_at = None;
             state.codes_shown.clear();
+            state.locked_code = None;
             state.master_checked = false;
             state.detail_verified = None;
             state.detail_guard_only = false;
@@ -2656,6 +2664,8 @@ impl Controller {
             state.each_use = None;
             state.checked_at = None;
             state.codes_shown.clear();
+            state.code_clocks.clear();
+            state.locked_code = None;
             state.generated = Zeroizing::new(String::new());
             state.leak_counts.clear();
             state.watch_looked = None;
@@ -3704,7 +3714,8 @@ impl Controller {
 
     fn refresh_codes(&self) {
         let hide = self.each_use_asks() != Ask::Nothing;
-        let (rows, ids) = {
+        let now = each_use::now();
+        let (rows, ids, clocks) = {
             let state = self.state.borrow();
             let Some(vault) = state.vault.as_ref() else {
                 return;
@@ -3734,19 +3745,39 @@ impl Controller {
             });
             let mut rows = Vec::new();
             let mut ids = Vec::new();
+            let mut clocks = BTreeMap::new();
             for summary in &summaries {
                 let Ok(item) = vault.get_item(&summary.id) else {
                     continue;
                 };
-                // Behind the item lock: the row says so instead of showing digits. Every use
-                // asking: dots until its eye.
-                let code = (self.check_for(vault, &item) == 0)
-                    .then(|| Totp::parse(&item.totp).ok())
-                    .flatten()
-                    .map(|totp| self.code_now(summary.id, &totp, hide));
-                let (digits, left, period, hidden) = match code {
-                    Some(code) => (code.text, code.left, code.period, code.hidden),
-                    None => (String::new(), 0, 30, false),
+                let locked = self.check_for(vault, &item) != 0;
+                let totp = Totp::parse(&item.totp).ok();
+                let clock = totp
+                    .as_ref()
+                    .map(each_use::CodeClock::of)
+                    .or_else(|| state.code_clocks.get(&summary.id).copied());
+                if let Some(clock) = clock {
+                    clocks.insert(summary.id, clock);
+                }
+                let (digits, left, period, hidden) = if locked {
+                    let shown = state
+                        .locked_code
+                        .as_ref()
+                        .filter(|code| code.id == summary.id && code.current(now));
+                    (
+                        shown.map_or_else(
+                            || each_use::CodeClock::mask(clock),
+                            |code| grouped(&code.value),
+                        ),
+                        clock.map_or(0, |clock| clock.left(now)),
+                        clock.map_or(0, |clock| clock.period),
+                        shown.is_none(),
+                    )
+                } else if let Some(totp) = totp {
+                    let code = self.code_now(summary.id, &totp, hide);
+                    (code.text, code.left, code.period, code.hidden)
+                } else {
+                    (String::new(), 0, 0, false)
                 };
                 let (icon, has_icon) =
                     self.picture_with_apps(&summary.url, &summary.icon_url, &summary.signed_apps);
@@ -3755,16 +3786,17 @@ impl Controller {
                     glyph,
                     glyph_color,
                     glyph_bg,
-                    counter: Totp::parse(&item.totp).is_ok_and(|t| t.is_counter_based()),
+                    counter: clock.is_some_and(|clock| clock.counter),
                     icon,
                     has_icon,
                     title: summary.title.as_str().into(),
                     account: summary.username.as_str().into(),
                     code: digits.into(),
                     hidden,
-                    eye: hide,
+                    eye: hide || locked,
+                    locked,
                     left: i32::try_from(left).unwrap_or(0),
-                    period: i32::try_from(period).unwrap_or(30),
+                    period: i32::try_from(period).unwrap_or(0),
                     initial: initial(&summary.title),
                     tint: tint(
                         summary.kind,
@@ -3777,9 +3809,13 @@ impl Controller {
                 });
                 ids.push(summary.id);
             }
-            (rows, ids)
+            (rows, ids, clocks)
         };
-        self.state.borrow_mut().code_ids = ids;
+        {
+            let mut state = self.state.borrow_mut();
+            state.code_ids = ids;
+            state.code_clocks = clocks;
+        }
         self.app().set_codes(ModelRc::new(VecModel::from(rows)));
     }
 

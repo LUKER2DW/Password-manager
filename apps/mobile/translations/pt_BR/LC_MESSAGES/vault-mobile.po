@@ -415,10 +415,6 @@ msgid "No one-time codes yet"
 msgstr "Nenhum código de uso único ainda"
 
 msgctxt "PhoneWindow"
-msgid "Locked: open the login first"
-msgstr "Trancado: abra o login primeiro"
-
-msgctxt "PhoneWindow"
 msgid "Generator"
 msgstr "Gerador"
 
@@ -6289,6 +6285,10 @@ msgstr "Verificação de vazamentos concluída: {} encontradas em vazamentos con
 msgctxt "PhoneWindow"
 msgid "Checking {}/{}…"
 msgstr "Verificando {}/{}…"
+
+msgctxt "PhoneWindow"
+msgid "Android autofill separates sign-in forms and can save logins entered across two screens. Choose how long the master password session lasts in Security. In Authenticator, tap an eye or copy a protected code to confirm it there. Password health remembers the last check results. This update is signed with the new keys. Update through 0.7.1 first if you are on 0.6.1 or earlier."
+msgstr "O preenchimento automático do Android separa os formulários e salva logins digitados em duas telas. Escolha em Segurança quanto dura a sessão da senha mestra. No Autenticador, toque no olho ou copie um código protegido para confirmar ali mesmo. A Saúde das senhas lembra os resultados da última verificação. Esta atualização é assinada com as novas chaves. Se você usa a 0.6.1 ou anterior, passe primeiro pela 0.7.1."
 
 msgctxt "PhoneWindow"
 msgid "Autofill offers “Fill from Vault” again while the vault is locked, in apps and in browsers. Password health's Check shows its progress and asks the item lock first, your fingerprint before the PIN, as does showing a locked item's secrets. Saving a login you already have asks first, and Android's “Save to Vault?” updates the login you have instead of adding a copy."
