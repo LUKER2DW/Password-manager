@@ -553,6 +553,11 @@ an app-to-site linking offer when one is available.
 Android labels the action **Update** when a value it autofilled changed in that session.
 For manually typed credentials it can say **Save**, even when Vault updates the matching login.
 
+In **Authenticator**, tap a protected code to copy it or tap its eye to reveal it. Vault
+asks for the item's check in the list, using its biometric unlock when enrolled. Once Vault
+learns its period, the countdown can be drawn while the digits are masked. A code revealed
+from a closed item lock is masked again when it expires.
+
 While the vault is locked, Android can show matching accounts for verified recipients when
 quick unlock is current. Turn on **Fingerprint, face or screen lock** in **Settings →
 Security**, then choose how long the **Master password session** lasts. The time runs from

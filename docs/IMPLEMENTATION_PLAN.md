@@ -1992,6 +1992,9 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   Cancelling a native passkey creation left the test vault unchanged.
   Settings → Security sets the master password session to 1–24 hours (12 by default).
   Locked autofill data and passkey selections require a current session.
+  The Authenticator list can reveal or copy a guarded code after its item check. It restores
+  a lock opened just for that use, keeps only the current revealed code, and can draw the
+  timer when it knows the code's period.
 - ⬜ U95. Review the browser extension with the desktop vault locked. Map what the app and
   extension allow while the vault is open or locked and while the app is closed or the
   extension is disconnected. Cover login discovery and metadata, password fill and copy,

@@ -55,7 +55,8 @@ secure wiping (`files.rs`), app paths (`paths.rs`), local rotating encrypted vau
 (`updates.rs`: the release list, taken only with its manifest signed, and the phone's package
 and the extension's zip checked against that manifest; `self_update.rs`: the desktop app's
 program downloaded, checked against that manifest and swapped in place of the running one,
-undone if that fails; `os_notice.rs`: Windows notifications for leaks and updates, and a browser-use banner with a local icon in `os_notice/browser.rs`), how this copy runs
+undone if that fails; `os_notice.rs`: Windows notifications with separate icon IDs for
+each pending alert, and a browser-use banner with a local icon in `os_notice/browser.rs`), how this copy runs
 (`install_mode.rs`: installed, portable with its `data\` folder and a folder per computer, or loose;
 the add-ons the installer recorded or that lie next to the app, and the MCP server and the app
 recognising each other by their folder), whose Authenticode signature a program carries and
