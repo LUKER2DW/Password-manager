@@ -227,3 +227,63 @@ fn a_check_behind_a_master_password_lock_asks_windows_hello_first() {
     app.invoke_check_leaks();
     assert!(app.get_secret_prompt());
 }
+
+#[test]
+fn a_guarded_card_asks_on_the_first_reveal_and_hides_without_asking_again() {
+    use vault_core::{CustomField, card};
+
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let path = dir.path().join("card.vault");
+    let key = SecretKey::generate().unwrap();
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let mut item = ItemData::new(ItemKind::Card, "Test card");
+    for (name, value) in [
+        (card::NUMBER, "4111111111111111"),
+        (card::SECURITY_CODE, "123"),
+    ] {
+        item.custom_fields.push(CustomField {
+            name: name.into(),
+            value: value.into(),
+            sensitive: true,
+        });
+    }
+    vault.add_item(&item).unwrap();
+    vault
+        .set_item_guard(true, GuardCheck::Pin, Some(PIN), None)
+        .unwrap();
+    let id = vault.id_hex();
+    let _cleanup = ForgetOnDrop(id.clone());
+    secret_store::store(&id, &key).unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let app = AppWindow::new().unwrap();
+    let _controller = Controller::install(&app, path, Runner::Inline, None).unwrap();
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    app.invoke_item_lock_open_for(0);
+    app.invoke_select_category(0);
+    app.invoke_select(0);
+    assert!(app.get_detail_locked());
+    let number = app.get_detail_card_number_index();
+    let cvv = app.get_detail_card_code_index();
+    assert!(number >= 0 && cvv >= 0 && number != cvv);
+    app.invoke_reveal_field(number);
+    assert!(app.get_secret_prompt());
+    assert!(app.get_revealed_field_value().is_empty());
+    app.invoke_secret_prompt_answer(false);
+    assert!(app.get_revealed_field_value().is_empty());
+
+    for (index, expected) in [(number, "4111 1111 1111 1111"), (cvv, "123")] {
+        app.invoke_reveal_field(index);
+        assert!(app.get_secret_prompt());
+        assert!(app.get_revealed_field_value().is_empty());
+        type_into(&app, REPROMPT, PIN);
+        app.invoke_secret_prompt_answer(true);
+        assert_eq!(app.get_revealed_field_value(), expected);
+    }
+    app.invoke_reveal_field(cvv);
+    assert!(app.get_revealed_field_value().is_empty());
+    assert!(!app.get_secret_prompt());
+    assert!(app.get_detail_locked());
+}

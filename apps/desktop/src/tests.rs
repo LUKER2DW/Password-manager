@@ -920,6 +920,9 @@ fn whole_app_flow_headless() {
     );
     assert!(app.get_detail_documents_br());
     let fields: Vec<_> = app.get_detail_fields().iter().collect();
+    let document = app.get_detail_id_documents().row_data(0).unwrap();
+    assert_eq!(document.value, "000.000.000-00");
+    assert!(document.sensitive && !document.hideable);
     let cpf = fields.iter().find(|f| f.code == 7).expect("the CPF");
     assert!(
         cpf.sensitive
@@ -958,7 +961,9 @@ fn whole_app_flow_headless() {
     assert_eq!(app.get_error_code(), 200, "not a CEP: nothing asked");
     app.invoke_save_item();
     assert!(!app.get_detail_locked());
-    assert!(app.get_detail_id_documents().row_data(0).unwrap().sensitive);
+    let hidden = app.get_detail_id_documents().row_data(0).unwrap();
+    assert!(hidden.sensitive && hidden.hideable);
+    assert_eq!(hidden.value, "•".repeat(14));
     app.invoke_delete_item();
     // Out of the trash too, so the export further on holds what it held before.
     app.invoke_select_category(10);

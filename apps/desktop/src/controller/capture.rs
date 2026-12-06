@@ -77,7 +77,14 @@ impl Controller {
             return true;
         }
         let eye_open = (0..field::COUNT).any(|i| self.showing.row_data(i).unwrap_or(false));
-        let shown = !app.get_revealed_password().is_empty()
+        let documents_visible = app.get_panel() == Panel::Detail
+            && app.get_has_selection()
+            && app
+                .get_detail_id_documents()
+                .iter()
+                .any(|row| row.sensitive && !row.hideable);
+        let shown = documents_visible
+            || !app.get_revealed_password().is_empty()
             || app.get_revealed_field() >= 0
             || app.get_revealed_version() >= 0
             || !app.get_editor_password_shown().is_empty()

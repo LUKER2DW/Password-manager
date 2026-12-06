@@ -3999,6 +3999,7 @@ impl Controller {
         app.set_detail_bank_link_rows(Default::default());
         app.set_detail_card_account(Default::default());
         app.set_detail_card_account_line(Default::default());
+        app.set_detail_id_documents(Default::default());
         app.set_detail_id_others(Default::default());
         app.set_detail_bank_linking(false);
         clear_editor_extras(&app);
@@ -4339,6 +4340,7 @@ impl Controller {
         app.set_detail_locked(false);
         let Some((id, mut item)) = self.selected_item_raw() else {
             app.set_has_selection(false);
+            app.set_detail_id_documents(Default::default());
             self.state.borrow_mut().totp = None;
             self.state.borrow_mut().codes_shown = None;
             app.set_detail_codes(ModelRc::default());
@@ -4438,7 +4440,7 @@ impl Controller {
                 .into_iter()
                 .map(|f| DetailField {
                     label: SharedString::from(f.label),
-                    value: if f.sensitive {
+                    value: if f.sensitive && f.hideable {
                         let length = if item.is_locked() {
                             self.state
                                 .borrow()
@@ -4470,7 +4472,7 @@ impl Controller {
         };
         app.set_detail_fields(rows(view::detail_fields(&item, view::now_month_year())));
         // An identity's page in boxes; a card's face and rows.
-        let identity = match item.kind {
+        let mut identity = match item.kind {
             ItemKind::Identity => view::identity_page(&item),
             // A card's other fields, under its rows.
             ItemKind::Card => view::IdentityPage {
@@ -4484,6 +4486,26 @@ impl Controller {
         };
         app.set_detail_id_person(rows(identity.person));
         app.set_detail_id_contact(rows(identity.contact));
+        if !identity.documents.is_empty()
+            && let Some((_, authorized)) = self.selected_item()
+        {
+            let hidden = vault_core::identity::hidden_details(&authorized);
+            for row in &mut identity.documents {
+                let Some(place) = usize::try_from(row.code - 1).ok() else {
+                    continue;
+                };
+                if vault_core::identity::FIELDS
+                    .get(place)
+                    .is_some_and(|(_, number)| *number)
+                    && !hidden[place]
+                    && let Some(field) = authorized.custom_fields.get(row.index)
+                {
+                    // Keep the protected text renderer even when a number is visible by default.
+                    row.hideable = false;
+                    row.value.clone_from(&field.value);
+                }
+            }
+        }
         app.set_detail_id_documents(rows(identity.documents));
         app.set_detail_id_others(rows(identity.others));
         app.set_detail_id_address(SharedString::from(identity.address));
@@ -4783,14 +4805,11 @@ impl Controller {
     /// or hides it again when it is the one on screen. Only one secret is visible at a time.
     fn reveal_field(&self, index: i32) {
         let app = self.app();
-        if app.get_revealed_field() == index {
-            self.conceal();
-            if self.request_selected_action(secret_action::DetailAction::Field(index)) {
-                return;
-            }
+        let hiding = app.get_revealed_field() == index;
+        self.conceal();
+        if hiding || self.request_selected_action(secret_action::DetailAction::Field(index)) {
             return;
         }
-        self.conceal();
         let Some((_, item)) = self.selected_item() else {
             return;
         };

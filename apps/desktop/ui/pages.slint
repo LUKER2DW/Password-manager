@@ -493,7 +493,13 @@ component BoxRow inherits HorizontalLayout {
         alignment: center;
         accessible-role: AccessibleRole.text;
         accessible-label: @tr("{}: shown on screen, not read aloud", root.label);
-        ShownText { text: root.value; wrap: false; mark-spaces: root.mark-spaces; }
+        ShownText { text: root.value; wrap: !root.hideable; mark-spaces: root.mark-spaces; }
+        if root.note != "": Text {
+            text: root.note;
+            font-size: Theme.small;
+            color: Theme.graphite;
+            wrap: word-wrap;
+        }
     }
     if !root.secret: PlainText {
         horizontal-stretch: 1;
@@ -501,7 +507,7 @@ component BoxRow inherits HorizontalLayout {
         mono: root.mono;
         tint: root.value-tint;
     }
-    if root.note != "": Text {
+    if root.note != "" && !(root.secret && root.shown): Text {
         text: root.note;
         font-size: Theme.small;
         color: Theme.graphite;
@@ -581,7 +587,7 @@ component IdBox inherits Rectangle {
                 note: row.note;
                 secret: row.sensitive;
                 hideable: row.hideable;
-                shown: row.index == root.revealed-field && root.revealed-field-value != "";
+                shown: (row.sensitive && !row.hideable) || (row.index == root.revealed-field && root.revealed-field-value != "");
                 mono: row.sensitive || (row.code >= 101 && row.code != 102 && row.code != 105);
                 reveal => { root.reveal(row.index); }
                 copy => { root.copy(row.index); }
@@ -601,7 +607,7 @@ component IdBox inherits Rectangle {
                         note: row.note;
                         secret: row.sensitive;
                         hideable: row.hideable;
-                        shown: row.index == root.revealed-field && root.revealed-field-value != "";
+                        shown: (row.sensitive && !row.hideable) || (row.index == root.revealed-field && root.revealed-field-value != "");
                         mono: row.sensitive || (row.code >= 101 && row.code != 102 && row.code != 105);
                         reveal => { root.reveal(row.index); }
                         copy => { root.copy(row.index); }
