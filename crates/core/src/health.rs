@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
 use sha1::{Digest as _, Sha1};
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -31,7 +32,7 @@ pub const OLD_AFTER_SECONDS: i64 = 365 * 24 * 60 * 60;
 pub const ONE_FACTOR_MIN_GUESSES_LOG10: f64 = 14.0;
 
 /// What makes a password easy to guess (from the zxcvbn estimator).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Pattern {
     #[default]
     None,
@@ -54,7 +55,7 @@ pub enum Pattern {
 }
 
 /// How hard a password is to guess.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Strength {
     /// log2 of the estimated number of guesses an attacker needs.
     pub bits: f64,
@@ -132,7 +133,7 @@ pub fn strength(password: &str, context: &[&str]) -> Strength {
 }
 
 /// Health of one item's password.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ItemHealth {
     pub id: ItemId,
     pub strength: Strength,
@@ -277,6 +278,8 @@ pub fn audit(vault: &Vault, now: i64, month_year: (u32, u32)) -> Result<HealthRe
 /// another thread. Passwords are wiped when this is dropped.
 pub struct AuditInput {
     logins: Vec<AuditLogin>,
+    password_items: Vec<ItemId>,
+    has_locked_passwords: bool,
     expired_cards: Vec<ItemId>,
     expiring: Vec<(ItemId, i64)>,
     advice: Vec<(ItemId, Advice)>,
@@ -305,6 +308,8 @@ impl std::fmt::Debug for AuditInput {
 pub fn collect(vault: &Vault, now: i64, month_year: (u32, u32)) -> Result<AuditInput> {
     let mut input = AuditInput {
         logins: Vec::new(),
+        password_items: Vec::new(),
+        has_locked_passwords: false,
         expired_cards: Vec::new(),
         expiring: Vec::new(),
         advice: Vec::new(),
@@ -323,16 +328,20 @@ pub fn collect(vault: &Vault, now: i64, month_year: (u32, u32)) -> Result<AuditI
         }
         match item.kind {
             // A bank account's internet banking password is weighed as a login's.
-            ItemKind::Login | ItemKind::BankAccount if !item.password.is_empty() => {
-                input.logins.push(AuditLogin {
-                    id,
-                    password: Zeroizing::new(item.password.clone()),
-                    context: context_words(&item)
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                    set_at: item.password_set_at(),
-                });
+            ItemKind::Login | ItemKind::BankAccount => {
+                input.password_items.push(id);
+                input.has_locked_passwords |= item.sealed.as_ref().is_some_and(|s| s.has_password);
+                if !item.password.is_empty() {
+                    input.logins.push(AuditLogin {
+                        id,
+                        password: Zeroizing::new(item.password.clone()),
+                        context: context_words(&item)
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect(),
+                        set_at: item.password_set_at(),
+                    });
+                }
             }
             ItemKind::Card => {
                 let details = card::CardDetails::from_item(&item);
@@ -349,21 +358,33 @@ pub fn collect(vault: &Vault, now: i64, month_year: (u32, u32)) -> Result<AuditI
 }
 
 impl AuditInput {
+    /// Active logins and bank accounts, including ones that have no password or are locked.
+    pub fn password_items(&self) -> &[ItemId] {
+        &self.password_items
+    }
+
+    /// Some active items' passwords could not be read because their secrets were closed.
+    pub fn has_locked_passwords(&self) -> bool {
+        self.has_locked_passwords
+    }
+
+    /// Uses previously analyzed passwords alongside the current date and non-password warnings.
+    /// Callers must verify that the set and versions of the password items still match.
+    pub fn with_saved_password_health(self, mut logins: Vec<ItemHealth>) -> HealthReport {
+        for login in &mut logins {
+            login.old = login.set_at > 0 && self.now - login.set_at > OLD_AFTER_SECONDS;
+        }
+        self.report(logins)
+    }
+
     /// Estimates every password's strength and counts reuse.
     pub fn analyze(self) -> HealthReport {
-        let mut expiring = self.expiring.clone();
-        expiring.sort_by_key(|(id, at)| (*at, *id.as_bytes()));
-        let mut report = HealthReport {
-            logins: Vec::with_capacity(self.logins.len()),
-            expired_cards: self.expired_cards.clone(),
-            expiring,
-            advice: self.advice.clone(),
-        };
+        let mut logins = Vec::with_capacity(self.logins.len());
         let mut fingerprints: Vec<[u8; 32]> = Vec::with_capacity(self.logins.len());
         for login in &self.logins {
             fingerprints.push(Sha256::digest(login.password.as_bytes()).into());
             let context: Vec<&str> = login.context.iter().map(String::as_str).collect();
-            report.logins.push(ItemHealth {
+            logins.push(ItemHealth {
                 id: login.id,
                 strength: strength(&login.password, &context),
                 reused_by: 0,
@@ -375,10 +396,20 @@ impl AuditInput {
         for fingerprint in &fingerprints {
             *counts.entry(*fingerprint).or_default() += 1;
         }
-        for (health, fingerprint) in report.logins.iter_mut().zip(&fingerprints) {
+        for (health, fingerprint) in logins.iter_mut().zip(&fingerprints) {
             health.reused_by = counts[fingerprint] - 1;
         }
-        report
+        self.report(logins)
+    }
+
+    fn report(mut self, logins: Vec<ItemHealth>) -> HealthReport {
+        self.expiring.sort_by_key(|(id, at)| (*at, *id.as_bytes()));
+        HealthReport {
+            logins,
+            expired_cards: self.expired_cards,
+            expiring: self.expiring,
+            advice: self.advice,
+        }
     }
 }
 
