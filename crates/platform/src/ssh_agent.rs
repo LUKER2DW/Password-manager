@@ -10,9 +10,7 @@
 //! fields in SSH's own encoding, read and written with RustCrypto's `ssh-encoding` (the
 //! release `ssh-key` uses). Only three requests are answered: the list of keys, a signature,
 //! and nothing else (adding or removing keys, locking the agent, extensions get a failure):
-//! the keys are the vault's, changed in the app only. (`ssh-agent-lib`, the crate that
-//! implements the whole protocol, needs `ssh-key`'s RSA support, on an `rsa` release with an
-//! advisory that `deny.toml` refuses.)
+//! the keys are the vault's, changed in the app only.
 //!
 //! The pipe: Windows' OpenSSH (`ssh.exe`, and Git for Windows set to use it) looks for its
 //! agent at `\\.\pipe\openssh-ssh-agent` unless `SSH_AUTH_SOCK` names another pipe. The app
@@ -29,7 +27,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use anyhow::Result;
-use ssh_encoding::{Decode, Encode};
+use ssh_encoding::{Decode, Decoder, Encode};
 
 /// The name Windows' OpenSSH looks for when `SSH_AUTH_SOCK` isn't set.
 pub const OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
@@ -62,14 +60,15 @@ impl Request {
     /// Reads one message's body (its type byte and fields, without the length). `None` when
     /// it doesn't read as the protocol.
     pub fn parse(message: &[u8]) -> Option<Self> {
-        let (&kind, mut rest) = message.split_first()?;
+        let (&kind, rest) = message.split_first()?;
         match kind {
             REQUEST_IDENTITIES => rest.is_empty().then_some(Self::Identities),
             SIGN_REQUEST => {
+                let mut rest = Decoder::from_bytes(rest).ok()?;
                 let key = Vec::<u8>::decode(&mut rest).ok()?;
                 let data = Vec::<u8>::decode(&mut rest).ok()?;
                 let flags = u32::decode(&mut rest).ok()?;
-                rest.is_empty().then_some(Self::Sign { key, data, flags })
+                rest.finish(Self::Sign { key, data, flags }).ok()
             }
             other => Some(Self::Other(other)),
         }
@@ -133,16 +132,19 @@ pub fn purpose(data: &[u8]) -> Purpose {
             .collect();
         text
     };
-    if let Some(mut rest) = data.strip_prefix(b"SSHSIG") {
-        return match Vec::<u8>::decode(&mut rest) {
-            Ok(namespace) => Purpose::Signature {
+    if let Some(rest) = data.strip_prefix(b"SSHSIG") {
+        return match Decoder::from_bytes(rest)
+            .ok()
+            .and_then(|mut rest| Vec::<u8>::decode(&mut rest).ok())
+        {
+            Some(namespace) => Purpose::Signature {
                 namespace: text(namespace),
             },
-            Err(_) => Purpose::Unknown,
+            None => Purpose::Unknown,
         };
     }
-    let mut rest = data;
     let login = (|| {
+        let mut rest = Decoder::from_bytes(data).ok()?;
         let _session = Vec::<u8>::decode(&mut rest).ok()?;
         // SSH_MSG_USERAUTH_REQUEST
         (u8::decode(&mut rest).ok()? == 50).then_some(())?;

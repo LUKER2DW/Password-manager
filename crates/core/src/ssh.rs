@@ -14,10 +14,12 @@
 //! own crates (`rsa`, `p256`, `p384`, `ed25519-dalek`), whose numbers are handed to `ssh-key`;
 //! nothing here parses key bytes by hand.
 
-use ssh_encoding::{Decode, Encode};
+use ssh_encoding::{Decode, Decoder, Encode};
 use ssh_key::{
     HashAlg, LineEnding, Mpint, PrivateKey, PublicKey,
-    private::{EcdsaKeypair, EcdsaPrivateKey, Ed25519Keypair, KeypairData, RsaKeypair},
+    private::{
+        EcdsaKeypair, EcdsaPrivateKey, Ed25519Keypair, KeypairData, RsaKeypair, RsaPrivateKey,
+    },
     public::{EcdsaPublicKey, RsaPublicKey},
 };
 use zeroize::Zeroizing;
@@ -268,9 +270,8 @@ fn key_type(data: &KeypairData) -> String {
     match data {
         KeypairData::Ed25519(_) => "Ed25519".into(),
         KeypairData::Rsa(rsa) => {
-            let bits = rsa.public.n.as_positive_bytes().map_or(0, |n| {
-                n.len() * 8 - n.first().map_or(0, |b| b.leading_zeros() as usize)
-            });
+            let n = rsa.public().n().as_bytes();
+            let bits = n.len() * 8 - n.first().map_or(0, |b| b.leading_zeros() as usize);
             format!("RSA {bits}")
         }
         KeypairData::Ecdsa(ecdsa) => format!("ECDSA {}", curve_name(ecdsa)),
@@ -373,7 +374,9 @@ fn pkcs8(text: &str) -> std::result::Result<KeypairData, KeyProblem> {
     use ed25519_dalek::pkcs8::DecodePrivateKey as _;
     use p256::pkcs8::DecodePrivateKey;
     if let Ok(key) = ed25519_dalek::SigningKey::from_pkcs8_pem(text) {
-        return Ok(KeypairData::Ed25519(Ed25519Keypair::from(key)));
+        return Ok(KeypairData::Ed25519(Ed25519Keypair::from_seed(
+            key.as_bytes(),
+        )));
     }
     if let Ok(key) = rsa::PrivateKey::from_pkcs8_pem(text) {
         return rsa_keypair(&key).map(KeypairData::Rsa);
@@ -408,20 +411,13 @@ fn rsa_keypair(key: &rsa::PrivateKey) -> std::result::Result<RsaKeypair, KeyProb
     let iqmp = key.crt_coefficient().ok_or(KeyProblem::Unsupported)?;
     let number = |value: &rsa::BoxedUint| {
         let bytes = Zeroizing::new(value.to_be_bytes());
-        Mpint::from_positive_bytes(&bytes).map_err(|_| KeyProblem::NotAKey)
+        Mpint::from_bytes(&bytes).map_err(|_| KeyProblem::NotAKey)
     };
-    Ok(RsaKeypair {
-        public: RsaPublicKey {
-            e: number(key.e())?,
-            n: number(key.n().as_ref())?,
-        },
-        private: ssh_key::private::RsaPrivateKey {
-            d: number(key.d())?,
-            iqmp: number(&iqmp)?,
-            p: number(p)?,
-            q: number(q)?,
-        },
-    })
+    let public = RsaPublicKey::new(number(key.e())?, number(key.n().as_ref())?)
+        .map_err(|_| KeyProblem::NotAKey)?;
+    let private = RsaPrivateKey::new(number(key.d())?, number(&iqmp)?, number(p)?, number(q)?)
+        .map_err(|_| KeyProblem::NotAKey)?;
+    RsaKeypair::new(public, private).map_err(|_| KeyProblem::NotAKey)
 }
 
 /// A P-256 key read by the `p256` crate, with its public point worked out from it.
@@ -433,7 +429,7 @@ fn p256_keypair(key: &p256::SecretKey) -> std::result::Result<EcdsaKeypair, KeyP
     };
     Ok(EcdsaKeypair::NistP256 {
         public,
-        private: ecdsa_private(&key.to_bytes())?,
+        private: EcdsaPrivateKey::from(<[u8; 32]>::from(key.to_bytes())),
     })
 }
 
@@ -446,27 +442,12 @@ fn p384_keypair(key: &p384::SecretKey) -> std::result::Result<EcdsaKeypair, KeyP
     };
     Ok(EcdsaKeypair::NistP384 {
         public,
-        private: ecdsa_private(&key.to_bytes())?,
+        private: EcdsaPrivateKey::from(<[u8; 48]>::from(key.to_bytes())),
     })
 }
 
 fn ecdsa_public(sec1: &[u8]) -> std::result::Result<EcdsaPublicKey, KeyProblem> {
     EcdsaPublicKey::from_sec1_bytes(sec1).map_err(|_| KeyProblem::NotAKey)
-}
-
-/// An ECDSA private scalar as `ssh-key` keeps it. It makes one only from the curve crates of
-/// its own release or from its wire form, a length and the bytes, which is what is given
-/// here.
-fn ecdsa_private<const SIZE: usize>(
-    scalar: &[u8],
-) -> std::result::Result<EcdsaPrivateKey<SIZE>, KeyProblem> {
-    if scalar.len() != SIZE {
-        return Err(KeyProblem::NotAKey);
-    }
-    let mut wire = Zeroizing::new(Vec::with_capacity(4 + SIZE));
-    wire.extend_from_slice(&u32::try_from(SIZE).unwrap_or(0).to_be_bytes());
-    wire.extend_from_slice(scalar);
-    EcdsaPrivateKey::<SIZE>::decode(&mut wire.as_slice()).map_err(|_| KeyProblem::NotAKey)
 }
 
 /// A private key in OpenSSH's form (no passphrase) as PKCS#8 DER, with the name of its
@@ -507,15 +488,15 @@ pub fn pkcs8_der(private_key: &str) -> Option<(Zeroizing<Vec<u8>>, String)> {
         }
         KeypairData::Rsa(pair) => {
             let number = |value: &Mpint| {
-                let bytes = value.as_positive_bytes()?;
+                let bytes = value.as_bytes();
                 let bits = u32::try_from((bytes.len() * 8).next_multiple_of(64)).ok()?;
                 rsa::BoxedUint::from_be_slice(bytes, bits).ok()
             };
             let rsa = rsa::PrivateKey::from_components(
-                number(&pair.public.n)?,
-                number(&pair.public.e)?,
-                number(&pair.private.d)?,
-                vec![number(&pair.private.p)?, number(&pair.private.q)?],
+                number(pair.public().n())?,
+                number(pair.public().e())?,
+                number(pair.private().d())?,
+                vec![number(pair.private().p())?, number(pair.private().q())?],
             )
             .ok()?;
             let document = rsa.to_pkcs8_der().ok()?;
@@ -532,7 +513,7 @@ pub fn from_pkcs8_der(der: &[u8], comment: &str) -> std::result::Result<SshKeyPa
     use ed25519_dalek::pkcs8::DecodePrivateKey as _;
     use p256::pkcs8::DecodePrivateKey;
     let data = if let Ok(key) = ed25519_dalek::SigningKey::from_pkcs8_der(der) {
-        KeypairData::Ed25519(Ed25519Keypair::from(key))
+        KeypairData::Ed25519(Ed25519Keypair::from_seed(key.as_bytes()))
     } else if let Ok(key) = rsa::PrivateKey::from_pkcs8_der(der) {
         KeypairData::Rsa(rsa_keypair(&key)?)
     } else if let Ok(key) = p256::SecretKey::from_pkcs8_der(der) {
@@ -673,7 +654,7 @@ pub fn agent_verify(public_key: &str, data: &[u8], signature: &[u8]) -> bool {
     let Ok(public) = PublicKey::from_openssh(public_key.trim()) else {
         return false;
     };
-    let Ok(signature) = Signature::decode(&mut &signature[..]) else {
+    let Ok(signature) = Signature::try_from(signature) else {
         return false;
     };
     let bytes = signature.as_bytes();
@@ -727,9 +708,7 @@ pub fn agent_verify(public_key: &str, data: &[u8], signature: &[u8]) -> bool {
         }
         (KeyData::Rsa(key), Algorithm::Rsa { hash: Some(hash) }) => {
             use rsa::signature::Verifier;
-            let (Some(n), Some(e)) = (key.n.as_positive_bytes(), key.e.as_positive_bytes()) else {
-                return false;
-            };
+            let (n, e) = (key.n().as_bytes(), key.e().as_bytes());
             let number = |bytes: &[u8]| {
                 let bits = u32::try_from(bytes.len().div_ceil(8) * 64).ok()?;
                 rsa::BoxedUint::from_be_slice(bytes, bits).ok()
@@ -760,17 +739,17 @@ pub fn agent_verify(public_key: &str, data: &[u8], signature: &[u8]) -> bool {
 /// The r and s of an ECDSA signature as SSH writes it (two `mpint`s), each padded to the
 /// curve's `SIZE`.
 fn ecdsa_scalars<const SIZE: usize>(bytes: &[u8]) -> Option<([u8; SIZE], [u8; SIZE])> {
-    let mut reader = bytes;
+    let mut reader = Decoder::from_bytes(bytes).ok()?;
     let mut scalar = || -> Option<[u8; SIZE]> {
         let number = Mpint::decode(&mut reader).ok()?;
-        let digits = number.as_positive_bytes()?;
+        let digits = number.as_bytes();
         let mut out = [0u8; SIZE];
         out.get_mut(SIZE.checked_sub(digits.len())?..)?
             .copy_from_slice(digits);
         Some(out)
     };
     let (r, s) = (scalar()?, scalar()?);
-    reader.is_empty().then_some((r, s))
+    reader.finish((r, s)).ok()
 }
 
 /// An ECDSA signature as SSH writes it inside the signature (RFC 5656 §3.1.2): r and s as
@@ -778,7 +757,7 @@ fn ecdsa_scalars<const SIZE: usize>(bytes: &[u8]) -> Option<([u8; SIZE], [u8; SI
 fn ecdsa_signature(r: &[u8], s: &[u8]) -> std::result::Result<Vec<u8>, SignProblem> {
     let mut blob = Vec::new();
     for number in [r, s] {
-        let mpint = Mpint::from_positive_bytes(number).map_err(|_| SignProblem::Unsupported)?;
+        let mpint = Mpint::from_bytes(number).map_err(|_| SignProblem::Unsupported)?;
         mpint
             .encode(&mut blob)
             .map_err(|_| SignProblem::Unsupported)?;
@@ -800,29 +779,21 @@ fn rsa_sign(
     } else {
         return Err(SignProblem::Unsupported);
     };
-    let n = pair
-        .public
-        .n
-        .as_positive_bytes()
-        .ok_or(SignProblem::NotAKey)?;
+    let n = pair.public().n().as_bytes();
     let bits = u32::try_from(n.len() * 8).map_err(|_| SignProblem::NotAKey)?;
     let number = |value: &Mpint, bits: u32| {
-        let bytes = value.as_positive_bytes().ok_or(SignProblem::NotAKey)?;
+        let bytes = value.as_bytes();
         rsa::BoxedUint::from_be_slice(bytes, bits).map_err(|_| SignProblem::NotAKey)
     };
-    let e_bytes = pair
-        .public
-        .e
-        .as_positive_bytes()
-        .ok_or(SignProblem::NotAKey)?;
+    let e_bytes = pair.public().e().as_bytes();
     let e_bits = u32::try_from(e_bytes.len() * 8).map_err(|_| SignProblem::NotAKey)?;
     let key = rsa::PrivateKey::from_components(
-        number(&pair.public.n, bits)?,
-        number(&pair.public.e, e_bits)?,
-        number(&pair.private.d, bits)?,
+        number(pair.public().n(), bits)?,
+        number(pair.public().e(), e_bits)?,
+        number(pair.private().d(), bits)?,
         vec![
-            number(&pair.private.p, bits)?,
-            number(&pair.private.q, bits)?,
+            number(pair.private().p(), bits)?,
+            number(pair.private().q(), bits)?,
         ],
     )
     .map_err(|_| SignProblem::NotAKey)?;
@@ -1067,7 +1038,7 @@ mod tests {
         let data = b"a session id and a userauth request, as ssh sends them";
         let signed = |private: &str, flags: u32| {
             let blob = agent_sign(private, data, flags).unwrap();
-            Signature::decode(&mut blob.as_slice()).unwrap()
+            Signature::try_from(blob.as_slice()).unwrap()
         };
         let public_of = |private: &str| {
             PublicKey::from_openssh(&public_key_of(private).unwrap())
@@ -1076,14 +1047,11 @@ mod tests {
                 .clone()
         };
         let mpints = |bytes: &[u8]| {
-            let mut reader = bytes;
+            let mut reader = Decoder::from_bytes(bytes).unwrap();
             let r = Mpint::decode(&mut reader).unwrap();
             let s = Mpint::decode(&mut reader).unwrap();
-            assert!(reader.is_empty());
-            (
-                r.as_positive_bytes().unwrap().to_vec(),
-                s.as_positive_bytes().unwrap().to_vec(),
-            )
+            assert!(reader.is_finished());
+            (r.as_bytes().to_vec(), s.as_bytes().to_vec())
         };
         let padded = |bytes: &[u8], size: usize| {
             let mut out = vec![0u8; size - bytes.len()];
@@ -1153,8 +1121,8 @@ mod tests {
         let ssh_key::public::KeyData::Rsa(public) = public_of(rsa_openssh) else {
             panic!("not RSA");
         };
-        let n = public.n.as_positive_bytes().unwrap();
-        let e = public.e.as_positive_bytes().unwrap();
+        let n = public.n().as_bytes();
+        let e = public.e().as_bytes();
         let verifying = rsa::PublicKey::new(
             rsa::BoxedUint::from_be_slice(n, u32::try_from(n.len() * 8).unwrap()).unwrap(),
             rsa::BoxedUint::from_be_slice(e, u32::try_from(e.len() * 8).unwrap()).unwrap(),
@@ -1196,7 +1164,8 @@ mod tests {
         // string "ssh-ed25519", string the 32 bytes.
         assert_eq!(blob.len(), 4 + 11 + 4 + 32);
         assert_eq!(&blob[4..15], b"ssh-ed25519");
-        let read = ssh_key::public::KeyData::decode(&mut blob.as_slice()).unwrap();
+        let mut reader = Decoder::from_bytes(&blob).unwrap();
+        let read = ssh_key::public::KeyData::decode(&mut reader).unwrap();
         assert_eq!(
             &read,
             PublicKey::from_openssh(&pair.public_key)
@@ -1271,6 +1240,18 @@ mod tests {
         assert_eq!(NewKey::from_index(-1), NewKey::Ed25519);
     }
 
+    #[test]
+    fn ecdsa_keys_with_a_high_bit_in_the_scalar_round_trip() {
+        let p256 = p256::SecretKey::from_slice(&[0xA5; 32]).unwrap();
+        let p384 = p384::SecretKey::from_slice(&[0xA5; 48]).unwrap();
+        for key in [p256_keypair(&p256).unwrap(), p384_keypair(&p384).unwrap()] {
+            let private = PrivateKey::new(KeypairData::Ecdsa(key), "test").unwrap();
+            let pair = pair_of(&private).unwrap();
+            let signature = agent_sign(&pair.private_key, b"test data", 0).unwrap();
+            assert!(agent_verify(&pair.public_key, b"test data", &signature));
+        }
+    }
+
     /// An RSA key handed over as numbers (as Windows' CNG gives them) is checked and written
     /// in OpenSSH's form: the test key's own numbers give back the same key; a private
     /// exponent or a prime that doesn't belong is refused.
@@ -1281,13 +1262,13 @@ mod tests {
         let KeypairData::Rsa(pair) = key.key_data() else {
             panic!("not RSA");
         };
-        let bytes = |m: &Mpint| m.as_positive_bytes().unwrap().to_vec();
+        let bytes = |m: &Mpint| m.as_bytes().to_vec();
         let (n, e, d, p, q) = (
-            bytes(&pair.public.n),
-            bytes(&pair.public.e),
-            bytes(&pair.private.d),
-            bytes(&pair.private.p),
-            bytes(&pair.private.q),
+            bytes(pair.public().n()),
+            bytes(pair.public().e()),
+            bytes(pair.private().d()),
+            bytes(pair.private().p()),
+            bytes(pair.private().q()),
         );
         let made = from_rsa_numbers(&n, &e, &d, &p, &q, "test@example.invalid").unwrap();
         assert_eq!(made.key_type, "RSA 2048");
@@ -1313,26 +1294,25 @@ mod tests {
 
     /// A predictable source for the passphrase's salt in a test (never for keys).
     struct TestRng(u64);
-    impl rand_core::RngCore for TestRng {
-        fn next_u32(&mut self) -> u32 {
-            u32::try_from(self.next_u64() >> 32).unwrap_or(0)
+    impl rand_core::TryRng for TestRng {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> std::result::Result<u32, Self::Error> {
+            Ok(u32::try_from(self.try_next_u64()? >> 32).unwrap_or(0))
         }
-        fn next_u64(&mut self) -> u64 {
+        fn try_next_u64(&mut self) -> std::result::Result<u64, Self::Error> {
             self.0 = self
                 .0
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1);
-            self.0
+            Ok(self.0)
         }
-        fn fill_bytes(&mut self, dest: &mut [u8]) {
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> std::result::Result<(), Self::Error> {
             for byte in dest {
-                *byte = u8::try_from(self.next_u32() & 0xFF).unwrap_or(0);
+                *byte = u8::try_from(self.try_next_u32()? & 0xFF).unwrap_or(0);
             }
-        }
-        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> std::result::Result<(), rand_core::Error> {
-            self.fill_bytes(dest);
             Ok(())
         }
     }
-    impl rand_core::CryptoRng for TestRng {}
+    impl rand_core::TryCryptoRng for TestRng {}
 }
