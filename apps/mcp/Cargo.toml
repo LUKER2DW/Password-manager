@@ -1,6 +1,6 @@
 [package]
 name = "vault-mcp"
-version = "0.7.2"
+version = "0.7.3"
 description = "The MCP server add-on: AI agents ask the open desktop app to sign them in, never seeing a secret"
 edition.workspace = true
 rust-version.workspace = true

@@ -12120,3 +12120,48 @@ msgstr ""
 msgctxt "IdentityVisibility"
 msgid "Fields to hide on the item page"
 msgstr ""
+
+#: ui/pages.slint:8066
+msgctxt "HealthPage"
+msgid "Unlock protected items to include them in password health."
+msgstr ""
+
+#: ui/vault.slint:542
+msgctxt "ItemList"
+msgid "Same password"
+msgstr ""
+
+#: ui/vault.slint:550
+msgctxt "ItemList"
+msgid "Clear filter"
+msgstr ""
+
+#: ui/vault.slint:603
+msgctxt "ItemList"
+msgid "No other matching logins."
+msgstr ""
+
+#: ui/whats_new.slint:41
+msgctxt "WhatsNew"
+msgid ""
+"The browser extension recognizes more forms, and Password health restores "
+"your last complete check."
+msgstr ""
+
+#: ui/whats_new.slint:42
+msgctxt "WhatsNew"
+msgid ""
+"Click a password reuse warning to find the other logins using that password."
+msgstr ""
+
+#: ui/whats_new.slint:43
+msgctxt "WhatsNew"
+msgid "The extension shows the connected vault, browser and connection code."
+msgstr ""
+
+#: ui/whats_new.slint:44
+msgctxt "WhatsNew"
+msgid ""
+"Address suggestions fill one field at a time. Card suggestions show the "
+"network and last four digits."
+msgstr ""

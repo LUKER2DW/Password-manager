@@ -3,7 +3,7 @@
 # (Updates.java) asks for that too, so this key is what lets updates in, for good.
 #
 # It lives outside the repository, for this Windows user only:
-#   %APPDATA%\PasswordVault\signing\release.p12   the key (PKCS#12, RSA 4096, alias "vault")
+#   %APPDATA%\PasswordVault\signing\release.p12   the key (PKCS#12, ECDSA P-256, alias "vault")
 #   %APPDATA%\PasswordVault\signing\release.pass  its password, sealed with Windows DPAPI
 # build.ps1 signs with it whenever it is there, and with the Android debug key otherwise.
 #
@@ -47,7 +47,7 @@ New-Item -ItemType Directory -Force $Dir | Out-Null
 $env:VAULT_SIGNING_PASSWORD = $plain
 try {
     & $keytool -genkeypair -keystore $store -storetype PKCS12 -alias vault `
-        -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Password Vault" `
+        -keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA -validity 10000 -dname "CN=Password Vault" `
         -storepass:env VAULT_SIGNING_PASSWORD -keypass:env VAULT_SIGNING_PASSWORD | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "keytool failed: nothing was made" }
     # Sealed for this Windows user (DPAPI): build.ps1 opens it without asking.

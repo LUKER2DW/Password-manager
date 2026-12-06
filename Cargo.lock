@@ -7917,7 +7917,7 @@ dependencies = [
 
 [[package]]
 name = "vault-cli"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -7978,7 +7978,7 @@ dependencies = [
 
 [[package]]
 name = "vault-desktop"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -8043,7 +8043,7 @@ dependencies = [
 
 [[package]]
 name = "vault-mcp"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -8054,7 +8054,7 @@ dependencies = [
 
 [[package]]
 name = "vault-mobile"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -8082,7 +8082,7 @@ dependencies = [
 
 [[package]]
 name = "vault-mobile-android"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "jni 0.21.1",
  "ndk-context",
@@ -8172,7 +8172,7 @@ dependencies = [
 
 [[package]]
 name = "vault-server"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -8215,7 +8215,7 @@ dependencies = [
 
 [[package]]
 name = "vault-updater"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "embed-resource",
  "tempfile",

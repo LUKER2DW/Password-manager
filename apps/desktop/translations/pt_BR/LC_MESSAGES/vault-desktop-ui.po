@@ -9494,3 +9494,35 @@ msgstr "Atualizado em {}"
 msgctxt "HealthPage"
 msgid "Checking password strength and reuse…"
 msgstr "Verificando a força e a reutilização das senhas…"
+
+msgctxt "HealthPage"
+msgid "Unlock protected items to include them in password health."
+msgstr "Desbloqueie os itens protegidos para incluí-los na saúde das senhas."
+
+msgctxt "ItemList"
+msgid "Same password"
+msgstr "Mesma senha"
+
+msgctxt "ItemList"
+msgid "Clear filter"
+msgstr "Limpar filtro"
+
+msgctxt "ItemList"
+msgid "No other matching logins."
+msgstr "Nenhum outro login usa essa senha."
+
+msgctxt "WhatsNew"
+msgid "The browser extension recognizes more forms, and Password health restores your last complete check."
+msgstr "A extensão reconhece mais formulários, e a Saúde das senhas restaura a última verificação completa."
+
+msgctxt "WhatsNew"
+msgid "Click a password reuse warning to find the other logins using that password."
+msgstr "Clique no aviso de reutilização para encontrar os outros logins que usam a mesma senha."
+
+msgctxt "WhatsNew"
+msgid "The extension shows the connected vault, browser and connection code."
+msgstr "A extensão mostra o cofre conectado, o navegador e o código da conexão."
+
+msgctxt "WhatsNew"
+msgid "Address suggestions fill one field at a time. Card suggestions show the network and last four digits."
+msgstr "As sugestões de endereço preenchem um campo por vez. As sugestões de cartão mostram a bandeira e os quatro últimos dígitos."

@@ -223,7 +223,7 @@ jobs:
             -Apk apk/vault-mobile-android-unsigned.apk
 
       # The signing "Sign and publish" does, tried with keys made for this run alone, both ways
-      # (one key; a rotated key with its lineage), each checked as a release's is.
+      # (one key; an RSA rotation; extending that lineage with P-256), checked like releases.
       - name: Signing, tried
         shell: pwsh
         run: |
@@ -233,10 +233,13 @@ jobs:
           $dir = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "trial")).FullName
           $env:VAULT_SIGNING_PASSWORD = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(18))
           $digest = @{}
-          foreach ($name in "earlier", "later") {
+          foreach ($name in "earlier", "current", "later") {
             $store = Join-Path $dir "$name.p12"
-            & $keytool -genkeypair -keystore $store -storetype PKCS12 -alias vault -keyalg RSA `
-              -keysize 2048 -validity 30 -dname "CN=Trial $name" `
+            $algorithm = if ($name -eq "later") {
+              @("-keyalg", "EC", "-groupname", "secp256r1", "-sigalg", "SHA256withECDSA")
+            } else { @("-keyalg", "RSA", "-keysize", "2048") }
+            & $keytool -genkeypair -keystore $store -storetype PKCS12 -alias vault @algorithm `
+              -validity 30 -dname "CN=Trial $name" `
               -storepass:env VAULT_SIGNING_PASSWORD -keypass:env VAULT_SIGNING_PASSWORD | Out-Null
             if ($LASTEXITCODE -ne 0) { exit 1 }
             $line = & $keytool -list -v -keystore $store -storetype PKCS12 -storepass:env VAULT_SIGNING_PASSWORD |
@@ -246,13 +249,20 @@ jobs:
           $lineage = Join-Path $dir "lineage.bin"
           & "$tools/apksigner" rotate --out $lineage `
             --old-signer --ks (Join-Path $dir "earlier.p12") --ks-pass env:VAULT_SIGNING_PASSWORD --set-rollback false `
+            --new-signer --ks (Join-Path $dir "current.p12") --ks-pass env:VAULT_SIGNING_PASSWORD
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $extended = Join-Path $dir "extended.bin"
+          & "$tools/apksigner" rotate --in $lineage --out $extended `
+            --old-signer --ks (Join-Path $dir "current.p12") --ks-pass env:VAULT_SIGNING_PASSWORD --set-rollback false `
             --new-signer --ks (Join-Path $dir "later.p12") --ks-pass env:VAULT_SIGNING_PASSWORD
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $apk = "apk/vault-mobile-android-unsigned.apk"
           apps/mobile-android/sign-apk.ps1 -Apk $apk -Out (Join-Path $dir "one-key.apk") -BuildTools $tools `
             -Store (Join-Path $dir "earlier.p12") -Certificate $digest.earlier -Previous $digest.earlier
           apps/mobile-android/sign-apk.ps1 -Apk $apk -Out (Join-Path $dir "rotated.apk") -BuildTools $tools `
-            -Store (Join-Path $dir "later.p12") -Certificate $digest.later -Previous $digest.earlier -Lineage $lineage
+            -Store (Join-Path $dir "current.p12") -Certificate $digest.current -Previous $digest.earlier -Lineage $lineage
+          apps/mobile-android/sign-apk.ps1 -Apk $apk -Out (Join-Path $dir "rotated-ec.apk") -BuildTools $tools `
+            -Store (Join-Path $dir "later.p12") -Certificate $digest.later -Previous $digest.current -Lineage $extended
           Remove-Item -Recurse -Force $dir
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

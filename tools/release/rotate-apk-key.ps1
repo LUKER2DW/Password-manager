@@ -10,9 +10,8 @@
 #   before anything is made;
 # - makes the lineage with apksigner (`rotate`), the current key losing the rollback capability:
 #   an APK signed by it alone is never taken again over the new one;
-# - checks the lineage it made (exactly current -> new, no rollback) and writes it to
-#   apps/mobile-android/signing/lineage.bin, to be committed: it holds the two certificates and
-#   the current key's signature over the new one, nothing secret;
+# - extends the existing history when -ExistingLineage names it, and checks that the history
+#   ends with the new certificate and has no rollback capability before writing the output;
 # - with -SetSecrets, puts the new key and its password into the `release` environment
 #   (ANDROID_SIGNING_STORE, ANDROID_SIGNING_PASSWORD), through gh's standard input.
 #
@@ -34,12 +33,13 @@ param(
     [string]$NewPasswordFile,
     [string]$OldCertificate = "5b8f1f7929a87c7bdd1a0b5b0e188fa16d0b06926f230f6ade0f85a5c9b1e971",
     [string]$NewCertificate = "3420cd1eff20a6f5809a6503e6b226a4f4db0d0ace9cd8e00e0615a1d62a57fd",
+    [string]$ExistingLineage,
     [string]$Alias = "vault",
     [string]$Out,
     [string]$Repository = "LUKER2DW/Password-manager",
     # Put the new key into the `release` environment once the lineage is checked.
     [switch]$SetSecrets,
-    # Replace a lineage already at -Out (a new one says the same, with a new signature).
+    # Replace a lineage already at -Out after preserving its history.
     [switch]$Force
 )
 $ErrorActionPreference = "Stop"
@@ -57,7 +57,13 @@ foreach ($digest in $OldCertificate, $NewCertificate) {
     if ($digest -cnotmatch '^[0-9a-f]{64}$') { throw "$digest isn't a certificate's SHA-256 (64 lowercase hex characters)." }
 }
 if ($OldCertificate -eq $NewCertificate) { throw "The two certificates are the same." }
-if ((Test-Path $Out) -and -not $Force) { throw "$Out exists already; -Force replaces it." }
+if (Test-Path -LiteralPath $Out) {
+    if (-not $Force) { throw "$Out exists already; -Force replaces it after extending its history." }
+    if (-not $ExistingLineage) { $ExistingLineage = $Out }
+}
+if ($ExistingLineage -and -not (Test-Path -LiteralPath $ExistingLineage -PathType Leaf)) {
+    throw "No existing lineage at $ExistingLineage."
+}
 
 if (-not $env:JAVA_HOME) { $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr" }
 $keytool = Join-Path $env:JAVA_HOME "bin\keytool.exe"
@@ -89,6 +95,14 @@ function Get-CertificateDigest([string]$store, [string]$passwordVar) {
     return (("$line" -replace '^\s*SHA256:\s*', '') -replace ':', '').Trim().ToLowerInvariant()
 }
 
+function Get-LineageDigests([string[]]$lines) {
+    $lines | ForEach-Object {
+        if ($_ -match '^Signer #\d+ in lineage certificate SHA-256 digest: ([0-9a-f]{64})$') {
+            $Matches[1]
+        }
+    }
+}
+
 $made = $null
 try {
     $env:VAULT_OLD_KEY_PASSWORD = Get-StorePassword $OldPasswordFile "current"
@@ -101,28 +115,50 @@ try {
     Write-Host "Current key: $old"
     Write-Host "New key:     $new"
 
-    $made = Join-Path ([IO.Path]::GetTempPath()) ("vault-lineage-" + [guid]::NewGuid().ToString("N"))
-    & $apksigner rotate --out $made `
-        --old-signer --ks $OldStore --ks-type PKCS12 --ks-key-alias $Alias `
-        --ks-pass env:VAULT_OLD_KEY_PASSWORD --key-pass env:VAULT_OLD_KEY_PASSWORD --set-rollback false `
-        --new-signer --ks $NewStore --ks-type PKCS12 --ks-key-alias $Alias `
-        --ks-pass env:VAULT_NEW_KEY_PASSWORD --key-pass env:VAULT_NEW_KEY_PASSWORD 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $made)) { throw "apksigner rotate failed: nothing was written." }
+    $expected = @($old, $new)
+    $history = @()
+    $lineageFile = $null
+    if ($ExistingLineage) {
+        $printed = @(& $apksigner lineage --in $ExistingLineage --print-certs 2>$null)
+        if ($LASTEXITCODE -ne 0) { throw "apksigner can't read the existing lineage." }
+        $previous = @(Get-LineageDigests $printed)
+        if ($previous.Count -ge 2 -and $previous[-2] -eq $old -and $previous[-1] -eq $new) {
+            $expected = $previous
+            $lineageFile = $ExistingLineage
+        } elseif ($previous.Count -gt 0 -and $previous[-1] -eq $old -and $previous -notcontains $new) {
+            $expected = $previous + $new
+            $history = @("--in", $ExistingLineage)
+        } else {
+            throw "The existing lineage must end at the current certificate and precede the new one."
+        }
+    }
 
-    # The lineage as Android will read it: exactly current -> new, and no way back.
-    $printed = @(& $apksigner lineage --in $made --print-certs 2>$null | ForEach-Object { "$_" })
-    if ($LASTEXITCODE -ne 0) { throw "apksigner can't read the lineage it made." }
-    $chain = @($printed | ForEach-Object {
-            if ($_ -match '^Signer #\d+ in lineage certificate SHA-256 digest: ([0-9a-f]{64})$') { $Matches[1] }
-        })
-    if (($chain -join ",") -ne "$old,$new") { throw "The lineage made isn't $old -> ${new}: nothing was written." }
+    if (-not $lineageFile) {
+        $made = Join-Path ([IO.Path]::GetTempPath()) ("vault-lineage-" + [guid]::NewGuid().ToString("N"))
+        & $apksigner rotate @history --out $made `
+            --old-signer --ks $OldStore --ks-type PKCS12 --ks-key-alias $Alias `
+            --ks-pass env:VAULT_OLD_KEY_PASSWORD --key-pass env:VAULT_OLD_KEY_PASSWORD --set-rollback false `
+            --new-signer --ks $NewStore --ks-type PKCS12 --ks-key-alias $Alias `
+            --ks-pass env:VAULT_NEW_KEY_PASSWORD --key-pass env:VAULT_NEW_KEY_PASSWORD 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $made)) { throw "apksigner rotate failed: nothing was written." }
+        $lineageFile = $made
+    }
+
+    # Keep every previous certificate in order and disable rollback.
+    $printed = @(& $apksigner lineage --in $lineageFile --print-certs 2>$null | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw "apksigner can't read the lineage that would be published." }
+    $chain = @(Get-LineageDigests $printed)
+    if (($chain -join ",") -ne ($expected -join ",")) { throw "The lineage differs from the expected history: nothing was written." }
     if (@($printed | Where-Object { $_ -match '^Has rollback capability\s*: true$' }).Count -gt 0) {
         throw "The lineage made still allows a rollback: nothing was written."
     }
 
-    New-Item -ItemType Directory -Force (Split-Path $Out) | Out-Null
-    Copy-Item -Force $made $Out
-    Write-Host "Wrote $Out (current -> new, rollback off). Commit it with RELEASE_CERTIFICATE = $new in release.yml."
+    $output = Resolve-Path -LiteralPath $Out -ErrorAction SilentlyContinue
+    if (-not $output -or $output.Path -ne (Resolve-Path -LiteralPath $lineageFile).Path) {
+        New-Item -ItemType Directory -Force (Split-Path $Out) | Out-Null
+        Copy-Item -LiteralPath $lineageFile -Destination $Out -Force
+    }
+    Write-Host "Verified $Out (current -> new, rollback off). Commit it with RELEASE_CERTIFICATE = $new in release.yml."
 
     if ($SetSecrets) {
         if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "gh isn't installed or on PATH." }

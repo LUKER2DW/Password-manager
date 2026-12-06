@@ -6,6 +6,36 @@ never use the apps with real passwords yet.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-06
+
+### Added
+- Android can show system notifications for sync changes and problems, app updates and
+  new breach results. Turn them on in **Settings → Appearance → Notifications**.
+- The browser extension shows the connected vault's name, a mark, the browser name and
+  the short connection code from the desktop app.
+- Identity suggestions in browser forms show distinct values for the focused field.
+  Selecting a value fills just that field.
+
+### Fixed
+- Android autofill recognizes app links imported from Google by their package and signing
+  certificate. The keyboard offers matching accounts and opens the account picker directly
+  when needed.
+- The browser extension distinguishes sign-up fields from sign-in fields, fills a password
+  that appears after the username in the same form, and limits the locked vault's list to
+  the current site when whole-vault listing is off.
+- Card suggestions show the network and last four digits. Payment fills recognize more
+  expiry formats and stay within the selected form.
+- Password health restores completed local results on desktop. The password strength
+  display restores the last valid measurement for a protected item on desktop and Android.
+  On desktop, the reuse warning opens a list of the other logins using that password.
+
+### Security
+- Android blocks screen capture while showing secrets, even when ordinary captures are
+  enabled. The browser warns about HTTP and allows an explicit fill from the verified
+  toolbar only for the exact saved origin on a private address or localhost.
+- Both lockfiles resolve RSA 0.10, which fixes the Marvin timing advisory. New APK signing
+  keys default to ECDSA P-256. This release uses the same signing keys as 0.7.2.
+
 ## [0.7.2] - 2026-12-06
 
 This release is signed with the new manifest and Android keys. If you are on 0.6.1 or

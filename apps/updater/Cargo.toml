@@ -1,6 +1,6 @@
 [package]
 name = "vault-updater"
-version = "0.7.2"
+version = "0.7.3"
 description = "The update service of an installed Vault (Windows): looks for signed releases and runs their installer"
 edition.workspace = true
 rust-version.workspace = true
