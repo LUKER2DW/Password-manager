@@ -1,17 +1,13 @@
-//! An Android app saved among a login's addresses: `androidapp://<certificate>@<package>`, the
-//! app's package and the SHA-256 of the certificate it is signed with (64 hex digits), as the
-//! phone's autofill saves it. An older form, `androidapp://<package>` with no certificate, is
-//! still read: the phone never fills it until a login saved from that app confirms the signer
-//! (the phone's `vault_mobile::autofill`).
-//! Password exports may also carry `android://<base64url certificate>@<package>`;
-//! both signed forms identify the same app and signing certificate.
+//! Signed Android credential facets. New logins use `android://<base64url SHA-256>@<package>/`.
+//! The older signed `androidapp://<hex SHA-256>@<package>` form identifies the same app.
+//! Package-only addresses require an explicit binding to a signer before autofill.
 //!
 //! An app address is never a website or an arbitrary OS link. The phone can open a verified
 //! installed app explicitly. Signed addresses also key its icon in the vault's sealed icon table.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
-/// The scheme of an app's address as Vault writes it.
+/// Vault's older app address scheme, also used for package-only editor entries.
 pub const SCHEME: &str = "androidapp://";
 const EXPORTED_SCHEME: &str = "android://";
 
@@ -47,6 +43,12 @@ pub fn parse(url: &str) -> Option<AppAddress<'_>> {
 pub fn signed_identity(url: &str) -> Option<(&str, [u8; 32])> {
     let (package, signer) = identity(url)?;
     Some((package, signer?))
+}
+
+/// A signed Android credential facet as used by password-manager CSV exports.
+pub fn credential_facet(package: &str, signer: &[u8; 32]) -> Option<String> {
+    valid_package(package)
+        .then(|| format!("android://{}@{package}/", URL_SAFE_NO_PAD.encode(signer)))
 }
 
 /// A canonical icon key shared by both spellings of a signed Android app address.
