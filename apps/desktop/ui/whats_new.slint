@@ -37,6 +37,14 @@ export global WhatsNew {
     }
     out property <[DesktopNotes]> releases: [
         {
+            version: "0.7.2",
+            summary: @tr("The browser handles sign-ins and passkeys more reliably, and protected card details ask for their check when you show or copy them."),
+            points: "• " + @tr("Passkeys use Vault's card inside the page. Typed checks use the toolbar popup.")
+                + "\n• " + @tr("Choose whether to show Windows alerts in Settings → Appearance → Notifications.")
+                + "\n• " + @tr("Password health restores the last breach check results when you reopen the vault.")
+                + "\n• " + @tr("This update is signed with the new keys. Update through 0.7.1 first if you are on 0.6.1 or earlier."),
+        },
+        {
             version: "0.7.1",
             summary: @tr("Windows Hello comes first when a locked item is checked, and a login you already have is asked about before it is saved again."),
             points: "• " + @tr("Password health's Check, an export or the kit behind the item lock ask Windows Hello first, at the first click; the master password or PIN only where Hello can't answer.")

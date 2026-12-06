@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ModelRc, SharedString, VecModel};
 use vault_browser::{
     origin::{Origin, item_matches},
     protocol::Secret,
@@ -320,16 +320,12 @@ impl Controller {
     }
 
     fn notify_pending_saves_windows(&self) {
-        if self.state.borrow().runner == Runner::Inline || self.app().get_pending_saves_open() {
-            return;
-        }
-        use raw_window_handle::HasWindowHandle;
         let app = self.app();
-        if let Ok(handle) = app.window().window_handle().window_handle() {
-            vault_platform::os_notice::show_news(
-                handle.as_raw(),
+        if !app.get_pending_saves_open() {
+            self.tell_windows(
                 &app.invoke_pending_notice_title(),
                 &app.invoke_pending_notice_text(app.get_pending_save_count()),
+                false,
             );
         }
     }

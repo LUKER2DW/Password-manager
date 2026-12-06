@@ -845,8 +845,19 @@ fn filling_while_locked_lives_in_memory_and_ends_with_sleep_and_restarts() {
     assert_eq!(app.get_locked_fills().row_data(0).unwrap().title, "Shop");
     app.invoke_locked_fills_mine();
     assert_eq!(app.get_locked_fills_state(), 0);
+    app.invoke_open_settings();
+    app.set_windows_notifications(false);
+    app.invoke_settings_changed();
+    assert!(
+        !vault_platform::DeviceState::load()
+            .unwrap()
+            .settings
+            .windows_notifications
+    );
+    let notices = controller.hello_asked().len();
     app.invoke_lock();
     assert_eq!(fill("https://shop.example/", &shop)["password"], "shop-pw");
+    assert_eq!(controller.hello_asked().len(), notices);
 
     // The app starts again: nothing until the vault is opened, and Windows Hello waits for
     // the master password first.

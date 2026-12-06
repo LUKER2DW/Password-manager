@@ -5125,6 +5125,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> website-icons;
     in-out property <bool> leak-watch;
     in-out property <bool> close-to-tray;
+    in-out property <bool> windows-notifications;
     in-out property <bool> start-at-sign-in;
     in-out property <bool> start-in-tray;
     in-out property <bool> backdrop-on;
@@ -6748,6 +6749,16 @@ export component SettingsPage inherits Rectangle {
                                     }
                                 }
                             }
+                        }
+                    }
+                    SettingsCard {
+                        icon: "bell";
+                        title: @tr("Notifications");
+                        summary: @tr("Windows shows alerts for browser use, saved login requests, leaked passwords and updates.");
+                        Check {
+                            text: @tr("Show Windows notifications");
+                            checked <=> root.windows-notifications;
+                            toggled => { root.settings-changed(); }
                         }
                     }
                 }

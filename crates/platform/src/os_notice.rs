@@ -48,7 +48,10 @@ pub fn wide<const N: usize>(text: &str) -> [u16; N] {
 
 #[cfg(windows)]
 mod imp {
-    use std::time::Duration;
+    use std::{
+        sync::atomic::{AtomicU32, Ordering},
+        time::Duration,
+    };
 
     use windows_sys::Win32::UI::{
         Shell::{
@@ -60,12 +63,13 @@ mod imp {
 
     use super::wide;
 
-    /// The id of this icon of the window's (the tray icon has its own window).
-    const ICON_ID: u32 = 0x5641;
+    /// Each pending alert has its own icon so one alert does not replace another.
+    static NEXT_ICON_ID: AtomicU32 = AtomicU32::new(0x5641);
     /// How long the icon stays beside the clock (Windows keeps the notification itself).
     const SHOWN_FOR: Duration = Duration::from_secs(12);
 
     pub(super) fn show(hwnd: isize, title: &str, text: &str, warning: bool) -> bool {
+        let id = NEXT_ICON_ID.fetch_add(1, Ordering::Relaxed);
         let stock = if warning {
             IDI_WARNING
         } else {
@@ -80,7 +84,7 @@ mod imp {
         let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         data.cbSize = u32::try_from(std::mem::size_of::<NOTIFYICONDATAW>()).unwrap_or(0);
         data.hWnd = hwnd as _;
-        data.uID = ICON_ID;
+        data.uID = id;
         data.uFlags = NIF_ICON | NIF_INFO | NIF_TIP;
         data.hIcon = icon;
         data.szTip = wide(title);
@@ -99,7 +103,7 @@ mod imp {
                 let mut gone: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
                 gone.cbSize = u32::try_from(std::mem::size_of::<NOTIFYICONDATAW>()).unwrap_or(0);
                 gone.hWnd = handle as _;
-                gone.uID = ICON_ID;
+                gone.uID = id;
                 // SAFETY: `gone` is alive for the call.
                 #[allow(unsafe_code)]
                 unsafe {

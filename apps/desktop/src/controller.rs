@@ -7034,6 +7034,7 @@ impl Controller {
         app.set_update_checks(settings.update_checks);
         app.set_update_install(settings.update_install);
         app.set_close_to_tray(settings.close_to_tray);
+        app.set_windows_notifications(settings.windows_notifications);
         app.set_start_in_tray(settings.start_in_tray);
         app.set_start_at_sign_in(self.starts_at_sign_in());
         app.set_browser_locked_fill(settings.browser_locked_fill);
@@ -8189,6 +8190,7 @@ impl Controller {
                 && self.state.borrow().addons.browser_extension,
             ssh_agent: app.get_ssh_agent(),
             close_to_tray: app.get_close_to_tray(),
+            windows_notifications: app.get_windows_notifications(),
             start_in_tray: app.get_start_in_tray(),
             browser_locked_fill: app.get_browser_locked_fill(),
             generator: self.state.borrow().settings.generator.clone(),

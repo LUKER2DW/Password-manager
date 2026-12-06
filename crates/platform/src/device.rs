@@ -228,6 +228,8 @@ pub struct Settings {
     pub ssh_agent: bool,
     /// Closing the window keeps the app running in the notification area. On by default.
     pub close_to_tray: bool,
+    /// Post Vault's alerts to the Windows notification center. On by default.
+    pub windows_notifications: bool,
     /// Started by Windows at sign-in, the app waits in the notification area instead of
     /// opening its window. On by default. (Whether Windows starts it is kept by Windows: see
     /// `autostart.rs`.)
@@ -362,6 +364,7 @@ impl Default for Settings {
             browser_extension: false,
             ssh_agent: false,
             close_to_tray: true,
+            windows_notifications: true,
             start_in_tray: true,
             browser_locked_fill: true,
             generator: GeneratorPrefs::default(),

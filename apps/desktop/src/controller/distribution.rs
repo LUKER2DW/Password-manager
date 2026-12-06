@@ -176,17 +176,11 @@ impl Controller {
 
     /// Windows' own notification of the update (the version only).
     fn tell_windows_updated(&self, version: &str) {
-        if self.state.borrow().runner == Runner::Inline {
-            return;
-        }
-        use raw_window_handle::HasWindowHandle;
         let app = self.app();
         let notes = app.global::<WhatsNew>();
         let title = notes.invoke_updated_title(version.into());
         let text = notes.invoke_updated_text();
-        if let Ok(handle) = app.window().window_handle().window_handle() {
-            vault_platform::os_notice::show_news(handle.as_raw(), &title, &text);
-        }
+        self.tell_windows(&title, &text, false);
     }
 
     /// The card was opened (from the alert, or Settings → About).
@@ -419,14 +413,11 @@ impl Controller {
                 };
                 match result {
                     Ok(_) => {
-                        use raw_window_handle::HasWindowHandle;
                         let app = controller.app();
                         let notes = app.global::<WhatsNew>();
                         let title = notes.invoke_installing_title(version.as_str().into());
                         let text = notes.invoke_installing_text();
-                        if let Ok(handle) = app.window().window_handle().window_handle() {
-                            vault_platform::os_notice::show_news(handle.as_raw(), &title, &text);
-                        }
+                        controller.tell_windows(&title, &text, false);
                         let _ = slint::quit_event_loop();
                     }
                     Err(detail) => controller.notify_long(notice::SERVICE_REFUSED, &detail),

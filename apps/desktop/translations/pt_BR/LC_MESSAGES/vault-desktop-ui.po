@@ -3460,6 +3460,38 @@ msgctxt "SettingsPage"
 msgid "Keep running in the notification area when the window is closed"
 msgstr "Continuar em execução na área de notificação quando a janela for fechada"
 
+msgctxt "WhatsNew"
+msgid "The browser handles sign-ins and passkeys more reliably, and protected card details ask for their check when you show or copy them."
+msgstr "O navegador lida melhor com logins e passkeys, e os dados protegidos do cartão pedem confirmação ao mostrar ou copiar."
+
+msgctxt "WhatsNew"
+msgid "Passkeys use Vault's card inside the page. Typed checks use the toolbar popup."
+msgstr "As passkeys usam o cartão do Vault dentro da página. As confirmações digitadas abrem no popup da barra de ferramentas."
+
+msgctxt "WhatsNew"
+msgid "Choose whether to show Windows alerts in Settings → Appearance → Notifications."
+msgstr "Escolha se quer mostrar avisos do Windows em Configurações → Aparência → Notificações."
+
+msgctxt "WhatsNew"
+msgid "Password health restores the last breach check results when you reopen the vault."
+msgstr "A Saúde das senhas recupera os resultados da última verificação de vazamentos ao reabrir o cofre."
+
+msgctxt "WhatsNew"
+msgid "This update is signed with the new keys. Update through 0.7.1 first if you are on 0.6.1 or earlier."
+msgstr "Esta atualização é assinada com as novas chaves. Se você usa a 0.6.1 ou anterior, passe primeiro pela 0.7.1."
+
+msgctxt "SettingsPage"
+msgid "Notifications"
+msgstr "Notificações"
+
+msgctxt "SettingsPage"
+msgid "Windows shows alerts for browser use, saved login requests, leaked passwords and updates."
+msgstr "O Windows mostra avisos de uso do navegador, pedidos para salvar logins, senhas vazadas e atualizações."
+
+msgctxt "SettingsPage"
+msgid "Show Windows notifications"
+msgstr "Mostrar notificações do Windows"
+
 msgctxt "SettingsPage"
 msgid "Closing the window then hides it: nothing is drawn and the app uses very little, the browser extension keeps working, and the vault still locks itself after the idle time set in Security. Open it again from the icon next to the clock; its menu also locks the vault or quits."
 msgstr "Ao fechar a janela, ela fica oculta: nada é desenhado e o aplicativo usa muito pouco, a extensão do navegador continua funcionando, e o cofre ainda se tranca sozinho após o tempo de inatividade definido em Segurança. Abra-o de novo pelo ícone ao lado do relógio; o menu desse ícone também tranca o cofre ou encerra o aplicativo."

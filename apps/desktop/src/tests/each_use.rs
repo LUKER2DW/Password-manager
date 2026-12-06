@@ -268,6 +268,16 @@ fn a_guarded_card_asks_on_the_first_reveal_and_hides_without_asking_again() {
     let number = app.get_detail_card_number_index();
     let cvv = app.get_detail_card_code_index();
     assert!(number >= 0 && cvv >= 0 && number != cvv);
+    for index in [number, cvv] {
+        app.invoke_copy_field(index);
+        assert!(
+            app.get_secret_prompt(),
+            "copy asks before touching the clipboard"
+        );
+        app.invoke_secret_prompt_answer(false);
+        assert!(app.get_detail_locked());
+        assert!(app.get_revealed_field_value().is_empty());
+    }
     app.invoke_reveal_field(number);
     assert!(app.get_secret_prompt());
     assert!(app.get_revealed_field_value().is_empty());

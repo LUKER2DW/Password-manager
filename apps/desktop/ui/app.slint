@@ -1604,6 +1604,7 @@ export component AppWindow inherits Window {
     in-out property <bool> website-icons;
     in-out property <bool> leak-watch;
     in-out property <bool> close-to-tray: true;
+    in-out property <bool> windows-notifications: true;
     in-out property <bool> lock-with-windows: true;
     // Settings → Security: lock when hidden in the notification area, hide what is shown
     // when another window takes the focus, the master password at each start before Windows
@@ -2386,6 +2387,7 @@ export component AppWindow inherits Window {
                 website-icons <=> root.website-icons;
                 leak-watch <=> root.leak-watch;
                 close-to-tray <=> root.close-to-tray;
+                windows-notifications <=> root.windows-notifications;
                 start-at-sign-in <=> root.start-at-sign-in;
                 start-in-tray <=> root.start-in-tray;
                 backdrop-on <=> root.backdrop-on;

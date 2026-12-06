@@ -218,16 +218,28 @@ impl Controller {
     /// Windows' own notification of passwords the leak watch just found in a breach (counts
     /// only: it stays in the notification centre after the vault locks).
     pub(super) fn tell_windows_of_leaks(&self, found: usize) {
-        if self.state.borrow().runner == super::Runner::Inline {
-            return;
-        }
-        use raw_window_handle::HasWindowHandle;
         let app = self.app();
         let n = i32::try_from(found).unwrap_or(i32::MAX);
         let title = app.invoke_leak_notice_title();
         let text = app.invoke_leak_notice_text(n);
+        self.tell_windows(&title, &text, true);
+    }
+
+    /// Delivery to Windows is independent of the in-app alerts and security log.
+    pub(super) fn tell_windows(&self, title: &str, text: &str, warning: bool) {
+        use raw_window_handle::HasWindowHandle;
+        let state = self.state.borrow();
+        if !state.settings.windows_notifications || state.runner == super::Runner::Inline {
+            return;
+        }
+        drop(state);
+        let app = self.app();
         if let Ok(handle) = app.window().window_handle().window_handle() {
-            vault_platform::os_notice::show(handle.as_raw(), &title, &text);
+            if warning {
+                vault_platform::os_notice::show(handle.as_raw(), title, text);
+            } else {
+                vault_platform::os_notice::show_news(handle.as_raw(), title, text);
+            }
         }
     }
 

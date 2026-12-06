@@ -136,6 +136,9 @@ fn label(value: &str) -> String {
 impl Controller {
     pub(super) fn tell_browser_use(&self, asked: &[u8]) {
         let state = self.state.borrow();
+        if !state.settings.windows_notifications {
+            return;
+        }
         let mut saved_url = None;
         let Some(ask) = hello_ask(asked, |id| {
             if state.session.is_some() {
