@@ -978,6 +978,7 @@ export component AppWindow inherits Window {
     // Logins with nothing to fix.
     in property <int> health-fine;
     in property <bool> health-ready;
+    in property <bool> health-partial;
     in property <string> leaks-date;
     in property <int> leaks-cached;
     in property <bool> leaks-checked;
@@ -1050,6 +1051,8 @@ export component AppWindow inherits Window {
     property <int> menu-folder;
     in-out property <string> search-text;
     callback search(string);
+    in property <bool> reuse-filter-active;
+    callback find-reused-password();
     callback select-category(int);
     callback select(int);
     callback new-item();
@@ -1942,6 +1945,8 @@ export component AppWindow inherits Window {
             folder-color: root.folder-color;
             folder-image: root.folder-image;
             folder-has-image: root.folder-has-image;
+            reuse-filter-active: root.reuse-filter-active;
+            clear-reuse-filter => { root.select-category(0); }
             edit-folder => { root.edit-folder(root.category - 100); }
             delete-folder => { root.ask-delete-folder(root.category - 100); }
             item-menu(index, x, y) => {
@@ -2101,6 +2106,7 @@ export component AppWindow inherits Window {
                 copy-username => { root.copy-username(); }
                 copy-notes => { root.copy-notes(); }
                 copy-password => { root.copy-password(); }
+                find-reused-password => { root.find-reused-password(); }
                 auto-type => { root.auto-type(); }
                 copy-totp => { root.copy-totp(); }
                 copy-field(i) => { root.copy-field(i); }
@@ -2539,6 +2545,7 @@ export component AppWindow inherits Window {
                 fine: root.health-fine;
                 leaks-checked: root.leaks-checked;
                 local-ready: root.health-ready;
+                local-partial: root.health-partial;
                 leaks-date: root.leaks-date;
                 leaks-cached: root.leaks-cached;
                 checking: root.leaks-checking;

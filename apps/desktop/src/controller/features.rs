@@ -347,14 +347,20 @@ impl Controller {
         let is_login = item.kind == ItemKind::Login && !item.password.is_empty();
         if is_login {
             let strength = view::item_password_strength(item);
-            app.set_detail_strength_bits(strength.bits as i32);
+            let bits = strength.bits as i32;
+            app.set_detail_strength_bits(bits);
+            if let Some(session) = self.state.borrow().session.as_ref()
+                && (session.vault.guards(item) || vault_core::bank::is_bank_item(item))
+            {
+                let _ = super::health_cache::remember_strength(&session.vault, id, bits);
+            }
             app.set_detail_weakness(if strength.is_weak() {
                 view::weakness_code(&strength)
             } else {
                 0
             });
             app.set_detail_reused_by(
-                i32::try_from(self.reuse_count(id, &item.password)).unwrap_or(0),
+                i32::try_from(self.reuse_matches(id, &item.password).len()).unwrap_or(i32::MAX),
             );
             let (unit, amount) = view::ago(item.password_set_at(), view::now_unix());
             app.set_detail_age_unit(unit);
@@ -384,25 +390,47 @@ impl Controller {
         }
     }
 
-    /// How many other items share this password (compared by SHA-256, never stored).
-    fn reuse_count(&self, id: ItemId, password: &str) -> usize {
-        use sha2::{Digest, Sha256};
-        let target: [u8; 32] = Sha256::digest(password.as_bytes()).into();
+    /// Other active logins whose available passwords match, kept as item IDs only.
+    fn reuse_matches(&self, id: ItemId, password: &str) -> Vec<ItemId> {
         let state = self.state.borrow();
         let Some(session) = state.session.as_ref() else {
-            return 0;
+            return Vec::new();
         };
         session
             .vault
             .item_ids()
             .filter(|other| *other != id)
-            .filter_map(|other| session.vault.get_item(&other).ok())
-            .filter(|other| {
-                other.kind == ItemKind::Login
-                    && !other.password.is_empty()
-                    && <[u8; 32]>::from(Sha256::digest(other.password.as_bytes())) == target
+            .filter(|id| {
+                session.vault.get_item(id).is_ok_and(|item| {
+                    item.kind == ItemKind::Login
+                        && item.is_active()
+                        && (state.secrets_open || !session.vault.guards(&item))
+                        && item.password == password
+                })
             })
-            .count()
+            .collect()
+    }
+
+    pub(super) fn find_reused_password(&self) {
+        let Some((id, item)) = self.selected_item() else {
+            return;
+        };
+        if item.kind != ItemKind::Login || item.password.is_empty() {
+            return;
+        }
+        let matches = self.reuse_matches(id, &item.password);
+        let mut state = self.state.borrow_mut();
+        let Some(session) = state.session.as_ref() else {
+            return;
+        };
+        state.reuse_filter = matches
+            .into_iter()
+            .filter_map(|id| Some((id, session.vault.item_stamp(&id)?)))
+            .collect();
+        drop(state);
+        let app = self.app();
+        app.set_search_text(SharedString::new());
+        self.select_category(view::CATEGORY_REUSED_PASSWORD);
     }
 
     fn fill_history(&self, item: &ItemData) {
@@ -564,6 +592,9 @@ impl Controller {
     // -----------------------------------------------------------------------------------------
 
     pub(super) fn open_health(&self) {
+        if self.state.borrow().detail_guard_only {
+            self.begin_detail_visit();
+        }
         let app = self.app();
         app.set_panel(Panel::Health);
         self.set_error(error::NONE, "");
@@ -656,8 +687,12 @@ impl Controller {
     /// Reuse the session’s report until the vault revision, item-lock state or day changes.
     /// Strength estimates run off the UI thread while the previous results are visible.
     pub(super) fn refresh_health(&self) {
-        let (input, runner, generation) = {
+        let (input, saved, persist, runner, generation) = {
             let mut state = self.state.borrow_mut();
+            if state.detail_guard_only {
+                state.health_stale = true;
+                return;
+            }
             let Some(session) = state.session.as_ref() else {
                 return;
             };
@@ -673,9 +708,19 @@ impl Controller {
                 return;
             }
             let input = health::collect(&session.vault, now, view::now_month_year());
+            let scope = input.as_ref().ok().and_then(|input| {
+                super::health_cache::scope(&session.vault, input.password_items())
+            });
+            let saved = scope.and_then(|scope| super::health_cache::load(&session.vault, scope));
+            let persist = scope.filter(|_| {
+                saved.is_none()
+                    && input
+                        .as_ref()
+                        .is_ok_and(|input| !input.has_locked_passwords())
+            });
             state.health_key = input.is_ok().then_some(key);
             state.health_generation += 1;
-            (input, state.runner, state.health_generation)
+            (input, saved, persist, state.runner, state.health_generation)
         };
         self.show_cached_leaks();
         self.show_health();
@@ -687,29 +732,46 @@ impl Controller {
                 return;
             }
         };
-        match runner {
-            Runner::Inline => self.health_ready(generation, input.analyze()),
-            Runner::Thread => {
-                std::thread::spawn(move || {
-                    let report = input.analyze();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(controller) = super::CURRENT.with(|c| c.borrow().upgrade()) {
-                            controller.health_ready(generation, report);
-                        }
-                    });
-                });
-            }
-        }
+        let partial = input.has_locked_passwords() && saved.is_none();
+        super::syncing::off_thread(
+            runner,
+            move || match saved {
+                Some(logins) => input.with_saved_password_health(logins),
+                None => input.analyze(),
+            },
+            move |c, report| c.health_ready(generation, report, partial, persist),
+        );
     }
 
     /// An audit finished. Dropped when the vault was locked or changed again meanwhile.
-    fn health_ready(&self, generation: u64, report: health::HealthReport) {
+    fn health_ready(
+        &self,
+        generation: u64,
+        report: health::HealthReport,
+        partial: bool,
+        persist: Option<[u8; 32]>,
+    ) {
         {
             let mut state = self.state.borrow_mut();
-            if state.session.is_none() || state.health_generation != generation {
+            if state.health_generation != generation {
                 return;
             }
+            let Some(session) = state.session.as_ref() else {
+                state.health_key = None;
+                return;
+            };
+            if !state
+                .health_key
+                .is_some_and(|(revision, _, _)| revision == session.vault.revision())
+            {
+                state.health_key = None;
+                return;
+            }
+            if let Some(scope) = persist {
+                let _ = super::health_cache::save(&session.vault, scope, report.logins.clone());
+            }
             state.health = Some(report);
+            state.health_partial = partial;
         }
         self.show_health();
     }
@@ -728,6 +790,7 @@ impl Controller {
             let state = self.state.borrow();
             let empty = health::HealthReport::default();
             app.set_health_ready(state.health.is_some());
+            app.set_health_partial(state.health.is_some() && state.health_partial);
             let report = state.health.as_ref().unwrap_or(&empty);
             for (&id, &count) in &state.leaks {
                 if count > 0 {

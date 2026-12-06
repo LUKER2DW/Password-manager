@@ -495,6 +495,8 @@ export component ItemList inherits Rectangle {
     in property <bool> folder-has-image;
     callback edit-folder();
     callback delete-folder();
+    in property <bool> reuse-filter-active;
+    callback clear-reuse-filter();
     in-out property <string> search-text;
     // Counted up when the search is to take the focus (the toolbar, Ctrl+F).
     in property <int> focus-search;
@@ -532,6 +534,23 @@ export component ItemList inherits Rectangle {
             }
         }
         // Folder header: its look and name, with its settings and delete.
+        if root.reuse-filter-active: HorizontalLayout {
+            padding-left: 22px;
+            padding-right: 20px;
+            spacing: 8px;
+            Text {
+                text: @tr("Same password");
+                color: Theme.ink;
+                font-size: Theme.body;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            QuietButton {
+                text: @tr("Clear filter");
+                clicked => { root.clear-reuse-filter(); }
+            }
+        }
         if root.folder-name != "": HorizontalLayout {
             vertical-stretch: 0;
             padding-left: 22px;
@@ -581,6 +600,7 @@ export component ItemList inherits Rectangle {
                 text: root.total == 0
                     ? @tr("Nothing here yet. Add your first login with New item, or bring everything over from another password manager in Import & export.")
                     : root.search-text != "" ? @tr("Nothing matches “{}”.", root.search-text)
+                    : root.reuse-filter-active ? @tr("No other matching logins.")
                     : root.folder-name != "" ? @tr("This folder is empty. Choose it in an item's Folder box to file the item here.")
                     : @tr("Nothing here yet.");
                 font-size: Theme.body;

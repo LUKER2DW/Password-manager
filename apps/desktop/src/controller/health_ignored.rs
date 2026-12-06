@@ -1,6 +1,5 @@
 //! Password health's warnings the person chose to ignore: which item and which warning, kept
-//! for each vault on this computer in a file sealed with the vault's key (that an item's
-//! password is weak or reused is for the open vault only, as the leak watch keeps its leaks).
+//! for each vault on this computer in a file sealed with the vault's key.
 //! An ignored warning stays so until Don't ignore, or until its item is gone.
 
 use std::{collections::BTreeSet, path::PathBuf};

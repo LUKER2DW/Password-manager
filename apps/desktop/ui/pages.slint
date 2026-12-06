@@ -182,8 +182,10 @@ component FieldRow inherits VerticalLayout {
     in property <string> heading;
     // A warning under the value, close to it (what is wrong with a password).
     in property <string> note;
+    in property <string> reuse-note;
     callback activated();
     callback copy-clicked();
+    callback reuse-clicked();
     spacing: 0px;
     // A hairline between rows (the card hides the one above its first row).
     HorizontalLayout {
@@ -205,11 +207,11 @@ component FieldRow inherits VerticalLayout {
     }
     HorizontalLayout {
         padding-top: 9px;
-        padding-bottom: root.note != "" ? 0px : 9px;
+        padding-bottom: root.note != "" || root.reuse-note != "" ? 0px : 9px;
         padding-left: 12px;
         padding-right: 8px;
         spacing: 12px;
-        min-height: root.note != "" ? 45px : 54px;
+        min-height: root.note != "" || root.reuse-note != "" ? 45px : 54px;
         HorizontalLayout {
             width: root.label-width;
             spacing: 10px;
@@ -302,13 +304,43 @@ component FieldRow inherits VerticalLayout {
     if root.note != "": HorizontalLayout {
         padding-left: root.label-width + 24px;
         padding-right: 12px;
-        padding-bottom: 12px;
+        padding-bottom: root.reuse-note == "" ? 12px : 3px;
         Text {
             horizontal-stretch: 1;
             text: root.note;
             font-size: Theme.small;
             color: Theme.seal;
             wrap: word-wrap;
+        }
+    }
+    if root.reuse-note != "": HorizontalLayout {
+        padding-left: root.label-width + 24px;
+        padding-right: 12px;
+        padding-bottom: 12px;
+        FocusScope {
+            horizontal-stretch: 1;
+            height: reuse-label.preferred-height;
+            accessible-role: button;
+            accessible-label: root.reuse-note;
+            accessible-action-default => { root.reuse-clicked(); }
+            key-pressed(event) => {
+                if (event.text == Key.Return || event.text == " ") {
+                    root.reuse-clicked();
+                    return accept;
+                }
+                reject
+            }
+            reuse-label := Text {
+                width: parent.width;
+                text: root.reuse-note;
+                font-size: Theme.small;
+                color: reuse-touch.has-hover || parent.has-focus ? Theme.ink : Theme.seal;
+                wrap: word-wrap;
+            }
+            reuse-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.reuse-clicked(); }
+            }
         }
     }
 }
@@ -917,6 +949,7 @@ export component DetailPage inherits Rectangle {
     callback conceal();
     callback copy-username();
     callback copy-password();
+    callback find-reused-password();
     callback auto-type();
     callback copy-totp();
     // The one-time code is hidden until its eye shows it (shown until the eye or the lock).
@@ -1199,13 +1232,12 @@ export component DetailPage inherits Rectangle {
                 secret: true;
                 in-clear: root.revealed-password != "" && root.kind != 4;
                 // What is wrong with the password, right under it: only when something is.
-                note: root.kind != 0 ? ""
-                    : root.weakness != 0 && root.reused-by > 0
-                        ? Messages.weakness(root.weakness) + "\n" + @tr("Also used by {n} other item: a leak at one site opens both." | "Also used by {n} other items: a leak at one site opens them all." % root.reused-by)
-                    : root.weakness != 0 ? Messages.weakness(root.weakness)
-                    : root.reused-by > 0 ? @tr("Also used by {n} other item: a leak at one site opens both." | "Also used by {n} other items: a leak at one site opens them all." % root.reused-by)
+                note: root.kind == 0 && root.weakness != 0 ? Messages.weakness(root.weakness) : "";
+                reuse-note: root.kind == 0 && root.reused-by > 0
+                    ? @tr("Also used by {n} other item: a leak at one site opens both." | "Also used by {n} other items: a leak at one site opens them all." % root.reused-by)
                     : "";
-                if root.kind == 0: StrengthBars { bits: root.strength-bits; }
+                reuse-clicked => { root.find-reused-password(); }
+                if root.kind == 0 && root.strength-bits >= 0: StrengthBars { bits: root.strength-bits; }
                 // Shown: the seconds until it is hidden again, quietly.
                 if root.revealed-password != "": Text {
                     text: @tr("{} s", root.reveal-left);
@@ -7902,6 +7934,7 @@ export component HealthPage inherits Rectangle {
     in property <int> fine;
     in property <int> score;
     in property <bool> local-ready;
+    in property <bool> local-partial;
     in property <string> leaks-date;
     in property <int> leaks-cached;
     in property <bool> leaks-checked;
@@ -8031,6 +8064,7 @@ export component HealthPage inherits Rectangle {
                         spacing: 8px;
                         Text {
                             text: !root.local-ready ? @tr("Checking password strength and reuse…")
+                                : root.local-partial ? @tr("Unlock protected items to include them in password health.")
                                 : root.logins == 0 ? @tr("No logins to check yet.")
                                 : root.fine >= root.logins ? @tr("All {n} login looks fine." | "All {n} logins look fine." % root.logins)
                                 : @tr("{} of {} logins need nothing from you.", root.fine, root.logins);
@@ -8039,7 +8073,7 @@ export component HealthPage inherits Rectangle {
                             color: Theme.ink;
                             wrap: word-wrap;
                         }
-                        if root.local-ready: Text {
+                        if root.local-ready && !root.local-partial: Text {
                             text: root.logins == 0 ? @tr("Add some logins and their passwords are checked here, on this computer.")
                                 : root.urgent > 0 ? @tr("Change the leaked and reused passwords first: that is how accounts are usually taken over.")
                                 : root.fine < root.logins ? @tr("Nothing urgent: the rest can wait until you next sign in to those sites.")
@@ -8049,7 +8083,7 @@ export component HealthPage inherits Rectangle {
                             wrap: word-wrap;
                         }
                     }
-                    if root.local-ready: VerticalLayout {
+                    if root.local-ready && !root.local-partial: VerticalLayout {
                         alignment: center;
                         Rectangle {
                             width: 108px;
@@ -8130,6 +8164,7 @@ export component HealthPage inherits Rectangle {
                         label: @tr("Reused");
                         icon: "reused";
                         count: root.counts[2];
+                        pending: !root.local-ready || (root.local-partial && root.counts[2] == 0);
                         urgent: true;
                         active: root.filter == 2;
                         clicked => { root.pick(2); }
@@ -8138,6 +8173,7 @@ export component HealthPage inherits Rectangle {
                         label: @tr("Weak");
                         icon: "key";
                         count: root.counts[1];
+                        pending: !root.local-ready || (root.local-partial && root.counts[1] == 0);
                         urgent: true;
                         active: root.filter == 1;
                         clicked => { root.pick(1); }
@@ -8146,6 +8182,7 @@ export component HealthPage inherits Rectangle {
                         label: @tr("Over a year old");
                         icon: "old";
                         count: root.counts[3];
+                        pending: !root.local-ready || (root.local-partial && root.counts[3] == 0);
                         active: root.filter == 3;
                         clicked => { root.pick(3); }
                     }

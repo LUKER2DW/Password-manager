@@ -429,6 +429,7 @@ pub fn now_month_year() -> (u32, u32) {
 /// accounts (added later, shown after the identities).
 pub const CATEGORY_COUNT: usize = 12;
 pub const CATEGORY_BANK: i32 = 11;
+pub const CATEGORY_REUSED_PASSWORD: i32 = 12;
 pub const CATEGORY_IDENTITIES: i32 = 7;
 pub const CATEGORY_TEMPLATES: i32 = 8;
 pub const CATEGORY_ARCHIVE: i32 = 9;
@@ -673,7 +674,9 @@ pub fn linked_apps(urls: &[String]) -> Vec<AppRow> {
         .map(|url| {
             let parsed = vault_core::app_address::parse(url);
             AppRow {
-                package: parsed.map_or_else(|| url.trim().to_owned(), |app| app.package.to_owned()),
+                package: vault_core::app_address::display_package(url)
+                    .unwrap_or_else(|| url.trim())
+                    .to_owned(),
                 confirmed: parsed.is_some_and(|app| app.signed),
                 address: url.clone(),
             }
@@ -898,8 +901,8 @@ pub fn subtitle(summary: &ItemSummary) -> String {
     if !summary.username.is_empty() {
         return summary.username.clone();
     }
-    if let Some(app) = vault_core::app_address::parse(&summary.url) {
-        return app.package.to_owned();
+    if let Some(package) = vault_core::app_address::display_package(&summary.url) {
+        return package.to_owned();
     }
     let url = summary
         .url
@@ -1116,6 +1119,7 @@ mod app_tests {
             signed("com.example.bank"),
             "https://www.bank.example".to_owned(),
             "androidapp://com.example.other".to_owned(),
+            format!("android://{}@com.example.imported/", "AAAA".repeat(16)),
         ];
         assert_eq!(
             web_urls(&urls),
@@ -1123,11 +1127,14 @@ mod app_tests {
             "an app's address is no website"
         );
         let apps = linked_apps(&urls);
-        assert_eq!(apps.len(), 2);
+        assert_eq!(apps.len(), 3);
         assert_eq!(apps[0].package, "com.example.bank");
         assert!(apps[0].confirmed);
         assert_eq!(apps[1].package, "com.example.other");
         assert!(!apps[1].confirmed);
+        assert_eq!(apps[2].package, "com.example.imported");
+        assert!(!apps[2].confirmed);
+        assert_eq!(apps[2].address, urls[4]);
         // The editor: the website changed, the other website kept, one app removed.
         assert_eq!(
             edited_urls(&urls, "https://login.bank.example", &[urls[1].clone()]),

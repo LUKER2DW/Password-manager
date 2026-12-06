@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use vault_core::{GuardCheck, ItemData, ItemKind, KdfParams, SecretKey, Vault};
 use vault_platform::{DeviceState, device::Clock, secret_store};
 
@@ -226,6 +226,117 @@ fn a_check_behind_a_master_password_lock_asks_windows_hello_first() {
     app.invoke_quick_unlock_toggled(false);
     app.invoke_check_leaks();
     assert!(app.get_secret_prompt());
+}
+
+#[test]
+fn protected_password_health_survives_reopening_and_rejects_changed_items() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let _turn = app_home(&dir.path().join("home"));
+    let path = dir.path().join("password-health.vault");
+    let key = SecretKey::generate().unwrap();
+    let mut vault = Vault::create(PASSWORD, &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let first = vault
+        .add_item(&ItemData::login(
+            "First",
+            "test",
+            "password123",
+            "https://one.example",
+        ))
+        .unwrap();
+    vault
+        .add_item(&ItemData::login(
+            "Second",
+            "test",
+            "password123",
+            "https://two.example",
+        ))
+        .unwrap();
+    vault
+        .add_item(&ItemData::login(
+            "Third",
+            "test",
+            "test-other",
+            "https://three.example",
+        ))
+        .unwrap();
+    vault
+        .set_item_guard(true, GuardCheck::Pin, Some(PIN), None)
+        .unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    let id = vault.id_hex();
+    let _cleanup = ForgetOnDrop(id.clone());
+    secret_store::store(&id, &key).unwrap();
+    let app = AppWindow::new().unwrap();
+    let controller = Controller::install(&app, path.clone(), Runner::Inline, None).unwrap();
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    let select_first = || {
+        app.invoke_select_category(0);
+        let first = app
+            .get_items()
+            .iter()
+            .position(|row| row.title == "First")
+            .unwrap();
+        app.invoke_select(first as i32);
+    };
+    select_first();
+    assert!(app.get_detail_locked());
+    assert_eq!(app.get_detail_strength_bits(), -1, "never measured");
+    type_into(&app, REPROMPT, PIN);
+    app.invoke_unlock_item();
+    let bits = app.get_detail_strength_bits();
+    assert!(bits > 0);
+    app.invoke_lock_secrets();
+    assert!(app.get_detail_locked());
+    assert_eq!(app.get_detail_strength_bits(), bits, "the last measurement");
+
+    app.invoke_open_health();
+    assert!(app.get_health_partial());
+    controller.set_leak_batch(|queries| Ok(queries.iter().map(|(i, _)| (*i, 3)).collect()));
+    app.invoke_check_leaks();
+    assert!(app.get_secret_prompt());
+    type_into(&app, REPROMPT, PIN);
+    app.invoke_secret_prompt_answer(true);
+    assert!(!app.get_health_partial());
+    assert_eq!(app.get_health_counts().row_data(2), Some(2));
+    assert!(app.get_health_counts().row_data(1).unwrap() >= 2);
+    assert_eq!(app.get_leaks_cached(), 3);
+
+    select_first();
+    assert_eq!(app.get_detail_reused_by(), 1);
+    app.invoke_find_reused_password();
+    assert!(app.get_reuse_filter_active());
+    assert_eq!(app.get_items().row_count(), 1);
+    assert_eq!(app.get_items().row_data(0).unwrap().title, "Second");
+    assert!(app.get_search_text().is_empty());
+
+    app.invoke_lock();
+    controller.set_leak_batch(|_| panic!("viewing saved results contacted the service"));
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    app.invoke_open_health();
+    assert!(!app.get_health_partial());
+    assert_eq!(app.get_leaks_cached(), 3);
+    assert_eq!(app.get_health_counts().row_data(2), Some(2));
+    assert!(app.get_health_counts().row_data(1).unwrap() >= 2);
+    select_first();
+    assert!(app.get_detail_locked());
+    assert_eq!(app.get_detail_strength_bits(), bits);
+
+    app.invoke_lock();
+    let mut item = vault.get_item(&first).unwrap();
+    item.password = "new test value".into();
+    vault.update_item(&first, &item).unwrap();
+    std::fs::write(&path, vault.to_bytes().unwrap()).unwrap();
+    type_into(&app, MASTER, PASSWORD);
+    app.invoke_unlock();
+    app.invoke_open_health();
+    assert!(app.get_health_partial());
+    assert_eq!(app.get_leaks_cached(), 2);
+    select_first();
+    assert!(app.get_detail_locked());
+    assert_eq!(app.get_detail_strength_bits(), -1, "the password changed");
 }
 
 #[test]

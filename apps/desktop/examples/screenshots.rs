@@ -1864,6 +1864,14 @@ fn main() {
     app.set_health_filter(2);
     app.invoke_health_filter_changed(2);
     camera.shot("health-reused", "Password health: reused only");
+    app.invoke_health_open(0);
+    app.invoke_find_reused_password();
+    camera.shot(
+        "same-password",
+        "The other logins using the selected password",
+    );
+    app.invoke_select_category(0);
+    app.invoke_open_health();
     app.set_health_filter(5);
     app.invoke_health_filter_changed(5);
     camera.shot(

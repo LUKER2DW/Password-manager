@@ -63,6 +63,7 @@ mod extension;
 mod features;
 mod folders;
 mod generated;
+mod health_cache;
 mod health_ignored;
 mod locked_fill;
 mod master_session;
@@ -818,6 +819,8 @@ struct State {
     /// Last password health report, the items behind its rows, and leak counts from the last
     /// check (kept only while unlocked).
     health: Option<HealthReport>,
+    health_partial: bool,
+    reuse_filter: HashMap<ItemId, [u8; 32]>,
     health_stale: bool,
     /// Counts audits started, so a result that arrives late is recognized and dropped.
     health_generation: u64,
@@ -1156,6 +1159,8 @@ impl Controller {
                 history_shown: None,
                 history_revealed: Vec::new(),
                 health: None,
+                health_partial: false,
+                reuse_filter: HashMap::new(),
                 health_stale: false,
                 health_generation: 0,
                 health_key: None,
@@ -1512,6 +1517,7 @@ impl Controller {
         on!(on_recover, |c| c.recover());
 
         on!(on_search, |c, _text| c.refresh_list());
+        on!(on_find_reused_password, |c| c.find_reused_password());
         on!(on_select_category, |c, category| c
             .select_category(category));
         on!(on_select, |c, index| c.select(index));
@@ -3494,6 +3500,7 @@ impl Controller {
             state.editing = None;
             state.health = None;
             state.health_key = None;
+            state.reuse_filter.clear();
             state.leak_cache = Default::default();
             state.health_ignored = None;
             state.leaks.clear();
@@ -3941,6 +3948,7 @@ impl Controller {
             state.fetching_icons = None;
             state.health = None;
             state.health_key = None;
+            state.reuse_filter.clear();
             state.leak_cache = Default::default();
             state.health_ids.clear();
             state.health_ignored = None;
@@ -4201,8 +4209,22 @@ impl Controller {
                 .unwrap_or_default(),
         ));
 
-        let (visible, counts) =
+        let (mut visible, counts) =
             view::filter(&summaries, category, browsing.map(|(id, _)| id), &query);
+        let reuse_filter = category == view::CATEGORY_REUSED_PASSWORD;
+        app.set_reuse_filter_active(reuse_filter);
+        if reuse_filter {
+            let state = self.state.borrow();
+            if let Some(session) = state.session.as_ref() {
+                visible.retain(|&index| {
+                    let id = &summaries[index].id;
+                    state
+                        .reuse_filter
+                        .get(id)
+                        .is_some_and(|stamp| session.vault.item_stamp(id).as_ref() == Some(stamp))
+                });
+            }
+        }
         let hide_all = self
             .state
             .borrow()
@@ -4602,7 +4624,16 @@ impl Controller {
         if locked {
             app.set_detail_history_count(0);
             app.set_detail_brand(0);
-            app.set_detail_strength_bits(0);
+            let bits = if item.kind == ItemKind::Login {
+                self.state
+                    .borrow()
+                    .session
+                    .as_ref()
+                    .and_then(|session| health_cache::strength(&session.vault, id))
+            } else {
+                None
+            };
+            app.set_detail_strength_bits(bits.unwrap_or(-1));
             app.set_detail_weakness(0);
             app.set_detail_reused_by(0);
         } else {
@@ -5853,6 +5884,7 @@ impl Controller {
                 self.tick_auth();
             }
             Panel::Generator => self.fill_generated_history(),
+            Panel::Health => self.refresh_health(),
             Panel::Kit => self.refresh_kit_lock(),
             _ => self.show_detail(),
         }
