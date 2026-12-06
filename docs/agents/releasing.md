@@ -26,4 +26,5 @@
   the release signed by the new key comes **at least 7 days after** the release that carried
   it (the apps read only the latest release; one that missed the carrier can't take the next).
   The release workflow verifies the previous manifest before reading its keys and refuses
-  to publish a rotation before that interval has elapsed.
+  to publish a rotation before that interval has elapsed. The maintainer approved an exception
+  only for the pinned v0.7.1 to v0.7.2 transition described in CODE_SIGNING.md.

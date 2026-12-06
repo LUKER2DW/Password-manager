@@ -101,8 +101,10 @@ release they would take.
 **The 0.7.0 rotation** (hygiene: no key was exposed). The maintainer made a second manifest pair
 and a second APK key offline. 0.7.0 lists both manifest pairs and ships the phone's check for a
 rotated certificate; it is signed as before, by the first primary and the first APK key, and
-so is 0.7.1 (fixes only). 0.7.2, at least 7 days after 0.7.0, is signed by the second primary
-and the second APK key with its lineage, and lists the second pair alone. The steps, in order:
+so is 0.7.1 (fixes only). The maintainer approved an early rotation for 0.7.2. The workflow
+accepts that exception only for the verified v0.7.1 predecessor and the pinned old and new
+manifest and APK keys. Other rotations still wait seven days. Only the release tool retains
+the first primary to verify v0.7.1. The apps in 0.7.2 trust the second pair alone.
 
 1. Release 0.7.0 as usual (the `release` environment holds the first primary and the first APK
    key).
@@ -121,8 +123,9 @@ and the second APK key with its lineage, and lists the second pair alone. The st
    -Force` (the second APK key: `ANDROID_SIGNING_STORE`, `ANDROID_SIGNING_PASSWORD`) and
    `make-manifest-keys.ps1 -Dir <the second pair's folder> -SetSecrets`
    (`RELEASE_MANIFEST_KEY`, `RELEASE_MANIFEST_PASSWORD`).
-5. Release 0.7.2, no sooner than 7 days after 0.7.0. "Sign and publish" refuses an APK a
-   phone on 0.7.0 or 0.7.1 wouldn't take, and a manifest the apps wouldn't.
+5. Release 0.7.2 through "Sign and publish". The workflow checks the new APK against
+   the v0.7.1 certificate and checks its manifest with the apps' new trust set.
+   Devices that miss the releases carrying the new keys should install 0.7.1 first.
 
 ## Roles
 

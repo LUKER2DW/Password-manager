@@ -94,6 +94,9 @@ enum Command {
         version: String,
         #[arg(long)]
         files: Option<PathBuf>,
+        /// Verify the published v0.7.1 predecessor during the signing key rotation.
+        #[arg(long)]
+        rotation_predecessor: bool,
     },
 }
 
@@ -167,21 +170,35 @@ fn run(command: Command) -> Result<()> {
             manifest,
             version,
             files,
+            rotation_predecessor,
         } => {
             let bytes = read(&manifest, releases::MAX_MANIFEST_BYTES)?;
             let signature = read(&signature_path(&manifest), releases::MAX_SIGNATURE_BYTES)?;
-            let checked = verify(&bytes, &signature, &version, &releases::RELEASE_KEYS)?;
+            let keys = verification_keys(&version, rotation_predecessor)?;
+            let checked = verify(&bytes, &signature, &version, keys)?;
             if let Some(dir) = files {
                 check_files(&checked, &dir)?;
             }
             println!(
-                "{} is signed by a key the apps take, for version {version}: {} files",
+                "{} has a verified signature for version {version}: {} files",
                 manifest.display(),
                 checked.files.len()
             );
             Ok(())
         }
     }
+}
+
+fn verification_keys(version: &str, rotation_predecessor: bool) -> Result<&'static [&'static str]> {
+    const PREDECESSOR_KEYS: [&str; 1] =
+        ["RWReLe32tsx24bYUvenBoZVNm003L9xbTNGaaXtyh5kDyZpELASGbiQ2"];
+    if !rotation_predecessor {
+        return Ok(&releases::RELEASE_KEYS);
+    }
+    if version != "0.7.1" {
+        bail!("the rotation predecessor must be v0.7.1");
+    }
+    Ok(&PREDECESSOR_KEYS)
 }
 
 /// The password in [`PASSWORD_VAR`], without the line break a pipe may have added.

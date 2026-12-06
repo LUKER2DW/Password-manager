@@ -6,11 +6,39 @@ never use the apps with real passwords yet.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-06
+
+This release is signed with the new manifest and Android keys. If you are on 0.6.1 or
+earlier, install 0.7.1 first to receive those keys through the updater. Vault format v18
+stays the same.
+
+### Added
+- Android has a master password session of 1 to 24 hours (12 by default). While it lasts,
+  device authentication can confirm autofill from the locked vault.
+- The desktop's **Settings → Appearance → Notifications** controls Windows alerts for
+  browser use, pending saves, leaked passwords and updates.
+
+### Fixed
+- In the Android Authenticator, reveal or copy a protected code from the list and confirm
+  its item lock there. After Vault reads the code's timing, the timer stays visible while
+  its digits are masked.
+- Android keeps competing sign-in forms separate and saves a two-step login with the
+  username from the original request. It separates current, new and confirmation fields
+  when a password changes.
+- The browser extension waits for native form submission after validation and scopes
+  script-controlled forms to their own fields. Explicit passkeys use the in-page card or
+  the toolbar popup for typed checks.
+- On the desktop, a protected card asks on the first click of its eye. Identity documents
+  show their numbers according to each field's visibility setting.
+
+### Changed
+- Password health keeps the results of breach checks across restarts on the desktop and phone.
+
 ## [0.7.1] - 2026-12-04
 
 Fixes for the phone's autofill, Password health and the item lock's check. Signed with the same
-keys as 0.7.0: the new keys come with 0.7.2, at least a week after 0.7.0, so install 0.7.0 or
-this version before that one. Same vault format as 0.7.0 (v18).
+keys as 0.7.0. This version carries the keys used to sign 0.7.2. Same vault format as
+0.7.0 (v18).
 
 ### Fixed
 - **The phone's autofill offers "Fill from Vault" again while the vault is locked.** Since
@@ -39,8 +67,8 @@ this version before that one. Same vault format as 0.7.0 (v18).
 
 The browser extension must be 0.6.0 or newer (the app hands it 0.7.0). This version saves
 vaults in format v18: devices still on 0.6.1 or older stop syncing that vault until they
-update. Remote sync now needs HTTPS. Install this version before 0.7.1, the first one signed
-by the new keys (see "New signing keys" below).
+update. Remote sync now needs HTTPS. Install 0.7.0 or 0.7.1 before updating to 0.7.2,
+which is signed by the new keys (see "New signing keys" below).
 
 ### Added
 - **AI agents can sign in for you without seeing a password.** An agent that drives your

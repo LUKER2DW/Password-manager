@@ -26,8 +26,8 @@
 # (apps/desktop/ui/whats_new.slint) and the CHANGELOG.md section, push to main and approve the
 # run's one "Sign and publish" job. The phones and the desktop app find it by themselves within
 # the hour. A release signed by a new key (the manifest's or the APK's) comes at least 7 days
-# after the release that taught the apps that key (docs/CODE_SIGNING.md, "Changing the keys");
-# the run warns when it is sooner.
+# after the release that taught the apps that key. The exact v0.7.1 to v0.7.2
+# rotation has a maintainer-approved exception (docs/CODE_SIGNING.md).
 #
 # The signing keys live only in the secrets of the `release` environment, which GitHub hands to
 # jobs running for main alone (the environment's branch policy), and only once the maintainer
@@ -82,7 +82,7 @@ env:
   # SHA-256 of the certificate the APK is signed with (docs/CODE_SIGNING.md). With a rotated
   # key it changes together with the committed lineage (tools/release/rotate-apk-key.ps1), in
   # the release after the one that taught the phones to take it.
-  RELEASE_CERTIFICATE: 5b8f1f7929a87c7bdd1a0b5b0e188fa16d0b06926f230f6ade0f85a5c9b1e971
+  RELEASE_CERTIFICATE: 3420cd1eff20a6f5809a6503e6b226a4f4db0d0ace9cd8e00e0615a1d62a57fd
   # The proof that the APK's earlier key signed over to RELEASE_CERTIFICATE's; signing uses it
   # when it is there (apps/mobile-android/sign-apk.ps1).
   LINEAGE: apps/mobile-android/signing/lineage.bin
@@ -553,6 +553,7 @@ jobs:
         id: before
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           if ! answer=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt 2>&1); then
             if printf '%s' "$answer" | grep -qi 'release not found'; then
@@ -570,8 +571,12 @@ jobs:
           before="$RUNNER_TEMP/before"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$before" \
             --pattern manifest.json --pattern manifest.json.minisig
+          verify_args=()
+          if [[ "$VERSION" == 0.7.2 && "$tag" == v0.7.1 ]]; then
+            verify_args+=(--rotation-predecessor)
+          fi
           ./target/release/vault-release verify \
-            --manifest "$before/manifest.json" --version "${tag#v}"
+            --manifest "$before/manifest.json" --version "${tag#v}" "${verify_args[@]}"
           certificate=$(jq -er .android_certificate_sha256 "$before/manifest.json")
           if ! printf '%s' "$certificate" | grep -Eqx '[0-9a-f]{64}'; then
             echo "::error::$tag's manifest names no certificate"
@@ -666,6 +671,7 @@ jobs:
       # (docs/CODE_SIGNING.md, "Changing the keys").
       - name: A new key comes a week after the release that carried it
         env:
+          VERSION: ${{ needs.version.outputs.version }}
           BEFORE_TAG: ${{ steps.before.outputs.tag }}
           BEFORE_DATE: ${{ steps.before.outputs.date }}
           BEFORE_SIGNED_DATE: ${{ steps.before.outputs.signed-date }}
@@ -685,6 +691,13 @@ jobs:
           fi
           if [ -z "$changed" ]; then
             echo "Same keys as $BEFORE_TAG."
+            exit 0
+          fi
+          if [[ "$VERSION" == 0.7.2 && "$BEFORE_TAG" == v0.7.1 &&
+                "$old_key" == E176CCB6F6ED2D5E && "$new_key" == EB423350E50276A7 &&
+                "$BEFORE_CERTIFICATE" == 5b8f1f7929a87c7bdd1a0b5b0e188fa16d0b06926f230f6ade0f85a5c9b1e971 &&
+                "$RELEASE_CERTIFICATE" == 3420cd1eff20a6f5809a6503e6b226a4f4db0d0ace9cd8e00e0615a1d62a57fd ]]; then
+            echo "Maintainer-approved early rotation from v0.7.1 to v0.7.2."
             exit 0
           fi
           published=$(date -u -d "$BEFORE_DATE" +%s)
