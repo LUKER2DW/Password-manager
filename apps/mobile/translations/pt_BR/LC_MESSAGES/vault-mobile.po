@@ -2313,8 +2313,8 @@ msgid "Fingerprint, face or screen lock"
 msgstr "Digital, rosto ou bloqueio de tela"
 
 msgctxt "PhoneWindow"
-msgid "Unlock with the phone comes back once you type the master password: it is asked every 14 days."
-msgstr "O desbloqueio pelo celular volta assim que você digitar a senha mestra: ela é pedida a cada 14 dias."
+msgid "The master password session ended. Type it to unlock with the phone again."
+msgstr "A sessão da senha mestra terminou. Digite a senha mestra para voltar a desbloquear pelo celular."
 
 msgctxt "PhoneWindow"
 msgid "When a site offers two-step sign-in with an authenticator app, tap Add and scan the QR code it shows. The codes then show up on this page."
@@ -2397,8 +2397,18 @@ msgid "Unlock with the phone"
 msgstr "Desbloqueio pelo celular"
 
 msgctxt "PhoneWindow"
-msgid "The phone's secure hardware keeps a key that only your fingerprint, face or screen lock releases, and that key opens this vault. The master password is still asked every 14 days, and after it changes."
-msgstr "O hardware seguro do celular guarda uma chave que só a sua digital, rosto ou bloqueio de tela libera, e essa chave abre este cofre. A senha mestra ainda é pedida a cada 14 dias e depois que ela muda."
+msgid "After you type the master password, your fingerprint, face or screen lock can unlock the vault and confirm autofill until this session ends."
+msgstr "Depois de digitar a senha mestra, use a digital, o rosto ou o bloqueio de tela para abrir o cofre e confirmar o preenchimento automático até a sessão terminar."
+
+msgctxt "PhoneWindow"
+msgid "Master password session"
+msgstr "Sessão da senha mestra"
+
+msgctxt "PhoneWindow"
+msgid "{n} hour"
+msgid_plural "{n} hours"
+msgstr[0] "{n} hora"
+msgstr[1] "{n} horas"
 
 msgctxt "PhoneWindow"
 msgid "Set up a fingerprint, a face or a screen lock in Android's settings to use it here."

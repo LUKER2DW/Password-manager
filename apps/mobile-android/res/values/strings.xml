@@ -42,4 +42,10 @@
     <string name="passkey_open_app">Unlock Vault, then try again.</string>
     <string name="passkey_not_saved">Vault couldn\'t save this passkey. Open Vault and try again.</string>
     <string name="passkey_exists">This account already has a passkey in Vault.</string>
+    <string name="autofill_options">Vault password options</string>
+    <string name="autofill_select_password">Select a saved password</string>
+    <string name="autofill_manage">Manage passwords</string>
+    <string name="autofill_confirm_website">Use the saved password for %1$s in %2$s?</string>
+    <string name="autofill_remember_app">Also save this app with the login</string>
+    <string name="autofill_use">Use</string>
 </resources>

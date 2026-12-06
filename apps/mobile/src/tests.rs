@@ -1,7 +1,7 @@
 //! The phone app end to end, headless: a vault made on the computer is brought in, then
 //! items, the item page, codes, generator, lock, unlock, a newer copy, and sync through a
 //! running server. Then, each on a phone of its own: leaving the app while a job holds the
-//! vault, recovery with two parts of the kit, fingerprint unlock's 14 days, the generator's
+//! vault, recovery with two parts of the kit, the master password session, the generator's
 //! history behind the item lock. Slow work runs inline; test values only.
 
 use std::{
@@ -1228,7 +1228,7 @@ fn the_phone_app_from_a_computer_vault_to_a_locked_one() {
         "{}",
         app.get_error_detail()
     );
-    // Every 14 days the master password is asked again.
+    // An expired session asks for the master password.
     let unlock_file = path.with_file_name(format!("unlock-{vault_id}.json"));
     let mut json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&unlock_file).unwrap()).unwrap();
@@ -2439,29 +2439,36 @@ fn fingerprint_unlock_renews_nothing_but_the_master_password() {
         assert!(app.get_bio_on());
     };
     let now = crate::view::now_unix();
-    let day = 86_400;
+    let hour = 3600;
+    assert_eq!(app.get_master_session_hours(), 12);
+    app.set_master_session_hours(4);
+    app.invoke_master_session_hours_changed();
+    assert_eq!(
+        crate::prefs::Prefs::load(&crate::prefs::path_for(&phone.path)).master_session_hours,
+        4
+    );
 
-    // The master password was typed 13 days ago: turning fingerprint unlock on (and off and
+    // The master password was typed three hours ago: turning fingerprint unlock on (and off and
     // on again, with nothing but the open vault) starts from then, not from now.
-    controller.set_password_typed_at(&phone.vault_id, now - 13 * day);
+    controller.set_password_typed_at(&phone.vault_id, now - 3 * hour);
     turn_on();
-    assert_eq!(password_at(), now - 13 * day);
+    assert_eq!(password_at(), now - 3 * hour);
     app.invoke_bio_toggled(false);
     turn_on();
     assert_eq!(
         password_at(),
-        now - 13 * day,
+        now - 3 * hour,
         "turned on again: the same date"
     );
     app.invoke_lock_now();
     assert!(app.get_bio_ready());
 
-    // 15 days ago: on again, it asks for the master password at once.
+    // Five hours ago: on again, it asks for the master password at once.
     phone.unlock(PASSWORD);
-    controller.set_password_typed_at(&phone.vault_id, now - 15 * day);
+    controller.set_password_typed_at(&phone.vault_id, now - 5 * hour);
     app.invoke_bio_toggled(false);
     turn_on();
-    assert_eq!(password_at(), now - 15 * day);
+    assert_eq!(password_at(), now - 5 * hour);
     app.invoke_lock_now();
     assert!(!app.get_bio_ready() && app.get_bio_stale());
 
@@ -2472,19 +2479,19 @@ fn fingerprint_unlock_renews_nothing_but_the_master_password() {
     assert!(app.get_bio_ready());
 
     // A date still to come (the clock moved back since) counts as long ago.
-    set_password_at(crate::view::now_unix() + day);
+    set_password_at(crate::view::now_unix() + hour);
     controller.came_back(false);
     assert!(!app.get_bio_ready() && app.get_bio_stale());
     app.invoke_bio_unlock();
     assert!(system.handed.borrow().is_none(), "no prompt");
 
-    // The 14 days run out while the prompt is open: the fingerprint opens nothing.
+    // The session runs out while the prompt is open.
     set_password_at(crate::view::now_unix());
     controller.came_back(false);
     assert!(app.get_bio_ready());
     app.invoke_bio_unlock();
     let sealed = system.handed.borrow_mut().take().expect("the prompt");
-    set_password_at(crate::view::now_unix() - 14 * day);
+    set_password_at(crate::view::now_unix() - 4 * hour);
     controller.biometric_opened(Ok(Zeroizing::new(flip(&sealed))));
     assert_eq!(app.get_screen(), Screen::Unlock);
     assert!(!controller.is_unlocked());
@@ -3120,12 +3127,11 @@ fn an_app_its_site_lists_is_linked_to_the_site_s_login_only_on_yes() {
         .map(|id| file.get_item(&id).unwrap())
         .find(|item| item.title == "Bank")
         .unwrap();
+    assert_eq!(bank.urls.len(), 2);
+    assert_eq!(bank.urls[0], "https://bank.example");
     assert_eq!(
-        bank.urls,
-        [
-            "https://bank.example".to_owned(),
-            app_address("com.example.bank")
-        ]
+        vault_core::app_address::signed_identity(&bank.urls[1]),
+        Some(("com.example.bank", [7; 32]))
     );
     // The item page shows the app as its own row; the website stays the website.
     phone.open_item("Bank");

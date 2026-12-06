@@ -111,6 +111,21 @@ final class Autofill {
      */
     static native int link(String number, int choice, boolean link, boolean takePassword);
 
+    static String[] accountChoices(String home, byte[] key, Place at) {
+        return accountChoices(home, key, at.app, at.signers, at.browser, at.domain, at.scheme);
+    }
+
+    private static native String[] accountChoices(String home, byte[] key, String app,
+            byte[] signers, boolean browser, String domain, String scheme);
+
+    /** Only called by the authenticated picker activity, never to populate the keyboard. */
+    static String[] website(Place at, String home, byte[] key, String choice, boolean remember) {
+        return website(home, key, choice, remember, at.app, at.signers, at.browser, at.domain, at.scheme);
+    }
+
+    private static native String[] website(String home, byte[] key, String choice, boolean remember,
+            String app, byte[] signers, boolean browser, String domain, String scheme);
+
     static String[] personal(Place at, String field, String item) {
         return personal(at, field, item, null, null);
     }
@@ -248,9 +263,9 @@ final class Autofill {
         // AndroidX applies the keyboard's icon tint using the icon's blend mode.
         icon.setTintBlendMode(BlendMode.DST);
         InlineSuggestionUi.Content.Builder content = InlineSuggestionUi.newContentBuilder(attribution)
-                .setTitle(first)
-                .setContentDescription(second == null ? first : first + ", " + second)
+                .setContentDescription(first == null ? word(context, "autofill_options") : second == null ? first : first + ", " + second)
                 .setStartIcon(icon);
+        if (first != null) content.setTitle(first);
         if (second != null) {
             content.setSubtitle(second);
         }

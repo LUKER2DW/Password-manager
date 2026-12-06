@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use vault_core::{
     ItemData, ItemId, ItemKind, Vault,
-    app_address::{self, SCHEME as APP_ADDRESS, signed_identity as app_facet},
+    app_address::{self, signed_identity as app_facet},
     drop_box::{self, DropBoxKey, PUBLIC_KEY_LEN},
     generator::{PasswordOptions, generate_password},
     totp::Totp,
@@ -99,6 +99,9 @@ struct App {
 impl App {
     fn of(package: &str, signers: &[[u8; 32]]) -> Option<Self> {
         signers.first()?;
+        if !app_address::valid_package(package) {
+            return None;
+        }
         Some(Self {
             package: package.to_owned(),
             signers: signers.to_vec(),
@@ -110,11 +113,8 @@ impl App {
     }
 
     fn address(&self) -> String {
-        format!(
-            "{APP_ADDRESS}{}@{}",
-            certificate_hex(&self.signers[0]),
-            self.package
-        )
+        app_address::credential_facet(&self.package, &self.signers[0])
+            .expect("App::of verified the package and signing lineage")
     }
 
     /// Replaces package-only facets after Android's explicit save confirmation. They are never
@@ -648,6 +648,121 @@ pub fn logins_for(vault: &Vault, to: &Recipient) -> Vec<Login> {
     found
 }
 
+/// Website choices are available only inside Vault's authenticated selector for a signed
+/// native app. They are never used as automatic matches, persisted labels or IME suggestions.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn website_choices(vault: &Vault, to: &Recipient) -> Vec<String> {
+    let Some(app) = to.0.app() else {
+        return Vec::new();
+    };
+    let mut choices = Vec::new();
+    for id in vault.item_ids() {
+        let Ok(item) = vault.get_item(&id) else {
+            continue;
+        };
+        if !offerable_login(vault, &item) || item.password.is_empty() {
+            continue;
+        }
+        let Some(origin) = item
+            .urls
+            .iter()
+            .find_map(|url| vault_browser::origin::Origin::of_saved(url))
+        else {
+            continue;
+        };
+        let Some(stamp) = vault.item_stamp(&id) else {
+            continue;
+        };
+        choices.push((
+            origin.as_str().to_owned(),
+            item.username.clone(),
+            format!(
+                "{}:{}:{}:{}",
+                vault.id_hex(),
+                id.to_hex(),
+                certificate_hex(&stamp),
+                app.address()
+            ),
+        ));
+    }
+    choices.sort();
+    choices
+        .into_iter()
+        .flat_map(|(origin, user, choice)| [choice, origin, user])
+        .collect()
+}
+
+/// Recheck the vault, selected revision, eligibility and signed recipient after confirmation.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn chosen_website(
+    vault: &Vault,
+    to: &Recipient,
+    choice: &str,
+) -> Option<(ItemId, Login, String)> {
+    let app = to.0.app()?;
+    let mut parts = choice.splitn(4, ':');
+    if parts.next()? != vault.id_hex() {
+        return None;
+    }
+    let id = ItemId::from_hex(parts.next()?)?;
+    if parts.next()? != certificate_hex(&vault.item_stamp(&id)?) || parts.next()? != app.address() {
+        return None;
+    }
+    let item = vault.get_item(&id).ok()?;
+    if !offerable_login(vault, &item)
+        || item.password.is_empty()
+        || !item
+            .urls
+            .iter()
+            .any(|url| vault_browser::origin::Origin::of_saved(url).is_some())
+    {
+        return None;
+    }
+    Some((
+        id,
+        Login {
+            id: id.to_hex(),
+            title: item.title.clone(),
+            username: item.username.clone(),
+            password: Zeroizing::new(item.password.clone()),
+        },
+        app.address(),
+    ))
+}
+
+/// Matching account labels after quick unlock, including when no label snapshot was cached.
+pub fn account_choices_with_secret(
+    home: &Path,
+    secret: &[u8],
+    now: i64,
+    to: &Recipient,
+) -> Option<Vec<String>> {
+    let vault = open_locked(home, secret, now)?;
+    Some(LoginLabel::for_recipient(
+        &LoginLabel::snapshot(&vault),
+        to,
+        false,
+    ))
+}
+
+/// A device-authenticated quick unlock for the selection dialog. Listing returns labels only.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn website_with_secret(
+    home: &Path,
+    secret: &[u8],
+    now: i64,
+    to: &Recipient,
+    choice: Option<&str>,
+) -> Option<Vec<String>> {
+    let vault = open_locked(home, secret, now)?;
+    if let Some(choice) = choice {
+        let (_, login, _) = chosen_website(&vault, to, choice)?;
+        Some(vec![login.username.clone(), login.password.to_string()])
+    } else {
+        Some(website_choices(&vault, to))
+    }
+}
+
 fn offerable_login(vault: &Vault, item: &ItemData) -> bool {
     eligible_account(vault, item) && (!item.password.is_empty() || !item.username.is_empty())
 }
@@ -786,10 +901,7 @@ impl LoginLabel {
 /// queries or user information.
 fn label_address(url: &str) -> Option<String> {
     if let Some((package, signer)) = app_facet(url) {
-        return Some(format!(
-            "{APP_ADDRESS}{}@{package}",
-            certificate_hex(&signer)
-        ));
+        return app_address::credential_facet(package, &signer);
     }
     let host = host_of(url)?;
     if host.contains('*') {
@@ -957,22 +1069,23 @@ fn unlocked_only(vault: &Vault, id: &str) -> bool {
         .is_some_and(|item| item.is_critical())
 }
 
-/// The phone's vault file in `home` that the app opened last.
-fn current_vault(home: &Path) -> PathBuf {
+/// The current vault file and the phone's master password session duration.
+fn current_vault(home: &Path) -> (PathBuf, u32) {
     let prefs = prefs::Prefs::load(&prefs::path_for(&home.join(prefs::FIRST_VAULT)));
     let file = if prefs::is_vault_file(&prefs.current) {
         prefs.current
     } else {
         prefs::FIRST_VAULT.to_owned()
     };
-    home.join(file)
+    (home.join(file), prefs.master_session_hours)
 }
 
 /// The current file must still have a fresh quick unlock before Android reads any saved labels.
 pub fn account_label_revision(home: &Path, now: i64) -> Option<AccountLabelRevision> {
-    let bytes = files::read(&current_vault(home)).ok()?;
+    let (path, hours) = current_vault(home);
+    let bytes = files::read(&path).ok()?;
     let id = Vault::inspect(&bytes).ok()?.id_hex;
-    let unlock = bio::read(home, &id).filter(|b| b.fresh(now))?;
+    let unlock = bio::read(home, &id).filter(|b| b.fresh(now, hours))?;
     Some(AccountLabelRevision::new(
         id,
         vault_core::storage::fingerprint(&bytes),
@@ -983,9 +1096,10 @@ pub fn account_label_revision(home: &Path, now: i64) -> Option<AccountLabelRevis
 /// The vault the app opened last, when fingerprint unlock is on for it and the master password
 /// isn't due: its id and its device secret as the secure hardware sealed it.
 pub fn locked_unlock(home: &Path, now: i64) -> Option<(String, Vec<u8>)> {
-    let bytes = files::read(&current_vault(home)).ok()?;
+    let (path, hours) = current_vault(home);
+    let bytes = files::read(&path).ok()?;
     let id = Vault::inspect(&bytes).ok()?.id_hex;
-    let unlock = bio::read(home, &id).filter(|b| b.fresh(now))?;
+    let unlock = bio::read(home, &id).filter(|b| b.fresh(now, hours))?;
     Some((id, unlock.hardware))
 }
 
@@ -1067,10 +1181,10 @@ pub(crate) fn open_locked_file(
     secret: &[u8],
     now: i64,
 ) -> Option<(Vault, PathBuf, Vec<u8>)> {
-    let path = current_vault(home);
+    let (path, hours) = current_vault(home);
     let bytes = files::read(&path).ok()?;
     let id = Vault::inspect(&bytes).ok()?.id_hex;
-    let unlock = bio::read(home, &id).filter(|b| b.fresh(now))?;
+    let unlock = bio::read(home, &id).filter(|b| b.fresh(now, hours))?;
     let vault = Vault::open_with_device(&bytes, secret, &unlock.sealed_key).ok()?;
     Some((vault, path, bytes))
 }
@@ -1166,7 +1280,7 @@ pub fn keep_locked(home: &Path, from: &Recipient, username: &str, password: &str
     let Ok(_hold) = DROP_BOX.lock() else {
         return false;
     };
-    let Ok(bytes) = files::read(&current_vault(home)) else {
+    let Ok(bytes) = files::read(&current_vault(home).0) else {
         return false;
     };
     let Ok(info) = Vault::inspect(&bytes) else {
@@ -1231,7 +1345,7 @@ impl DropLink {
     pub fn offer(&self, vault: &Vault, app_item: ItemId) -> Option<LinkOffer> {
         let own = vault.get_item(&app_item).ok()?;
         // Still the app's own login, as it was added.
-        if own.kind != ItemKind::Login || own.urls != [self.app.address()] {
+        if own.kind != ItemKind::Login || !(own.urls.len() == 1 && self.app.matches(&own.urls[0])) {
             return None;
         }
         link_offer(vault, &self.app, &self.site, app_item)
@@ -1599,7 +1713,11 @@ pub(crate) fn link_into(
         }
         site.password.clone_from(&app.password);
     }
-    if !site.urls.contains(&offer.address) {
+    if !site
+        .urls
+        .iter()
+        .any(|url| app_facet(url).is_some() && app_facet(url) == app_facet(&offer.address))
+    {
         site.urls.push(offer.address.clone());
     }
     vault.update_item(&chosen.item, &site)?;

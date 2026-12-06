@@ -9,8 +9,11 @@ import android.view.View;
 import android.view.ViewStructure.HtmlInfo;
 import android.view.autofill.AutofillId;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -19,10 +22,8 @@ import java.util.Objects;
  * hints, input types, HTML attributes), then by their names; a password field with no named
  * username takes the text field just before it.
  *
- * A form may have more than one password field: a sign-up's password and its confirmation, or
- * a change of password (the current one, the new one, the new one again). A login fills the
- * first; a strong password made by the app goes into the new ones ({@link #newPasswords}); and
- * what is saved afterwards is the new password ({@link #savedPassword}), not the current one.
+ * A form may have a sign-in password, a new password and its confirmation. The password
+ * targets for filling an existing login, generating a password and saving are chosen together.
  *
  * A form's fields are all of one origin: the app's own, or one web view's fields of one domain
  * and scheme. A screen may show several (a page with another site's frame in it, an app's own
@@ -34,6 +35,13 @@ import java.util.Objects;
 final class Fields {
     AutofillId username;
     AutofillId password;
+    AutofillId registryNumber;
+    AutofillId registryDigit;
+    AutofillId registryState;
+    CharSequence[] registryStates;
+    String registryValue;
+    String digitValue;
+    String stateValue;
     /**
      * A field that takes a one-time code (Android's OTP hints, HTML's {@code one-time-code},
      * or its names; {@code Autofill.isCodeField} decides), or null.
@@ -48,7 +56,7 @@ final class Fields {
 
     boolean asksForPersonal() {
         // Email can also be the username of a sign-in. Preserve the login offer there.
-        return personalField != null && !(password != null && "email".equals(personalField));
+        return personalField != null && !(hasPasswords() && "email".equals(personalField));
     }
     /**
      * The domain of the page the fields are in ("accounts.example.com"), as the web view around
@@ -64,98 +72,155 @@ final class Fields {
     String topDomain;
     /** What the fields hold (for "Save to Vault?"). */
     String usernameValue;
-    String passwordValue;
 
-    /** Every password field of the form, in order, with what each holds and whether the app
-     *  or page says it takes a new password. */
+    /** The password fields, in their order in this form. */
     private final List<AutofillId> passwords = new ArrayList<>();
     private final List<String> passwordValues = new ArrayList<>();
-    private final List<Boolean> newPassword = new ArrayList<>();
+    private final List<PasswordFields.Role> passwordRoles = new ArrayList<>();
+    private PasswordFields.Targets targets;
 
-    /** The outermost node of the web view the fields are in; null for the app's own. */
-    private ViewNode web;
     private AutofillId lastText;
     private String lastTextValue;
     private AutofillId beforePassword;
     private String beforePasswordValue;
+    private int usernameRank;
     /** The focused text field's metadata, if it might be a code field by its name alone. */
     private String[] focusedCodeNames;
 
     /** The partition containing the exact field that triggered the Android request. */
     static Fields find(AssistStructure structure, AutofillId focus) {
+        return find(structure, focus, false);
+    }
+
+    static Fields find(AssistStructure structure, AutofillId focus, boolean readValues) {
         if (focus == null) return null;
-        Fields found = new Finder(structure, focus).focused;
+        Fields found = new Finder(structure, focus).fields(readValues);
         return found != null && found.supportsFocus() ? found : null;
     }
 
     /** The form that still holds the login fields specified in the original SaveInfo. */
-    static Fields holding(AssistStructure structure, AutofillId password, AutofillId username) {
-        for (Fields form : new Finder(structure, username).forms) {
-            if (password.equals(form.password) && Objects.equals(username, form.username)) {
-                return form;
-            }
-        }
-        return null;
+    static Fields holding(AssistStructure structure, AutofillId focus, AutofillId username,
+            List<AutofillId> expectedPasswords) {
+        Fields form = focus == null ? null : new Finder(structure, focus).fields(true);
+        return form != null && Objects.equals(username, form.username)
+                && form.savePasswordOrder().equals(expectedPasswords) ? form : null;
     }
 
-    /** Every form on a screen, one for each origin, and which has the focus. */
+    /** The nodes in one origin, or in a form or HTML autocomplete section within it. */
+    private static final class Region {
+        final String domain;
+        final String scheme;
+        final String top;
+        final boolean explicit;
+        final List<ViewNode> nodes = new ArrayList<>();
+        final Map<String, Region> sections = new HashMap<>();
+
+        Region(String domain, String scheme, String top) {
+            this(domain, scheme, top, false);
+        }
+
+        Region(String domain, String scheme, String top, boolean explicit) {
+            this.domain = domain;
+            this.scheme = scheme;
+            this.top = top;
+            this.explicit = explicit;
+        }
+
+        Region group() {
+            return new Region(domain, scheme, top, true);
+        }
+    }
+
     private static final class Finder {
-        final List<Fields> forms = new ArrayList<>();
         final AutofillId focus;
-        Fields focused;
+        final Map<ViewNode, ViewNode> parents = new IdentityHashMap<>();
+        ViewNode focused;
+        Region selected;
 
         Finder(AssistStructure structure, AutofillId focus) {
             this.focus = focus;
-            for (int i = 0; i < structure.getWindowNodeCount(); i++) {
-                Fields own = new Fields();
-                forms.add(own);
-                walk(structure.getWindowNodeAt(i).getRootViewNode(), own);
-            }
-            for (Fields form : forms) {
-                form.finish();
+            for (int i = 0; i < structure.getWindowNodeCount() && focused == null; i++) {
+                walk(structure.getWindowNodeAt(i).getRootViewNode(), null, new Region(null, null, null));
             }
         }
 
-        /** {@code around}: the form the fields around this node belong to. */
-        private void walk(ViewNode node, Fields around) {
-            Fields here = around;
+        private void walk(ViewNode node, ViewNode parent, Region around) {
+            parents.put(node, parent);
+            Region here = around;
             String domain = node.getWebDomain();
             String scheme = node.getWebScheme();
             if (domain != null || scheme != null) {
-                // This node, and what is under it, is a web page (or another page inside one).
-                // One with a scheme and no host (a "data:" page) is nobody's site: neither the
-                // app's own fields nor the page's around it.
-                String page = domain == null ? "" : domain;
-                here = page(around.web == null ? node : around.web, page, scheme,
-                        around.web == null ? page : around.topDomain);
+                String page = domain == null ? "" : domain.toLowerCase(Locale.ROOT);
+                String protocol = scheme == null ? null : scheme.toLowerCase(Locale.ROOT);
+                if (!page.equals(around.domain) || !Objects.equals(protocol, around.scheme)) {
+                    here = new Region(page, protocol, around.top == null ? page : around.top);
+                }
             }
-            boolean requested = focus != null && focus.equals(node.getAutofillId());
-            if (requested && node.isEnabled() && node.getVisibility() == View.VISIBLE) {
-                focused = here;
-                here.focusedField = focus;
+            HtmlInfo html = node.getHtmlInfo();
+            if (html != null && "form".equalsIgnoreCase(html.getTag())) here = here.group();
+            if (node.getAutofillId() != null && node.isEnabled() && node.getVisibility() == View.VISIBLE
+                    && (node.getAutofillType() != View.AUTOFILL_TYPE_NONE || focus.equals(node.getAutofillId()))) {
+                String section = PasswordFields.section(htmlAttribute(node, "autocomplete"), node.getAutofillHints());
+                Region partition = here;
+                Region group = section.isEmpty() ? here
+                        : partition.sections.computeIfAbsent(section, ignored -> partition.group());
+                group.nodes.add(node);
+                if (focus.equals(node.getAutofillId())) {
+                    focused = node;
+                    selected = group;
+                }
             }
-            here.take(node, requested);
             for (int i = 0; i < node.getChildCount(); i++) {
-                walk(node.getChildAt(i), here);
+                walk(node.getChildAt(i), node, here);
             }
         }
 
-        private Fields page(ViewNode web, String domain, String scheme, String top) {
-            domain = domain.toLowerCase(Locale.ROOT);
-            scheme = scheme == null ? null : scheme.toLowerCase(Locale.ROOT);
-            for (Fields form : forms) {
-                if (form.web == web && domain.equals(form.webDomain)
-                        && Objects.equals(scheme, form.webScheme)) {
-                    return form;
+        Fields fields(boolean readValues) {
+            if (selected == null) return null;
+            Map<ViewNode, PasswordFields.Role> roles = new IdentityHashMap<>();
+            for (ViewNode node : selected.nodes) {
+                PasswordFields.Role local = role(node);
+                if (selected.domain == null && (local == PasswordFields.Role.TEXT || local == PasswordFields.Role.PASSWORD)) {
+                    local = wrapperRole(node, local);
                 }
+                roles.put(node, local);
             }
-            Fields form = new Fields();
-            form.web = web;
-            form.webDomain = domain;
-            form.webScheme = scheme;
-            form.topDomain = top.toLowerCase(Locale.ROOT);
-            forms.add(form);
-            return form;
+            List<ViewNode> group = selected.explicit ? selected.nodes : FormScope.select(selected.nodes, parents, focused,
+                    node -> roles.get(node).usernameRank() >= 2,
+                    node -> roles.get(node).isPassword(),
+                    node -> roles.get(node) == PasswordFields.Role.CURRENT);
+            Fields fields = new Fields();
+            fields.webDomain = selected.domain;
+            fields.webScheme = selected.scheme;
+            fields.topDomain = selected.top;
+            fields.focusedField = focus;
+            for (ViewNode node : group) {
+                fields.take(node, node == focused, roles.get(node), readValues);
+            }
+            fields.finish();
+            return fields;
+        }
+
+        /** A Material wrapper can hold the hint for its one editable control. */
+        private PasswordFields.Role wrapperRole(ViewNode node, PasswordFields.Role local) {
+            for (ViewNode parent = parents.get(node); parent != null; parent = parents.get(parent)) {
+                String name = parent.getClassName();
+                if (name == null || !name.endsWith(".TextInputLayout")) continue;
+                if (editorCount(parent) == 1) {
+                    return PasswordFields.classify(null, parent.getAutofillHints(), local,
+                            parent.getHint(), parent.getIdEntry());
+                }
+                break;
+            }
+            return local;
+        }
+
+        private static int editorCount(ViewNode node) {
+            int editors = node.getAutofillType() == View.AUTOFILL_TYPE_TEXT && isTextInput(node) ? 1 : 0;
+            for (int i = 0; i < node.getChildCount() && editors < 2; i++) {
+                editors += editorCount(node.getChildAt(i));
+            }
+            return editors;
         }
     }
 
@@ -172,7 +237,8 @@ final class Fields {
 
     private boolean supportsFocus() {
         return asksForPersonal() || asksForCode()
-                || focusedField.equals(username) || passwords.contains(focusedField);
+                || focusedField.equals(username) || focusedField.equals(password) || offersNewPassword()
+                || (registryNumber != null && focusedField.equals(registryDigit));
     }
 
     /**
@@ -183,41 +249,39 @@ final class Fields {
     }
 
     private void finish() {
-        if (password != null && username == null) {
+        targets = PasswordFields.targets(passwordRoles);
+        password = targets.login < 0 ? null : passwords.get(targets.login);
+        if (registryNumber != null) {
+            username = registryNumber;
+            usernameValue = registryValue;
+            if (registryValue != null && digitValue != null && stateValue != null) {
+                String combined = registryValue + digitValue + stateValue.toLowerCase(Locale.ROOT);
+                if (StudentLogin.split(combined) != null) usernameValue = combined;
+            }
+        } else if (hasPasswords() && username == null) {
             username = beforePassword;
             usernameValue = beforePasswordValue;
         }
         // A field named only "code", in a form that signs in.
         if (focusedCodeNames != null && !focusedField.equals(username)
-                && (password != null || username != null)
+                && (hasPasswords() || username != null)
                 && Autofill.isCodeField(focusedCodeNames[0], focusedCodeNames[1], focusedCodeNames[2], true)) {
             code = focusedField;
         }
     }
 
-    /**
-     * The fields a new password goes into: those the app or page says take one; else, by their
-     * order, the only password field, a sign-up's two (the password and its confirmation), or
-     * the last two of three or more (a change: the current password stays as it is).
-     */
+    boolean hasPasswords() {
+        return !passwords.isEmpty();
+    }
+
+    /** The new password and any confirmation fields. */
     AutofillId[] newPasswords() {
-        List<AutofillId> named = new ArrayList<>();
-        for (int i = 0; i < passwords.size(); i++) {
-            if (newPassword.get(i)) {
-                named.add(passwords.get(i));
-            }
-        }
-        if (named.isEmpty()) {
-            int count = passwords.size();
-            named.addAll(count <= 2 ? passwords : passwords.subList(count - 2, count));
-        }
-        return named.toArray(new AutofillId[0]);
+        return targets.generate.stream().map(passwords::get).toArray(AutofillId[]::new);
     }
 
     /** A new-password suggestion belongs to a sign-up or change field. */
     boolean offersNewPassword() {
-        return (newPassword.contains(true) || passwords.size() > 1)
-                && java.util.Arrays.asList(newPasswords()).contains(focusedField);
+        return targets.generate.stream().anyMatch(index -> passwords.get(index).equals(focusedField));
     }
 
     /** The other password fields, which Android should watch for the save as well. */
@@ -230,19 +294,19 @@ final class Fields {
     /** The order in which the save prompt and the save itself pick a filled password field. */
     ArrayList<AutofillId> savePasswordOrder() {
         ArrayList<AutofillId> candidates = new ArrayList<>();
-        for (int index : PasswordFields.saveOrder(newPassword)) {
+        for (int index : targets.save) {
             candidates.add(passwords.get(index));
         }
         return candidates;
     }
 
-    /** Only accept candidates belonging to this form. A filled confirmation must agree. */
+    /** The required password must be present, and each filled confirmation must agree. */
     String savedPassword(List<AutofillId> candidates) {
-        List<AutofillId> order = candidates == null ? savePasswordOrder() : candidates;
         List<String> values = new ArrayList<>();
-        for (AutofillId candidate : order) {
+        for (AutofillId candidate : candidates) {
             int index = passwords.indexOf(candidate);
-            if (index >= 0) values.add(passwordValues.get(index));
+            if (index < 0) return null;
+            values.add(passwordValues.get(index));
         }
         return PasswordFields.matchingValue(values);
     }
@@ -255,6 +319,10 @@ final class Fields {
         }
         if (password != null) {
             ids.add(password);
+        }
+        if (registryNumber != null && registryDigit != null) {
+            ids.add(registryDigit);
+            if (registryState != null) ids.add(registryState);
         }
         return ids.toArray(new AutofillId[0]);
     }
@@ -273,10 +341,27 @@ final class Fields {
     }
 
     /** Takes the node's field into this form, if it is one that counts. */
-    private void take(ViewNode node, boolean requested) {
+    private void take(ViewNode node, boolean requested, PasswordFields.Role role, boolean readValues) {
         AutofillId id = node.getAutofillId();
-        if (id == null || !node.isEnabled() || node.getVisibility() != View.VISIBLE) return;
-        boolean takesPassword = isPassword(node);
+        StudentLogin.Part part = StudentLogin.part(node.getIdEntry(), node.getHint(), node.getContentDescription(),
+                htmlAttribute(node, "autocomplete"), htmlAttribute(node, "name"), htmlAttribute(node, "id"),
+                htmlAttribute(node, "aria-label"), htmlAttribute(node, "placeholder"));
+        if (node.getAutofillType() == View.AUTOFILL_TYPE_TEXT && part == StudentLogin.Part.NUMBER) {
+            registryNumber = id;
+            if (readValues) registryValue = textOf(node);
+        } else if (node.getAutofillType() == View.AUTOFILL_TYPE_TEXT && part == StudentLogin.Part.DIGIT) {
+            registryDigit = id;
+            if (readValues) digitValue = textOf(node);
+        } else if (part == StudentLogin.Part.STATE && node.getAutofillType() == View.AUTOFILL_TYPE_LIST) {
+            registryState = id;
+            registryStates = node.getAutofillOptions();
+            android.view.autofill.AutofillValue selected = readValues ? node.getAutofillValue() : null;
+            if (registryStates != null && selected != null && selected.isList()) {
+                int i = selected.getListValue();
+                if (i >= 0 && i < registryStates.length) stateValue = String.valueOf(registryStates[i]);
+            }
+        }
+        boolean takesPassword = role.isPassword();
         if (requested && !takesPassword) {
             boolean web = webDomain != null && !webDomain.isEmpty() && "https".equalsIgnoreCase(webScheme)
                     && node.getHtmlInfo() != null;
@@ -302,24 +387,23 @@ final class Fields {
         }
         if (node.getAutofillType() == View.AUTOFILL_TYPE_TEXT && isTextInput(node)) {
             // Numeric password fields can also be explicitly marked as authenticator codes.
-            if (takeCode(node, id, takesPassword)) return;
-            String value = textOf(node);
+            if (role != PasswordFields.Role.USERNAME && takeCode(node, id, takesPassword)) return;
+            String value = readValues ? textOf(node) : null;
             if (takesPassword) {
-                passwords.add(id);
-                passwordValues.add(value);
-                newPassword.add(takesNewPassword(node));
-                if (password == null) {
-                    password = id;
-                    passwordValue = value;
+                if (passwords.isEmpty()) {
                     beforePassword = lastText;
                     beforePasswordValue = lastTextValue;
                 }
-            } else if (isUsername(node)) {
-                if (username == null || requested) {
+                passwords.add(id);
+                passwordValues.add(value);
+                passwordRoles.add(role);
+            } else if (role.usernameRank() > 1) {
+                if (role.usernameRank() > usernameRank || (role.usernameRank() == usernameRank && requested)) {
                     username = id;
                     usernameValue = value;
+                    usernameRank = role.usernameRank();
                 }
-            } else {
+            } else if (role == PasswordFields.Role.TEXT) {
                 lastText = id;
                 lastTextValue = value;
             }
@@ -358,88 +442,44 @@ final class Fields {
     private static boolean isTextInput(ViewNode node) {
         HtmlInfo html = node.getHtmlInfo();
         if (html != null) {
-            return "input".equalsIgnoreCase(html.getTag());
+            String type = htmlAttribute(node, "type");
+            return "input".equalsIgnoreCase(html.getTag())
+                    && (type == null || type.toLowerCase(Locale.ROOT).matches("|text|email|tel|number|password"));
         }
         String type = node.getClassName();
         return type == null || type.endsWith("EditText") || type.endsWith("TextField")
                 || node.getAutofillHints() != null || node.getInputType() != InputType.TYPE_NULL;
     }
 
-    private static boolean isPassword(ViewNode node) {
-        if (hinted(node, View.AUTOFILL_HINT_PASSWORD) || hinted(node, "current-password")
-                || hinted(node, "new-password")) {
-            return true;
+    private static PasswordFields.Role role(ViewNode node) {
+        if (node.getAutofillType() != View.AUTOFILL_TYPE_TEXT || !isTextInput(node)) {
+            return PasswordFields.Role.OTHER;
         }
+        return PasswordFields.classify(htmlAttribute(node, "autocomplete"), node.getAutofillHints(), inputRole(node),
+                node.getIdEntry(), htmlAttribute(node, "name"), htmlAttribute(node, "id"), node.getHint(),
+                htmlAttribute(node, "placeholder"), htmlAttribute(node, "aria-label"));
+    }
+
+    private static PasswordFields.Role inputRole(ViewNode node) {
         String type = htmlAttribute(node, "type");
-        if ("password".equalsIgnoreCase(type)) {
-            return true;
-        }
+        if ("password".equalsIgnoreCase(type)) return PasswordFields.Role.PASSWORD;
+        if ("email".equalsIgnoreCase(type)) return PasswordFields.Role.EMAIL;
         int input = node.getInputType();
         int variation = input & InputType.TYPE_MASK_VARIATION;
-        if ((input & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT) {
-            return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+        int kind = input & InputType.TYPE_MASK_CLASS;
+        if (kind == InputType.TYPE_CLASS_TEXT) {
+            if (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
                     || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-                    || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        }
-        return (input & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
-                && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
-    }
-
-    /** The app or page says the field takes a new password (a sign-up, a change). */
-    private static boolean takesNewPassword(ViewNode node) {
-        if (hinted(node, "new-password") || hinted(node, "newPassword")) {
-            return true;
-        }
-        String complete = htmlAttribute(node, "autocomplete");
-        return complete != null && complete.toLowerCase(Locale.ROOT).contains("new-password");
-    }
-
-    private static boolean isUsername(ViewNode node) {
-        if (hinted(node, View.AUTOFILL_HINT_USERNAME) || hinted(node, View.AUTOFILL_HINT_EMAIL_ADDRESS)
-                || hinted(node, "email")) {
-            return true;
-        }
-        String type = htmlAttribute(node, "type");
-        if ("email".equalsIgnoreCase(type)) {
-            return true;
-        }
-        String complete = htmlAttribute(node, "autocomplete");
-        if (complete != null && (hasToken(complete, "username") || hasToken(complete, "email"))) {
-            return true;
-        }
-        int input = node.getInputType();
-        int variation = input & InputType.TYPE_MASK_VARIATION;
-        if ((input & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
-                && (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-                        || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) {
-            return true;
-        }
-        String names = (node.getIdEntry() + " " + node.getHint() + " "
-                + htmlAttribute(node, "name") + " " + htmlAttribute(node, "id"))
-                .toLowerCase(Locale.ROOT);
-        for (String word : new String[] {"user", "email", "e-mail", "login", "usuário", "usuario"}) {
-            if (names.contains(word)) {
-                return true;
+                    || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) {
+                return PasswordFields.Role.PASSWORD;
+            }
+            if (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                    || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS) {
+                return PasswordFields.Role.EMAIL;
             }
         }
-        return false;
-    }
-
-    private static boolean hasToken(String hints, String token) {
-        return java.util.Arrays.asList(hints.toLowerCase(Locale.ROOT).split("\\s+")).contains(token);
-    }
-
-    private static boolean hinted(ViewNode node, String hint) {
-        String[] hints = node.getAutofillHints();
-        if (hints == null) {
-            return false;
-        }
-        for (String each : hints) {
-            if (each != null && each.toLowerCase(Locale.ROOT).contains(hint.toLowerCase(Locale.ROOT))) {
-                return true;
-            }
-        }
-        return false;
+        return kind == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                ? PasswordFields.Role.PASSWORD : PasswordFields.Role.TEXT;
     }
 
     private static String htmlAttribute(ViewNode node, String name) {

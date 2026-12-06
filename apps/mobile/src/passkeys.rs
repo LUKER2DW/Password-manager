@@ -602,6 +602,8 @@ pub fn create_with_secret(
 /// until the person picks one or [`Held::FOR_SECONDS`] pass, so that picking one doesn't ask
 /// for the fingerprint a second time; their keys are wiped when this is dropped.
 pub struct Held {
+    home: std::path::PathBuf,
+    vault_id: String,
     caller: Caller,
     challenge: String,
     client_data_hash: [u8; 32],
@@ -648,6 +650,8 @@ impl Held {
         }
         Some((
             Self {
+                home: home.to_owned(),
+                vault_id: vault.id_hex(),
                 caller: caller.clone(),
                 challenge: requested.challenge,
                 client_data_hash,
@@ -673,7 +677,10 @@ impl Held {
         sent_hash: Option<&[u8]>,
         now: i64,
     ) -> Option<Zeroizing<String>> {
-        if *caller != self.caller || !self.fresh(now) {
+        if *caller != self.caller
+            || !self.fresh(now)
+            || !autofill::locked_unlock(&self.home, now).is_some_and(|(id, _)| id == self.vault_id)
+        {
             return None;
         }
         let request = read::<GetRequest>(request)?;
@@ -1245,19 +1252,20 @@ mod tests {
         )
         .unwrap();
         let offer = offers_for(&vault, &shop, "shop.example").remove(0);
-        let item = vault
-            .get_item(&ItemId::from_hex(&offer.item).unwrap())
-            .unwrap();
         let original = get_request("shop.example");
-        let challenge = read::<GetRequest>(&original).unwrap().challenge;
-        let (_, client_data_hash) = client_data(&shop, "webauthn.get", &challenge, None).unwrap();
-        let held = Held {
-            caller: shop.clone(),
-            challenge,
-            client_data_hash,
-            at: 1_000,
-            passkeys: vec![(offer.item.clone(), item.passkeys[0].clone())],
+        let now = 10_000;
+        let dir = tempfile::tempdir().unwrap();
+        let vault_path = dir.path().join(crate::prefs::FIRST_VAULT);
+        std::fs::write(&vault_path, vault.to_bytes().unwrap()).unwrap();
+        let secret = Vault::new_device_secret().unwrap();
+        let mut quick = crate::bio::BioUnlock {
+            sealed_key: vault.seal_for_device(secret.as_ref()).unwrap(),
+            hardware: vec![1],
+            password_at: now,
         };
+        crate::bio::write(dir.path(), &vault.id_hex(), &quick).unwrap();
+        let (held, _) =
+            Held::open(dir.path(), secret.as_ref(), &shop, &original, None, now).unwrap();
         let sign = |caller: &Caller, now: i64| {
             held.assertion(
                 caller,
@@ -1268,11 +1276,14 @@ mod tests {
                 now,
             )
         };
-        assert!(sign(&shop, 1_000 + Held::FOR_SECONDS).is_some());
-        assert!(sign(&shop, 1_001 + Held::FOR_SECONDS).is_none(), "too late");
-        assert!(sign(&shop, 999).is_none(), "a clock gone back");
-        assert!(sign(&page("https://evil.example"), 1_010).is_none());
-        assert!(sign(&linked_app("com.example.shop", "shop.example"), 1_010).is_none());
+        assert!(sign(&shop, now + Held::FOR_SECONDS).is_some());
+        assert!(
+            sign(&shop, now + Held::FOR_SECONDS + 1).is_none(),
+            "too late"
+        );
+        assert!(sign(&shop, now - 1).is_none(), "a clock gone back");
+        assert!(sign(&page("https://evil.example"), now + 10).is_none());
+        assert!(sign(&linked_app("com.example.shop", "shop.example"), now + 10).is_none());
         let mut changed: Value = serde_json::from_str(&original).unwrap();
         changed["challenge"] = json!(base64(b"another test challenge"));
         assert!(
@@ -1282,7 +1293,7 @@ mod tests {
                 &offer.credential,
                 &changed.to_string(),
                 None,
-                1_010
+                now + 10
             )
             .is_none()
         );
@@ -1293,9 +1304,21 @@ mod tests {
                 &offer.credential,
                 &original,
                 Some(&[42; 32]),
-                1_010
+                now + 10
             )
             .is_none()
+        );
+        let device = crate::prefs::Prefs {
+            master_session_hours: 1,
+            ..crate::prefs::Prefs::default()
+        };
+        device.save(&crate::prefs::path_for(&vault_path));
+        quick.password_at = now + 10 - 3600;
+        crate::bio::write(dir.path(), &vault.id_hex(), &quick).unwrap();
+        assert!(sign(&shop, now + 9).is_some());
+        assert!(
+            sign(&shop, now + 10).is_none(),
+            "the master password session ended"
         );
         // What it holds is counted, never shown.
         assert!(format!("{held:?}").ends_with("passkeys: 1 }"), "{held:?}");

@@ -31,6 +31,7 @@ use web_time::Instant;
 use zeroize::Zeroizing;
 
 use crate::{
+    bio,
     platform::{
         DeviceState, RollbackStatus, SecretBuffer, StateFile, clipboard, files, secret_store,
     },
@@ -970,6 +971,7 @@ impl Controller {
         app.global::<Theme>()
             .set_backdrop(i32::from(prefs.backdrop));
         app.set_lock_choice(i32::from(prefs.lock_choice.min(2)));
+        app.set_master_session_hours(bio::session_hours(prefs.master_session_hours) as i32);
         app.set_clipboard_choice(
             CLIPBOARD_CHOICES
                 .iter()
@@ -1118,6 +1120,8 @@ impl Controller {
         on!(on_lock_now, |c| c.lock());
         on!(on_bio_toggled, |c, on| c.bio_toggled(on));
         on!(on_bio_unlock, |c| c.bio_unlock());
+        on!(on_master_session_hours_changed, |c| c
+            .master_session_hours_changed());
         on!(on_lock_on_leave_changed, |c, on| c
             .lock_on_leave_changed(on));
         on!(on_allow_capture_changed, |c, on| c

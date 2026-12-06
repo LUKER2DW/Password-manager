@@ -39,4 +39,10 @@
     <string name="passkey_open_app">Desbloqueie o Vault e tente de novo.</string>
     <string name="passkey_not_saved">O Vault não conseguiu salvar esta passkey. Abra o Vault e tente de novo.</string>
     <string name="passkey_exists">Esta conta já tem uma passkey no Vault.</string>
+    <string name="autofill_options">Opções de senha do Vault</string>
+    <string name="autofill_select_password">Selecionar uma senha salva</string>
+    <string name="autofill_manage">Gerenciar senhas</string>
+    <string name="autofill_confirm_website">Usar a senha salva de %1$s em %2$s?</string>
+    <string name="autofill_remember_app">Salvar este app junto ao login</string>
+    <string name="autofill_use">Usar</string>
 </resources>

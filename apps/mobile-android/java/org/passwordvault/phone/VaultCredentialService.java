@@ -52,6 +52,7 @@ public class VaultCredentialService extends CredentialProviderService {
     public void onBeginCreateCredentialRequest(BeginCreateCredentialRequest request,
             CancellationSignal cancel,
             OutcomeReceiver<BeginCreateCredentialResponse, CreateCredentialException> callback) {
+        if (cancel.isCanceled()) return;
         BeginCreateCredentialResponse.Builder response = new BeginCreateCredentialResponse.Builder();
         if (!(request instanceof BeginCreatePublicKeyCredentialRequest)
                 || request.getCallingAppInfo() == null
@@ -64,7 +65,7 @@ public class VaultCredentialService extends CredentialProviderService {
                 pending(this, intent))
                 .setDescription(Autofill.word(this, "passkey_create_detail"))
                 .build();
-        callback.onResult(response.addCreateEntry(entry).build());
+        if (!cancel.isCanceled()) callback.onResult(response.addCreateEntry(entry).build());
     }
 
     @Override
@@ -72,22 +73,26 @@ public class VaultCredentialService extends CredentialProviderService {
             CancellationSignal cancel,
             OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException> callback) {
         new Thread(() -> {
+            if (cancel.isCanceled()) return;
             BeginGetCredentialResponse.Builder response = new BeginGetCredentialResponse.Builder();
             Passkeys.Asker asker = Passkeys.asker(request.getCallingAppInfo());
             if (asker == null || getPackageName().equals(asker.app)
                     || Passkeys.caller(asker) == null) {
-                callback.onResult(response.build());
+                if (!cancel.isCanceled()) callback.onResult(response.build());
                 return;
             }
             boolean locked = false;
             for (BeginGetCredentialOption option : request.getBeginGetCredentialOptions()) {
+                if (cancel.isCanceled()) return;
                 if (!(option instanceof BeginGetPublicKeyCredentialOption)) {
                     continue;
                 }
                 BeginGetPublicKeyCredentialOption passkey = (BeginGetPublicKeyCredentialOption) option;
                 // An app: does the site it names list it? (network, kept)
                 Passkeys.checkLinks(asker, passkey.getRequestJson());
+                if (cancel.isCanceled()) return;
                 String[] offers = Passkeys.offers(asker, passkey.getRequestJson());
+                if (cancel.isCanceled()) return;
                 if (offers == null) {
                     locked = true;
                 } else {
@@ -100,7 +105,7 @@ public class VaultCredentialService extends CredentialProviderService {
                 response.addAuthenticationAction(new AuthenticationAction(
                         Autofill.word(this, "passkey_unlock"), pending(this, intent)));
             }
-            callback.onResult(response.build());
+            if (!cancel.isCanceled()) callback.onResult(response.build());
         }).start();
     }
 

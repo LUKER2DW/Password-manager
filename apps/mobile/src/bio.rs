@@ -14,9 +14,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::platform::files;
 
-/// Fingerprint unlock asks for the master password again after this long, as Windows Hello
-/// does on the desktop.
-pub(crate) const PASSWORD_EVERY: i64 = 14 * 86_400;
+/// As on the desktop, the session defaults to 12 hours and can last up to 24.
+pub(crate) const DEFAULT_SESSION_HOURS: u32 = 12;
+pub(crate) const MAX_SESSION_HOURS: u32 = 24;
+
+pub(crate) fn session_hours(hours: u32) -> u32 {
+    hours.clamp(1, MAX_SESSION_HOURS)
+}
+
+pub(crate) fn session_seconds(hours: u32) -> i64 {
+    i64::from(session_hours(hours)) * 3600
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct BioUnlock {
@@ -28,17 +36,12 @@ pub(crate) struct BioUnlock {
 }
 
 impl BioUnlock {
-    /// The master password was typed within the last 14 days.
-    pub(crate) fn fresh(&self, now: i64) -> bool {
-        password_fresh(self.password_at, now)
+    /// The master password was typed within the configured session.
+    pub(crate) fn fresh(&self, now: i64, hours: u32) -> bool {
+        self.password_at > 0
+            && self.password_at <= now
+            && now.saturating_sub(self.password_at) < session_seconds(hours)
     }
-}
-
-/// Whether a master password typed at `typed_at` still lets the fingerprint open the vault at
-/// `now`. A time after `now` (the clock was moved back since, or the file was changed) proves
-/// nothing and counts as too long ago: the master password is asked.
-pub(crate) fn password_fresh(typed_at: i64, now: i64) -> bool {
-    typed_at <= now && now.saturating_sub(typed_at) < PASSWORD_EVERY
 }
 
 pub(crate) fn path(folder: &Path, vault_id: &str) -> PathBuf {
@@ -98,16 +101,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_master_password_is_asked_every_14_days_and_for_a_time_to_come() {
+    fn the_master_password_is_asked_at_the_session_end_or_after_a_clock_rollback() {
         let now = 1_800_000_000;
-        assert!(password_fresh(now, now));
-        assert!(password_fresh(now - PASSWORD_EVERY + 1, now));
-        assert!(!password_fresh(now - PASSWORD_EVERY, now), "14 days ago");
-        assert!(!password_fresh(0, now));
-        // The clock moved back since, or a time written ahead: not fresh.
-        assert!(!password_fresh(now + 1, now));
-        assert!(!password_fresh(now + PASSWORD_EVERY, now));
-        assert!(!password_fresh(i64::MAX, now));
-        assert!(!password_fresh(i64::MIN, now), "no overflow either way");
+        let fresh = |at, hours| {
+            BioUnlock {
+                sealed_key: vec![],
+                hardware: vec![],
+                password_at: at,
+            }
+            .fresh(now, hours)
+        };
+        assert!(fresh(now, DEFAULT_SESSION_HOURS));
+        assert!(fresh(
+            now - session_seconds(DEFAULT_SESSION_HOURS) + 1,
+            DEFAULT_SESSION_HOURS
+        ));
+        assert!(!fresh(
+            now - session_seconds(DEFAULT_SESSION_HOURS),
+            DEFAULT_SESSION_HOURS
+        ));
+        assert!(fresh(now - 3599, 1));
+        assert!(!fresh(now - 3600, 1));
+        assert!(fresh(now - 3600, 2));
+        assert_eq!(session_hours(0), 1);
+        assert_eq!(session_hours(u32::MAX), 24);
+        assert!(!fresh(0, DEFAULT_SESSION_HOURS));
+        assert!(!fresh(now + 1, DEFAULT_SESSION_HOURS));
     }
 }

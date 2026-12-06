@@ -135,6 +135,79 @@ fn recipient(
     kept_links(now(), |links| Recipient::of_linked(&asker, links))
 }
 
+/// Read only labels for the authenticated account sheet.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_accountChoices<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    home: JString<'local>,
+    secret: JByteArray<'local>,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jobjectArray {
+    let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
+        return ptr::null_mut();
+    };
+    let Some(key) = bytes(&mut env, &secret).map(Zeroizing::new) else {
+        return ptr::null_mut();
+    };
+    let Some(home) = string(&mut env, &home) else {
+        return ptr::null_mut();
+    };
+    let Some(labels) = autofill::account_choices_with_secret(Path::new(&home), &key, now(), &to)
+    else {
+        return ptr::null_mut();
+    };
+    strings(
+        &mut env,
+        &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+}
+
+/// An explicit choice made inside the authenticated Android activity.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_Autofill_website<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    home: JString<'local>,
+    secret: JByteArray<'local>,
+    choice: JString<'local>,
+    remember: jboolean,
+    app: JString<'local>,
+    signers: JByteArray<'local>,
+    browser: jboolean,
+    domain: JString<'local>,
+    scheme: JString<'local>,
+) -> jobjectArray {
+    let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
+        return ptr::null_mut();
+    };
+    let choice = string(&mut env, &choice);
+    let values = if secret.is_null() {
+        ask_app(move |c| c.autofill_website(&to, choice.as_deref(), remember != 0))
+    } else {
+        let Some(key) = bytes(&mut env, &secret).map(Zeroizing::new) else {
+            return ptr::null_mut();
+        };
+        let Some(home) = string(&mut env, &home) else {
+            return ptr::null_mut();
+        };
+        autofill::website_with_secret(Path::new(&home), &key, now(), &to, choice.as_deref())
+    };
+    let Some(values) = values.map(Zeroizing::new) else {
+        return ptr::null_mut();
+    };
+    strings(
+        &mut env,
+        &values.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+}
+
 /// `Autofill.useFolder`: the app's own folder, where the answers of sites' lists are kept.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

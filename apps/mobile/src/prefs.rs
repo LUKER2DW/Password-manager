@@ -16,6 +16,8 @@ pub struct Prefs {
     pub dark_theme: bool,
     /// 0: 1 minute, 1: 5 minutes, 2: 15 minutes (`LOCK_CHOICES`).
     pub lock_choice: u8,
+    /// How many hours a verified master password allows quick unlock on this phone.
+    pub master_session_hours: u32,
     /// Seconds a copied secret stays on the clipboard.
     pub clipboard_seconds: u32,
     /// The doodle texture behind the open vault.
@@ -52,7 +54,7 @@ pub struct Prefs {
     /// to last. Codes not listed come after them, by title. Kept on this phone only.
     pub code_order: std::collections::BTreeMap<String, Vec<String>>,
     /// When the master password was last typed here and checked against the vault, per vault
-    /// (its id), in Unix seconds. Fingerprint unlock asks for it again 14 days after that
+    /// (its id), in Unix seconds. Fingerprint unlock asks at the end of the configured session
     /// (`crate::bio`); turning fingerprint unlock on starts from this time, not from now.
     pub password_typed_at: std::collections::BTreeMap<String, i64>,
     /// Where the app's updates come from: [`UPDATES_FROM_GITHUB`] (the project's releases,
@@ -135,6 +137,7 @@ impl Default for Prefs {
         Self {
             dark_theme: true,
             lock_choice: 1,
+            master_session_hours: crate::bio::DEFAULT_SESSION_HOURS,
             clipboard_seconds: 30,
             backdrop: true,
             website_icons: false,
@@ -253,12 +256,15 @@ impl Prefs {
     }
 
     pub fn save(&self, path: &Path) {
-        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
-            if let Some(parent) = path.parent() {
-                let _ = files::create_dir_all(parent);
-            }
-            let _ = files::write_atomic(path, &bytes);
+        let _ = self.save_checked(path);
+    }
+
+    pub(crate) fn save_checked(&self, path: &Path) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
+        if let Some(parent) = path.parent() {
+            files::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
+        files::write_atomic(path, &bytes).map_err(|error| error.to_string())
     }
 }
 

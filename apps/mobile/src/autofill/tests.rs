@@ -114,7 +114,14 @@ fn saved_account_labels_require_the_same_vault_file_and_quick_unlock() {
             .matching_accounts(&stored, &recipient, false)
             .is_none()
     );
-    assert!(account_label_revision(folder.path(), now + bio::PASSWORD_EVERY).is_none());
+    let settings = prefs::path_for(&path);
+    let mut device = prefs::Prefs::load(&settings);
+    device.master_session_hours = 1;
+    device.save(&settings);
+    let expires = unlock.password_at + 3600;
+    assert!(account_label_revision(folder.path(), expires - 1).is_some());
+    assert!(account_label_revision(folder.path(), expires).is_none());
+    assert!(locked_unlock(folder.path(), expires).is_none());
     files::remove(&bio::path(folder.path(), &id));
     assert!(account_label_revision(folder.path(), now).is_none());
 }
@@ -209,7 +216,7 @@ fn a_personal_fill_can_use_fresh_device_unlock_without_opening_the_main_app() {
             &secret[..],
             city,
             Some(&id),
-            now + bio::PASSWORD_EVERY
+            now + bio::session_seconds(bio::DEFAULT_SESSION_HOURS)
         )
         .is_none()
     );
@@ -404,8 +411,8 @@ fn app_logins_require_a_verified_signing_lineage() {
     let (former, current, attacker) = ([7; 32], [8; 32], [9; 32]);
     let saved = app_address(package, former);
     let alternate = format!(
-        "AndroidApp://{}/",
-        saved[APP_ADDRESS.len()..].to_ascii_lowercase()
+        "AndroidApp://{}@{package}/",
+        certificate_hex(&former).to_ascii_lowercase()
     );
     assert!(app_matches(&saved, package, &[former]));
     assert!(app_matches(&alternate, package, &[former]));
@@ -1692,4 +1699,35 @@ fn code_fields_are_told_by_hints_autocomplete_and_names() {
         "user",
         true
     ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_website_choice_requires_confirmation_for_the_exact_app_and_revision() {
+    let mut vault = test_vault();
+    let mut item = ItemData::login("Home", "test-user", "test-pw", "https://192.0.2.10");
+    let id = vault.add_item(&item).unwrap();
+    let app = app("com.example.home");
+    let other = app_with_signers("com.example.home", vec![[8; 32]]);
+    let mut guarded = item.clone();
+    guarded.reprompt = true;
+    vault.add_item(&guarded).unwrap();
+    assert!(logins_for(&vault, &app).is_empty());
+    let choices = website_choices(&vault, &app);
+    assert_eq!(choices.len(), 3);
+    assert_eq!(choices[1], "https://192.0.2.10");
+    assert!(website_choices(&vault, &site("example.test")).is_empty());
+    assert!(chosen_website(&vault, &other, &choices[0]).is_none());
+    let (_, picked, address) = chosen_website(&vault, &app, &choices[0]).unwrap();
+    assert_eq!(picked.username, "test-user");
+    assert!(address.starts_with("android://") && address.ends_with("@com.example.home/"));
+    assert!(
+        logins_for(&vault, &app).is_empty(),
+        "one-time use binds nothing"
+    );
+    item.urls.push(address);
+    vault.update_item(&id, &item).unwrap();
+    assert!(chosen_website(&vault, &app, &choices[0]).is_none());
+    assert_eq!(logins_for(&vault, &app).len(), 1);
+    assert!(logins_for(&vault, &other).is_empty());
 }

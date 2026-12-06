@@ -928,8 +928,7 @@ impl Controller {
         self.system().forget_biometrics(vault_id);
     }
 
-    /// The master password was typed and opened the vault: fingerprint unlock may go on for
-    /// another 14 days. The only place that time moves forward.
+    /// The master password was typed and opened the vault. Only this renews the session.
     pub(super) fn password_typed(&self, vault_id: &str) {
         let now = unix_now();
         self.change_prefs(|prefs| {
@@ -1002,13 +1001,44 @@ impl Controller {
         self.refresh_failed_unlocks_setting();
     }
 
+    pub(super) fn master_session_hours_changed(&self) {
+        let app = self.app();
+        let hours = bio::session_hours(
+            u32::try_from(app.get_master_session_hours()).unwrap_or(bio::DEFAULT_SESSION_HOURS),
+        );
+        let result = {
+            let mut state = self.state.borrow_mut();
+            let mut prefs = state.prefs.clone();
+            prefs.master_session_hours = hours;
+            prefs
+                .save_checked(&prefs::path_for(&state.path))
+                .map(|()| state.prefs = prefs)
+        };
+        self.set_error(error::NONE, "");
+        match result {
+            Ok(()) => {
+                app.set_master_session_hours(hours as i32);
+                self.keep_autofill_accounts();
+            }
+            Err(detail) => {
+                let saved = self.state.borrow().prefs.master_session_hours;
+                app.set_master_session_hours(bio::session_hours(saved) as i32);
+                self.set_error(error::BIOMETRICS, &detail);
+            }
+        }
+    }
+
     /// The unlock screen: whether the fingerprint can open this vault now, or waits for the
-    /// master password (every 14 days). With `ask`, the prompt shows at once.
+    /// master password. With `ask`, the prompt shows at once.
     pub(super) fn offer_biometrics(&self, ask: bool) {
         let app = self.app();
-        let (incoming, path) = {
+        let (incoming, path, hours) = {
             let state = self.state.borrow();
-            (state.incoming.is_some(), state.path.clone())
+            (
+                state.incoming.is_some(),
+                state.path.clone(),
+                state.prefs.master_session_hours,
+            )
         };
         let id = files::read(&path)
             .ok()
@@ -1016,12 +1046,12 @@ impl Controller {
             .map(|info| info.id_hex);
         let bio = id.as_deref().and_then(|id| self.read_bio(id));
         let available = self.system().biometrics();
-        let ready = !incoming
-            && available
-            && app.get_screen() == Screen::Unlock
-            && bio.as_ref().is_some_and(|b| b.fresh(unix_now()));
+        let fresh = bio
+            .as_ref()
+            .is_some_and(|unlock| unlock.fresh(unix_now(), hours));
+        let ready = !incoming && available && app.get_screen() == Screen::Unlock && fresh;
         app.set_bio_ready(ready);
-        app.set_bio_stale(available && bio.as_ref().is_some_and(|b| !b.fresh(unix_now())));
+        app.set_bio_stale(available && bio.is_some() && !fresh);
         // One prompt at a time: while one waits for its answer, it is the one.
         let waiting = matches!(self.state.borrow().bio, BioPending::Opening(_));
         if ready && ask && !app.get_busy() && !waiting {
@@ -1076,8 +1106,7 @@ impl Controller {
     /// The shell's answer to [`System::seal_with_biometrics`]: the sealed secret, or why not
     /// ("" when the person cancelled).
     ///
-    /// The 14 days run from when the master password was last typed, as before it was turned
-    /// on: turning it off and on again with the phone's own lock renews nothing.
+    /// Turning phone unlock on uses the last verified master password time.
     pub fn biometric_sealed(&self, sealed: Result<Vec<u8>, String>) {
         let pending = std::mem::take(&mut self.state.borrow_mut().bio);
         let (id, sealed_key) = match pending {
@@ -1318,7 +1347,8 @@ impl Controller {
         else {
             return;
         };
-        let Some(bio) = self.read_bio(&id).filter(|b| b.fresh(unix_now())) else {
+        let hours = self.state.borrow().prefs.master_session_hours;
+        let Some(bio) = self.read_bio(&id).filter(|b| b.fresh(unix_now(), hours)) else {
             return self.offer_biometrics(false);
         };
         if self.unlock_wait(&id) > 0 {
@@ -1372,9 +1402,12 @@ impl Controller {
         };
         let path = self.state.borrow().path.clone();
         let bio = self.read_bio(&id);
-        if bio.as_ref().is_some_and(|bio| !bio.fresh(unix_now())) {
-            // The 14 days ran out while the prompt was open (or the clock moved): the master
-            // password first.
+        let hours = self.state.borrow().prefs.master_session_hours;
+        if bio
+            .as_ref()
+            .is_some_and(|bio| !bio.fresh(unix_now(), hours))
+        {
+            // The session ended while the prompt was open (or the clock moved).
             return self.offer_biometrics(false);
         }
         let opened = (|| {

@@ -3258,13 +3258,15 @@ export component PhoneWindow inherits Window {
         : "";
     // Security: fingerprint (or face) unlock, whether the phone has it, whether this vault uses
     // it; on the unlock screen, whether it can open the vault now, or waits for the master
-    // password (asked every 14 days).
+    // password when the session ends.
     in property <bool> bio-available;
     in-out property <bool> bio-on;
     in property <bool> bio-ready;
     in property <bool> bio-stale;
     callback bio-toggled(bool);
     callback bio-unlock();
+    in-out property <int> master-session-hours: 12;
+    callback master-session-hours-changed();
     // The words of the system's fingerprint prompt.
     out property <string> bio-unlock-title: @tr("Open your vault");
     out property <string> bio-enrol-title: @tr("Turn on unlock with the phone");
@@ -4024,7 +4026,7 @@ export component PhoneWindow inherits Window {
                         clicked => { root.bio-unlock(); }
                     }
                     if root.bio-stale && !root.incoming: Text {
-                        text: @tr("Unlock with the phone comes back once you type the master password: it is asked every 14 days.");
+                        text: @tr("The master password session ended. Type it to unlock with the phone again.");
                         font-size: Theme.small;
                         color: Theme.graphite;
                         wrap: word-wrap;
@@ -5208,7 +5210,7 @@ export component PhoneWindow inherits Window {
                                         Section {
                                             title: @tr("Unlock with the phone");
                                             note: root.bio-available
-                                                ? @tr("The phone's secure hardware keeps a key that only your fingerprint, face or screen lock releases, and that key opens this vault. The master password is still asked every 14 days, and after it changes.")
+                                                ? @tr("After you type the master password, your fingerprint, face or screen lock can unlock the vault and confirm autofill until this session ends.")
                                                 : @tr("Set up a fingerprint, a face or a screen lock in Android's settings to use it here.");
                                             SetRow {
                                                 icon: "fingerprint";
@@ -5218,6 +5220,32 @@ export component PhoneWindow inherits Window {
                                                 enabled: root.bio-available;
                                                 checked <=> root.bio-on;
                                                 toggled(on) => { root.bio-toggled(on); }
+                                            }
+                                            if root.bio-available: RowRule { }
+                                            if root.bio-available: VerticalLayout {
+                                                padding: 12px;
+                                                spacing: 4px;
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+                                                    Text {
+                                                        text: @tr("Master password session");
+                                                        color: Theme.ink;
+                                                        font-size: Theme.body;
+                                                        horizontal-stretch: 1;
+                                                    }
+                                                    Text {
+                                                        text: @tr("{n} hour" | "{n} hours" % root.master-session-hours);
+                                                        color: Theme.graphite;
+                                                        font-size: Theme.small;
+                                                    }
+                                                }
+                                                Slider {
+                                                    label: @tr("Master password session");
+                                                    minimum: 1;
+                                                    maximum: 24;
+                                                    value <=> root.master-session-hours;
+                                                    changed => { root.master-session-hours-changed(); }
+                                                }
                                             }
                                         }
                                         if root.error-code == 24: ErrorLine { text: Words.error(root.error-code, root.error-detail); }

@@ -61,7 +61,10 @@ impl Controller {
                 .and_then(|(vault, hash)| {
                     let id = vault.id_hex();
                     let bio = self.read_bio(&id)?;
-                    if !bio.fresh(super::settings::unix_now()) {
+                    if !bio.fresh(
+                        super::settings::unix_now(),
+                        state.prefs.master_session_hours,
+                    ) {
                         return None;
                     }
                     Some((id, autofill::serialize_account_labels(vault, hash, &bio)?))
@@ -85,12 +88,15 @@ impl Controller {
         let vault_id = vault.id_hex();
         let file_hash = state.file_hash?;
         let bio = self.read_bio(&vault_id)?;
-        bio.fresh(super::settings::unix_now())
-            .then(|| LockedLogins {
-                vault_id,
-                file_hash,
-                labels: LoginLabel::snapshot(vault),
-            })
+        bio.fresh(
+            super::settings::unix_now(),
+            state.prefs.master_session_hours,
+        )
+        .then(|| LockedLogins {
+            vault_id,
+            file_hash,
+            labels: LoginLabel::snapshot(vault),
+        })
     }
 
     /// Labels are offered only while quick unlock and the sealed vault revision still match.
@@ -101,8 +107,12 @@ impl Controller {
         let valid = state.vault.is_none()
             && !state.lent
             && state.incoming.is_none()
-            && crate::bio::read(folder, &kept.vault_id)
-                .is_some_and(|bio| bio.fresh(super::settings::unix_now()))
+            && crate::bio::read(folder, &kept.vault_id).is_some_and(|bio| {
+                bio.fresh(
+                    super::settings::unix_now(),
+                    state.prefs.master_session_hours,
+                )
+            })
             && super::files::read(&state.path)
                 .is_ok_and(|bytes| super::fingerprint(&bytes) == kept.file_hash);
         if !valid {
@@ -137,6 +147,50 @@ impl Controller {
         let state = self.state.borrow();
         let vault = state.vault.as_ref()?;
         Some(autofill::logins_for(vault, to))
+    }
+
+    /// The app's private website picker, reached after Android authenticated the user.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn autofill_website(
+        &self,
+        to: &Recipient,
+        choice: Option<&str>,
+        remember: bool,
+    ) -> Option<Vec<String>> {
+        let mut state = self.state.borrow_mut();
+        let vault = state.vault.as_mut()?;
+        let Some(choice) = choice else {
+            return Some(autofill::website_choices(vault, to));
+        };
+        let (id, login, facet) = autofill::chosen_website(vault, to, choice)?;
+        if remember {
+            let mut item = vault.get_item(&id).ok()?;
+            if !item.urls.iter().any(|url| {
+                vault_core::app_address::signed_identity(url)
+                    == vault_core::app_address::signed_identity(&facet)
+            }) {
+                let before = vault.snapshot();
+                item.urls.push(facet);
+                vault.update_item(&id, &item).ok()?;
+                drop(state);
+                if !self.save() {
+                    self.take_out_again(before);
+                    return None;
+                }
+                self.refresh_list();
+            } else {
+                drop(state);
+            }
+        } else {
+            drop(state);
+        }
+        self.log_event(
+            super::security::kind::AUTOFILL_GAVE,
+            to.name(),
+            &login.title,
+            super::security::gave::LOGIN,
+        );
+        Some(vec![login.username.clone(), login.password.to_string()])
     }
 
     /// One login of the open vault by its id, only while it still belongs to `to`.
