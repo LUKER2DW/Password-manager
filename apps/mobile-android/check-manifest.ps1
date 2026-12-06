@@ -56,6 +56,7 @@ $permissions = @(
     "android.permission.INTERNET",
     "android.permission.USE_BIOMETRIC",
     "android.permission.REQUEST_INSTALL_PACKAGES",
+    "android.permission.POST_NOTIFICATIONS",
     "android.permission.HIDE_OVERLAY_WINDOWS",
     "android.permission.USE_FINGERPRINT",
     "android.permission.ACCESS_NETWORK_STATE",
@@ -67,6 +68,9 @@ foreach ($name in $asked) {
 }
 if ($asked -notcontains "android.permission.HIDE_OVERLAY_WINDOWS") {
     $problems += "doesn't ask for android.permission.HIDE_OVERLAY_WINDOWS"
+}
+if ($asked -notcontains "android.permission.POST_NOTIFICATIONS") {
+    $problems += "doesn't ask for android.permission.POST_NOTIFICATIONS"
 }
 
 # Exported, and who may reach it: the launcher screen anyone; the passkey and autofill

@@ -116,7 +116,8 @@ mod native {
         }
 
         pub(in crate::controller) fn installed_icon(&self, address: &str) -> Option<Image> {
-            let (package, signer) = vault_core::app_address::signed_identity(address)?;
+            let package = vault_core::app_address::parse(address)?.package;
+            let signer = super::super::apps::verified_signer(address)?;
             let key = vault_core::app_address::icon_key(address)?;
             let mut icons = self.icons.borrow_mut();
             let local = icons
@@ -160,7 +161,8 @@ mod native {
             let found = work
                 .into_iter()
                 .filter_map(|(key, address)| {
-                    let (package, signer) = vault_core::app_address::signed_identity(&address)?;
+                    let package = vault_core::app_address::parse(&address)?.package;
+                    let signer = super::super::apps::verified_signer(&address)?;
                     let pixels = self.system().installed_app_icon(package, &signer);
                     let image = pixels.as_deref().and_then(app_image);
                     self.icons.borrow_mut().installed.insert(key.clone(), image);

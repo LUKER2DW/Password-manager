@@ -178,21 +178,26 @@ public class VaultAutofillService extends AutofillService {
             // Locked, with no names kept for this place: one offer that names nothing. Chosen,
             // the fingerprint opens the vault for this fill (the person picks the account), or
             // the app opens to be unlocked first ({@link AutofillActivity}).
-            response.addDataset(loginOffer(fields, place, null, true, !place.browser,
+            response.addDataset(loginOffer(fields, place, null, true, false,
                     Autofill.word(this, "autofill_unlock"), null, inline, 0, icon));
             return 1;
         }
+        if (logins != null && logins.length == 1 && "protected_login".equals(logins[0])) {
+            response.addDataset(loginOffer(fields, place, logins[0], false, false,
+                    Autofill.word(this, "autofill_protected"), null, inline, 0, icon));
+            return 1;
+        }
         if (logins == null || logins.length == 0) {
-            if (place.browser) return 0;
+            if (place.browser || inline == null || inline.getMaxSuggestionCount() == 0) return 0;
             response.addDataset(loginOffer(fields, place, null, false, true,
-                    Autofill.word(this, "autofill_options"), null, inline, 0, icon));
+                    Autofill.word(this, "autofill_select_password"), null, inline, 0, icon));
             return 1;
         }
         int count = logins.length / 3;
         int direct = Math.min(count, MAX_DIRECT_ACCOUNTS);
         int slots = inline == null ? 0 : inline.getMaxSuggestionCount();
         boolean inlineOverflow = slots > 0 && count > slots;
-        boolean picker = !place.browser || inlineOverflow || count > direct;
+        boolean picker = (slots != 1 && inlineOverflow) || count > direct;
         for (int index = 0; index < direct; index++) {
             int i = 3 * index;
             String title = logins[i + 1];
@@ -206,8 +211,8 @@ public class VaultAutofillService extends AutofillService {
         }
         if (picker) {
             response.addDataset(loginOffer(fields, place, null, quick, true,
-                    Autofill.word(this, "autofill_options"), null,
-                    inline, slots == 1 ? -1 : Math.min(direct, slots - 1), icon));
+                        Autofill.word(this, "autofill_select_password"), null,
+                        inline, slots <= 1 ? -1 : Math.min(direct, slots - 1), icon));
         }
         return direct + (picker ? 1 : 0);
     }
@@ -323,7 +328,7 @@ public class VaultAutofillService extends AutofillService {
         android.widget.RemoteViews row = Autofill.row(this, first, second, icon);
         // Give the username the full chip width. The title stays in the menu and picker.
         Icon chipIcon = picker ? Icon.createWithResource(this, getResources().getIdentifier("autofill_key", "drawable", getPackageName())) : icon;
-        InlinePresentation chip = Autofill.inline(this, inline, index, picker && index > 0 ? null : first, null, chipIcon);
+        InlinePresentation chip = Autofill.inline(this, inline, index, first, null, chipIcon);
         for (AutofillId field : fields.ids()) {
             if (chip != null) {
                 dataset.setValue(field, null, row, chip);

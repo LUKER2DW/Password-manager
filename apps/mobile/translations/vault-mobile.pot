@@ -8328,3 +8328,43 @@ msgstr ""
 msgctxt "BankHeader"
 msgid "Main Pix key"
 msgstr ""
+
+#: ui/app.slint:6285
+msgctxt "PhoneWindow"
+msgid "Notifications"
+msgstr ""
+
+#: ui/app.slint:6287
+msgctxt "PhoneWindow"
+msgid "Allow Vault notifications in Android settings."
+msgstr ""
+
+#: ui/app.slint:6288
+msgctxt "PhoneWindow"
+msgid ""
+"Show sync, app updates and new breach alerts in Android's notification panel."
+msgstr ""
+
+#: ui/app.slint:6291
+msgctxt "PhoneWindow"
+msgid "Android notifications"
+msgstr ""
+
+#: ui/app.slint:6298
+msgctxt "PhoneWindow"
+msgid "Open Android notification settings"
+msgstr ""
+
+#: ui/app.slint:7009
+msgctxt "PhoneWindow"
+msgid "Password strength"
+msgstr ""
+
+#: ui/app.slint:3207
+msgctxt "PhoneWindow"
+msgid ""
+"Autofill recognizes Android apps from Google imports and offers matching "
+"accounts in the keyboard. Turn on system notifications in Settings → "
+"Appearance. Vault blocks screenshots while secrets are visible and keeps "
+"the last measured password strength for protected logins."
+msgstr ""

@@ -597,6 +597,34 @@ msgid "Watch for leaked passwords every day"
 msgstr "Vigiar senhas vazadas todo dia"
 
 msgctxt "PhoneWindow"
+msgid "Notifications"
+msgstr "Notificações"
+
+msgctxt "PhoneWindow"
+msgid "Allow Vault notifications in Android settings."
+msgstr "Permita as notificações do Vault nas configurações do Android."
+
+msgctxt "PhoneWindow"
+msgid "Show sync, app updates and new breach alerts in Android's notification panel."
+msgstr "Mostra avisos de sincronização, atualizações e novos vazamentos no painel do Android."
+
+msgctxt "PhoneWindow"
+msgid "Android notifications"
+msgstr "Notificações do Android"
+
+msgctxt "PhoneWindow"
+msgid "Open Android notification settings"
+msgstr "Abrir configurações de notificações do Android"
+
+msgctxt "PhoneWindow"
+msgid "Password strength"
+msgstr "Força da senha"
+
+msgctxt "PhoneWindow"
+msgid "Autofill recognizes Android apps from Google imports and offers matching accounts in the keyboard. Turn on system notifications in Settings → Appearance. Vault blocks screenshots while secrets are visible and keeps the last measured password strength for protected logins."
+msgstr "O preenchimento reconhece apps Android importados do Google e oferece as contas correspondentes no teclado. Ative as notificações do sistema em Configurações → Aparência. O Vault bloqueia capturas de tela enquanto exibe segredos e guarda a última medição da força da senha dos logins protegidos."
+
+msgctxt "PhoneWindow"
 msgid "Allow screenshots"
 msgstr "Permitir capturas de tela"
 

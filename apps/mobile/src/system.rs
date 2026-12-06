@@ -157,13 +157,39 @@ impl std::fmt::Debug for RsaNumbers {
     }
 }
 
+/// Local Android notifications carry a category only, never vault contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum AndroidNotification {
+    SyncChanges = 1,
+    SyncProblem = 2,
+    Update = 3,
+    Leaks = 4,
+}
+
 pub trait System {
+    fn native_notifications(&self) -> bool {
+        false
+    }
+
+    fn notifications_allowed(&self) -> bool {
+        false
+    }
+
+    fn configure_notifications(&self, _on: bool) {}
+
+    fn open_notification_settings(&self) {}
+
+    fn post_notification(&self, _kind: AndroidNotification) -> bool {
+        false
+    }
+
     fn opens_android_apps(&self) -> bool {
         false
     }
 
     /// Opens the Android launcher activity, checking the stored signer when there is one.
-    fn open_android_app(&self, _package: &str, _signer: Option<&[u8; 32]>) -> bool {
+    fn open_android_app(&self, _package: &str, _signer: Option<&[u8]>) -> bool {
         false
     }
 
@@ -173,7 +199,7 @@ pub trait System {
     fn forget_autofill_accounts(&self, _vault_id: &str) {}
 
     /// An installed Android app's icon in 64 × 64 RGBA, after matching the saved signer.
-    fn installed_app_icon(&self, _package: &str, _signer: &[u8; 32]) -> Option<Vec<u8>> {
+    fn installed_app_icon(&self, _package: &str, _signer: &[u8]) -> Option<Vec<u8>> {
         None
     }
 

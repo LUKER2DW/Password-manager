@@ -96,11 +96,9 @@ impl Controller {
     /// unlock screen is showing.
     pub fn set_system(&self, system: Rc<dyn System>) {
         *self.system.borrow_mut() = system;
-        let (allow_capture, language) = {
-            let state = self.state.borrow();
-            (state.prefs.allow_capture, state.prefs.language.clone())
-        };
-        self.system().keep_off_screenshots(!allow_capture);
+        let language = self.state.borrow().prefs.language.clone();
+        self.system()
+            .keep_off_screenshots(self.app().get_capture_blocked());
         if let Some(version) = self.system().app_version() {
             self.app().set_app_version(version.into());
         }
@@ -109,6 +107,7 @@ impl Controller {
         self.app()
             .set_can_open_app(self.system().opens_android_apps());
         self.app().set_can_make_rsa(self.system().makes_rsa());
+        self.refresh_android_notifications();
         self.refresh_autofill();
         self.refresh_security();
         if self.app().get_screen() == Screen::Unlock {
@@ -156,6 +155,7 @@ impl Controller {
     /// app comes back from one of its own system screens, a picker or a settings page).
     pub fn came_back(&self, ask_fingerprint: bool) {
         self.refresh_autofill();
+        self.refresh_android_notifications();
         self.refresh_each_use();
         if self.app().get_screen() == Screen::Unlock {
             self.offer_biometrics(ask_fingerprint);
@@ -180,7 +180,9 @@ impl Controller {
 
     pub(super) fn allow_capture_changed(&self, on: bool) {
         self.change_prefs(|prefs| prefs.allow_capture = on);
-        self.system().keep_off_screenshots(!on);
+        self.app().set_allow_capture(on);
+        self.system()
+            .keep_off_screenshots(self.app().get_capture_blocked());
     }
 
     /// "Scan the QR code": the system's code scanner, for the invite line a computer shows under
@@ -850,6 +852,7 @@ impl Controller {
         files::remove(&bak(&path));
         self.remove_security_log(&id);
         self.remove_leak_results(&id);
+        self.remove_strength_results(&id);
         let file = self.current_file();
         self.change_prefs(|prefs| {
             prefs.vaults.retain(|v| v.file != file);
@@ -866,6 +869,12 @@ impl Controller {
 
     pub(super) fn remove_leak_results(&self, vault_id: &str) {
         let path = self.folder().join(format!("leak-watch-{vault_id}.bin"));
+        files::remove(&path);
+        files::remove(&bak(&path));
+    }
+
+    pub(super) fn remove_strength_results(&self, vault_id: &str) {
+        let path = super::strength_cache::path(&self.folder(), vault_id);
         files::remove(&path);
         files::remove(&bak(&path));
     }

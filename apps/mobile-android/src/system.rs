@@ -12,7 +12,7 @@ use jni::{
 };
 use vault_mobile::{
     PromptWords, System,
-    system::{PageBudget, PdfPage, PdfPages, RsaNumbers},
+    system::{AndroidNotification, PageBudget, PdfPage, PdfPages, RsaNumbers},
 };
 use zeroize::Zeroizing;
 
@@ -65,11 +65,55 @@ impl AndroidSystem {
 }
 
 impl System for AndroidSystem {
+    fn native_notifications(&self) -> bool {
+        true
+    }
+
+    fn notifications_allowed(&self) -> bool {
+        with_activity(|env, activity| {
+            env.call_method(activity, "notificationsAllowed", "()Z", &[])?
+                .z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn configure_notifications(&self, on: bool) {
+        let _ = with_activity(|env, activity| {
+            env.call_method(
+                activity,
+                "configureNotifications",
+                "(Z)V",
+                &[JValue::Bool(on.into())],
+            )
+            .map(|_| ())
+        });
+    }
+
+    fn open_notification_settings(&self) {
+        let _ = with_activity(|env, activity| {
+            env.call_method(activity, "openNotificationSettings", "()V", &[])
+                .map(|_| ())
+        });
+    }
+
+    fn post_notification(&self, kind: AndroidNotification) -> bool {
+        with_activity(|env, activity| {
+            env.call_method(
+                activity,
+                "postNotification",
+                "(I)Z",
+                &[JValue::Int(kind as jint)],
+            )?
+            .z()
+        })
+        .unwrap_or(false)
+    }
+
     fn opens_android_apps(&self) -> bool {
         true
     }
 
-    fn open_android_app(&self, package: &str, signer: Option<&[u8; 32]>) -> bool {
+    fn open_android_app(&self, package: &str, signer: Option<&[u8]>) -> bool {
         with_activity(|env, activity| {
             let package = env.new_string(package)?;
             let signer = match signer {
@@ -114,7 +158,7 @@ impl System for AndroidSystem {
         });
     }
 
-    fn installed_app_icon(&self, package: &str, signer: &[u8; 32]) -> Option<Vec<u8>> {
+    fn installed_app_icon(&self, package: &str, signer: &[u8]) -> Option<Vec<u8>> {
         with_activity(|env, activity| {
             let package = env.new_string(package)?;
             let signer = env.byte_array_from_slice(signer)?;
@@ -436,6 +480,18 @@ pub extern "system" fn Java_org_passwordvault_phone_VaultActivity_appLeft<'local
     _class: JClass<'local>,
 ) {
     on_ui(|controller| controller.left_app());
+}
+
+/// `VaultActivity.notificationPermissionChanged`: the Android permission dialog is done.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_passwordvault_phone_VaultActivity_notificationPermissionChanged<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) {
+    on_ui(vault_mobile::Controller::refresh_android_notifications);
 }
 
 /// `VaultActivity.appBack`: the app is on screen again.

@@ -65,6 +65,8 @@ pub struct Asker {
     /// SHA-256 of the certificate it is signed with first, then those it was rotated from, as
     /// the package manager proved them. Empty when it has several signers or isn't known.
     pub signers: Vec<[u8; 32]>,
+    /// SHA-512 of those same certificates, in the same verified order.
+    pub signers_sha512: Vec<[u8; 64]>,
     /// It opens any https link: a browser, whether this app knows it or not.
     pub browser: bool,
     /// For fields inside a web page: the page's domain, as the web view around exactly these
@@ -94,10 +96,11 @@ struct App {
     package: String,
     /// Always nonempty: the current signer first, then the verified rotation history.
     signers: Vec<[u8; 32]>,
+    signers_sha512: Vec<[u8; 64]>,
 }
 
 impl App {
-    fn of(package: &str, signers: &[[u8; 32]]) -> Option<Self> {
+    fn of(package: &str, signers: &[[u8; 32]], sha512: &[[u8; 64]]) -> Option<Self> {
         signers.first()?;
         if !app_address::valid_package(package) {
             return None;
@@ -105,11 +108,15 @@ impl App {
         Some(Self {
             package: package.to_owned(),
             signers: signers.to_vec(),
+            signers_sha512: sha512.to_vec(),
         })
     }
 
     fn matches(&self, url: &str) -> bool {
         app_matches(url, &self.package, &self.signers)
+            || app_address::signed_identity_sha512(url).is_some_and(|(package, signer)| {
+                package == self.package && self.signers_sha512.contains(&signer)
+            })
     }
 
     fn address(&self) -> String {
@@ -134,13 +141,17 @@ impl App {
 
 impl To {
     /// The place an address made by [`place_of`] stands for.
-    fn of_saved(url: &str, history: &[[u8; 32]]) -> Option<Self> {
+    fn of_saved(url: &str, history: &[[u8; 32]], sha512: &[Vec<u8>]) -> Option<Self> {
         if let Some((package, signer)) = app_facet(url) {
             let mut signers = vec![signer];
             signers.extend_from_slice(history);
             return Some(Self::App(App {
                 package: package.to_owned(),
                 signers,
+                signers_sha512: sha512
+                    .iter()
+                    .filter_map(|hash| hash.as_slice().try_into().ok())
+                    .collect(),
             }));
         }
         url.strip_prefix("https://")
@@ -224,7 +235,11 @@ impl Recipient {
             }
             (Some(_), _) => None,
             (None, _) if asker.browser => None,
-            (None, _) => Some(Self(To::App(App::of(app, &asker.signers)?))),
+            (None, _) => Some(Self(To::App(App::of(
+                app,
+                &asker.signers,
+                &asker.signers_sha512,
+            )?))),
         }
     }
 
@@ -648,7 +663,23 @@ pub fn logins_for(vault: &Vault, to: &Recipient) -> Vec<Login> {
     found
 }
 
-/// Website choices are available only inside Vault's authenticated selector for a signed
+/// A web login or a saved app entry whose declared package is the verified caller's.
+#[cfg(not(target_arch = "wasm32"))]
+fn manual_choice_title(item: &ItemData, app: &App) -> Option<String> {
+    item.urls
+        .iter()
+        .find_map(|url| {
+            vault_browser::origin::Origin::of_saved(url).map(|origin| origin.as_str().to_owned())
+        })
+        .or_else(|| {
+            item.urls
+                .iter()
+                .any(|url| app_address::display_package(url) == Some(app.package.as_str()))
+                .then(|| app.package.clone())
+        })
+}
+
+/// Website or app choices are available only inside Vault's authenticated selector for a signed
 /// native app. They are never used as automatic matches, persisted labels or IME suggestions.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn website_choices(vault: &Vault, to: &Recipient) -> Vec<String> {
@@ -663,18 +694,14 @@ pub fn website_choices(vault: &Vault, to: &Recipient) -> Vec<String> {
         if !offerable_login(vault, &item) || item.password.is_empty() {
             continue;
         }
-        let Some(origin) = item
-            .urls
-            .iter()
-            .find_map(|url| vault_browser::origin::Origin::of_saved(url))
-        else {
+        let Some(origin) = manual_choice_title(&item, app) else {
             continue;
         };
         let Some(stamp) = vault.item_stamp(&id) else {
             continue;
         };
         choices.push((
-            origin.as_str().to_owned(),
+            origin,
             item.username.clone(),
             format!(
                 "{}:{}:{}:{}",
@@ -711,10 +738,7 @@ pub fn chosen_website(
     let item = vault.get_item(&id).ok()?;
     if !offerable_login(vault, &item)
         || item.password.is_empty()
-        || !item
-            .urls
-            .iter()
-            .any(|url| vault_browser::origin::Origin::of_saved(url).is_some())
+        || manual_choice_title(&item, app).is_none()
     {
         return None;
     }
@@ -772,6 +796,18 @@ fn eligible_account(vault: &Vault, item: &ItemData) -> bool {
         && item.is_active()
         && !item.is_critical()
         && !behind_lock(vault, item)
+}
+
+/// An exact account match that Vault's item policy excludes from automatic fill.
+pub fn has_protected_login(vault: &Vault, to: &Recipient) -> bool {
+    vault.item_ids().any(|id| {
+        vault.get_item(&id).is_ok_and(|item| {
+            item.kind == ItemKind::Login
+                && item.is_active()
+                && (item.is_critical() || behind_lock(vault, &item))
+                && to.0.fits(&item)
+        })
+    })
 }
 
 /// Login labels left in the running app after lock, empty of passwords and setup keys.
@@ -902,6 +938,9 @@ impl LoginLabel {
 fn label_address(url: &str) -> Option<String> {
     if let Some((package, signer)) = app_facet(url) {
         return app_address::credential_facet(package, &signer);
+    }
+    if let Some((package, signer)) = app_address::signed_identity_sha512(url) {
+        return app_address::credential_facet_sha512(package, &signer);
     }
     let host = host_of(url)?;
     if host.contains('*') {
@@ -1130,6 +1169,16 @@ pub fn open_with_secret(
     Some(logins)
 }
 
+/// Called only after a device-authenticated unlock returned no eligible login.
+pub fn has_protected_login_after_unlock(
+    home: &Path,
+    secret: &[u8],
+    to: &Recipient,
+    now: i64,
+) -> bool {
+    open_locked(home, secret, now).is_some_and(|vault| has_protected_login(&vault, to))
+}
+
 /// Reads a single named login after device authentication, checking its recipient again.
 pub fn login_with_secret(
     home: &Path,
@@ -1215,6 +1264,8 @@ struct Dropped {
     /// Needed only to preserve key-rotation matching while this signed app login is waiting.
     #[serde(default)]
     app_signer_history: Vec<[u8; 32]>,
+    #[serde(default)]
+    app_signer_history_sha512: Vec<Vec<u8>>,
     /// The website the app's fields named, when that site listed the app at the save
     /// ([`To::Linked`]): at the unlock, the offer to link the app to that site's login is made
     /// once the site's list says so again ([`DropLink`]). Absent in older entries.
@@ -1303,6 +1354,16 @@ pub fn keep_locked(home: &Path, from: &Recipient, username: &str, password: &str
             .app()
             .map(|app| app.signers[1..].to_vec())
             .unwrap_or_default(),
+        app_signer_history_sha512: from
+            .0
+            .app()
+            .map(|app| {
+                app.signers_sha512
+                    .iter()
+                    .map(|hash| hash.to_vec())
+                    .collect()
+            })
+            .unwrap_or_default(),
         site: match &from.0 {
             To::Linked(_, site) => Some(site.clone()),
             _ => None,
@@ -1376,7 +1437,11 @@ pub(crate) fn dropped_logins(folder: &Path, vault: &Vault) -> Vec<Waiting> {
             item.username.clone_from(&dropped.username);
             item.password.clone_from(&dropped.password);
             item.urls = vec![dropped.url.clone()];
-            let place = To::of_saved(&dropped.url, &dropped.app_signer_history);
+            let place = To::of_saved(
+                &dropped.url,
+                &dropped.app_signer_history,
+                &dropped.app_signer_history_sha512,
+            );
             let link = match (&place, &dropped.site) {
                 (Some(To::App(app)), Some(site)) => Some(DropLink {
                     app: app.clone(),
@@ -1655,10 +1720,9 @@ fn link_offer(vault: &Vault, app: &App, site: &str, app_item: ItemId) -> Option<
 impl App {
     /// Whether `item` has an address of this app already (its signer or another).
     fn fits_any(&self, item: &ItemData) -> bool {
-        item.urls.iter().any(|url| {
-            app_facet(url).is_some_and(|(package, _)| package == self.package)
-                || legacy_app_matches(url, &self.package)
-        })
+        item.urls
+            .iter()
+            .any(|url| app_address::parse(url).is_some_and(|app| app.package == self.package))
     }
 }
 

@@ -10,6 +10,7 @@ fn certificate(hex: &str) -> [u8; 32] {
 fn in_chrome(domain: &str) -> Asker {
     Asker {
         app: "com.android.chrome".into(),
+        signers_sha512: Vec::new(),
         signers: vec![certificate(CHROME)],
         browser: true,
         domain: Some(domain.into()),
@@ -36,7 +37,46 @@ fn app(package: &str) -> Recipient {
 }
 
 fn app_address(package: &str, signer: [u8; 32]) -> String {
-    App::of(package, &[signer]).unwrap().address()
+    App::of(package, &[signer], &[]).unwrap().address()
+}
+
+#[test]
+fn google_app_facets_match_only_the_verified_sha512_signer_and_package() {
+    let package = "com.example.app";
+    let facet = app_address::credential_facet_sha512(package, &[7; 64]).unwrap();
+    let key = SecretKey::generate().unwrap();
+    let mut vault =
+        Vault::create("test master", &key, None, KdfParams::minimum().unwrap()).unwrap();
+    let id = vault
+        .add_item(&ItemData::login(
+            "Test app",
+            "test-user",
+            "test-password",
+            &facet,
+        ))
+        .unwrap();
+    let valid = Asker {
+        app: package.into(),
+        signers: vec![[2; 32], [3; 32]],
+        signers_sha512: vec![[4; 64], [7; 64]],
+        ..Asker::default()
+    };
+    let to = Recipient::of(&valid).unwrap();
+    assert!(login_by_id(&vault, &id.to_hex(), &to).is_some());
+    assert_eq!(
+        LoginLabel::for_recipient(&LoginLabel::snapshot(&vault), &to, false).len(),
+        3
+    );
+    let impostor = Asker {
+        signers_sha512: vec![[4; 64], [8; 64]],
+        ..valid
+    };
+    assert!(login_by_id(&vault, &id.to_hex(), &Recipient::of(&impostor).unwrap()).is_none());
+    let mut item = vault.get_item(&id).unwrap();
+    item.reprompt = true;
+    vault.update_item(&id, &item).unwrap();
+    assert!(login_by_id(&vault, &id.to_hex(), &to).is_none());
+    assert!(has_protected_login(&vault, &to));
 }
 
 fn test_vault() -> Vault {
@@ -789,6 +829,7 @@ fn a_website_counts_only_from_a_known_browser() {
     }
     // A certificate it was rotated from counts, whatever else is there.
     let rotated = Asker {
+        signers_sha512: Vec::new(),
         signers: vec![certificate(CHROME), [9; 32]],
         ..in_chrome("example.com")
     };
@@ -810,6 +851,7 @@ fn a_website_counts_only_from_a_known_browser() {
     for domain in [Some("example.com".to_owned()), None] {
         let unknown = Asker {
             app: "com.example.browser".into(),
+            signers_sha512: Vec::new(),
             signers: vec![[1; 32]],
             browser: true,
             domain,
@@ -888,6 +930,7 @@ fn a_domain_nobody_vouches_for_matches_no_website() {
     // An app whose view tree says "bank.example" gets its own logins only.
     let claims = Asker {
         app: "com.example.app".into(),
+        signers_sha512: Vec::new(),
         signers: vec![[1; 32]],
         browser: false,
         ..in_chrome("bank.example")
@@ -895,6 +938,7 @@ fn a_domain_nobody_vouches_for_matches_no_website() {
     assert_eq!(titles(&claims), ["The app"]);
     // One that calls itself Chrome gets nothing, its "own" logins included.
     let impostor = Asker {
+        signers_sha512: Vec::new(),
         signers: vec![[1; 32]],
         ..in_chrome("bank.example")
     };
@@ -917,6 +961,7 @@ fn every_known_browser_has_a_whole_certificate() {
             assert_eq!(hex.to_uppercase(), *hex, "{package}");
             let page = Asker {
                 app: package.into(),
+                signers_sha512: Vec::new(),
                 signers: vec![certificate(hex)],
                 ..in_chrome("example.com")
             };
@@ -1177,6 +1222,7 @@ fn an_app_gets_a_site_s_logins_only_when_the_site_lists_it() {
     };
     let bank_app = Asker {
         app: "com.example.bank".into(),
+        signers_sha512: Vec::new(),
         signers: vec![signer],
         browser: false,
         domain: Some("bank.example".into()),
@@ -1197,6 +1243,7 @@ fn an_app_gets_a_site_s_logins_only_when_the_site_lists_it() {
     assert_eq!(titles(&shop), ["Bank's app"]);
     // Another signer, or another package with the same claim: not listed.
     let resigned = Asker {
+        signers_sha512: Vec::new(),
         signers: vec![[2; 32]],
         ..bank_app.clone()
     };
@@ -1247,6 +1294,7 @@ fn a_save_from_a_listed_app_changes_only_the_app_s_logins() {
     let to = Recipient::of_linked(
         &Asker {
             app: "com.example.bank".into(),
+            signers_sha512: Vec::new(),
             signers: vec![signer],
             browser: false,
             domain: Some("bank.example".into()),
@@ -1274,6 +1322,7 @@ fn listed_bank_app(signer: [u8; 32]) -> Recipient {
     Recipient::of_linked(
         &Asker {
             app: "com.example.bank".into(),
+            signers_sha512: Vec::new(),
             signers: vec![signer],
             browser: false,
             domain: Some("bank.example".into()),

@@ -39,6 +39,8 @@ final class Place {
      * rotated from, 32 bytes each; empty when it has several signers or can't be seen.
      */
     final byte[] signers;
+    /** Paired SHA-256 and SHA-512 digests from each certificate in the same verified history. */
+    final byte[] autofillSigners;
     /** The app opens any https link: a browser. */
     final boolean browser;
 
@@ -47,7 +49,19 @@ final class Place {
         this.domain = domain;
         this.scheme = scheme;
         PackageManager packages = context.getPackageManager();
-        signers = signersOf(packages, app);
+        PackageInfo info = signingInfo(packages, app);
+        signers = signersOf(info);
+        byte[] longSigners = signersOf(info, "SHA-512");
+        int count = signers.length / 32;
+        if (longSigners.length == count * 64) {
+            autofillSigners = new byte[count * 96];
+            for (int i = 0; i < count; i++) {
+                System.arraycopy(signers, 32 * i, autofillSigners, 96 * i, 32);
+                System.arraycopy(longSigners, 64 * i, autofillSigners, 96 * i + 32, 64);
+            }
+        } else {
+            autofillSigners = new byte[0];
+        }
         browser = opensAnyLink(packages, app);
     }
 
@@ -94,20 +108,24 @@ final class Place {
                 ? recipient : recipient + " · " + domain;
     }
 
-    private static byte[] signersOf(PackageManager packages, String app) {
+    private static PackageInfo signingInfo(PackageManager packages, String app) {
         try {
-            return signersOf(packages.getPackageInfo(app, PackageManager.GET_SIGNING_CERTIFICATES));
+            return packages.getPackageInfo(app, PackageManager.GET_SIGNING_CERTIFICATES);
         } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
-            return new byte[0];
+            return null;
         }
     }
 
     static byte[] signersOf(PackageInfo info) {
+        return signersOf(info, "SHA-256");
+    }
+
+    static byte[] signersOf(PackageInfo info, String algorithm) {
         try {
-            if (info.signingInfo == null || info.signingInfo.hasMultipleSigners()) {
+            if (info == null || info.signingInfo == null || info.signingInfo.hasMultipleSigners()) {
                 return new byte[0];
             }
-            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+            MessageDigest digest = MessageDigest.getInstance(algorithm);
             Signature[] history = info.signingInfo.getSigningCertificateHistory();
             if (history == null || history.length == 0) {
                 return new byte[0];
@@ -115,7 +133,7 @@ final class Place {
             ByteArrayOutputStream digests = new ByteArrayOutputStream();
             // Android returns oldest first. New logins bind to the current certificate.
             for (int i = history.length - 1; i >= 0; i--) {
-                digests.write(sha256.digest(history[i].toByteArray()));
+                digests.write(digest.digest(history[i].toByteArray()));
             }
             return digests.toByteArray();
         } catch (Exception e) {

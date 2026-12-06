@@ -213,6 +213,14 @@ impl CodeClock {
         }
     }
 
+    pub(super) fn from_period(period: u64) -> Self {
+        Self {
+            period: period.max(1),
+            counter: false,
+            digits: 6,
+        }
+    }
+
     pub(super) fn left(self, now: u64) -> u64 {
         if self.counter {
             0

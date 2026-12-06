@@ -85,4 +85,4 @@ vault-sync-wire = { path = "../../crates/sync-wire", features = ["test-signing"]
 
 # The tests keep Secret Keys under a stand-in for the TPM (the phone's own run on Windows).
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-vault-platform = { path = "../../crates/platform", features = ["test-chip"] }
+vault-platform = { path = "../../crates/platform", features = ["test-chip", "test-clipboard"] }

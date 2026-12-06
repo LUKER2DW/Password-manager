@@ -149,6 +149,14 @@ impl Controller {
         Some(autofill::logins_for(vault, to))
     }
 
+    pub fn autofill_has_protected_login(&self, to: &Recipient) -> bool {
+        self.state
+            .borrow()
+            .vault
+            .as_ref()
+            .is_some_and(|vault| autofill::has_protected_login(vault, to))
+    }
+
     /// The app's private website picker, reached after Android authenticated the user.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn autofill_website(

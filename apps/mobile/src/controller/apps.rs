@@ -45,11 +45,12 @@ impl Controller {
     }
 
     pub(super) fn open_app_address(&self, address: &str) {
-        use vault_core::app_address::{parse, signed_identity};
+        use vault_core::app_address::parse;
 
         let opened = parse(address).is_some_and(|app| {
-            let signer = signed_identity(address).map(|(_, signer)| signer);
-            self.system().open_android_app(app.package, signer.as_ref())
+            let signer = verified_signer(address);
+            self.system()
+                .open_android_app(app.package, signer.as_ref().map(AsRef::as_ref))
         });
         if !opened {
             self.set_error(error::OPEN_ANDROID_APP, "");
@@ -116,4 +117,12 @@ impl Controller {
             .map(|row| row.address.to_string())
             .collect()
     }
+}
+
+/// The exact stored certificate digest. Android selects the digest algorithm by length.
+pub(super) fn verified_signer(address: &str) -> Option<Vec<u8>> {
+    use vault_core::app_address::{signed_identity, signed_identity_sha512};
+    signed_identity(address)
+        .map(|(_, hash)| hash.to_vec())
+        .or_else(|| signed_identity_sha512(address).map(|(_, hash)| hash.to_vec()))
 }

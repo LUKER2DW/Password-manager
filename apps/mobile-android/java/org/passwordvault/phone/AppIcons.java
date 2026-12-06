@@ -26,8 +26,8 @@ final class AppIcons {
     }
 
     private static boolean matchesSigner(PackageInfo info, byte[] signer) {
-        if (signer == null || signer.length != 32) return false;
-        byte[] installed = Place.signersOf(info);
+        if (signer == null || (signer.length != 32 && signer.length != 64)) return false;
+        byte[] installed = Place.signersOf(info, signer.length == 32 ? "SHA-256" : "SHA-512");
         for (int at = 0; at < installed.length; at += signer.length) {
             if (Arrays.equals(signer, Arrays.copyOfRange(installed, at, at + signer.length))) {
                 return true;

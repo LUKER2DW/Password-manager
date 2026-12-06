@@ -50,6 +50,10 @@ pub struct Prefs {
     /// The leak watch: every login's password checked once a day while the vault is open (it
     /// uses the network on its own, so it is off until turned on).
     pub leak_watch: bool,
+    /// Post automatic alerts to Android's notification panel on this phone.
+    pub android_notifications: bool,
+    /// The last version already announced in Android's notification panel.
+    pub notified_update_version: String,
     /// The order the person gave the Codes page, per vault (its id): item ids (hex), first
     /// to last. Codes not listed come after them, by title. Kept on this phone only.
     pub code_order: std::collections::BTreeMap<String, Vec<String>>,
@@ -150,6 +154,8 @@ impl Default for Prefs {
             vaults: Vec::new(),
             current: String::new(),
             leak_watch: false,
+            android_notifications: false,
+            notified_update_version: String::new(),
             code_order: std::collections::BTreeMap::new(),
             password_typed_at: std::collections::BTreeMap::new(),
             update_source: UPDATES_FROM_GITHUB,

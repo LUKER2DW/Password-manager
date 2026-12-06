@@ -104,6 +104,7 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// a key in this computer's TPM.
 fn app_home(home: &Path) -> MutexGuard<'static, ()> {
     let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    vault_platform::clipboard::use_test_clipboard();
     static CHIP: std::sync::Once = std::sync::Once::new();
     CHIP.call_once(|| {
         vault_platform::secret_store::use_key_wrapper(Some(std::sync::Arc::new(
@@ -2954,6 +2955,7 @@ fn a_website_rule_autofill_skips_is_told_on_the_item_page() {
 fn form_of(package: &str) -> Recipient {
     Recipient::of(&Asker {
         app: package.into(),
+        signers_sha512: Vec::new(),
         signers: vec![[7; 32]],
         ..Asker::default()
     })
@@ -3094,6 +3096,7 @@ fn an_app_its_site_lists_is_linked_to_the_site_s_login_only_on_yes() {
     let from = Recipient::of_linked(
         &Asker {
             app: "com.example.bank".into(),
+            signers_sha512: Vec::new(),
             signers: vec![[7; 32]],
             domain: Some("bank.example".into()),
             ..Asker::default()
@@ -3149,6 +3152,7 @@ fn an_app_its_site_lists_is_linked_to_the_site_s_login_only_on_yes() {
     let other = Recipient::of_linked(
         &Asker {
             app: "com.example.bank".into(),
+            signers_sha512: Vec::new(),
             signers: vec![[7; 32]],
             domain: Some("bank.example".into()),
             ..Asker::default()
@@ -3180,6 +3184,7 @@ fn an_app_s_login_from_the_drop_box_is_offered_its_site_s_logins_after_the_unloc
     let from = Recipient::of_linked(
         &Asker {
             app: "com.example.bank".into(),
+            signers_sha512: Vec::new(),
             signers: vec![[7; 32]],
             domain: Some("bank.example".into()),
             ..Asker::default()
@@ -3302,8 +3307,8 @@ fn installed_app_icons_follow_the_signed_links_and_respect_the_items_chosen_icon
     struct AppIconSystem(Cell<bool>);
 
     impl System for AppIconSystem {
-        fn installed_app_icon(&self, package: &str, signer: &[u8; 32]) -> Option<Vec<u8>> {
-            (self.0.get() && package == "com.example.app" && signer == &[7; 32])
+        fn installed_app_icon(&self, package: &str, signer: &[u8]) -> Option<Vec<u8>> {
+            (self.0.get() && package == "com.example.app" && signer == [7; 32])
                 .then(|| [50, 100, 180, 255].repeat(64 * 64))
         }
     }
@@ -3367,14 +3372,14 @@ fn a_signed_app_can_open_and_keep_its_icon_in_the_sealed_vault() {
             true
         }
 
-        fn open_android_app(&self, package: &str, signer: Option<&[u8; 32]>) -> bool {
+        fn open_android_app(&self, package: &str, signer: Option<&[u8]>) -> bool {
             let matched = package == "com.example.app" && signer == Some(&[7; 32]);
             self.launched.set(matched);
             matched
         }
 
-        fn installed_app_icon(&self, package: &str, signer: &[u8; 32]) -> Option<Vec<u8>> {
-            (self.installed.get() && package == "com.example.app" && signer == &[7; 32])
+        fn installed_app_icon(&self, package: &str, signer: &[u8]) -> Option<Vec<u8>> {
+            (self.installed.get() && package == "com.example.app" && signer == [7; 32])
                 .then(|| [50, 100, 180, 255].repeat(64 * 64))
         }
     }
@@ -6110,6 +6115,7 @@ fn a_saved_login_from_another_app_goes_into_the_one_like_it() {
     });
     let to = crate::autofill::Recipient::of(&crate::autofill::Asker {
         app: "com.android.chrome".into(),
+        signers_sha512: Vec::new(),
         signers: vec![std::array::from_fn(|i| {
             u8::from_str_radix(
                 &"F0FD6C5B410F25CB25C3B53346C8972FAE30F8EE7411DF910480AD6B2D60DB83"

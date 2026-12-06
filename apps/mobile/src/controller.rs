@@ -269,6 +269,7 @@ mod folders;
 mod generated;
 mod health;
 mod icons;
+mod notifications;
 #[cfg(not(target_arch = "wasm32"))]
 mod passkeys;
 mod passwords;
@@ -276,6 +277,7 @@ mod preview;
 mod sections;
 mod security;
 mod settings;
+mod strength_cache;
 mod syncing;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use syncing::Github;
@@ -734,7 +736,7 @@ struct State {
     /// change, so it isn't weighed again every second.
     shown_fields: Vec<usize>,
     show_setup_key: bool,
-    strength: Option<(ItemId, i64, i32)>,
+    strength: Option<(ItemId, [u8; 32], i32)>,
     /// The editor: an identity's details in their places (`sections::identity_layout`), and
     /// whether they are laid out, then the item's extra fields (every one of them for another
     /// kind); the hidden one being typed (secret field 16); the extra field a question is
@@ -991,6 +993,7 @@ impl Controller {
         app.set_ask_each_use(prefs.ask_each_use);
         app.set_check_lasts(each_use::check_lasts_choice(prefs.check_lasts));
         app.set_leak_watch(prefs.leak_watch);
+        app.set_android_notifications(prefs.android_notifications);
         app.set_update_source(i32::from(
             prefs.update_source.min(prefs::UPDATES_FROM_SERVER),
         ));
@@ -1133,6 +1136,12 @@ impl Controller {
             .lock_on_leave_changed(on));
         on!(on_allow_capture_changed, |c, on| c
             .allow_capture_changed(on));
+        let weak = Rc::downgrade(self);
+        app.on_capture_protection_changed(move |blocked| {
+            if let Some(c) = weak.upgrade() {
+                c.system().keep_off_screenshots(blocked);
+            }
+        });
         on!(on_leak_watch_changed, |c, on| {
             c.change_prefs(|prefs| prefs.leak_watch = on);
             c.watch_leaks();
@@ -1141,6 +1150,11 @@ impl Controller {
         on!(on_open_autofill_settings, |c| c
             .system()
             .open_autofill_settings());
+        on!(on_android_notifications_changed, |c, on| c
+            .android_notifications_changed(on));
+        on!(on_open_notification_settings, |c| c
+            .system()
+            .open_notification_settings());
         on!(on_switch_vault, |c, index| c.switch_vault(index));
         on!(on_add_vault, |c| c.add_vault());
         on!(on_cancel_add_vault, |c| c.cancel_add_vault());
@@ -1635,6 +1649,11 @@ impl Controller {
         let showing = state.showing.to_vec();
         drop(state);
         let app = self.app();
+        let showing_input = shown.iter().any(|value| !value.is_empty());
+        if showing_input && app.get_allow_capture() {
+            self.system().keep_off_screenshots(true);
+        }
+        app.set_capture_shown_input(showing_input);
         let secrets = app.global::<Secrets>();
         secrets.set_lengths(ModelRc::new(VecModel::from(lengths)));
         secrets.set_carets(ModelRc::new(VecModel::from(carets)));
@@ -1669,6 +1688,9 @@ impl Controller {
     }
 
     fn notify(&self, code: i32, arg: &str) {
+        if self.route_android_notification(code) {
+            return;
+        }
         let app = self.app();
         app.set_notice_code(code);
         app.set_notice_arg(arg.into());
@@ -3233,6 +3255,20 @@ impl Controller {
         // A note's text is the secret of a note: it waits for the check too, and when every
         // use asks, it shows only once asked for ("Show the note").
         let note_asked = open && !item.notes.is_empty() && self.note_waits(item.kind, asks);
+        if open
+            && app.get_allow_capture()
+            && (state.show_password
+                || state.show_card
+                || state.show_card_code
+                || state.show_setup_key
+                || !state.shown_fields.is_empty()
+                || item.kind == ItemKind::BankAccount
+                || (item.kind == ItemKind::SecureNote && !note_asked && !item.notes.is_empty())
+                || (asks == Ask::Nothing && !item.totp.is_empty())
+                || state.codes_shown.iter().any(|(shown, _)| shown == id))
+        {
+            self.system().keep_off_screenshots(true);
+        }
         app.set_d_note_waits(note_asked);
         let notes_wait = (!open || note_asked) && item.kind == ItemKind::SecureNote;
         // Shown as typed, whatever the file or the import wrote its line breaks as.
@@ -3361,7 +3397,7 @@ impl Controller {
         app.set_d_contact(ModelRc::default());
         app.set_d_address(SharedString::new());
         app.set_d_setup_key(SharedString::new());
-        app.set_d_strength_bits(0);
+        app.set_d_strength_bits(-1);
         app.set_d_code_only(false);
         let mut state = self.state.borrow_mut();
         state.leak_for = None;
@@ -3755,7 +3791,13 @@ impl Controller {
                 let clock = totp
                     .as_ref()
                     .map(each_use::CodeClock::of)
-                    .or_else(|| state.code_clocks.get(&summary.id).copied());
+                    .or_else(|| state.code_clocks.get(&summary.id).copied())
+                    .or_else(|| {
+                        vault
+                            .display_hints(&summary.id)?
+                            .period
+                            .map(each_use::CodeClock::from_period)
+                    });
                 if let Some(clock) = clock {
                     clocks.insert(summary.id, clock);
                 }
@@ -3816,7 +3858,17 @@ impl Controller {
             state.code_ids = ids;
             state.code_clocks = clocks;
         }
-        self.app().set_codes(ModelRc::new(VecModel::from(rows)));
+        let app = self.app();
+        let shown = rows.iter().any(|row| !row.hidden && !row.code.is_empty());
+        if shown
+            && app.get_allow_capture()
+            && app.get_page() == Page::None
+            && app.get_place() == Place::Codes
+        {
+            self.system().keep_off_screenshots(true);
+        }
+        app.set_capture_shown_codes(shown);
+        app.set_codes(ModelRc::new(VecModel::from(rows)));
     }
 
     /// A code's card was held and dragged from place `from` to place `to`: the order is kept
@@ -3928,6 +3980,9 @@ impl Controller {
             },
             None => None,
         };
+        if self.app().get_allow_capture() {
+            self.system().keep_off_screenshots(true);
+        }
         self.state.borrow_mut().show_setup_key = false;
         self.app().set_d_setup_key(SharedString::new());
         self.clear_editor();
@@ -4715,16 +4770,36 @@ impl Controller {
             drop(state);
             return self.refresh_codes();
         }
+        let now = each_use::now();
         for (i, id) in state.code_ids.iter().enumerate() {
             let (Some(mut row), Ok(item)) = (codes.row_data(i), vault.get_item(id)) else {
                 continue;
             };
-            let code = (self.check_for(vault, &item) == 0)
+            let locked = self.check_for(vault, &item) != 0;
+            let code = (!locked)
                 .then(|| Totp::parse(&item.totp).ok())
                 .flatten()
                 .map(|totp| self.code_now(*id, &totp, hide));
+            let eye = hide || locked;
             let (digits, left, period, hidden) = match code {
                 Some(code) => (code.text, code.left, code.period, code.hidden),
+                None if locked => {
+                    let clock = state.code_clocks.get(id).copied();
+                    let shown = state
+                        .locked_code
+                        .as_ref()
+                        .filter(|code| code.id == *id && code.current(now));
+                    let text = shown.map_or_else(
+                        || each_use::CodeClock::mask(clock),
+                        |code| grouped(&code.value),
+                    );
+                    (
+                        text,
+                        clock.map_or(0, |clock| clock.left(now)),
+                        clock.map_or(0, |clock| clock.period),
+                        shown.is_none(),
+                    )
+                }
                 None => (String::new(), 0, 30, false),
             };
             let left = i32::try_from(left).unwrap_or(0);
@@ -4733,16 +4808,18 @@ impl Controller {
                 || row.left != left
                 || row.period != period
                 || row.hidden != hidden
-                || row.eye != hide
+                || row.eye != eye
             {
                 row.code = digits.into();
                 row.left = left;
                 row.period = period;
                 row.hidden = hidden;
-                row.eye = hide;
+                row.eye = eye;
                 codes.set_row_data(i, row);
             }
         }
+        self.app()
+            .set_capture_shown_codes(codes.iter().any(|row| !row.hidden && !row.code.is_empty()));
     }
 
     /// The vault file this window is about.

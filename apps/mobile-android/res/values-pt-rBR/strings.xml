@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="autofill_protected">Login protegido · Abrir Vault</string>
+    <string name="autofill_protected_detail">Há um login correspondente protegido. Abra o item no Vault para usar a senha.</string>
+    <string name="notice_channel_sync">Sincronização do Vault</string>
+    <string name="notice_channel_updates">Atualizações do Vault</string>
+    <string name="notice_channel_leaks">Saúde das senhas</string>
+    <string name="notice_sync_title">Vault sincronizado</string>
+    <string name="notice_sync_body">As alterações de outro dispositivo já estão no Vault.</string>
+    <string name="notice_sync_problem_title">A sincronização precisa de atenção</string>
+    <string name="notice_sync_problem_body">Abra o Vault para conferir a sincronização.</string>
+    <string name="notice_update_title">Atualização do Vault disponível</string>
+    <string name="notice_update_body">Abra o Vault para instalar a nova versão.</string>
+    <string name="notice_leak_title">A saúde das senhas precisa de atenção</string>
+    <string name="notice_leak_body">Abra o Vault para conferir a última verificação de vazamentos.</string>
     <string name="autofill_label">Vault</string>
     <string name="autofill_unlock">Preencher pelo Vault</string>
     <string name="autofill_choose_account">Escolher conta</string>
@@ -41,7 +54,6 @@
     <string name="passkey_exists">Esta conta já tem uma passkey no Vault.</string>
     <string name="autofill_options">Opções de senha do Vault</string>
     <string name="autofill_select_password">Selecionar uma senha salva</string>
-    <string name="autofill_manage">Gerenciar senhas</string>
     <string name="autofill_confirm_website">Usar a senha salva de %1$s em %2$s?</string>
     <string name="autofill_remember_app">Salvar este app junto ao login</string>
     <string name="autofill_use">Usar</string>

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.passwordvault.phone;
 
+import android.Manifest;
 import android.app.KeyguardManager;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -30,6 +32,8 @@ import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.spec.RSAKeyGenParameterSpec;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The app's activity: Android's NativeActivity, which runs the app (a Rust library, see
@@ -55,6 +59,7 @@ public class VaultActivity extends NativeActivity {
 
     private static final int OPEN = 1;
     private static final int SAVE = 2;
+    private static final int NOTIFICATIONS = 3;
     /** Largest file read (a vault, or a picture holding a recovery part). */
     private static final int MAX = 64 * 1024 * 1024;
     private static final int SEALED = 1;
@@ -298,12 +303,14 @@ public class VaultActivity extends NativeActivity {
     private PdfPreview pdf;
 
     /** Whether the person kept the app out of screenshots (Settings), see {@link #setSecure}. */
-    private boolean secure;
+    private volatile boolean secure = true;
+    private boolean resumed;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Shield.guard(getWindow());
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         // Nothing of the app's screens for an autofill service, Vault's own or another one (a
         // master password saved to another manager): the app never fills itself.
         getWindow().getDecorView()
@@ -444,16 +451,79 @@ public class VaultActivity extends NativeActivity {
 
     // ---- the system ----
 
-    /** Keeps the app out of screenshots, recordings and the recent apps view, or not. */
-    public void setSecure(boolean on) {
+    public boolean notificationsAllowed() {
+        return VaultNotifications.allowed(this);
+    }
+
+    public boolean postNotification(int event) {
+        return VaultNotifications.post(this, event);
+    }
+
+    public void configureNotifications(boolean on) {
         runOnUiThread(() -> {
-            secure = on;
-            if (on) {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            } else {
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            if (!on) {
+                VaultNotifications.clear(this);
+                return;
+            }
+            VaultNotifications.register(this);
+            if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTIFICATIONS);
             }
         });
+    }
+
+    public void openNotificationSettings() {
+        runOnUiThread(() -> {
+            VaultNotifications.register(this);
+            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            try {
+                away = true;
+                startActivity(intent);
+            } catch (RuntimeException unavailable) {
+                away = false;
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATIONS) notificationPermissionChanged();
+    }
+
+    /** Keeps the app out of screenshots, recordings and the recent apps view, or not. */
+    public void setSecure(boolean on) {
+        secure = on;
+        if (!on) {
+            runOnUiThread(this::clearSecureAfterRedraw);
+            return;
+        }
+        CountDownLatch applied = new CountDownLatch(1);
+        runOnUiThread(() -> {
+            try {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            } finally {
+                applied.countDown();
+            }
+        });
+        try {
+            applied.await(500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    // Keep the previous frame protected until the masked page has been rendered.
+    private void clearSecureAfterRedraw() {
+        View decor = getWindow().getDecorView();
+        decor.postOnAnimation(() -> decor.postOnAnimation(() -> {
+            if (!secure && resumed) {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            }
+        }));
     }
 
     /** How far this phone's clock is from UTC now, in minutes (summer time included). */
@@ -563,6 +633,7 @@ public class VaultActivity extends NativeActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         if (Build.VERSION.SDK_INT < 33 && !secure) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
@@ -571,9 +642,8 @@ public class VaultActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (Build.VERSION.SDK_INT < 33 && !secure) {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        }
+        resumed = true;
+        if (!secure) clearSecureAfterRedraw();
     }
 
     @Override
@@ -694,6 +764,7 @@ public class VaultActivity extends NativeActivity {
 
     /** The app left the screen (not for one of its own system screens). */
     private static native void appLeft();
+    private static native void notificationPermissionChanged();
 
     /** The app is on screen again; {@code fromOwnScreen} after one of its own system screens. */
     private static native void appBack(boolean fromOwnScreen);

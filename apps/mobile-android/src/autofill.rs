@@ -95,15 +95,19 @@ fn asker(
     scheme: &JString,
 ) -> Asker {
     let signers = bytes(env, signers).unwrap_or_default();
-    let (digests, rest) = signers.as_chunks::<32>();
+    let (digests, rest) = signers.as_chunks::<96>();
+    let digests = if rest.is_empty() { digests } else { &[] };
     Asker {
         app: string(env, app).unwrap_or_default(),
         // Cut short, they are nobody's.
-        signers: if rest.is_empty() {
-            digests.to_vec()
-        } else {
-            Vec::new()
-        },
+        signers: digests
+            .iter()
+            .map(|pair| *pair.first_chunk::<32>().expect("paired digests"))
+            .collect(),
+        signers_sha512: digests
+            .iter()
+            .map(|pair| *pair.last_chunk::<64>().expect("paired digests"))
+            .collect(),
         browser: browser != 0,
         domain: string(env, domain),
         scheme: string(env, scheme),
@@ -286,9 +290,16 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openLogins<'local>(
     let Some(to) = recipient(&mut env, &app, &signers, browser, &domain, &scheme) else {
         return ptr::null_mut();
     };
-    let Some(logins) = ask_app(move |c| c.autofill_logins(&to)) else {
+    let Some((logins, protected)) = ask_app(move |c| {
+        let logins = c.autofill_logins(&to)?;
+        let protected = logins.is_empty() && c.autofill_has_protected_login(&to);
+        Some((logins, protected))
+    }) else {
         return ptr::null_mut();
     };
+    if protected {
+        return strings(&mut env, &["protected_login"]);
+    }
     let flat: Vec<&str> = logins
         .iter()
         .flat_map(|l| [l.id.as_str(), l.title.as_str(), l.username.as_str()])
@@ -656,6 +667,9 @@ pub extern "system" fn Java_org_passwordvault_phone_Autofill_openWithSecret<'loc
     let Some(logins) = autofill::open_with_secret(&home, &secret, &to, now()) else {
         return ptr::null_mut();
     };
+    if logins.is_empty() && autofill::has_protected_login_after_unlock(&home, &secret, &to, now()) {
+        return strings(&mut env, &["protected_login"]);
+    }
     let flat: Vec<&str> = logins
         .iter()
         .flat_map(|l| [l.title.as_str(), l.username.as_str(), l.password.as_str()])

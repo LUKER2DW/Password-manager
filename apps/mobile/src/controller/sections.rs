@@ -160,6 +160,7 @@ impl Controller {
             let state = self.state.borrow();
             (state.shown_fields.clone(), state.show_setup_key)
         };
+        app.set_capture_shown_field(open && !shown.is_empty());
         let none = ModelRc::<DetailRow>::default;
         if item.kind == ItemKind::Identity {
             let page = view::identity_page(item);
@@ -222,17 +223,42 @@ impl Controller {
 
     /// The login's estimated bits of strength, weighed once per change.
     fn item_strength_bits(&self, item: &ItemData, id: ItemId, open: bool) -> i32 {
-        if !open || item.kind != ItemKind::Login || item.password.is_empty() {
-            return 0;
+        if item.kind != ItemKind::Login {
+            return -1;
         }
-        if let Some((weighed, at, level)) = self.state.borrow().strength
+        let folder = self.folder();
+        let mut state = self.state.borrow_mut();
+        let Some(vault) = state.vault.as_ref() else {
+            return -1;
+        };
+        let Some(stamp) = vault.item_stamp(&id) else {
+            return -1;
+        };
+        let cache = super::strength_cache::path(&folder, &vault.id_hex());
+        if !open {
+            if state.strength.is_some_and(|(item, _, _)| item == id) {
+                state.strength = None;
+            }
+            return state
+                .vault
+                .as_ref()
+                .and_then(|vault| super::strength_cache::get(&cache, vault, id, stamp))
+                .unwrap_or(-1);
+        }
+        if item.password.is_empty() {
+            return -1;
+        }
+        if let Some((weighed, version, level)) = state.strength
             && weighed == id
-            && at == item.updated_at
+            && version == stamp
         {
             return level;
         }
         let bits = view::item_password_strength(item).bits as i32;
-        self.state.borrow_mut().strength = Some((id, item.updated_at, bits));
+        if vault.guards(item) || vault_core::bank::is_bank_item(item) {
+            super::strength_cache::remember(&cache, vault, id, stamp, bits);
+        }
+        state.strength = Some((id, stamp, bits));
         bits
     }
 
@@ -274,13 +300,13 @@ impl Controller {
                 .and_then(|item| item.custom_fields.get(place).cloned())
         };
         match plain {
-            Some(field) if !field.sensitive => {
-                if !field.value.is_empty() && clipboard::copy_plain(&field.value).is_ok() {
-                    self.notify(notice::COPIED_PLAIN, "");
-                }
+            Some(field) if field.sensitive => self.use_of_item(Use::CopyField(index)),
+            Some(field)
+                if !field.value.is_empty() && clipboard::copy_plain(&field.value).is_ok() =>
+            {
+                self.notify(notice::COPIED_PLAIN, "");
             }
-            Some(_) => self.use_of_item(Use::CopyField(index)),
-            None => {}
+            _ => {}
         }
     }
 

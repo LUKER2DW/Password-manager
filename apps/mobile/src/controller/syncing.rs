@@ -220,6 +220,7 @@ mod native {
         update_asked_at: Option<i64>,
         /// The version put off with Later since unlock: not offered again until the next one.
         update_put_off: Option<String>,
+        failure_notified: bool,
         /// What stands in for GitHub in tests (`None`: GitHub itself).
         github: Option<Github>,
         /// The keys a release manifest is checked with: tests' own (`None`: the project's,
@@ -956,6 +957,12 @@ mod native {
             let app = self.app();
             app.set_sync_detail(SharedString::from(why));
             app.set_sync_state(state::FAILED);
+            let already_notified = self.state.borrow().sync.failure_notified;
+            if !already_notified
+                && self.send_android_notification(crate::system::AndroidNotification::SyncProblem)
+            {
+                self.state.borrow_mut().sync.failure_notified = true;
+            }
             self.fetch_icons();
         }
 
@@ -1071,6 +1078,7 @@ mod native {
         }
 
         fn sync_finished(&self) {
+            self.state.borrow_mut().sync.failure_notified = false;
             self.state.borrow_mut().sync.running = false;
             self.app().set_sync_detail(SharedString::new());
             self.show_sync();
@@ -1244,6 +1252,20 @@ mod native {
             self.ask_for_update(false);
         }
 
+        pub(in crate::controller) fn notify_waiting_update(&self) {
+            let app = self.app();
+            if app.get_update_state() != update::WAITING {
+                return;
+            }
+            let version = app.get_update_version();
+            let announced = self.state.borrow().prefs.notified_update_version == version.as_str();
+            if !announced
+                && self.send_android_notification(crate::system::AndroidNotification::Update)
+            {
+                self.change_prefs(|prefs| prefs.notified_update_version = version.to_string());
+            }
+        }
+
         /// Asks for an update; `quietly` (on its own) only a newer version is told, and
         /// nothing that went wrong.
         fn ask_for_update(&self, quietly: bool) {
@@ -1265,6 +1287,10 @@ mod native {
                         let put_off = controller.state.borrow().sync.update_put_off.as_deref()
                             == Some(version.as_str());
                         if quietly && !put_off {
+                            if controller.system().native_notifications() {
+                                controller.notify_waiting_update();
+                                return;
+                            }
                             // Asked in a sheet over the open vault; while another sheet is
                             // up (a password being typed), a notice says it instead.
                             if app.get_screen() == crate::ui::Screen::Vault
@@ -1881,6 +1907,12 @@ mod native {
                     vault,
                     former,
                     vault_platform::leak_check::WATCH_PURPOSE,
+                );
+                reseal(
+                    &super::super::strength_cache::path(&folder, &id),
+                    vault,
+                    former,
+                    super::super::strength_cache::PURPOSE,
                 );
                 crate::autofill::reseal_drop_box(&folder, vault, former);
                 id

@@ -2,6 +2,17 @@
 <!-- Words autofill shows outside the app's own screens (the rest of the app's words are in
      apps/mobile/ui, through @tr). -->
 <resources>
+    <string name="notice_channel_sync">Vault sync</string>
+    <string name="notice_channel_updates">Vault updates</string>
+    <string name="notice_channel_leaks">Password health</string>
+    <string name="notice_sync_title">Vault synced</string>
+    <string name="notice_sync_body">Changes from another device are ready in Vault.</string>
+    <string name="notice_sync_problem_title">Vault sync needs attention</string>
+    <string name="notice_sync_problem_body">Open Vault to review the sync status.</string>
+    <string name="notice_update_title">Vault update available</string>
+    <string name="notice_update_body">Open Vault to install the new version.</string>
+    <string name="notice_leak_title">Password health needs attention</string>
+    <string name="notice_leak_body">Open Vault to review its latest breach check.</string>
     <string name="autofill_label">Vault</string>
     <string name="autofill_unlock">Fill from Vault</string>
     <string name="autofill_choose_account">Choose account</string>
@@ -15,6 +26,8 @@
     <string name="autofill_title">Fill from Vault</string>
     <string name="autofill_cancel">Cancel</string>
     <string name="autofill_nothing">No login in Vault is saved for this site or app.</string>
+    <string name="autofill_protected">Protected login · Open Vault</string>
+    <string name="autofill_protected_detail">A matching login is protected. Open it in Vault to use its password.</string>
     <string name="autofill_no_personal">No item in Vault has a value for this field.</string>
     <string name="autofill_open_app">Unlock Vault, then come back and tap the field again.</string>
     <string name="autofill_suggest">Generate password</string>
@@ -44,7 +57,6 @@
     <string name="passkey_exists">This account already has a passkey in Vault.</string>
     <string name="autofill_options">Vault password options</string>
     <string name="autofill_select_password">Select a saved password</string>
-    <string name="autofill_manage">Manage passwords</string>
     <string name="autofill_confirm_website">Use the saved password for %1$s in %2$s?</string>
     <string name="autofill_remember_app">Also save this app with the login</string>
     <string name="autofill_use">Use</string>

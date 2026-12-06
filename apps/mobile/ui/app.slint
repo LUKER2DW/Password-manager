@@ -3204,6 +3204,7 @@ export component PhoneWindow inherits Window {
     callback folder-delete();
     // About: the versions and what each brought (the newest first).
     property <[Release]> releases: [
+        { version: "0.7.3", notes: @tr("Autofill recognizes Android apps from Google imports and offers matching accounts in the keyboard. Turn on system notifications in Settings → Appearance. Vault blocks screenshots while secrets are visible and keeps the last measured password strength for protected logins.") },
         { version: "0.7.2", notes: @tr("Android autofill separates sign-in forms and can save logins entered across two screens. Choose how long the master password session lasts in Security. In Authenticator, tap an eye or copy a protected code to confirm it there. Password health remembers the last check results. This update is signed with the new keys. Update through 0.7.1 first if you are on 0.6.1 or earlier.") },
         { version: "0.7.1", notes: @tr("Autofill offers “Fill from Vault” again while the vault is locked, in apps and in browsers. Password health's Check shows its progress and asks the item lock first, your fingerprint before the PIN, as does showing a locked item's secrets. Saving a login you already have asks first, and Android's “Save to Vault?” updates the login you have instead of adding a copy.") },
         { version: "0.7.0", notes: @tr("The item lock works as on the computer: a locked login shows with its secrets masked and asks for your fingerprint or PIN before one is shown or copied. Password health's Check looks every password up, and the vault counts down before it locks itself. Autofill fills a login only in its own app or site, and deleting moves an item to the trash first. Remote sync now needs HTTPS. Update every device before saving a vault in the new format (v18), and install this version before the next one, which is signed with new keys.") },
@@ -3277,6 +3278,27 @@ export component PhoneWindow inherits Window {
     callback lock-on-leave-changed(bool);
     in-out property <bool> allow-capture;
     callback allow-capture-changed(bool);
+    in property <bool> capture-shown-input;
+    in property <bool> capture-shown-field;
+    in property <bool> capture-shown-codes;
+    out property <bool> capture-blocked: !root.allow-capture
+        || root.capture-shown-input || root.recovered-key != "" || root.preview-kind != 0
+        || (root.screen == Screen.vault && (
+            root.page == Page.editor
+            || (root.page == Page.none && root.place == Place.codes && root.capture-shown-codes)
+            || (root.page == Page.none && root.place == Place.generator
+                && (root.gen-password != "" || (root.gen-history-shown && !root.gen-history-locked)))
+            || (root.page == Page.item && (
+                root.d-password != "" || root.d-setup-key != "" || root.capture-shown-field
+                || (root.d-has-code && !root.d-code-hidden && root.d-code != "")
+                || (root.d-card-shown && root.d-card != "")
+                || (root.d-card-code-shown && root.d-card-code != "")
+                || (root.d-kind == 2 && root.d-notes != "")
+                || (root.d-kind == 6 && root.d-check == 0)
+            ))
+        ));
+    callback capture-protection-changed(bool);
+    changed capture-blocked => { root.capture-protection-changed(root.capture-blocked); }
     // Every use of a secret asks the phone's own check first (on by default), and what that
     // means on this phone now: 0 the phone asks, 1 no screen lock so the item PIN is asked,
     // 2 the item password, 3 no screen lock and nothing to ask (secrets wait), 4 nothing on
@@ -3347,6 +3369,11 @@ export component PhoneWindow inherits Window {
     // Appearance: 0 the phone's language, 1 English, 2 Brazilian Portuguese.
     in-out property <int> language-choice;
     callback language-changed(int);
+    in property <bool> native-notifications-available;
+    in property <bool> android-notifications-allowed;
+    in-out property <bool> android-notifications;
+    callback android-notifications-changed(bool);
+    callback open-notification-settings();
     // Updates: 0 not asked, 1 asking, 2 newest already, 3 one waits, 4 downloading, 5 failed,
     // 6 handed to Android's installer, 7 none on the servers. They come from GitHub
     // (update-source 0, the default) or the servers the vault syncs through (1; update-servers
@@ -6255,6 +6282,24 @@ export component PhoneWindow inherits Window {
                                     padding-bottom: 28px;
                                     alignment: start;
                                         spacing: 22px;
+                                        if root.native-notifications-available: Section {
+                                            title: @tr("Notifications");
+                                            note: root.android-notifications && !root.android-notifications-allowed
+                                                ? @tr("Allow Vault notifications in Android settings.")
+                                                : @tr("Show sync, app updates and new breach alerts in Android's notification panel.");
+                                            SetRow {
+                                                icon: "bell";
+                                                text: @tr("Android notifications");
+                                                switch: true;
+                                                checked <=> root.android-notifications;
+                                                toggled(on) => { root.android-notifications-changed(on); }
+                                            }
+                                            SetRow {
+                                                icon: "settings";
+                                                text: @tr("Open Android notification settings");
+                                                clicked => { root.open-notification-settings(); }
+                                            }
+                                        }
                                         Section {
                                             title: @tr("Theme");
                                             VerticalLayout {
@@ -6961,6 +7006,11 @@ export component PhoneWindow inherits Window {
                                 alignment: start;
                                 Button { text: root.d-kind == 5 || root.d-kind == 6 ? @tr("Unlock") : @tr("Show the secrets"); clicked => { root.request-item-access(); } }
                             }
+                            if root.d-kind == 0 && root.d-strength-bits >= 0: PageRow {
+                                label: @tr("Password strength");
+                                icon: "key";
+                                StrengthBars { bits: root.d-strength-bits; }
+                            }
                         }
 
                         // ---- a card: drawn as one, then its rows ----
@@ -7098,7 +7148,7 @@ export component PhoneWindow inherits Window {
                                 value: root.d-password;
                                 hidden: root.d-password == "";
                                 in-clear: root.d-password != "";
-                                if root.d-kind == 0: StrengthBars { bits: root.d-strength-bits; }
+                                if root.d-kind == 0 && root.d-strength-bits >= 0: StrengthBars { bits: root.d-strength-bits; }
                                 VerticalLayout {
                                     alignment: center;
                                     RowButton {

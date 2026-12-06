@@ -101,23 +101,27 @@ public class AutofillActivity extends Activity {
             return;
         }
         boolean pickAccount = intent.getBooleanExtra(PICK_ACCOUNT, false);
+        if ("protected_login".equals(item)) {
+            showProtectedLogin();
+            return;
+        }
         if (!quick && (item != null || pickAccount)) {
             Biometrics.confirm(this, title, shown, cancel, (ok, error) -> {
                 if (ok == null) {
                     refuse(error);
                     return;
                 }
-                if (pickAccount) options(place, null);
+                if (pickAccount) pickAccount(place, null);
                 else fillOpen(place, item);
             });
             return;
         }
         unlockForFill(title, shown, cancel, secret -> {
             // title, username, password for each login.
-            if (pickAccount) { options(place, secret); return; }
+            if (pickAccount) { pickAccount(place, secret); return; }
             String[] found = Autofill.openWithSecret(getFilesDir().getAbsolutePath(), secret, item, place);
             if (found == null) openApp();
-            else if (found.length == 0 && !place.browser) options(place, secret);
+            else if (found.length == 0 && !place.browser) pickAccount(place, secret);
             else choose(found);
         });
     }
@@ -130,47 +134,34 @@ public class AutofillActivity extends Activity {
 
     private String resource(String name) { return Autofill.word(this, name); }
 
-    private void options(Place place, byte[] key) {
+    private void pickAccount(Place place, byte[] key) {
         clearChoice();
         pickerActive = true;
         if (key != null) personalSecret = key.clone();
         handler.postDelayed(expireChoice, 60_000);
-        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
-        java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
         String[] matches = key == null ? Autofill.openLogins(place) : Autofill.accountChoices(getFilesDir().getAbsolutePath(), key, place);
-        if (matches != null) {
-            for (int i = 0; i + 2 < matches.length; i += 3) {
-                String id = matches[i];
-                labels.add(matches[i + 2].isEmpty() ? matches[i + 1] : matches[i + 2]);
-                actions.add(() -> {
-                    if (personalSecret == null) fillOpen(place, id);
-                    else {
-                        String[] result = Autofill.openWithSecret(getFilesDir().getAbsolutePath(), personalSecret, id, place);
-                        if (result == null || result.length != 3) done(null);
-                        else fill(result[1], result[2]);
-                    }
-                });
-            }
-        }
-        if (!place.browser) {
-            labels.add(resource("autofill_select_password"));
-            actions.add(() -> selectWebsite(place));
-        }
-        if (passwordField != null) {
-            labels.add(resource("autofill_suggest"));
-            actions.add(() -> {
-                String generated = Autofill.suggest();
-                if (generated == null) done(null);
-                else fill("", generated);
+        if (matches == null) {
+            done(null);
+        } else if (matches.length == 1 && "protected_login".equals(matches[0])) {
+            showProtectedLogin();
+        } else if (matches.length == 0 && !place.browser) {
+            selectWebsite(place);
+        } else {
+            chooseLogin(matches, 1, 2, which -> {
+                String id = matches[which * 3];
+                if (personalSecret == null) fillOpen(place, id);
+                else {
+                    String[] result = Autofill.openWithSecret(getFilesDir().getAbsolutePath(), personalSecret, id, place);
+                    if (result == null || result.length != 3) done(null);
+                    else fill(result[1], result[2]);
+                }
             });
         }
-        labels.add(resource("autofill_manage"));
-        actions.add(() -> {
-            startActivity(new Intent(this, VaultActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            done(null);
-        });
-        showSheet(new AlertDialog.Builder(this).setTitle(resource("autofill_options"))
-                .setItems(labels.toArray(new String[0]), (dialog, which) -> actions.get(which).run()));
+    }
+
+    private void showProtectedLogin() {
+        Toast.makeText(this, resource("autofill_protected_detail"), Toast.LENGTH_LONG).show();
+        openApp();
     }
 
     private void showSheet(AlertDialog.Builder builder) {
@@ -399,6 +390,10 @@ public class AutofillActivity extends Activity {
 
     /** Several logins for this place: the person picks one. */
     private void choose(String[] found) {
+        if (found.length == 1 && "protected_login".equals(found[0])) {
+            showProtectedLogin();
+            return;
+        }
         chooseLogin(found, 0, 1, which -> fill(found[which * 3 + 1], found[which * 3 + 2]));
     }
 
