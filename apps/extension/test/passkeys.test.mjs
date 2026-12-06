@@ -324,11 +324,12 @@ const browser = {
   /** Documents by the browser's id: the tab they are in, and their relay's message listener. */
   documents: new Map(),
   windows: [],
+  popupByTab: new Map(),
   removed: [],
   asked: [],
   answers: {},
   local: {},
-  heard: { windowRemoved: [], tabRemoved: [], tabUpdated: [], storage: [] },
+  heard: { tabRemoved: [], tabUpdated: [], storage: [] },
 };
 let nextWindow = 100;
 globalThis.chrome = {
@@ -344,17 +345,26 @@ globalThis.chrome = {
       return sealed(envelope, typeof answer === "function" ? await answer(request) : (answer ?? { type: "error", code: "bad_request" }));
     },
   },
-  windows: {
-    get: async () => ({ left: 0, top: 0, width: 1200 }),
-    create: async ({ url }) => {
-      const opened = { id: nextWindow++, url };
+  action: {
+    setPopup: async ({ tabId, popup }) => browser.popupByTab.set(tabId, popup),
+    getPopup: async ({ tabId }) => browser.popupByTab.get(tabId) ?? "popup.html",
+    openPopup: async ({ windowId }) => {
+      const tab = [...browser.tabs.values()].find((one) => one.windowId === windowId);
+      const popup = browser.popupByTab.get(tab.id);
+      const id = nextWindow++;
+      const url = chrome.runtime.getURL(popup);
+      const sender = { url, documentId: `toolbar-${id}` };
+      let dismissed;
+      const port = {
+        sender,
+        onDisconnect: { addListener: (listener) => (dismissed = listener) },
+        disconnect: () => { throw new Error("The toolbar popup was refused"); },
+        postMessage: (message) => { if (message.kind === "passkey-close") browser.removed.push(id); },
+      };
+      const opened = { id, url, sender, dismiss: () => dismissed?.() };
       browser.windows.push(opened);
-      return opened;
+      worker.connectPasskeyPopup(port);
     },
-    remove: async (id) => {
-      browser.removed.push(id);
-    },
-    onRemoved: { addListener: (listener) => browser.heard.windowRemoved.push(listener) },
   },
   tabs: {
     get: async (id) => {
@@ -367,8 +377,7 @@ globalThis.chrome = {
       const doc = browser.documents.get(options?.documentId);
       if (!doc || doc.tabId !== tabId) throw new Error("Could not establish connection. Receiving end does not exist.");
       return new Promise((resolve) => {
-        doc.onMessage?.(message, {}, resolve);
-        setImmediate(() => resolve(undefined));
+        if (doc.onMessage?.(message, {}, resolve) !== true) setImmediate(() => resolve(undefined));
       });
     },
     onRemoved: { addListener: (listener) => browser.heard.tabRemoved.push(listener) },
@@ -434,7 +443,7 @@ class VouchingEntry {
  * `vouches`: the browser reports a frame's visibility (Firefox doesn't). `webdriver`: the
  * browser says a program drives it; `agent`: the person said an agent uses it (agent.js).
  */
-function load(tabId, url, { card, restarted = false, vouches = true, documentOrigin, webdriver = false, agent = false } = {}) {
+function load(tabId, url, { card, lateCard = false, restarted = false, vouches = true, documentOrigin, webdriver = false, agent = false } = {}) {
   const documentId = `doc-${nextDocument++}`;
   const origin = new URL(url).origin;
   const heard = { message: [], pagehide: [] };
@@ -466,12 +475,7 @@ function load(tabId, url, { card, restarted = false, vouches = true, documentOri
         },
         onMessage: {
           addListener: (listener) => {
-            browser.documents.get(documentId).onMessage = (message, sender, respond) => {
-              if (card && message.kind === "offer-passkey") {
-                card.offer = message.offer;
-                respond({ shown: true });
-              } else listener(message, sender, respond);
-            };
+            browser.documents.get(documentId).onMessage = listener;
           },
         },
       },
@@ -484,11 +488,21 @@ function load(tabId, url, { card, restarted = false, vouches = true, documentOri
   vm.runInContext(RELAY, win);
   // The page's own global, as the relay sees it (`window`).
   const inner = vm.runInContext("globalThis", win);
+  const attachCard = () => inner.VaultPasskeys.attachCard((message) => {
+    if (message.kind === "offer-passkey") {
+      card.offer = message.offer;
+      return true;
+    }
+    if (card.offer === message.offer) card.closed = true;
+    return false;
+  });
+  if (card && !lateCard) attachCard();
   const post = (data) => {
     for (const listener of heard.message) listener({ source: inner, origin, data: { channel: "vault-passkeys", ...data } });
   };
   return {
     documentId,
+    attachCard,
     ask: (id, request) => post({ direction: "ask", id, request }),
     cancel: (id) => post({ direction: "cancel", id }),
     /** What passkeys.js tells content.js: the request for a field's suggestions that waits. */
@@ -505,7 +519,7 @@ function load(tabId, url, { card, restarted = false, vouches = true, documentOri
 /** A tab on `url`; `navigate` loads another document in it. */
 function openTab(url, options) {
   const id = nextTab++;
-  browser.tabs.set(id, { id, url, windowId: 1 });
+  browser.tabs.set(id, { id, url, windowId: id });
   const tab = { id, doc: load(id, url, options), now: () => chrome.tabs.get(id) };
   tab.navigate = (next, how) => {
     tab.doc.leave(how);
@@ -522,7 +536,7 @@ async function windowAfter(count) {
   const opened = browser.windows[count];
   const token = new URL(opened.url).searchParams.get("ask");
   const say = (kind, extra = {}, from = opened.url) =>
-    worker.passkeyFromWindow({ kind, token, ...extra }, { url: from });
+    worker.passkeyFromWindow({ kind, token, ...extra }, { ...opened.sender, url: from });
   return { ...opened, token, say };
 }
 
@@ -727,7 +741,7 @@ test("a choice made stands if the window is closed while the app works: the page
   const win = await windowAfter(browser.windows.length);
   const saving = win.say("passkey-save");
   await until(() => browser.asked.some((request) => request.type === "passkey_create"), "the app is making it");
-  for (const listener of browser.heard.windowRemoved) listener(win.id);
+  win.dismiss();
   making.open();
   assert.deepEqual(await saving, { done: true });
   await until(() => tab.doc.answer("r1"), "the page is answered");
@@ -824,6 +838,22 @@ test("a field's suggestions wait in the page until a passkey is picked under a f
   assert.equal(tab.doc.waiting(), undefined);
   assert.equal(worker.passkeySuggestions(await tab.now()), undefined, "nothing is left to pick");
   assert.equal(browser.windows.length, windows);
+});
+
+test("a newer conditional request replaces one whose vault lookup is still pending", async () => {
+  const lookup = held(LISTED);
+  reset({ passkeys: lookup.answer });
+  const tab = openTab(PAGE_URL);
+  tab.doc.ask("first", SUGGEST);
+  await until(() => browser.asked.some((request) => request.type === "passkeys"), "the first lookup starts");
+  tab.doc.ask("second", SUGGEST);
+  await until(() => tab.doc.answer("first"), "the first request is cancelled");
+  assert.equal(tab.doc.answer("first").error, "AbortError");
+  lookup.open();
+  await until(() => tab.doc.waiting()?.id === "second", "only the second request offers suggestions");
+  assert.equal(tab.doc.answer("second"), undefined);
+  tab.doc.cancel("second");
+  await pause();
 });
 
 test("no passkey for the site, a locked vault, or a browser with no frame: the browser's own suggestions", async () => {
@@ -961,7 +991,7 @@ test("a locked login takes the person to the window for its PIN; closing it leav
   // Closed (Cancel, or the window's own close): the page still waits, the frame still lists it.
   assert.deepEqual(await first.say("passkey-no"), { gone: true });
   assert.ok(browser.removed.includes(first.id));
-  for (const listener of browser.heard.windowRemoved) listener(first.id);
+  first.dismiss();
   assert.equal(tab.doc.answer("r1"), undefined);
   assert.ok(tab.doc.waiting());
   assert.equal(worker.passkeySuggestions(await tab.now()).items.length, 1);
@@ -1031,6 +1061,10 @@ async function windowPage(state, replies = {}) {
     chrome: {
       i18n: { getMessage },
       runtime: {
+        connect: () => ({
+          onMessage: { addListener() {} },
+          onDisconnect: { addListener() {} },
+        }),
         getURL: (path) => `chrome-extension://vault/${path.replace(/^\//, "")}`,
         sendMessage: async (message) => (message.kind === "passkey-window" ? state : (replies[message.kind] ?? {})),
       },
@@ -1117,4 +1151,55 @@ test("the corner card answers only the request in its tab and its own frame docu
   assert.equal(tab.doc.answer("r1").attestation.credential, ATTESTATION.credential);
   assert.equal(browser.windows.length, windows);
   assert.deepEqual(await action("save"), { gone: true });
+});
+
+test("a request before document_idle waits for the shared card instead of opening a popup", async () => {
+  reset({ passkeys: LISTED, passkey_create: ATTESTATION });
+  const card = {};
+  const tab = openTab(PAGE_URL, { card, lateCard: true });
+  const popups = browser.windows.length;
+  tab.doc.ask("early", CREATE);
+  await until(() => browser.asked.some((request) => request.type === "passkeys"));
+  await pause();
+  assert.equal(browser.windows.length, popups);
+  assert.equal(card.offer, undefined);
+  tab.doc.attachCard();
+  await until(() => card.offer);
+  const sender = { tab: await tab.now(), frameId: 2, documentId: "late-card" };
+  const action = (name) => worker.passkeyFromCard({ offer: card.offer, action: name }, sender);
+  assert.equal((await action("info")).kind, "create");
+  await action("visible");
+  assert.deepEqual(await action("save"), { done: true });
+  assert.equal(browser.windows.length, popups);
+});
+
+test("a locked vault retries inside the same corner card after unlocking", async () => {
+  reset({ passkeys: { type: "error", code: "locked" } });
+  const card = {};
+  const tab = openTab(PAGE_URL, { card });
+  const popups = browser.windows.length;
+  tab.doc.ask("locked", GET);
+  await until(() => card.offer);
+  const sender = { tab: await tab.now(), frameId: 2, documentId: "locked-card" };
+  const action = (name, fields) => worker.passkeyFromCard({ offer: card.offer, action: name, ...fields }, sender);
+  assert.equal((await action("info")).locked, true);
+  await action("visible");
+  reset({ passkeys: LISTED, passkey_get: ASSERTION });
+  assert.equal((await action("retry")).locked, false);
+  assert.deepEqual(await action("use", PICK), { done: true });
+  assert.equal(browser.windows.length, popups);
+});
+
+test("the private toolbar popup is bound to its document and restores the regular popup on dismissal", async () => {
+  reset({ passkeys: LISTED });
+  const tab = openTab(PAGE_URL, { vouches: false });
+  tab.doc.ask("private", GET);
+  const opened = await windowAfter(browser.windows.length);
+  const request = { kind: "passkey-window", token: opened.token };
+  assert.deepEqual(await worker.passkeyFromWindow(request, { ...opened.sender, documentId: "other-popup" }), { gone: true });
+  assert.equal((await opened.say("passkey-window")).kind, "get");
+  opened.dismiss();
+  await until(() => tab.doc.answer("private"));
+  assert.equal(tab.doc.answer("private").error, "NotAllowedError");
+  assert.equal(browser.popupByTab.get(tab.id), "popup.html");
 });

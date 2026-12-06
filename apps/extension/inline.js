@@ -106,7 +106,10 @@ const direct = !around || (around.length === 1 && around[0] !== "null");
 function fit() {
   const card = document.querySelector(".card");
   const below = parseFloat(getComputedStyle(card).marginBottom) || 0;
-  say({ kind: "frame-size", which, offer, height: Math.ceil(card.getBoundingClientRect().bottom + below) });
+  const passkey = mode === "passkey" && $("passkey");
+  // Request the whole card even when its scroller is temporarily constrained by the frame.
+  const clipped = passkey ? Math.max(0, passkey.scrollHeight - passkey.clientHeight) : 0;
+  say({ kind: "frame-size", which, offer, height: Math.ceil(card.getBoundingClientRect().bottom + below + clipped) });
 }
 window.addEventListener("hashchange", fit);
 
@@ -210,15 +213,15 @@ const DOTS = "••••••••••••";
 // ---- the logins of this site ----
 
 async function showLogins() {
-  const listed = await say({ kind: "frame-logins" });
+  const listed = await say({ kind: "frame-logins", offer });
   // Under a one-time code field: only the logins that have a code, and no passkeys.
   const codes = mode === "code";
   const items = (listed?.items ?? []).filter((entry) => !codes || entry.has_code);
   const passkeys = codes ? undefined : listed?.passkeys;
   const keys = passkeys?.items ?? [];
-  if (!items.length && !keys.length) return say({ kind: "frame-dismiss", which });
+  if (!items.length && !keys.length) return say({ kind: "frame-dismiss", which, offer });
   // The logins are those of the page this card sits in, or they are not shown.
-  if (around && around[0] !== listed.origin) return say({ kind: "frame-dismiss", which });
+  if (around && around[0] !== listed.origin) return say({ kind: "frame-dismiss", which, offer });
   $("logins").hidden = false;
   const site = listed.origin.replace(/^https:\/\//, "");
   const asks = opensWith(listed);
@@ -246,7 +249,7 @@ async function showLogins() {
     row.addEventListener("click", async (event) => {
       if (!genuine(event)) return;
       for (const other of rows) other.disabled = true;
-      await say({ kind: "frame-passkey", id: entry.id, credential: entry.credential, offer: passkeys.offer });
+      await say({ kind: "frame-passkey", id: entry.id, credential: entry.credential, offer: passkeys.offer, fieldOffer: offer });
     });
     rows.push(row);
   }
@@ -457,30 +460,35 @@ async function showNew() {
   await draw();
 }
 
-// Explicit WebAuthn requests use a corner card. The private window handles typed checks.
+// Explicit WebAuthn requests use an extension card at the top of the page.
 async function showPasskey() {
   const send = (action, extra = {}) => say({ kind: "frame-passkey-card", action, offer, ...extra });
   const info = await send("info");
   if (!info?.kind || !around || around[0] !== info.origin) return;
   const card = $("passkey");
   const list = $("passkey-accounts");
-  const create = info.kind === "create";
-  card.hidden = false;
-  $("passkey-title").textContent = t(create ? "passkeyCreateTitle" : "passkeyGetTitle");
-  $("passkey-host").textContent = info.host;
-  $("passkey-site").textContent = info.site === info.host ? "" : t("passkeyForSite", info.site);
-  $("passkey-user").textContent = create ? info.userName || info.displayName || t("noUsername") : "";
   const status = $("passkey-note");
+  function note(words) {
+    status.textContent = words;
+    status.hidden = !words;
+  }
   const bind = (button, label, action, extra) => {
-    button.textContent = label;
+    if (label) button.textContent = label;
     button.onclick = async (event) => {
       if (!genuine(event)) return;
       const buttons = card.querySelectorAll("button");
       for (const b of buttons) b.disabled = true;
       const reply = await send(action, extra);
       if (reply?.done || reply?.gone) return;
+      if (reply?.kind && around[0] === reply.origin) {
+        for (const b of buttons) b.disabled = false;
+        render(reply);
+        if (reply.locked && action === "retry") note(t("passkeyStillLocked"));
+        fit();
+        return;
+      }
       if (reply?.code === "made_not_sent") {
-        status.textContent = t(reply.replaced ? "passkeyMadeNotSentReplaced" : "passkeyMadeNotSent");
+        note(t(reply.replaced ? "passkeyMadeNotSentReplaced" : "passkeyMadeNotSent"));
         for (const b of buttons) b.hidden = true;
         const close = $("passkey-no");
         close.hidden = false;
@@ -488,24 +496,60 @@ async function showPasskey() {
         close.textContent = t("passkeyClose");
         close.onclick = (e) => genuine(e) && say({ kind: "frame-close-passkey", offer });
       } else {
-        status.textContent = t("passkeyFailed");
+        note(t("passkeyFailed"));
         for (const b of buttons) b.disabled = false;
       }
       fit();
     };
   };
-  for (const entry of info.items) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "row";
-    bind(button, entry.userName || entry.displayName || entry.title || t("noUsername"), "use",
-      { id: entry.id, credential: entry.credential });
-    list.append(button);
+  function account(state, name, subtitle) {
+    const tile = document.createElement("span");
+    tile.className = `tile tint-${tintOf(hostKey(state.site) || name)}`;
+    tile.textContent = name.trim().charAt(0) || "?";
+    tile.setAttribute("aria-hidden", "true");
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = name;
+    const detail = document.createElement("span");
+    detail.className = "detail";
+    detail.textContent = subtitle;
+    detail.hidden = !subtitle || subtitle === name;
+    return [tile, title, detail];
   }
-  $("passkey-yes").hidden = !create;
-  bind($("passkey-yes"), t("passkeySave"), "save");
-  bind($("passkey-other"), t("passkeyOther"), "other");
-  bind($("passkey-no"), t("cancelButton"), "no");
+  function render(state) {
+    const create = state.kind === "create";
+    document.body.classList.add("passkey-prompt");
+    card.hidden = false;
+    $("passkey-title").textContent = t(create ? "passkeyCreateTitle" : "passkeyGetTitle");
+    $("passkey-icon").replaceChildren(siteIcon(state.origin, state.host));
+    $("passkey-host").textContent = state.host;
+    $("passkey-site").hidden = state.site === state.host;
+    $("passkey-site").textContent = state.site === state.host ? "" : t("passkeyForSite", state.site);
+    const user = $("passkey-user");
+    user.hidden = !create || state.locked;
+    if (!user.hidden) {
+      const name = state.userName || state.displayName || t("noUsername");
+      const subtitle = state.displayName && state.displayName !== name ? state.displayName : state.site;
+      user.replaceChildren(...account(state, name, subtitle));
+    }
+    note(state.locked ? t(create ? "passkeyLockedCreate" : "passkeyLockedGet") : "");
+    list.hidden = create || state.locked;
+    list.replaceChildren();
+    for (const entry of state.items) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "login";
+      button.append(...account(state, entry.userName || entry.displayName || entry.title || t("noUsername"), entry.title));
+      if (entry.locked) button.append(lockIcon(t("passkeyLockedRow")));
+      bind(button, "", "use", { id: entry.id, credential: entry.credential });
+      list.append(button);
+    }
+    $("passkey-yes").hidden = !create && !state.locked;
+    bind($("passkey-yes"), t(state.locked ? "passkeyRetry" : "passkeySave"), state.locked ? "retry" : "save");
+    bind($("passkey-other"), t("passkeyOther"), "other");
+    bind($("passkey-no"), t("cancelButton"), "no");
+  }
+  render(info);
   setInterval(() => send("ping"), 20_000);
   fit();
   cardRendered = true;

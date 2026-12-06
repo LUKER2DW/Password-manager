@@ -9,21 +9,46 @@
   const textLike = (el) => ["text", "email", "tel", ""].includes(type(el));
   const looksLikeUser = (el) =>
     type(el) === "email" || /user|email|e-mail|login|account|identifier/.test(hint(el));
+  const readsLikeNewPassword = (el) => /new|confirm|repeat|again|register|signup|sign-up/.test(hint(el));
+  const autocomplete = (el) => (el.getAttribute("autocomplete") || "").trim().toLowerCase().split(/\s+/);
+  function roleOf(el) {
+    const tokens = autocomplete(el);
+    const role = tokens.at(-1) === "webauthn" ? tokens.at(-2) : tokens.at(-1);
+    return role && role !== "on" && role !== "off" ? role : "";
+  }
+
+  // As in fillLogin, a marked username wins over a nearby email or ordinary text field.
+  function userRank(el) {
+    if (!textLike(el)) return 0;
+    const role = roleOf(el);
+    if (role === "username") return 3;
+    if ((role && role !== "email" && role !== "tel") || isCodeField(el)) return 0;
+    return looksLikeUser(el) ? 2 : 1;
+  }
+
+  function isCurrentPassword(el) {
+    if (type(el) !== "password") return false;
+    const role = roleOf(el);
+    return role ? role === "current-password" : !readsLikeNewPassword(el);
+  }
 
   function usable(el) {
-    if (el.disabled || el.readOnly) return false;
+    if (el.disabled || el.readOnly || el.matches?.(":disabled")) return false;
     const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0;
+    if (box.width <= 0 || box.height <= 0) return false;
+    const style = globalThis.getComputedStyle?.(el);
+    return style?.visibility !== "hidden" && style?.visibility !== "collapse";
   }
 
   /** Whether focusing `el` should offer the saved logins. */
   function isSignInField(el, inputs) {
     if (!el || el.tagName !== "INPUT" || !usable(el)) return false;
-    if (type(el) === "password") return !hint(el).includes("new-password");
-    if (!textLike(el)) return false;
-    // A text field counts when it reads like a username, or sits in a form with a password.
-    if (looksLikeUser(el)) return true;
-    return inputs.some((other) => type(other) === "password" && other.form && other.form === el.form);
+    if (type(el) === "password") return isCurrentPassword(el);
+    const rank = userRank(el);
+    if (!rank) return false;
+    if (rank > 1) return true;
+    return inputs.some((other) => isCurrentPassword(other) && usable(other) &&
+      other.form === el.form && (el.form || near(el, other)));
   }
 
   /**
@@ -32,12 +57,12 @@
    */
   function isNewPasswordField(el, inputs) {
     if (!el || el.tagName !== "INPUT" || type(el) !== "password" || !usable(el)) return false;
-    const marks = hint(el);
-    if (marks.includes("current-password")) return false;
-    if (/new|confirm|repeat|again|register|signup|sign-up/.test(marks)) return true;
+    const role = roleOf(el);
+    if (role) return role === "new-password";
+    if (readsLikeNewPassword(el)) return true;
     const scope = inputs.filter((other) => type(other) === "password" && usable(other)
       && other.form === el.form && (el.form || other === el || near(el, other)));
-    if (scope.some((other) => hint(other).includes("new-password"))) return false;
+    if (scope.some((other) => roleOf(other) === "new-password")) return false;
     if (scope.length >= 3) return scope.slice(-2).includes(el);
     return scope.length === 2;
   }
@@ -50,7 +75,8 @@
   function isCodeField(el) {
     if (!el || el.tagName !== "INPUT" || !usable(el)) return false;
     if (!["text", "tel", "number", ""].includes(type(el))) return false;
-    if ((el.getAttribute("autocomplete") || "").toLowerCase().includes("one-time-code")) return true;
+    const role = roleOf(el);
+    if (role) return role === "one-time-code";
     return !looksLikeUser(el) && CODE.test(words(el));
   }
 
@@ -61,7 +87,7 @@
   function isPasskeyField(el) {
     if (!el || el.tagName !== "INPUT" || !usable(el)) return false;
     if (!textLike(el) && type(el) !== "password") return false;
-    return (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/).includes("webauthn");
+    return autocomplete(el).at(-1) === "webauthn" && !["new-password", "one-time-code"].includes(roleOf(el));
   }
 
   /** What the site allows in a new password, as the field says it. */
@@ -129,43 +155,47 @@
     return targets.length;
   }
 
-  /**
-   * The filled sign-in fields of one scope: a form, or `null` for the fields outside any form.
-   * The first filled password field and the username before it; with no password, the
-   * username alone (the first step of a two-step sign-in).
-   */
-  function loginFields(inputs, scope) {
-    const shown = inputs.filter((el) => usable(el) && (el.form ?? null) === scope);
-    const password = shown.find((el) => type(el) === "password" && el.value);
-    if (!password) {
-      const user = shown.find((el) => textLike(el) && looksLikeUser(el) && el.value);
-      return user ? { user, password: undefined } : undefined;
+  const isPassword = (el) => type(el) === "password" &&
+    ["", "current-password", "new-password"].includes(roleOf(el));
+
+  /** The local group of loose inputs sent by a script-controlled button or field. */
+  function looseInputs(inputs, anchor) {
+    const loose = inputs.filter((el) => !el.form && (isPassword(el) || userRank(el)));
+    const inField = loose.includes(anchor);
+    let group = inField ? [anchor] : [];
+    for (let node = anchor.parentElement, depth = 0; depth < 4 && node &&
+      !["BODY", "HTML"].includes(node.tagName); node = node.parentElement, depth++) {
+      const nearby = loose.filter((el) => node.contains(el));
+      const passwords = nearby.filter(isPassword);
+      const users = nearby.filter((el) => userRank(el) > 1);
+      if (!passwords.length && !users.length) continue;
+      // A shared container may contain several independent sign-ins.
+      if (passwords.filter((el) => roleOf(el) !== "new-password").length > 1 || users.length > 1) break;
+      group = nearby;
+      if (!inField || (passwords.length && users.length)) break;
     }
-    const before = shown.slice(0, shown.indexOf(password)).filter((el) => textLike(el) && el.value);
-    const user = [...before].reverse().find(looksLikeUser) || before[before.length - 1];
-    return { user, password };
+    return group;
   }
 
-  /**
-   * What was typed in the fields an event sends (see `sentScope`). `undefined` when the
-   * scope is `undefined`: the event sends nothing, so nothing is read.
-   */
+  /** What was typed in the specific form or loose group sent by the event. */
   function typedLogin(inputs, scope) {
-    if (scope === undefined) return undefined;
-    const fields = loginFields(inputs, scope);
-    if (!fields) return undefined;
-    let password = fields.password?.value || "";
-    const marked = (el, role) => (attribute(el, "autocomplete") || "").toLowerCase().split(/\s+/).includes(role);
-    if (scope && fields.password && marked(fields.password, "current-password")) {
-      const replacements = inputs.filter(
-        (el) => el.form === scope && usable(el) && type(el) === "password" && marked(el, "new-password"),
-      );
-      if (replacements.length > 0) {
-        password = replacements[0].value;
-        if (!password || replacements.some((el) => el.value !== password)) return undefined;
-      }
-    }
-    return { username: fields.user ? fields.user.value.trim() : "", password };
+    if (!scope) return undefined;
+    const shown = inputs.filter(usable);
+    const group = scope.tagName === "FORM" ? shown.filter((el) => el.form === scope) : looseInputs(shown, scope);
+    const passwords = group.filter(isPassword);
+    const current = passwords.find((el) => roleOf(el) === "current-password");
+    const replacements = passwords.filter((el) => roleOf(el) === "new-password");
+    const passwordField = current ?? replacements[0] ?? passwords.find((el) => el.value) ?? passwords[0];
+    const password = (replacements[0] ?? passwordField)?.value ?? "";
+    if (passwordField && !password) return undefined;
+    if (replacements.some((el) => el.value !== password)) return undefined;
+
+    const before = passwordField ? group.slice(0, group.indexOf(passwordField)).reverse() : group;
+    const markedUser = group.find((el) => userRank(el) === 3 && el.value.trim());
+    const user = markedUser ?? before.find((el) => userRank(el) === 2 && el.value.trim())
+      ?? (passwordField ? before.find((el) => userRank(el) === 1 && el.value.trim()) : undefined);
+    const username = user?.value.trim() ?? "";
+    return username || password ? { username, password } : undefined;
   }
 
   // What a button that sends a sign-in says, in the app's languages and a few more: its whole
@@ -207,41 +237,39 @@
 
   /**
    * Which sign-in fields an event sends, as the scope `typedLogin` reads: the form being
-   * submitted, or `null` for fields outside any form. `undefined` when the event sends
+   * submitted, or the control or field anchoring a loose group. `undefined` when the event sends
    * nothing: what was typed is read only when that very form is sent.
    *
    * - `submit`: the form submitted (content.js takes only one that follows the person's own
    *   act in that form).
    * - `enter`: the form of the field Enter was pressed in, for a field where Enter sends it;
    *   outside a form, only Enter in the sign-in fields themselves.
-   * - `click`: only a button that reads like signing in (`readsLikeSignIn`): a button of a
-   *   form, submit or not (pages that sign in by script use `type=button`), sends that form;
-   *   a `role=button` element sends the form it is in, and a button outside a form the
-   *   fields outside forms, only when it sits next to them. Any other button sends nothing
-   *   by its click: a form's other submit button (a Help without a `type`, an eye) is read
-   *   only when the form really is submitted, by its `submit` event.
+   * - `click`: only a script-controlled button that reads like signing in, or a button
+   *   outside a form. A native submit button sends its form on `submit`, after validation.
    */
   function sentScope(kind, target, inputs) {
     if (kind === "submit") return target?.tagName === "FORM" ? target : undefined;
     if (kind === "enter") {
-      if (target?.tagName !== "INPUT" || !ENTER_SENDS.includes(type(target))) return undefined;
+      if (target?.tagName !== "INPUT" || !ENTER_SENDS.includes(type(target)) || !usable(target)) return undefined;
       if (target.form) return target.form;
-      const fields = loginFields(inputs, null);
-      return fields && (target === fields.password || target === fields.user) ? null : undefined;
+      if (isPassword(target) || userRank(target) > 1) return target;
+      return userRank(target) && looseInputs(inputs.filter(usable), target).some(isPassword) ? target : undefined;
     }
     if (kind !== "click") return undefined;
     const control = target?.closest?.("button, input, [role=button]");
-    if (!control) return undefined;
+    if (!control || control.disabled || control.matches?.(":disabled")) return undefined;
     const native = control.tagName === "BUTTON" || control.tagName === "INPUT";
     if (control.tagName === "INPUT" && !["submit", "image", "button"].includes(type(control))) return undefined;
     if (!readsLikeSignIn(control)) return undefined;
-    const scope = (native ? control.form : control.closest("form")) ?? null;
-    const fields = loginFields(inputs, scope);
-    const field = fields?.password || fields?.user;
-    if (!field) return undefined;
-    // A form's own button belongs to it (also one outside it, tied by `form="…"`); anything
-    // else must sit next to the fields it would send.
-    return (native && scope) || near(field, control) ? scope : undefined;
+    if (control.tagName === "BUTTON" && type(control) === "reset") return undefined;
+    const form = native ? control.form : control.closest("form");
+    if (form && submits(control)) return undefined;
+    if (form) {
+      const local = native || inputs.some((el) => el.form === form && usable(el) &&
+        (isPassword(el) || userRank(el) > 1) && near(el, control));
+      return local ? form : undefined;
+    }
+    return looseInputs(inputs.filter(usable), control).length ? control : undefined;
   }
 
   const CARD_NUMBER = /card.?num|cc.?num|cardnumber|credit.?card.?(no|num)|card.?no|n[uú]mero.?(do.?)?cart/;

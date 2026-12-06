@@ -145,6 +145,19 @@ test("fills the username and the password of a sign-in form", () => {
   assert.deepEqual(password.events, ["input", "change"], "frameworks hear about it");
 });
 
+test("fills the marked username and current password over weaker fields in the same form", () => {
+  const signIn = form();
+  const [user, email, otp, other, password] = page([
+    { autocomplete: "section-signin username webauthn", form: signIn },
+    { type: "email", name: "email", form: signIn },
+    { autocomplete: "section-signin one-time-code", name: "login-code", form: signIn },
+    { type: "password", form: signIn },
+    { type: "password", autocomplete: "section-signin current-password", form: signIn },
+  ], { focused: 2 });
+  assert.equal(fill(), "both");
+  assert.deepEqual([user.value, email.value, otp.value, other.value, password.value], ["octocat", "", "", "", "s3cret"]);
+});
+
 test("types nothing on another site or inside a frame", () => {
   let inputs = page([{ name: "login" }, { type: "password" }], { origin: "https://github.com.evil.example" });
   assert.equal(fill(), "wrong_page");
@@ -189,6 +202,9 @@ test("does not put the password into a new-password field", () => {
   assert.equal(fill(), "username");
   assert.equal(user.value, "octocat");
   assert.equal(fresh.value, "");
+  const [unmarked] = page([{ type: "password", name: "new-password" }]);
+  assert.equal(fill(), "none");
+  assert.equal(unmarked.value, "");
 });
 
 test("handles a password alone, a username alone, and nothing at all", () => {
@@ -422,6 +438,26 @@ test("outside a form, a newsletter box above the sign-in gets nothing", () => {
     { type: "password", box: login },
     { name: "username", box: other },
     { type: "password", box: other },
+  ]);
+  assert.equal(fill(), "choose_field");
+});
+
+test("a shared wrapper around two loose sign-ins does not make them one form", () => {
+  const wrapper = box();
+  const first = new Element("DIV", wrapper);
+  const second = new Element("DIV", wrapper);
+  const [userA, userB, passB] = page([
+    { name: "login", box: first },
+    { name: "login", box: second },
+    { type: "password", box: second },
+  ], { focused: 0 });
+  assert.equal(fill(), "username");
+  assert.deepEqual([userA.value, userB.value, passB.value], ["octocat", "", ""]);
+  page([
+    { name: "login", box: first },
+    { type: "password", box: first },
+    { name: "login", box: second },
+    { type: "password", box: second },
   ]);
   assert.equal(fill(), "choose_field");
 });

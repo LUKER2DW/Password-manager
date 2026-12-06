@@ -60,9 +60,13 @@
         return;
       }
       const id = globalThis.crypto.randomUUID();
-      waiting.set(id, resolve);
+      const abort = () => drop(id);
+      waiting.set(id, (reply) => {
+        signal?.removeEventListener("abort", abort);
+        resolve(reply);
+      });
       if (request.conditional) suggesting = { id };
-      signal?.addEventListener("abort", () => drop(id), { once: true });
+      signal?.addEventListener("abort", abort, { once: true });
       globalThis.postMessage({ channel: CHANNEL, direction: "ask", id, request }, origin);
     });
   }

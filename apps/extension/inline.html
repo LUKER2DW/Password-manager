@@ -55,16 +55,26 @@
       </section>
 
       <section id="passkey" hidden>
-        <p id="passkey-title" class="name wraps"></p>
-        <p id="passkey-host"></p>
-        <p id="passkey-site" class="sub"></p>
-        <p id="passkey-user" class="sub"></p>
+        <header class="passkey-head">
+          <span id="passkey-icon" aria-hidden="true"></span>
+          <div class="passkey-host-lines">
+            <h1 id="passkey-host"></h1>
+            <p id="passkey-site" class="detail" hidden></p>
+            <svg class="stroke" viewBox="0 0 200 8" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M2 5.2 C 28 2.4, 52 6.6, 84 4.1 S 150 2.2, 198 4.8" />
+            </svg>
+          </div>
+        </header>
+        <p id="passkey-title"></p>
         <div id="passkey-accounts"></div>
-        <p id="passkey-note" role="status"></p>
+        <div id="passkey-user" class="passkey-account" hidden></div>
+        <p id="passkey-note" role="status" hidden></p>
         <div class="actions">
           <button id="passkey-other" class="quiet" type="button"></button>
-          <button id="passkey-no" class="plain" type="button"></button>
-          <button id="passkey-yes" class="primary" type="button"></button>
+          <div class="passkey-confirm">
+            <button id="passkey-no" class="plain" type="button"></button>
+            <button id="passkey-yes" class="primary" type="button"></button>
+          </div>
         </div>
       </section>
       <!-- In the corner after a sign-in: save what was typed? -->

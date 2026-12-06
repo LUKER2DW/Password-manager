@@ -51,11 +51,11 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   }
 
   const usable = (el) => {
-    if (el.disabled || el.readOnly) return false;
+    if (el.disabled || el.readOnly || el.matches?.(":disabled")) return false;
     const box = el.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) return false;
     const style = window.getComputedStyle(el);
-    return style.display !== "none" && style.visibility !== "hidden";
+    return style.display !== "none" && !["hidden", "collapse"].includes(style.visibility);
   };
   const put = (el, value) => {
     // Through the element's own setter, with the events frameworks listen to.
@@ -69,14 +69,29 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   const hint = (el) => `${el.getAttribute("autocomplete") || ""} ${el.name || ""} ${el.id || ""}`.toLowerCase();
   const textLike = (el) => ["text", "email", "tel", ""].includes(type(el));
   const looksLikeUser = (el) => type(el) === "email" || /user|email|e-mail|login|account|identifier/.test(hint(el));
-  // A field for choosing a new password (sign-up, change password) is not a sign-in field.
-  const isPassword = (el) => type(el) === "password" && !hint(el).includes("new-password");
+  const roleOf = (el) => {
+    const tokens = (el.getAttribute("autocomplete") || "").trim().toLowerCase().split(/\s+/);
+    const role = tokens.at(-1) === "webauthn" ? tokens.at(-2) : tokens.at(-1);
+    return role && role !== "on" && role !== "off" ? role : "";
+  };
+  const isPassword = (el) => {
+    if (type(el) !== "password") return false;
+    const role = roleOf(el);
+    return role ? role === "current-password" : !/new|confirm|repeat|again|register|signup|sign-up/.test(hint(el));
+  };
   const CODE = /one-time-code|otp|totp|2fa|mfa|two-?factor|one-?time|verif|authenticat|security.?code|auth.?code/;
   const words = (el) =>
     `${hint(el)} ${el.getAttribute("placeholder") || ""} ${el.getAttribute("aria-label") || ""}`.toLowerCase();
-  const isCode = (el) =>
-    (el.getAttribute("autocomplete") || "").toLowerCase().includes("one-time-code") ||
-    (!looksLikeUser(el) && CODE.test(words(el)));
+  // Keep these priorities consistent with fields.js. This injected function can also run
+  // on tabs opened before the extension's content scripts were loaded.
+  const userRank = (el) => {
+    if (!textLike(el)) return 0;
+    const role = roleOf(el);
+    if (role === "username") return 3;
+    if (role && role !== "email" && role !== "tel") return 0;
+    if (looksLikeUser(el)) return 2;
+    return !role && CODE.test(words(el)) ? 0 : 1;
+  };
   // Where a form sends, as fields.js computes it: its action and each submit button's
   // formaction, resolved against the page's base URL, read through Element.prototype (a
   // field named "action" can't stand in).
@@ -135,6 +150,7 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
     if (!target?.isConnected || !usable(target) || target.form !== offer.form || destinationOf(target.form) !== offer.action) {
       return "wrong_page";
     }
+    if (!isPassword(target) && !userRank(target)) return "wrong_page";
   } else {
     // The focused field counts only when it is a sign-in field (where content.js offers the
     // card): a password field, a text field that reads like a username, or one with a password
@@ -142,11 +158,11 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
     const active = document.activeElement;
     if (active?.tagName === "INPUT" && usable(active)) {
       if (isPassword(active)) target = active;
-      else if (textLike(active) && !isCode(active)) {
+      else if (userRank(active)) {
         const partner = inputs.some(
           (el) => isPassword(el) && (active.form ? el.form === active.form : !el.form && near(active, el)),
         );
-        if (partner || looksLikeUser(active)) target = active;
+        if (partner || userRank(active) > 1) target = active;
       }
     }
   }
@@ -154,8 +170,7 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   // Fields in several forms, or outside forms but not next to each other: several sign-ins.
   const apart = (fields) => {
     if (new Set(fields.map(scopeOf)).size > 1) return true;
-    const loose = fields.filter((el) => !el.form);
-    return loose.some((el) => el !== loose[0] && !near(loose[0], el));
+    return fields.filter((el) => !el.form).length > 1;
   };
   let scope;
   if (target) {
@@ -164,7 +179,7 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
     const passwords = inputs.filter(isPassword);
     if (apart(passwords)) return "choose_field";
     // No password on the page (the first step of two): its username fields, likewise.
-    if (passwords.length === 0 && apart(inputs.filter((el) => textLike(el) && looksLikeUser(el) && !isCode(el)))) {
+    if (passwords.length === 0 && apart(inputs.filter((el) => userRank(el) > 1))) {
       return "choose_field";
     }
     scope = passwords.length > 0 ? scopeOf(passwords[0]) : undefined;
@@ -173,23 +188,36 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   if (scope === undefined) mine = inputs;
   else if (scope !== null) mine = inputs.filter((el) => scopeOf(el) === scope);
   else {
-    // Outside any form: the fields next to the one picked (or to the page's one password).
+    // Find the smallest group around the chosen field (or the page's only loose password).
+    // A larger container can include another sign-in, even on the same page.
     const center = target || inputs.find(isPassword);
-    mine = inputs.filter((el) => !el.form && (el === center || near(center, el)));
+    mine = [center];
+    for (let node = center.parentElement, depth = 0; depth < 4 && node &&
+      !["BODY", "HTML"].includes(node.tagName); node = node.parentElement, depth++) {
+      const nearby = inputs.filter((el) => !el.form && node.contains(el));
+      const passwords = nearby.filter(isPassword);
+      const users = nearby.filter((el) => userRank(el) > 1);
+      if (passwords.length > 1 || users.length > 1) break;
+      mine = nearby;
+      if (passwords.length && users.length) break;
+    }
   }
 
   const after = target ? mine.slice(mine.indexOf(target) + 1) : [];
+  const findPassword = (fields) => fields.find((el) => isPassword(el) && roleOf(el) === "current-password")
+    ?? fields.find(isPassword);
   // In a form, its password field wherever it is; outside one, only one after the field.
   const passwordField =
     target && isPassword(target)
       ? target
-      : after.find(isPassword) || (target && scope === null ? undefined : mine.find(isPassword));
+      : findPassword(after) ?? (target && scope === null ? undefined : findPassword(mine));
 
   if (passwordField) {
-    // The username: the field picked, else the closest text field before the password.
-    const before = mine.slice(0, mine.indexOf(passwordField)).filter(textLike);
+    // The field picked, a marked username, or the closest eligible text field.
+    const before = mine.slice(0, mine.indexOf(passwordField)).reverse();
     const userField =
-      target && target !== passwordField && textLike(target) ? target : before.reverse().find(looksLikeUser) || before[0];
+      target && target !== passwordField && userRank(target) ? target :
+        mine.find((el) => userRank(el) === 3) ?? before.find((el) => userRank(el) === 2) ?? before.find((el) => userRank(el) === 1);
     const fields = userField && username ? [userField, passwordField] : [passwordField];
     if (!prepare(passwordField, fields, passwordField)) return "insecure_form";
     if (userField && username) put(userField, username);
@@ -198,7 +226,8 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   }
 
   // Sign-in in two steps: only the username is asked on this page.
-  const userField = target && textLike(target) ? target : mine.find((el) => textLike(el) && looksLikeUser(el));
+  const userField = target && userRank(target) ? target :
+    mine.find((el) => userRank(el) === 3) ?? mine.find((el) => userRank(el) === 2);
   if (userField && username) {
     if (!prepare(userField, [userField])) return "insecure_form";
     put(userField, username);

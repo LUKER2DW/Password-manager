@@ -96,6 +96,7 @@
   };
 
   let anchor = null;
+  let fieldRequest = 0;
   const dismissed = new WeakSet();
   // The lookalike warning comes once per page, under the first sign-in field focused.
   let lookalikeShown = false;
@@ -179,7 +180,24 @@
   }
 
   function show(frame) {
+    orderCards();
     document.documentElement.append(frame);
+  }
+
+  function orderCards() {
+    const layer = frames.passkey ? "2147483646" : "2147483647";
+    frames.save?.style.setProperty("z-index", layer, "important");
+    frames.logins?.style.setProperty("z-index", layer, "important");
+  }
+
+  function showCorner(mode, height, offer = "") {
+    close("save");
+    const frame = makeFrame(mode, offer);
+    frame.style.setProperty("top", "8px", "important");
+    frame.style.setProperty("right", "8px", "important");
+    frame.style.setProperty("height", `${height}px`, "important");
+    frames.save = frame;
+    show(frame);
   }
 
   function place() {
@@ -205,7 +223,9 @@
   function close(which) {
     frames[which]?.remove();
     frames[which] = null;
+    if (which === "passkey") orderCards();
     if (which === "logins") {
+      fieldRequest++;
       anchor = null;
       setOffer(undefined);
     }
@@ -234,22 +254,25 @@
     const address = !fresh && !code && !signIn && !passkey && !card && isAddressField(field);
     if (!fresh && !code && !signIn && !passkey && !card && !address && !personal) return;
     const id = newId();
+    const request = ++fieldRequest;
     const answer = await say({
       kind: "field-focused",
       fresh,
       code,
       offer: id,
+      fieldRequest: request,
       rules: fresh ? fieldRules(field) : undefined,
       passkey,
       personal,
       card,
       address,
     });
-    if (!answer?.show || !framed || driven() || document.activeElement !== field) return;
+    if (!answer?.show || !framed || driven() || request !== fieldRequest || document.activeElement !== field ||
+        (passkey && passkey.id !== globalThis.VaultPasskeys?.waiting()?.id)) return;
     if (answer.show === "lookalike") return showLookalike(field);
     close("logins");
     anchor = field;
-    setOffer({ id, field, personal, form: field.form, action: destinationOf(field.form) });
+    setOffer({ id, field, personal, passkey: passkey?.id, form: field.form, action: destinationOf(field.form) });
     frames.logins = makeFrame(fresh ? "new" : code ? "code" : personal ? personal.group : card ? "cards" : address ? "identities" : "logins", id);
     show(frames.logins);
     place();
@@ -285,13 +308,7 @@
 
   /** A warning in the page's corner, in place of a save card there. */
   function warnInCorner(what) {
-    close("save");
-    const frame = makeFrame("warn:corner", what);
-    frame.style.setProperty("top", "8px", "important");
-    frame.style.setProperty("right", "8px", "important");
-    frame.style.setProperty("height", "140px", "important");
-    frames.save = frame;
-    show(frame);
+    showCorner("warn:corner", 140, what);
   }
 
   // A password pasted into a password field: is it the password of another site's login? The
@@ -319,16 +336,21 @@
       say({ kind: "offer-waiting" });
       return;
     }
-    close("save");
-    const frame = makeFrame("save");
-    frame.style.setProperty("top", "8px", "important");
-    frame.style.setProperty("right", "8px", "important");
-    frame.style.setProperty("height", "140px", "important");
-    frames.save = frame;
-    show(frame);
+    showCorner("save", 140);
   }
 
-  document.addEventListener("focusin", (event) => offer(event.target), true);
+  document.addEventListener("focusin", (event) => {
+    const field = event.target;
+    if (anchor && field !== anchor && field !== frames.logins && !warning()) close("logins");
+    offer(field);
+  }, true);
+  // A site can ask for conditional passkeys after its sign-in field already has focus.
+  // Replace that field's card on a new request, and remove it when the request ends.
+  globalThis.VaultPasskeys?.watch?.((id) => {
+    if (globalThis.VaultOffer?.passkey || (id && about.get(frames.logins)?.which === "logins")) close("logins");
+    const field = document.activeElement;
+    if (id && framed && field?.tagName === "INPUT") offer(field);
+  });
   document.addEventListener(
     "pointerdown",
     (event) => {
@@ -349,9 +371,9 @@
       }
       // Enter while a word is still being composed (an input method) sends nothing.
       if (event.key === "Enter" && event.isTrusted && !event.isComposing) {
-        const form = event.target?.tagName === "INPUT" ? event.target.form : null;
-        if (form) acted(form);
-        report(sentScope("enter", event.target, inputs()));
+        const scope = sentScope("enter", event.target, inputs());
+        acted(scope?.tagName === "FORM" ? scope : null);
+        if (scope?.tagName !== "FORM") report(scope);
       }
     },
     true,
@@ -457,27 +479,37 @@
     "click",
     (event) => {
       if (!event.isTrusted) return;
-      const form = clickedForm(event.target);
-      if (form) acted(form);
+      acted(clickedForm(event.target));
       report(sentScope("click", event.target, inputs()));
     },
     true,
   );
 
-  chrome.runtime.onMessage.addListener((message, _sender, respond) => {
-    if (message?.kind === "offer-passkey") {
-      if (!framed || !message.offer) { respond({ shown: false }); return; }
-      close("passkey");
-      const frame = makeFrame("passkey:corner", message.offer);
-      frame.style.setProperty("top", "8px", "important");
-      frame.style.setProperty("right", "8px", "important");
-      frame.style.setProperty("height", "160px", "important");
-      frames.passkey = frame;
-      show(frame);
-      respond({ shown: true });
+  globalThis.VaultPasskeys?.attachCard?.((message) => {
+    if (message.kind === "close-passkey") {
+      if (about.get(frames.passkey)?.offer === message.offer) close("passkey");
+      return false;
     }
-    if (message?.kind === "close-passkey" && about.get(frames.passkey)?.offer === message.offer) close("passkey");
-    if (message?.kind === "close") close(message.which === "save" ? "save" : "logins");
+    if (!framed || driven() || retired || !message.offer) return false;
+    close("passkey");
+    const frame = makeFrame("passkey:corner", message.offer);
+    const set = (name, value) => frame.style.setProperty(name, value, "important");
+    set("top", "8px");
+    set("left", "8px");
+    set("right", "8px");
+    set("margin-inline", "auto");
+    set("width", "min(400px, calc(100vw - 16px))");
+    set("height", "240px");
+    set("max-height", "calc(100vh - 16px)");
+    frames.passkey = frame;
+    show(frame);
+    return true;
+  });
+
+  chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+    if (message?.kind === "close" && (!message.offer || about.get(frames.logins)?.offer === message.offer)) {
+      close(message.which === "save" ? "save" : "logins");
+    }
     if (message?.kind === "offer-save") offerSave();
     if (message?.kind === "put-password") {
       const current = globalThis.VaultOffer;
@@ -494,7 +526,7 @@
     }
     if (message?.kind === "size") {
       const frame = frames[["save", "passkey"].includes(message.which) ? message.which : "logins"];
-      if (message.which === "passkey" && about.get(frame)?.offer !== message.offer) return;
+      if (message.which !== "save" && message.offer && about.get(frame)?.offer !== message.offer) return;
       frame?.style.setProperty("height", `${message.height}px`, "important");
       place();
     }

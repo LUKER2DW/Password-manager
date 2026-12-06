@@ -42,6 +42,7 @@ import { approveCardFrame, fillCardInTab } from "./cards.js";
 import { fillCode, fillLogin } from "./fill.js";
 import { fallbacks, patternTest, rulesFor } from "./generator.js";
 import {
+  connectPasskeyPopup,
   fromPasskeyWindow,
   passkeyCancelled,
   passkeyFromFrame,
@@ -638,7 +639,8 @@ async function handle(message, sender) {
           return { show: listed.type === "logins" || listed.code === "locked" };
         }
         // The site's passkeys too, when this document waits for a field's suggestions.
-        const passkeys = await passkeysForField(tab, sender.documentId, message.passkey);
+        const passkeys = typeof message.offer === "string" && Number.isSafeInteger(message.fieldRequest)
+          ? await passkeysForField(tab, sender.documentId, message.passkey, message.offer, message.fieldRequest) : 0;
         if ((listed.type === "logins" && listed.items.length > 0) || passkeys > 0) return { show: true };
         // Nothing to offer, on a page that only looks like a saved site: a warning instead.
         return { show: lookalikeOf(listed) ? "lookalike" : false };
@@ -691,7 +693,7 @@ async function handle(message, sender) {
       const listed = await loginsFor(tab);
       // The site's passkeys, when the page waits for a field's suggestions: who they are
       // for, never a key.
-      const passkeys = passkeySuggestions(tab);
+      const passkeys = message.offer ? passkeySuggestions(tab, message.offer) : undefined;
       if (listed.type !== "logins") return passkeys ? { origin: passkeys.origin, items: [], passkeys } : { items: [] };
       return {
         origin: listed.origin,
@@ -798,9 +800,10 @@ async function handle(message, sender) {
     case "frame-passkey-card":
       return passkeyFromCard(message, sender);
     case "frame-passkey": {
-      if (!message.offer || message.offer !== passkeySuggestions(tab)?.offer) return { done: false };
+      if (!message.fieldOffer || !message.offer ||
+          message.offer !== passkeySuggestions(tab, message.fieldOffer)?.offer) return { done: false };
       const outcome = await passkeyFromFrame(tab, { id: String(message.id), credential: String(message.credential) });
-      tell(tab.id, { kind: "close", which: "logins" });
+      tell(tab.id, { kind: "close", which: "logins", offer: message.fieldOffer });
       return outcome;
     }
     case "frame-fill": {
@@ -893,7 +896,8 @@ async function handle(message, sender) {
         if (pending && pending.id !== String(message.offer ?? "")) return { redraw: true };
         if (pending) await dropPendingSave(tab.id, pending.id);
       }
-      tell(tab.id, { kind: "close", which: message.which === "save" ? "save" : "logins" });
+      if (message.which === "save") tell(tab.id, { kind: "close", which: "save" });
+      else tell(tab.id, { kind: "close", which: "logins", offer: message.offer });
       return undefined;
     case "frame-size":
       tell(tab.id, {
@@ -924,6 +928,7 @@ try {
 // The extension's window says which token it claimed; when it closes, a token that ends with
 // its window ends (window-worker.js). Any other port is closed at once.
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === "vault-passkey") return connectPasskeyPopup(port);
   if (port.name !== "vault-window" || !fromWindow(port.sender, chrome.runtime.getURL("popup.html"))) {
     port.disconnect();
     return;

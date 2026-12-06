@@ -4,9 +4,8 @@
 // Rules it keeps, whatever a page does:
 // - the page a request is about is the tab's top-level address as the browser reports it;
 //   which site (relying party id) that page may speak for is checked by the app;
-// - the person decides in a window of the extension's own (passkey.html), which a page can't
-//   cover or click in; nothing is made or signed before they choose there, and only the
-//   window opened for a request speaks for it;
+// - the person decides in a verified in-page card or in the extension's toolbar popup
+//   (passkey.html). Only the card or popup opened for a request can act on it;
 // - the app makes or signs only while the very document that asked (same tab, same document,
 //   same origin) still waits for that request and Vault still answers passkeys; the same is
 //   checked again before the answer goes back (`work`);
@@ -33,7 +32,7 @@ import { validVaultId } from "./link.js";
 import { signalRequest } from "./signals.js";
 
 const PAGE = chrome.runtime.getURL("passkey.html");
-const WINDOW = { width: 400, height: 500 };
+const DEFAULT_POPUP = "popup.html";
 /**
  * Requests, by the token of the window that asks. A request is in here before the app is
  * asked anything about it, so a second request of the tab, the page cancelling, a
@@ -161,7 +160,6 @@ export async function passkeyFromPage(tab, id, request, documentId, framed = fal
     documentId,
     resolve,
     state: undefined,
-    windowId: undefined,
     settled: false,
     working: false,
   };
@@ -186,17 +184,23 @@ async function prepare(tab, token, wait, framed) {
     waitsInDocument(wait);
   } else {
     wait.state = state;
-    if (!framed || state.locked) return openWindow(tab, token);
+    if (!framed) return openPasskeyPopup(tab, token);
     // The public frame id never grants access to the private confirmation window.
     wait.card = crypto.randomUUID();
     const fallback = () => {
       if (asking.get(token) !== wait || !wait.card || wait.cardReady) return;
       closeCard(wait);
-      openWindow(tab, token);
+      openPasskeyPopup(tab, token);
     };
-    wait.cardTimer = setTimeout(fallback, 2500);
+    // A site can ask at document_start while the shared card UI is still loading.
+    wait.cardTimer = setTimeout(fallback, 5000);
     chrome.tabs.sendMessage(tab.id, { kind: "offer-passkey", offer: wait.card },
-      { documentId: wait.documentId }).then(reply => { if (!reply?.shown) fallback(); }, fallback);
+      { documentId: wait.documentId }).then(reply => {
+      if (!reply?.shown) return fallback();
+      if (asking.get(token) !== wait || !wait.card || wait.cardReady) return;
+      clearTimeout(wait.cardTimer);
+      wait.cardTimer = setTimeout(fallback, 2500);
+    }, fallback);
   }
 }
 
@@ -205,7 +209,7 @@ export function cardUnavailable(tab, documentId, offer) {
   for (const [token, wait] of asking) {
     if (wait.tabId !== tab.id || wait.documentId !== documentId || wait.card !== offer) continue;
     closeCard(wait);
-    if (!wait.working) openWindow(tab, token);
+    if (!wait.working) openPasskeyPopup(tab, token);
   }
 }
 
@@ -240,17 +244,20 @@ export async function passkeyFromCard(message, sender) {
   }
   if (message.action === "ping") return {};
   if (!wait.cardReady) return { gone: true };
-  if (!["save", "use", "other", "no"].includes(message.action)) return { gone: true };
+  if (!["save", "use", "other", "no", "retry"].includes(message.action)) return { gone: true };
   const reply = await promptAction(token, wait, {
     kind: "passkey-" + message.action,
     id: message.id,
     credential: message.credential,
     hello: wait.state.listed?.hello === true,
   });
-  if (["locked", "item_locked", "wrong_check"].includes(reply?.code) && asking.get(token) === wait) {
-    if (reply.code === "locked") wait.state = { locked: true };
+  if (reply?.code === "locked" && asking.get(token) === wait) {
+    wait.state = { locked: true };
+    return shown(wait);
+  }
+  if (["item_locked", "wrong_check"].includes(reply?.code) && asking.get(token) === wait) {
     closeCard(wait);
-    await openWindow(tab, token);
+    await openPasskeyPopup(tab, token);
     return { gone: true };
   }
   return reply;
@@ -296,7 +303,7 @@ function endSuggestions(tabId, which) {
  * and then knows nothing of it: the document tells it again here, and it is taken as a new
  * one, checked as the first was. Requests of the tab's other documents are gone.
  */
-export async function passkeysForField(tab, documentId, waiting) {
+export async function passkeysForField(tab, documentId, waiting, fieldOffer, fieldRequest = 0) {
   endSuggestions(tab.id, (wait) => !wait.working && wait.documentId !== documentId);
   if (!waiting || typeof waiting.id !== "string" || waiting.id.length > 64 || !validVaultId(waiting.connection)) return 0;
   if (typeof documentId !== "string" || !documentId || !(await vaultPasskeys())) return 0;
@@ -319,7 +326,6 @@ export async function passkeysForField(tab, documentId, waiting) {
       documentId,
       resolve: () => {},
       state: {},
-      windowId: undefined,
       settled: false,
       working: false,
     };
@@ -327,9 +333,13 @@ export async function passkeysForField(tab, documentId, waiting) {
     asking.set(token, wait);
   }
   if (wait.connection !== waiting.connection) return 0;
+  // Listing logins can complete out of order when focus moves while the app is answering.
+  if (fieldRequest < (wait.fieldRequest ?? 0)) return 0;
+  wait.fieldRequest = fieldRequest;
+  wait.fieldOffer = fieldOffer;
   if (wait.working) return wait.state?.listed?.items.length ?? 0;
   const listed = await ask({ type: "passkeys", url: wait.url, rp_id: wait.asked.rpId, allow: wait.asked.allow }, { connection: wait.connection });
-  if (asking.get(token) !== wait) return 0;
+  if (asking.get(token) !== wait || wait.fieldRequest !== fieldRequest) return 0;
   wait.state = listed.type === "passkeys" ? { listed } : {};
   return wait.state.listed?.items.length ?? 0;
 }
@@ -338,8 +348,9 @@ export async function passkeysForField(tab, documentId, waiting) {
  * What the frame under a field shows of the site's passkeys, for the request of a field's
  * suggestions that waits in `tab`: who they are for, never a key. `undefined` when none.
  */
-export function passkeySuggestions(tab) {
-  const [offer, wait] = suggestionsOf(tab.id)[0] ?? [];
+export function passkeySuggestions(tab, fieldOffer) {
+  const [offer, wait] = suggestionsOf(tab.id).find(([, one]) =>
+    fieldOffer === undefined || fieldOffer === one.fieldOffer) ?? [];
   const listed = wait?.state?.listed;
   if (!listed?.items.length || originOf(tab.url) !== wait.origin) return undefined;
   return {
@@ -387,30 +398,53 @@ export async function passkeyFromFrame(tab, message) {
   if (outcome.done) return { done: true };
   const typed = outcome.code === "item_locked" || outcome.code === "wrong_check";
   if (typed && asking.get(token) === wait && !wait.settled) {
-    if (wait.windowId === undefined) await openWindow(tab, token);
+    await openPasskeyPopup(tab, token);
     return { done: false, popup: true };
   }
   return { done: false };
 }
 
-async function openWindow(tab, token) {
-  let place = {};
+async function openPasskeyPopup(tab, token) {
+  const wait = asking.get(token);
+  if (!wait || wait.settled || wait.popup) return;
+  wait.popup = true;
   try {
-    const over = await chrome.windows.get(tab.windowId);
-    place = {
-      left: Math.max(0, Math.round(over.left + (over.width - WINDOW.width) / 2)),
-      top: Math.max(0, Math.round(over.top + 90)),
-    };
+    await chrome.action.setPopup({ tabId: tab.id, popup: `passkey.html?ask=${token}&tab=${tab.id}` });
+    const current = await chrome.tabs.get(tab.id);
+    if (!wait.popup || asking.get(token) !== wait) return;
+    // An inactive tab keeps its own toolbar popup until the person returns to it.
+    if (current.active !== false) await chrome.action.openPopup({ windowId: current.windowId });
   } catch {
-    // Wherever the browser puts it.
+    if (asking.get(token) === wait && !wait.popupPort) finish(token, { fallback: true });
   }
-  try {
-    const opened = await chrome.windows.create({ url: `${PAGE}?ask=${token}`, type: "popup", focused: true, ...WINDOW, ...place });
-    const still = asking.get(token);
-    if (still && !still.settled) still.windowId = opened.id;
-    else chrome.windows.remove(opened.id).catch(() => {});
-  } catch {
-    finish(token, { fallback: true });
+}
+
+/** The toolbar popup keeps a port so dismissal ends an unanswered explicit request. */
+export function connectPasskeyPopup(port) {
+  const sender = port.sender;
+  const token = windowToken(sender);
+  const wait = asking.get(token);
+  if (!sender || !fromPasskeyWindow(sender) || !sender.documentId || !wait?.popup || wait.popupPort) {
+    if (!wait && sender && fromPasskeyWindow(sender)) restoreStalePopup(sender.url).catch(() => {});
+    port.disconnect();
+    return;
+  }
+  wait.popupPort = port;
+  port.onDisconnect.addListener(() => {
+    if (wait.popupPort !== port) return;
+    if (wait.working || wait.asked.conditional || wait.settled) closePopup(wait);
+    else finish(token, { error: "NotAllowedError" });
+  });
+}
+
+async function restoreStalePopup(url) {
+  const tab = new URL(url).searchParams.get("tab");
+  if (!tab || !Number.isSafeInteger(Number(tab))) return;
+  const tabId = Number(tab);
+  const current = await chrome.action.getPopup({ tabId });
+  const claimed = [...asking.values()].some((wait) => wait.tabId === tabId && wait.popup);
+  if (!claimed && current && new URL(current, PAGE).href === url) {
+    await chrome.action.setPopup({ tabId, popup: DEFAULT_POPUP });
   }
 }
 
@@ -427,17 +461,26 @@ function finish(token, answer, keepWindow = false) {
     wait.resolve(answer);
   }
   if (wait.working) return;
-  if (!keepWindow) closeCard(wait);
+  if (!keepWindow) {
+    closeCard(wait);
+    closePopup(wait);
+  }
   clearTimeout(wait.cardTimer);
   asking.delete(token);
-  if (!keepWindow && wait.windowId !== undefined) chrome.windows.remove(wait.windowId).catch(() => {});
 }
 
-/** Closes the request's window, if it has one, and leaves the request as it is. */
-function closeWindow(wait) {
-  const opened = wait.windowId;
-  wait.windowId = undefined;
-  if (opened !== undefined) chrome.windows.remove(opened).catch(() => {});
+/** Restores the tab's ordinary toolbar popup and closes its passkey view. */
+function closePopup(wait) {
+  if (!wait.popup) return;
+  wait.popup = false;
+  const port = wait.popupPort;
+  wait.popupPort = undefined;
+  chrome.action.setPopup({ tabId: wait.tabId, popup: DEFAULT_POPUP }).catch(() => {});
+  try {
+    port?.postMessage({ kind: "passkey-close" });
+  } catch {
+    // The person has already closed it.
+  }
 }
 
 /** The page aborted its request (its AbortSignal). */
@@ -447,15 +490,6 @@ export function passkeyCancelled(tabId, id) {
   }
 }
 
-chrome.windows.onRemoved.addListener((windowId) => {
-  for (const [token, wait] of asking) {
-    if (wait.windowId !== windowId) continue;
-    // Closed after the person chose, while the app is at work: that choice stands (`work`).
-    // A field's suggestions go on waiting, as when the browser's own are closed.
-    if (wait.working || wait.asked.conditional) wait.windowId = undefined;
-    else finish(token, { error: "NotAllowedError" });
-  }
-});
 chrome.tabs.onRemoved.addListener((tabId) => {
   for (const [token, wait] of asking) {
     if (wait.tabId === tabId) finish(token, { error: "NotAllowedError" });
@@ -600,7 +634,7 @@ async function work(token, wait, request) {
   else if (reply.code === "unsupported") ended = { fallback: true };
   // Ended meanwhile, or its window closed: nobody is left to choose again. (A field's
   // suggestions need no window: the person may pick again under the field.)
-  else if (wait.settled || (wait.windowId === undefined && !wait.card && !wait.asked.conditional)) ended = { error: "NotAllowedError" };
+  else if (wait.settled || (!wait.popup && !wait.card && !wait.asked.conditional)) ended = { error: "NotAllowedError" };
   if (ended) {
     finish(token, ended);
     return { gone: true };
@@ -612,7 +646,7 @@ async function work(token, wait, request) {
 /** The request token of the window a message comes from (its `?ask=`), or "". */
 function windowToken(sender) {
   try {
-    return new URL(sender.url).searchParams.get("ask") || "";
+    return new URL(sender?.url).searchParams.get("ask") || "";
   } catch {
     return "";
   }
@@ -623,7 +657,8 @@ export async function passkeyFromWindow(message, sender) {
   const token = String(message.token ?? "");
   const wait = asking.get(token);
   // Only the window opened for this request speaks for it.
-  if (!fromPasskeyWindow(sender) || !wait || wait.card || windowToken(sender) !== token) return { gone: true };
+  if (!fromPasskeyWindow(sender) || !wait?.popupPort || wait.popupPort.sender.documentId !== sender.documentId ||
+      windowToken(sender) !== token) return { gone: true };
   return promptAction(token, wait, message);
 }
 
@@ -638,7 +673,7 @@ async function promptAction(token, wait, message) {
       const state = await look({ ...wait.asked, conditional: false }, wait.url, wait.connection);
       if (state.answer) {
         // A field's suggestions go on waiting (with nothing to list now, the frame shows none).
-        if (wait.asked.conditional) closeWindow(wait);
+        if (wait.asked.conditional) closePopup(wait);
         else finish(token, state.answer);
         return { gone: true };
       }
@@ -687,7 +722,7 @@ async function promptAction(token, wait, message) {
       if (wait.working) return { code: "busy" };
       if (message.kind === "passkey-no" && wait.asked.conditional) {
         // Only the window closes: the request goes on waiting for a pick under a field.
-        closeWindow(wait);
+        closePopup(wait);
         return { gone: true };
       }
       finish(token, message.kind === "passkey-other" ? { fallback: true } : { error: "NotAllowedError" });

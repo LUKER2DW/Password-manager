@@ -27,8 +27,18 @@
   const origin = location.origin;
   /** This document's requests that wait for Vault's answer, by their id. */
   const open = new Set();
+  // Includes a conditional request whose worker reply is still in flight.
+  let conditional = null;
   /** The request for a field's suggestions: `{ id, request, connection }`. */
   let suggesting = null;
+  let renderCard;
+  let queuedCard;
+  const watchers = new Set();
+  function setSuggesting(next) {
+    if (suggesting === next) return;
+    suggesting = next;
+    for (const watcher of watchers) watcher(suggesting?.id);
+  }
   const answer = (id, reply) =>
     window.postMessage({ channel: CHANNEL, direction: "answer", id, answer: reply ?? { fallback: true } }, origin);
 
@@ -71,16 +81,25 @@
   /** Request `id` no longer waits here; the worker is told. */
   function end(id) {
     open.delete(id);
-    if (suggesting?.id === id) suggesting = null;
+    if (conditional === id) conditional = null;
+    if (suggesting?.id === id) setSuggesting(null);
     relay({ kind: "passkey-cancel", id });
+  }
+
+  function cancelConditional(reply) {
+    if (!conditional) return;
+    const id = conditional;
+    end(id);
+    answer(id, reply);
   }
 
   /** Answers the request waiting for a field's suggestions, and forgets it. */
   function settle(reply) {
     if (!suggesting) return;
     const { id } = suggesting;
-    suggesting = null;
+    conditional = null;
     open.delete(id);
+    setSuggesting(null);
     answer(id, reply);
   }
 
@@ -103,35 +122,54 @@
     const request = copied(data.request);
     // A later request ends the one waiting for a field's suggestions (passkeys-page.js says
     // so first; this holds whatever the page posts).
-    if (suggesting) {
-      const earlier = suggesting.id;
-      settle({ error: "AbortError" });
-      relay({ kind: "passkey-cancel", id: earlier });
-    }
+    cancelConditional({ error: "AbortError" });
     if (!request) {
       answer(id, { fallback: true });
       return;
     }
     open.add(id);
+    if (request.conditional === true) conditional = id;
     const canShowCard = await suggests();
     if (request.conditional === true && !canShowCard) {
       // Cancelled meanwhile: the page no longer waits for an answer.
-      if (open.delete(id)) answer(id, { fallback: true });
+      if (open.delete(id)) {
+        conditional = null;
+        answer(id, { fallback: true });
+      }
       return;
     }
     if (!open.has(id)) return;
     const reply = await relay({ kind: "passkey", id, request, framed: canShowCard });
+    if (request.conditional === true && !open.has(id)) return;
     if (reply?.waits === true && request.conditional === true) {
       // Vault has passkeys for this site: the page waits for a pick under a field (unless it
       // cancelled meanwhile, which the worker heard too).
-      if (open.has(id)) suggesting = { id, request, connection: reply.connection };
+      setSuggesting({ id, request, connection: reply.connection });
       return;
     }
     open.delete(id);
+    if (conditional === id) conditional = null;
     answer(id, reply);
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+    if (message?.kind === "offer-passkey") {
+      if (renderCard) {
+        respond({ shown: renderCard(message) === true });
+        return;
+      }
+      // The WebAuthn bridge runs at document_start. The shared card UI loads at document_idle.
+      queuedCard?.respond({ shown: false });
+      queuedCard = { message, respond };
+      return true;
+    }
+    if (message?.kind === "close-passkey") {
+      if (queuedCard?.message.offer === message.offer) {
+        queuedCard.respond({ shown: false });
+        queuedCard = undefined;
+      }
+      renderCard?.(message);
+    }
     if (message?.kind === "passkey-waiting") respond({ waiting: open.has(message.id) });
     if (message?.kind === "passkey-answer" && suggesting && message.id === suggesting.id) {
       settle(message.answer && typeof message.answer === "object" ? message.answer : { error: "NotAllowedError" });
@@ -142,24 +180,38 @@
   // the request that waits, as it takes every later one.
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.vaultPasskeys?.newValue === false) settle({ fallback: true });
+      if (area === "local" && changes.vaultPasskeys?.newValue === false) cancelConditional({ fallback: true });
     });
   } catch {
     // The extension is gone (reloaded or updated): nothing waits for it.
   }
+  globalThis.VaultAgent?.watch((driven) => {
+    if (driven) cancelConditional({ fallback: true });
+  });
 
   /** For content.js, in this same isolated world (the page can't reach it). */
   globalThis.VaultPasskeys = Object.freeze({
     /** The request for a field's suggestions that waits in this document, or `undefined`. */
     waiting: () => (suggesting ? { ...suggesting } : undefined),
+    watch: (watcher) => watchers.add(watcher),
+    attachCard(renderer) {
+      renderCard = renderer;
+      if (queuedCard) {
+        const { message, respond } = queuedCard;
+        queuedCard = undefined;
+        respond({ shown: renderCard(message) === true });
+      }
+    },
   });
 
   // Leaving the page (or going into the back/forward cache) ends its requests: the worker
   // closes their windows now rather than at the person's next click. One waiting for a
   // field's suggestions is answered too, so a page brought back from that cache can ask again.
   window.addEventListener("pagehide", () => {
+    queuedCard?.respond({ shown: false });
+    queuedCard = undefined;
+    cancelConditional({ error: "AbortError" });
     const ids = [...open];
-    settle({ error: "AbortError" });
     open.clear();
     for (const id of ids) relay({ kind: "passkey-cancel", id });
   });

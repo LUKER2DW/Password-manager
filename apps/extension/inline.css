@@ -279,8 +279,7 @@ hr {
 
 /* ---- save? ---- */
 
-#save,
-#passkey {
+#save {
   padding: 8px 14px 6px;
 }
 
@@ -311,28 +310,126 @@ hr {
   color: var(--seal);
 }
 
-#passkey {
-  overflow-wrap: anywhere;
-  max-height: 320px;
-  overflow-y: auto;
+/* The passkey popup's site header, account rows and separated actions, inside the page. */
+body.passkey-prompt .card {
+  padding: 0;
+  background: var(--canvas);
 }
 
-#passkey .sub {
+#passkey {
+  padding: 16px 16px 0;
+  font: 14px/1.45 var(--text);
+  max-height: calc(100vh - 22px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+#passkey .passkey-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+#passkey-icon > * {
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+}
+
+#passkey .passkey-host-lines {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#passkey-host {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+#passkey-site {
   white-space: normal;
 }
 
+#passkey .stroke {
+  width: 100%;
+  margin-top: 1px;
+}
+
+#passkey-title {
+  margin: 8px 0 11px;
+  color: var(--graphite);
+  text-align: center;
+}
+
 #passkey-accounts {
-  max-height: 140px;
+  display: grid;
+  gap: 2px;
+  max-height: 144px;
   overflow-y: auto;
 }
 
+#passkey-accounts .login {
+  min-height: 44px;
+}
+
+#passkey .passkey-account,
+#passkey-accounts .login {
+  padding: 9px 11px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--sheet);
+}
+
+#passkey-accounts .login:focus-visible,
+#passkey-accounts .login:hover:enabled {
+  background: var(--hover);
+}
+
+#passkey .passkey-account {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+}
+
+#passkey-note {
+  margin: 8px 0 0;
+  color: var(--graphite);
+}
+
 #passkey .actions {
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  margin: 13px -16px 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--rule);
+}
+
+#passkey .passkey-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+#passkey .actions button {
+  min-height: 32px;
+  height: auto;
+  border-radius: var(--radius);
+  white-space: normal;
+}
+
+#passkey button:focus-visible {
+  outline: 2px solid var(--marker);
+  outline-offset: -2px;
 }
 
 #passkey .quiet {
-  padding: 0 4px;
-  margin-right: auto;
+  padding: 0 6px;
 }
 
 /* ---- a warning ---- */

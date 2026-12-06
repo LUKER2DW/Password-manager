@@ -96,9 +96,9 @@ test("a click on Help, an eye button or a link reads nothing that was typed", ()
   }
 });
 
-test("the form's own submit button and its submit event send it", () => {
+test("the form's own submit event supplies the capture scope after validation", () => {
   const { form, inputs, send } = signInForm();
-  assert.equal(sentScope("click", send, inputs), form);
+  assert.equal(sentScope("click", send, inputs), undefined);
   assert.equal(sentScope("submit", form, inputs), form);
   assert.deepEqual({ ...typedLogin(inputs, form) }, { username: "octocat", password: "s3cret" });
 });
@@ -115,6 +115,21 @@ test("a submitted password change offers the new value only when its marked fiel
   assert.equal(typedLogin(inputs, scope), undefined);
   confirmation.value = "";
   assert.equal(typedLogin(inputs, scope), undefined);
+});
+
+test("the explicitly marked username wins over an email and an OTP", () => {
+  const { body, el, inputs } = page();
+  const form = el("FORM", body);
+  el("INPUT", form, { form, attributes: { autocomplete: "section-login username webauthn" }, value: "account" });
+  el("INPUT", form, { form, type: "email", value: "contact@example.com" });
+  const otp = el("INPUT", form, {
+    form, name: "login-code", attributes: { autocomplete: "section-login one-time-code" }, value: "123456",
+  });
+  el("INPUT", form, { form, type: "password", value: "test-password" });
+  assert.deepEqual({ ...typedLogin(inputs, form) }, { username: "account", password: "test-password" });
+  const { isCodeField, isSignInField } = load();
+  assert.equal(isCodeField(otp), true);
+  assert.equal(isSignInField(otp, inputs), false);
 });
 
 test("a submit button of another form sends that form only", () => {
@@ -194,7 +209,8 @@ test("help, another way in or another account reads like no sign-in, wherever it
   }
   // Without a label that reads like signing in, a formless submit button sends nothing.
   assert.equal(sentScope("click", el("BUTTON", box, { type: "submit" }), inputs), undefined);
-  assert.equal(sentScope("click", el("BUTTON", box, { type: "submit", text: "Sign in" }), inputs), null);
+  const signIn = el("BUTTON", box, { type: "submit", text: "Sign in" });
+  assert.equal(sentScope("click", signIn, inputs), signIn);
 });
 
 test("Enter sends the form of the field it was pressed in", () => {
@@ -216,12 +232,42 @@ test("outside any form, only a sign-in button next to the fields sends them", ()
   const help = el("BUTTON", body, { text: "Help" });
   const farAway = el("BUTTON", body, { text: "Continue" });
 
-  assert.equal(sentScope("click", send, inputs), null);
-  assert.deepEqual({ ...typedLogin(inputs, null) }, { username: "octocat@example.com", password: "s3cret" });
+  assert.equal(sentScope("click", send, inputs), send);
+  assert.deepEqual({ ...typedLogin(inputs, send) }, { username: "octocat@example.com", password: "s3cret" });
   assert.equal(sentScope("click", eye, inputs), undefined, "the eye shows the password, it sends nothing");
   assert.equal(sentScope("click", help, inputs), undefined);
   assert.equal(sentScope("click", farAway, inputs), undefined, "not next to the fields");
-  assert.equal(sentScope("enter", password, inputs), null, "Enter in the password field");
+  assert.equal(sentScope("enter", password, inputs), password, "Enter in the password field");
+});
+
+test("two loose logins are captured independently", () => {
+  const { body, inputs, el } = page();
+  const wrapper = el("DIV", body);
+  const panels = ["first", "second"].map((account) => {
+    const panel = el("DIV", wrapper);
+    const send = el("BUTTON", panel, { type: "button", text: "Sign in" });
+    el("INPUT", el("LABEL", panel), { name: "username", value: account });
+    const password = el("INPUT", el("LABEL", panel), { type: "password", value: `${account}-fixture` });
+    return { account, password, send };
+  });
+  for (const { account, password, send } of panels) {
+    const expected = { username: account, password: `${account}-fixture` };
+    assert.deepEqual({ ...typedLogin(inputs, sentScope("click", send, inputs)) }, expected);
+    assert.deepEqual({ ...typedLogin(inputs, sentScope("enter", password, inputs)) }, expected);
+  }
+  const ambiguous = el("BUTTON", wrapper, { type: "button", text: "Sign in" });
+  assert.equal(sentScope("click", ambiguous, inputs), undefined);
+});
+
+test("an unmarked text field can supply a username next to a loose password", () => {
+  const { body, el, inputs } = page();
+  const panel = el("DIV", body);
+  const user = el("INPUT", panel, { name: "field1", value: "account" });
+  el("INPUT", panel, { type: "password", value: "test-password" });
+  const send = el("BUTTON", panel, { text: "Sign in" });
+  const expected = { username: "account", password: "test-password" };
+  assert.deepEqual({ ...typedLogin(inputs, sentScope("click", send, inputs)) }, expected);
+  assert.deepEqual({ ...typedLogin(inputs, sentScope("enter", user, inputs)) }, expected);
 });
 
 test("fields outside a form are not read for a form's submit, nor a form's for a formless button", () => {
@@ -266,6 +312,8 @@ async function contentScript(
   const toWorker = [];
   const fromWorker = [];
   const storage = [];
+  const passkeyChanged = [];
+  let passkeyCard;
   const appended = [];
   let now = 10_000;
   let ids = 0;
@@ -304,7 +352,11 @@ async function contentScript(
     window: { addEventListener() {}, innerHeight: 800, innerWidth: 1200 },
     getComputedStyle: () => ({ colorScheme: "normal", borderBottomWidth: "0", boxShadow: "none", backgroundColor: "transparent" }),
     IntersectionObserverEntry: vouches ? VouchingEntry : class {},
-    VaultPasskeys: { waiting: () => waiting },
+    VaultPasskeys: {
+      waiting: () => waiting,
+      watch: (listener) => passkeyChanged.push(listener),
+      attachCard: (renderer) => (passkeyCard = renderer),
+    },
     navigator: { webdriver },
     // A field's value as the browser's setter writes it (the fields here keep it as their own).
     HTMLInputElement: {
@@ -353,11 +405,16 @@ async function contentScript(
     tell: (message) => fromWorker.forEach((listener) => listener(message, { id: "vault" })),
     turn: (on) => storage.forEach((listener) => listener({ vaultSaves: { newValue: on } }, "local")),
     agentTurn: (on) => storage.forEach((listener) => listener({ vaultAgent: { newValue: on } }, "local")),
+    showPasskey: (offer) => passkeyCard({ kind: "offer-passkey", offer }),
     release: async () => {
       release();
       await settle();
     },
     later: (ms) => (now += ms),
+    passkey(next) {
+      waiting = next;
+      for (const listener of passkeyChanged) listener(next?.id);
+    },
     submitted: () => toWorker.filter((message) => message.kind === "submitted"),
     toWorker,
   };
@@ -398,6 +455,8 @@ test("a submit is read only right after the person's own act in that very form",
   assert.equal(page.submitted().length, 1);
   // Enter in one of its fields is an act too.
   page.fire("keydown", { key: "Enter", target: password });
+  assert.equal(page.submitted().length, 1);
+  page.fire("submit", { target: form });
   assert.equal(page.submitted().length, 2);
   assert.equal(page.submitted()[1].password, "guess-2");
   // A div the page signs in from counts as the person's act in its form.
@@ -417,18 +476,32 @@ test("with saving left to the browser, content.js reads nothing typed at all", a
   // Turned on: read again.
   off.turn(true);
   off.fire("click", { target: send });
+  off.fire("submit", { target: form });
   assert.equal(off.submitted().length, 1);
   off.turn(false);
   off.fire("click", { target: send });
+  off.fire("submit", { target: form });
   assert.equal(off.submitted().length, 1);
 
   // Not known yet counts as off.
   const early = await contentScript(inputs, { held: true });
   early.fire("click", { target: send });
+  early.fire("submit", { target: form });
   assert.deepEqual(early.submitted(), []);
   await early.release();
   early.fire("click", { target: send });
+  early.fire("submit", { target: form });
   assert.equal(early.submitted().length, 1);
+});
+
+test("native validation can stop both click and Enter before a credential is captured", async () => {
+  const { inputs, send, password, form } = signInForm();
+  const page = await contentScript(inputs);
+  page.fire("click", { target: send });
+  page.fire("keydown", { key: "Enter", target: password });
+  assert.equal(page.submitted().length, 0);
+  page.fire("submit", { target: form });
+  assert.equal(page.submitted().length, 1);
 });
 
 test("a newer offer replaces the save card on screen, so the card shows the offer that waits", async () => {
@@ -440,6 +513,25 @@ test("a newer offer replaces the save card on screen, so the card shows the offe
   assert.equal(page.appended.length, 2);
   assert.equal(page.appended[0].removed, true, "the card of the older offer is gone");
   assert.equal(page.appended[1].removed, false);
+});
+
+test("an explicit passkey uses the same in-page frame and centers it at the top", async () => {
+  const { inputs } = signInForm();
+  const page = await contentScript(inputs);
+  page.tell({ kind: "offer-save" });
+  const save = page.appended.at(-1);
+  assert.equal(page.showPasskey("one-passkey"), true);
+  const passkey = page.appended.at(-1);
+  assert.match(passkey.src, /^chrome-extension:\/\/vault\/inline\.html#passkey:corner\|normal\|one-passkey$/);
+  assert.equal(passkey.style.top, save.style.top);
+  assert.equal(passkey.style.left, passkey.style.right);
+  assert.equal(passkey.style["margin-inline"], "auto");
+  page.tell({ kind: "offer-save" });
+  const laterSave = page.appended.at(-1);
+  assert.ok(Number(laterSave.style["z-index"]) < Number(passkey.style["z-index"]));
+  page.agentTurn(true);
+  assert.equal(passkey.removed, true);
+  assert.equal(page.showPasskey("another-passkey"), false);
 });
 
 test("the card's offer is kept out of the page's reach; its id is no secret", async () => {
@@ -521,6 +613,25 @@ test("while the page waits for a field's suggestions, a sign-in or passkey field
   assert.ok(isPasskeyField(el("INPUT", body, { attributes: { autocomplete: "username webauthn" } })));
   assert.ok(!isPasskeyField(el("INPUT", body, { attributes: { autocomplete: "username" } })));
   assert.ok(!isPasskeyField(el("INPUT", body, { type: "checkbox", attributes: { autocomplete: "webauthn" } })));
+});
+
+test("a late conditional request refreshes the focused field and the old offer cannot close its replacement", async () => {
+  const { inputs, user } = signInForm();
+  const page = await contentScript(inputs, { focused: user });
+  const first = page.appended.at(-1);
+  page.passkey({ id: "first-passkey" });
+  await settle();
+  const passkeyCard = page.appended.at(-1);
+  assert.equal(first.removed, true);
+  assert.equal(page.toWorker.filter((message) => message.kind === "field-focused").at(-1).passkey.id, "first-passkey");
+  const oldOffer = page.sandbox.VaultOffer.id;
+  page.passkey(undefined);
+  assert.equal(passkeyCard.removed, true);
+  page.passkey({ id: "next-passkey" });
+  await settle();
+  const replacement = page.appended.at(-1);
+  page.tell({ kind: "close", which: "logins", offer: oldOffer });
+  assert.equal(replacement.removed, false);
 });
 
 // ---- warnings in the page ----

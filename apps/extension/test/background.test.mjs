@@ -672,15 +672,25 @@ test("under a sign-in field, the page's request for a field's suggestions lists 
   };
   const waiting = { id: "r1", connection, request: { kind: "get", rpId: "", challenge: "AQ", allow: [], conditional: true } };
   const t = tab();
-  assert.deepEqual(await t.page({ kind: "field-focused", fresh: false, code: false, passkey: waiting }), { show: true });
+  const offer = "focused-field";
+  assert.deepEqual(await t.page({
+    kind: "field-focused", fresh: false, code: false, passkey: waiting, offer, fieldRequest: 2,
+  }), { show: true });
+  assert.deepEqual(await t.page({
+    kind: "field-focused", fresh: false, code: false, passkey: waiting, offer: "earlier-field", fieldRequest: 1,
+  }), { show: false });
   const lookup = asked.findLast((request) => request.type === "passkeys");
   assert.equal(lookup.url, `${ORIGIN}/sign-in`, "for the tab's own address");
-  const listed = await t.frame({ kind: "frame-logins" });
+  const listed = await t.frame({ kind: "frame-logins", offer });
   assert.equal(listed.origin, ORIGIN);
   assert.deepEqual(listed.items, []);
   assert.deepEqual(listed.passkeys.items, [
     { id: "item-9", credential: "Y3JlZA", title: "Login", userName: "me", displayName: "", locked: false },
   ]);
+  assert.equal((await t.frame({ kind: "frame-logins", offer: "another-field" })).passkeys, undefined);
+  assert.deepEqual(await t.frame({
+    kind: "frame-passkey", fieldOffer: "another-field", offer: listed.passkeys.offer, id: "item-9", credential: "Y3JlZA",
+  }), { done: false });
   // Without the page's request, a field lists no passkey (and has no login to list here).
   const other = tab();
   assert.deepEqual(await other.page({ kind: "field-focused", fresh: false, code: false }), { show: false });

@@ -25,7 +25,9 @@ not in a store yet). Test with a test vault.
 - **On a sign-up or change-password field**, the frame offers a strong password made by the
   app's generator, fitted to what the field allows (`maxlength`, `minlength`, `pattern`,
   `passwordrules`). *Use this password* types it into the new-password fields.
-- **After you sign in or sign up** with a login that isn't saved, it asks *Save this login?*.
+- **When you submit a sign-in or sign-up** with a login that isn't saved, it asks *Save this login?*.
+  For a native form, a click or Enter only leads to capture when the browser submits it after
+  validation. A script-controlled sign-in is detected from its own button or fields.
   Saving asks for nothing (no PIN, no Windows Hello), even with the vault locked: the app then
   keeps the login sealed and adds it at the next unlock.
 - **After you sign in with another password** for a login already saved, it asks *Update the
@@ -36,16 +38,19 @@ not in a store yet). Test with a test vault.
   one-time code; pick one and its current code is typed in, spread over one box per digit
   when the site uses those. *Fill the one-time code* in a login's details does the same.
 - **Passkeys.** When a site makes a passkey ("Create a passkey", "Add a security key"), Vault
-  shows a card in the same corner as a saved-login offer. *Save* keeps it with your login for that site and username (a
+  shows a card centered at the top of the page. The site and account use the layout of
+  Vault's passkey popup. *Save* keeps it with your login for that site and username (a
   new login when there is none). When a site asks for one, the same card lists the passkeys
   Vault has for it; pick one to sign in. *Use another device* hands the request to the browser
   (a phone, a security key, Windows Hello). When a site suggests passkeys in its sign-in field
   (`mediation: "conditional"`, the field's autofill list), the card under the field lists the
-  passkeys Vault has for that site above the logins; pick one to sign in (a locked login asks
-  for Windows Hello, or opens the passkey window for its PIN). Sites with no passkey in Vault,
+  passkeys Vault has for that site above the logins, including when the request arrives while
+  the field already has focus. Pick one to sign in (a locked login asks
+  for Windows Hello, or opens the toolbar popup for its PIN). Sites with no passkey in Vault,
   a locked vault (for the field's list) and security keys go to the browser as before.
-  When the browser cannot verify that the card is visible, Vault uses its own window for
-  explicit requests. Typed item checks also stay in that window. On the
+  Explicit requests wait for the in-page card to load. Unlock the vault in the app and
+  retry from that same card. When the browser cannot verify the card's visibility or a
+  typed item check is needed, the request uses the extension button's popup. On the
   item page in the app you see a login's passkeys; the editor takes one out. Turn it off in
   the extension's Settings: "Vault keeps passkeys, not the browser".
 - **Its window** (the toolbar button or Ctrl+Shift+L) opens for you only: before Vault shows
@@ -194,7 +199,7 @@ not in a store yet). Test with a test vault.
 - **Passkeys:** the page's address is the tab's own; the app decides which site the page may
   use passkeys for (its own host, or a domain above it that is not a public suffix), writes
   and signs the client data itself, and the answer reaches the page only while it still shows
-  that origin. Nothing is made or signed before you choose in the passkey window, which names
+  that origin. Nothing is made or signed before you choose in the verified card or toolbar popup. It names
   the page that asks and, when it is another name, the site the passkey belongs to as the app
   checked it ("accounts.example.com, for example.com"; while the vault is locked the app
   hasn't, and the window names the page alone, never a site the page wrote). The app is asked
@@ -431,7 +436,7 @@ What differs in Firefox:
   pages either: the toolbar button shows **!**, and its window says what the page was warned
   about (a page that only looks like a saved site, another site's password pasted or sent
   there, a key of the kit refused).
-- **Passkeys:** making one and signing in with one work as in Chrome (Vault's own window).
+- **Passkeys:** making one and signing in with one use the extension button's popup.
   A site's passkey suggestions in a field stay Firefox's own, since they would be listed in
   the card under the field.
 - **Site icons:** Firefox has no `favicon` cache for extensions: the first letter of the site
@@ -456,8 +461,8 @@ What differs in Firefox:
 | `window-worker.js` | The worker's side of opening the window: asks the app, keeps the token for the window opened next, ends a one-use token when its window closes |
 | `passkeys-page.js` | In the page's own world: stands in front of `navigator.credentials` for passkeys |
 | `passkeys.js` | Content script: relays passkey requests between the page and the worker, and holds a request for a field's suggestions while it waits |
-| `passkey-worker.js` | The worker's side of passkeys: asks the app, opens the passkey window, answers the page |
-| `passkey.html`, `passkey.css`, `passkey.js` | The passkey window: the site, its passkeys or the one to make, the item lock's check |
+| `passkey-worker.js` | Checks passkey requests, shows the verified card or per-tab toolbar popup and answers the requesting page |
+| `passkey.html`, `passkey.css`, `passkey.js` | Toolbar passkey popup for cases that require a private surface, including the item lock's typed check |
 | `app.js` | Native messaging calls, and the login waiting to be saved |
 | `update.js` | Keeps the extension as new as the app: reloads itself from the app's folder when the app carries a newer version, or says to update it by hand |
 | `link.js` | The non-extractable key for each vault, a separate pending key, and the sealing of each request and answer |

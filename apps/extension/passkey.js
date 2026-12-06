@@ -8,6 +8,11 @@
 const t = (key, ...parts) => chrome.i18n.getMessage(key, parts) || key;
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("ask") || "";
+const port = chrome.runtime.connect({ name: "vault-passkey" });
+port.onMessage.addListener((message) => {
+  if (message.kind === "passkey-close") window.close();
+});
+port.onDisconnect.addListener(() => window.close());
 
 async function say(kind, extra = {}) {
   try {
@@ -262,17 +267,6 @@ document.addEventListener("keydown", (event) => {
 });
 
 (async () => {
-  // A popup tab can inherit a zoom saved for another extension page. Scope the reset
-  // to this tab, and keep the user's browser-wide default and OS display scaling.
-  try {
-    const tab = await chrome.tabs.getCurrent();
-    if (tab?.id !== undefined) {
-      await chrome.tabs.setZoomSettings(tab.id, { mode: "automatic", scope: "per-tab" });
-      await chrome.tabs.setZoom(tab.id, 0);
-    }
-  } catch {
-    // Browsers without per-tab zoom use the responsive layout below.
-  }
   state = await say("passkey-window");
   if (!state || state.gone || !state.kind) {
     window.close();
