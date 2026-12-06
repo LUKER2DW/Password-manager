@@ -23,13 +23,16 @@ starts it with the extension's origin (`apps/desktop/src/main.rs`). In `apps/ext
 writes each into a folder of its own), `popup.js` is the extension's window (its views and their
 rules in `popup/`; `popup/window.js` and `window-worker.js` its verify view and token), `link.js`
 its per-vault connection keys (agreed with the app by ECDH), pending key, and message sealing, and
-`fill.js` the function that types a login into a page (`fillChange`: an agent's change of
-password into a change form), `card-fill.js` and `cards.js` the
-payment fields and the cards typed into them (another site's frames only once approved),
-`signals.js` a site's WebAuthn Signal API calls, `content.js` + `fields.js` the
-content script (sign-in fields, submitted forms, matching new-password fields on a marked
-password change, a password pasted, the warnings), `kit.js` the
-emergency kit's keys refused in every page (every frame, at `document_start`), `agent.js`
+`fill.js` the functions injected to type a login or code into a page (`fillChange`: an agent's
+change of password into a change form). Login fill gives explicit autocomplete roles priority
+and chooses a local group around a loose field. `card-fill.js` and `cards.js` handle payment
+fields and the cards typed into them (another site's frames only once approved).
+`signals.js` handles a site's WebAuthn Signal API calls. `content.js` and `fields.js` handle
+focus, capture and warnings. Password capture waits for a native submit after the person's
+action in that form. Script-controlled sign-in buttons or Enter in loose fields use the local
+group. Marked usernames take precedence over email, and marked new-password confirmations
+must match. `kit.js` blocks the emergency kit's keys in every page (every frame, at
+`document_start`). `agent.js` tracks
 whether an AI agent or a program drives the browser (then nothing is shown in pages),
 `agent-jobs.js` the sign-ins an agent asked for and the person approved in the app (picked up
 while the person says an agent uses the browser, filled into the site's own tab, and sent
@@ -45,8 +48,12 @@ reading of a site's password rules, `app.js` the native messaging calls and acti
 discovery through sealed status requests, `update.js` the
 extension reloading itself into the newer version the app wrote into its folder. Passkeys:
 `passkeys-page.js` (in the page's own world, in front of `navigator.credentials`), `passkeys.js`
-(the relay), `passkey-worker.js` (the worker's side), `inline.js` (the verified corner card for explicit choices)
-and `passkey.html`/`passkey.js` (the fallback window and typed checks). See
+(the relay, which tells the content script when a conditional request starts or ends),
+`passkey-worker.js` (validates the request, ties conditional choices to the field offer,
+and routes explicit prompts to the card or the requesting tab's toolbar popup),
+`inline.js` (the verified card for passkey choices, centered at the top for explicit requests)
+and `passkey.html`/`passkey.js` (the toolbar popup for typed checks and browsers without
+verified frame visibility). See
 [apps/extension/README.md](../../apps/extension/README.md). Tests: `cargo test -p vault-browser` and
 `node --test apps/extension/test/fill.test.mjs apps/extension/test/fields.test.mjs apps/extension/test/background.test.mjs apps/extension/test/link.test.mjs apps/extension/test/generator.test.mjs apps/extension/test/passkeys.test.mjs apps/extension/test/popup.test.mjs apps/extension/test/update.test.mjs apps/extension/test/kit.test.mjs apps/extension/test/cards.test.mjs apps/extension/test/agent-jobs.test.mjs`.
 

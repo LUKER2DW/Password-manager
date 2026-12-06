@@ -343,7 +343,7 @@ at_rest       = seal_local("quick-unlock", device_unlock)           (vault-key s
   off until the person turns it on again).
 - The master password session: Windows Hello opens the vault only within the session's hours
   (12 by default, 1 to 24, `quick_unlock::session_ends`) after the master password last opened
-  it on this computer; the phone asks every 14 days. The date of the last password unlock is
+  it on this computer. The desktop's date of the last password unlock is
   device-local data sealed with the vault key (`local/last-password-unlock`, see §6), so it can't
   be moved forward without the vault key; missing or future dates count as expired. The same
   session bounds filling while locked (§3.4) and an AI agent's connection; its end, kept in the
@@ -428,14 +428,16 @@ file          = unlock-<vault id>.json next to the vault: { sealed_key: device_u
   Android 10 or before, the phone updated since, is biometrics only. The app installs on
   Android 12 and later.
 - With the screen lock allowed, whoever knows the phone's PIN or pattern can open the vault on
-  that phone within the 14 days: the Keystore still rate-limits guesses, but a short PIN is
+  that phone during the master password session. The Keystore still rate-limits guesses, but a short PIN is
   weaker than the master password (THREAT_MODEL.md, the phone).
-- `password_at` is the last master password unlock: after 14 days fingerprint unlock waits for
-  the master password again. A new master password revokes it (the AAD binds the password
+- `password_at` is the last verified master password unlock on the phone. Its session lasts
+  1 to 24 hours as set in the device's preferences, 12 by default. An expired, missing
+  or future date requires the master password again. A new master password revokes it (the AAD binds the password
   slot), and the app deletes the file and the key. So does a renewed vault key taken on the
   phone (§3.8): fingerprint unlock is off until the person turns it on again.
-- Autofill's fingerprint path opens the vault file with `device_unlock` for one fill and
-  drops it (`vault_mobile::autofill`).
+- Autofill's fingerprint path checks the session and opens the vault file with `device_unlock`
+  for one fill, then drops it (`vault_mobile::autofill`). Passkeys held for Android's picker
+  check the master password session again before signing.
 
 The phone can retain autofill account labels across process restarts while quick unlock is
 current. `autofill-accounts-<vault id>.bin` holds AES-256-GCM ciphertext with a random IV

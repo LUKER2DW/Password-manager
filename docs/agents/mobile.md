@@ -50,7 +50,8 @@ client-data hash and actively expires it. The Java side is in
 picker, "save as", Back, screenshots, updates), `AppIcons` (drawing a verified installed app's icon), `Biometrics` (the Keystore key behind the
 fingerprint), `VaultAutofillService`, `AutofillActivity`, `Autofill`, `Fields` and `Place`
 (autofill, the Android save prompt, same-recipient two-screen logins, and who would receive a login),
-`PasswordFields` (the new password and its confirmation for Android saves), `AutofillAccounts` (local
+`FormScope` (the local group around a focused field when logins compete), `PasswordFields`
+(credential roles and separate targets for login, generation and saving), `AutofillAccounts` (local
 Keystore-encrypted account labels), `VaultCredentialService`,
 `PasskeyActivity` and
 `Passkeys` (passkeys through the Credential Manager, Android 14+), `PdfPreview` and `Wipe`

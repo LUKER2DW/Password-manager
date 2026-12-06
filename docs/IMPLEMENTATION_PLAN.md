@@ -131,12 +131,17 @@ Rules:
   Password health restores the results and last update time even when the watch is off.
   With the watch on, opening the page also refreshes missing, changed and day-old results
   in the background. Skipped or unreachable logins retain their last matching results.
-- ✅ The extension offers explicit passkeys in its verified corner card. Typed checks and
-  browsers without verified frame visibility use its own window. Password suggestions stay
+- ✅ The extension offers explicit passkeys in a verified card centered at the top of the
+  page, with the toolbar popup's site and account layout, including requests
+  made before the card UI loads and vault unlock retries. Typed checks and browsers without
+  verified frame visibility use the extension button's popup. Password suggestions stay
   bound to the field that requested them, and a later sign-in can offer to save again.
 - ✅ Android delays saving a username-only screen until the password step and rechecks the
   signed app and web recipient before combining them. Forms that disappear can trigger
   the system save prompt while their activity remains open.
+- ✅ On the desktop, the eye on a guarded card asks for the item check before showing
+  its number or CVV. The Documents section shows the numbers of an open identity
+  and honors fields explicitly marked to stay masked.
 - ⬜ Leak checks against offline lists (the breach service's downloadable corpus, or other
   lists), with nothing sent
 - ⬜ Accessibility pass
@@ -326,6 +331,13 @@ Rules:
   in the page, the card under a sign-in field lists the vault's passkeys for the site above
   the logins, a pick signs through the same checks as the passkey window; no passkey for the
   site or a locked vault leave the browser's list. ⬜ checked by hand in a browser
+- ✅ Browser login detection uses marked usernames and passwords before field names, excludes
+  one-time codes from login field matching, and captures and fills separate groups of loose
+  fields. Click and Enter on a native form give way to its submit event after HTML validation.
+  Conditional passkey suggestions refresh an already focused field and a choice is tied to
+  both the field's offer and the WebAuthn request. ⬜ Use navigation and form changes after
+  a submission to distinguish an accepted login from a failed attempt, including on sites
+  that use JavaScript, and check the flows in Chrome, Edge and Firefox with a test vault.
 - ✅ Passkeys from the phone (M7.5); passkeys and attached files in the protected export
 - ✅ Firefox 153+ from the same folder (`background.scripts` beside the service worker, a
   gecko id; the desktop registers a Firefox host manifest with `allowed_extensions` and starts
@@ -593,8 +605,8 @@ Plan, screens and security decisions: [MOBILE.md](MOBILE.md).
     shows an import's warnings; `.vaultx` carries attachments and passkeys.
   - Phone: `*.` rules over a public suffix fill nothing (N-05); the generator's history
     follows the item lock (PM-01); two recovery parts are retired before the key is kept
-    (PM-07); leaving the app locks also while a job holds the vault (PM-08); the 14 days of
-    fingerprint unlock run from the last master password (PM-09).
+    (PM-07); leaving the app locks also while a job holds the vault (PM-08); phone quick unlock
+    uses the master password session anchored to the last verified password (PM-09).
   - Android: who receives a login is worked out from the fields (known browsers by
     certificate, https, one web view); app logins bind the package to an Android-verified
     signer lineage, with package-only facets rebound only by an explicit save that shows the
@@ -1541,10 +1553,10 @@ its update service, what's new after an update) are a delegated batch of their o
   and the passkey provider show, and autofill's account list (a dialog, a window of its own),
   are always out of screenshots and hide other apps' overlays (`Shield.guardAlways`); no
   autofill service, Vault's or another manager's, sees the app's own screens.
-- ✅ U64. Autofill with several password fields: "Use a strong password" goes into every new
-  password field (the form's own word, else the only one, both of two, or the last two of three
-  or more), never into a change form's current password; "Save to Vault?" keeps the new
-  password, where it used to keep the current one.
+- ✅ U64. Autofill with several password fields: "Use a strong password" fills the new
+  password and confirmation. A marked current password is reserved for filling an existing
+  login. Save uses the new password and checks the filled confirmations. With unmarked
+  fields, the service treats a pair as signup and a set of three as a password change.
 - ✅ U65. A .vault file opened by a file:// link is read only from shared storage: a link into
   the app's device-protected folder or `/proc` is refused, as one into its own folder was.
 - ✅ U66. `check-manifest.ps1` refuses a debuggable or test-only APK.
@@ -1969,6 +1981,17 @@ The maintainer's follow-ups to the linking, for 0.6.0 (2026-11-29). No format ch
   device authentication. The rebuilt dialog revealed and hid both the login password and
   a new password. Android marked an edited autofilled value as **Update**.
   Follow the [Android test procedure](MOBILE.md#setting-up-and-checking-android-autofill).
+  The next detector revision separates HTML forms and sections, scopes competing logins to
+  the view group around the requested field, uses a Material wrapper's hints for its single
+  editable control, and separates current, new and confirmation fields. Android saves use
+  the request IDs and fields of the original offer, and skip compatibility mode where
+  Android can return masked values. When Android omits group containers, the detector pairs
+  an alternating username and password sequence. On Android 16 with Gboard, the verified
+  offer filled both fields of the second form and left the first empty. An Android save
+  prompt showed the username from the first screen of a two-step login and saved it.
+  Cancelling a native passkey creation left the test vault unchanged.
+  Settings → Security sets the master password session to 1–24 hours (12 by default).
+  Locked autofill data and passkey selections require a current session.
 - ⬜ U95. Review the browser extension with the desktop vault locked. Map what the app and
   extension allow while the vault is open or locked and while the app is closed or the
   extension is disconnected. Cover login discovery and metadata, password fill and copy,

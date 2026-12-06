@@ -755,8 +755,9 @@ On top of that:
   (relying party id) that page may speak for (its own host or a domain above it that is not a
   public suffix) and writes the signed client data with that origin itself; and an answer is
   handed back only while the tab still shows that origin. Nothing is made or signed until the
-  person chooses in a window of the extension's own (a page can't draw over it or click in it),
-  and a login behind the item lock asks for its check there too. The answer tells the site
+  person chooses in the extension's in-page card through its visibility and trusted click
+  checks, or in the toolbar popup. The typed item lock check is confined to the toolbar popup.
+  The answer tells the site
   "user verified" only after Windows Hello or the item lock's PIN or password in that very
   request, as the site asks (`userVerification`), never because the vault happens to be open:
   a site that trusts the flag as a second factor isn't misled. The window names the page
@@ -967,9 +968,10 @@ On top of that:
 - **Unlocking the phone app with the phone's screen lock** (when the person turns on unlock
   with the phone): the Keystore key that opens the vault answers to a strong
   fingerprint or face, or to the phone's PIN, pattern or password. Someone who knows that PIN
-  and has the phone in hand can open the vault, for up to 14 days after the
-  last master password (turning fingerprint unlock off and on again doesn't start them anew,
-  and a clock moved back counts as too long ago); guesses are rate-limited by the phone's secure hardware, but a 4-digit
+  and has the phone in hand can open the vault within the master password session, 1 to 24
+  hours after the last master password (12 by default). Turning fingerprint unlock off and on
+  uses the same start time,
+  and a clock moved back counts as too long ago. Guesses are rate-limited by the phone's secure hardware, but a 4-digit
   PIN is weaker than a master password. It is the person's choice in Settings, Security, and
   the master password always works.
 - **Every use asks on the phone** (Settings, Security, "Ask for the fingerprint or screen lock
