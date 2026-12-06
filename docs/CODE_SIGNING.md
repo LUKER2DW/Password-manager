@@ -62,7 +62,7 @@ its passwords. GitHub can also withhold a release; it can't make an older one co
 
 ### The APK's key
 
-The phone app is signed by one RSA 4096 key (PKCS#12, alias `vault`). Android installs an
+The published phone app is signed by one RSA 4096 key (PKCS#12, alias `vault`). Android installs an
 update only when it is signed by the same certificate as the app on the phone, or by one that
 certificate signed over to (APK Signature Scheme v3's proof of rotation, a *lineage*); the
 phone app checks the same before it hands an update to Android's installer (`Updates.java`,
@@ -71,7 +71,8 @@ primary; the release workflow builds the APK unsigned and "Sign and publish" sig
 (`apps/mobile-android/sign-apk.ps1`), then checks that it carries `RELEASE_CERTIFICATE`
 (release.yml) and that a phone on the release before takes it: the certificate that release's
 manifest names is the same one, or the first of the APK's lineage. Every run also signs the APK
-with keys made for it alone, both ways, through the same script.
+with keys made for it alone, through the same script, including a lineage extended from RSA to
+ECDSA P-256.
 
 From 0.7.2 on the APK is signed by the second key (`3420cd1e…`), with scheme v3 alone (the app
 needs Android 12, and v3 counts from Android 9) and the lineage committed in
@@ -79,6 +80,18 @@ needs Android 12, and v3 counts from Android 9) and the lineage committed in
 and loses the rollback capability, so an APK signed by the first key alone is never taken again.
 The lineage holds the two certificates and that signature, nothing secret. The first key isn't
 needed online again.
+
+`apps/mobile-android/make-release-key.ps1` creates new keys with ECDSA P-256. When rotating an
+installed release that already has a lineage, give `tools/release/rotate-apk-key.ps1` that
+lineage as `-ExistingLineage` and pin the current and new certificate digests with
+`-OldCertificate` and `-NewCertificate`. When replacing the lineage at the output path, the
+script uses it as the existing lineage by default.
+
+The release manifest already uses Ed25519. ECDSA P-256 is the next APK signing
+algorithm, compatible with Android's v3 signing scheme. Both are classical algorithms.
+Post-quantum signatures for distribution require support in the platform's update verifier.
+The Android certificate and its rotation history govern installation independently of the
+project's manifest signature.
 
 ### Changing the keys
 

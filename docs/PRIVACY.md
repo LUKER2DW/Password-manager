@@ -37,8 +37,7 @@ the app does above, and downloads the new program only when you press **Install 
 After Windows Hello authorizes a browser request and Vault accepts it, Vault sends a local
 Windows notification showing the action, site and account. Windows may retain these details
 in notification history. The banner uses a cached site icon when available or the Vault logo.
-Settings → Appearance → Notifications controls Windows notifications. Android's app messages
-and short toasts don't use Android's notification permission.
+Settings → Appearance → Notifications controls Windows notifications.
 
 The optional Documents/Vaults folder uses the Windows account's Documents location. If that
 folder is already managed by OneDrive or another sync provider, that provider can copy the
@@ -53,6 +52,11 @@ The browser extension's link to the app is a local pipe on your computer, off by
 Links the app opens (a release page, a website) open in your browser when you click them.
 
 ## The phone app (Android)
+
+Settings → Appearance → Notifications enables local Android notifications for incoming sync
+changes, sync problems, a new app version, and newly detected leaks. The phone asks permission
+when enabled on Android 13 and later. Android's channel settings control each category.
+Notifications contain generic text without vault names, account details or credentials.
 
 | What is sent | To | When | On or off |
 |---|---|---|---|

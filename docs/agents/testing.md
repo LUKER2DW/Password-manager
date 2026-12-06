@@ -24,7 +24,8 @@
   byte (SYNC.md §9, THREAT_MODEL §2.1).
 - `apps/desktop/src/tests.rs` — the whole app flow headless (onboarding, unlock, items, cards,
   folders, history, health, generator, import, export, kit, second vault). Slow work runs inline
-  there (`Runner::Inline`); dialogs and network are skipped.
+  there (`Runner::Inline`); dialogs and network are skipped. The desktop and phone tests use
+  a per-thread test clipboard so copying and clearing do not touch the session clipboard.
 - `apps/desktop/tests/memory.rs` — a running copy of the app (a process of its own, protected
   as in a release build) opens a vault with a keyfile, shows and hides a guarded item's
   password and the kit, and locks; its whole memory is read from outside at each step. Keys

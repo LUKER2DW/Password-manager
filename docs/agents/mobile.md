@@ -26,10 +26,14 @@ lock's PIN; an SSH private key asks every time, and protected detail visits and 
 an identity's and an SSH key's sections, the setup key and its live code, the CEP look-up, a
 code linked to a login), `extra_fields.rs` (the editor's extra fields: added, renamed,
 hidden, removed; a hidden one typed in the secure field), `folders.rs`, `health.rs`
-(the session’s password health report and the unsaved-password check), `watch.rs` (manual and daily leak checks and their sealed per-vault results), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
+(the session’s password health report and the unsaved-password check), `strength_cache.rs`
+(last measured protected password strength, sealed per vault and bound to the item version),
+`watch.rs` (manual and daily leak checks and their sealed per-vault results), `notifications.rs`
+(opt-in category-only Android alerts), `generated.rs` (the generator's sealed history) and `passkeys.rs` (passkeys
 for other apps from the open vault), `security.rs` (the security log on the phone). `prefs.rs` is the
 phone's own settings file, `bio.rs` a vault's fingerprint unlock file and the item lock's fingerprint copy (`item-lock-<vault id>.json`, its own hardware key; Settings → Security → Item lock, saved by `settings.rs`), `autofill.rs` which
-logins belong to the app or site asking, including signed app addresses from password exports.
+logins belong to the app or site asking, including SHA-256 and SHA-512 signed app addresses
+from password exports.
 It also handles logins saved while locked and the one-time code offered to a code's field.
 The drop box removes only entries committed to stable item IDs, so a retry preserves both
 committed entries and later submissions.

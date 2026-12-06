@@ -29,6 +29,7 @@ Slint UI (`ui/*.slint`) driven by a Rust controller.
 | `src/controller/ai_agents/rotation.rs` | The rotation list, the editable desktop generator review for agent jobs, `change_password` (the approved password saved as pending before the extension types it), `confirm_change`, Stop |
 | `src/controller/master_session.rs` | The master password session (Settings → Security, 12 hours by default): its end from the sealed date of the last master password unlock, the vault locked and the agent disconnected then, filling while locked only within it and 10 times an hour |
 | `src/controller/health_ignored.rs` | Password health's ignored warnings, kept per vault on this computer in a file sealed with the vault key |
+| `src/controller/health_cache.rs` | Password health's completed local analysis and last measured strengths of protected logins. The sealed cache validates the encrypted item versions before restoring results |
 | `src/controller/watch.rs` | Manual and automatic leak checks, cached results per item revision, and notifications of new leaks |
 | `src/controller/passwords.rs` | A new password's review: the one-factor floor's warnings, the breach check of a new master password, the protected export's refusal (`ui/review.slint`) |
 | `src/controller/attempts.rs` | Unlock attempts: counted in the device state, the wait enforced and counted down, told once at the next unlock |

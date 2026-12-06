@@ -4,7 +4,8 @@
 
 
 The extension holds no secrets. `origin.rs` decides which saved website belongs to which page
-(exact scheme, host and port; https only) and which site a page may use passkeys for,
+(exact scheme, host and port; HTTPS, plus explicit local HTTP password fills in the verified
+toolbar) and which site a page may use passkeys for,
 `lookalike.rs` which saved site a page only looks like (from the vault's own sites, offline)
 and how a host is shown (punycode when it mixes scripts), `kit.rs` the emergency kit's keys
 recognised in what a page sends, `rules.rs` the person's rules per site (never save, no card,

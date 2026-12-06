@@ -3,6 +3,17 @@
 > Status: **draft**, reviewed as features land. This document defines what the project protects against
 > and, just as honestly, what it **cannot** protect against.
 
+Android notifications are opt-in and carry only a local event category. The fixed text
+includes no vault or credential data, and tapping one opens Vault through an immutable
+pending intent. Screen capture uses Android's secure window flag while a secret is shown,
+including when the user has enabled capture for other screens.
+
+On HTTP pages the browser extension inspects form structure to show the warning and sends
+no entered credentials to Vault. A verified extension toolbar can explicitly fill a password
+for the exact saved HTTP scheme, host and port on a loopback or private address. Any form
+destinations must stay at that origin. The connection is still unencrypted. Cards, identity
+data, passkeys, codes and agent operations require HTTPS.
+
 ## 1. Primary security goal
 
 > An attacker who obtains a copy of the vault file (from disk, a backup or the sync server)

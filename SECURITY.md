@@ -9,9 +9,10 @@ the emergency kit.
 
 ## Reporting a vulnerability
 
-Please report security issues **privately**, through the repository host's private
-vulnerability reporting (on GitHub: the **Security** tab → **Report a vulnerability**). Do not
-open a public issue, pull request or discussion for a vulnerability.
+Please report security issues **privately** using
+[Report a vulnerability](https://github.com/LUKER2DW/Password-manager/security/advisories/new).
+The form is also available from the repository's **Security** tab. Do not open a public issue,
+pull request or discussion for a vulnerability.
 
 Include what you can:
 

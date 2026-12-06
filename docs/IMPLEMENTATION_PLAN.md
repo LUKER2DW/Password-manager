@@ -35,6 +35,23 @@ Rules:
 - A crate in `crates/` never depends on an app in `apps/`.
 - Every user-facing string lives in a UI crate; `core` returns typed errors only.
 
+Desktop Password health restores a completed local analysis from a
+sealed per-vault cache when the active password items still match. Each item can also show
+its last measured strength while protected, bound to its encrypted version. Its reuse warning
+opens a filtered list of matching logins without passing the password to the search field.
+Browser CSV imports preserve Android facets and show the package even for certificate hashes
+the app cannot use to verify a caller.
+
+Android autofill accepts SHA-512 certificate fingerprints in browser CSV app facets by
+comparing the verified Android signing history. The keyboard shows individual accounts,
+generation on new-password fields, and direct account selection where needed. The Android
+app has opt-in native notifications and protects capture while displaying secrets.
+
+The browser toolbar identifies its vault and pairing. The locked and open vault obey the
+same whole-vault listing setting. Local HTTP password fills are explicit and scoped to the
+saved origin. Address suggestions under a field show distinct values for that field. Card
+suggestions show the network and last four digits.
+
 ## Milestones
 
 ### M0 — Specification ✅
@@ -1356,8 +1373,9 @@ password's row; every editor in sections under a large icon tile).
   (up to four lines) instead of being cut, and Caps Lock's line while it is on.
 - ✅ U22. SSH keys of other types made in the editor (desktop: Ed25519, ECDSA P-256, ECDSA P-384,
   RSA 4096; phone: the first three). ECDSA through the curve crates the core already has
-  (`p256`, `p384`: OS randomness taken when the curve's own crate accepts it as a key), not
-  `ssh-key`'s NIST features (they pull older releases of the same crates). RSA 4096 is made by
+  (`p256`, `p384`: OS randomness taken when the curve's own crate accepts it as a key).
+  `ssh-key` 0.7 reads and writes the OpenSSH format with the RSA and NIST arithmetic features
+  disabled. Both lockfiles resolve only RSA 0.10, which patches RUSTSEC-2023-0071. RSA 4096 is made by
   Windows' CNG (`vault_platform::ssh_keys`: `BCryptGenerateKeyPair`, exported once as a full
   private blob, read strictly, wiped) and its numbers checked by the `rsa` crate
   (`ssh::from_rsa_numbers`) before `ssh-key` writes it; `rsa` 0.10 passes `cargo deny`

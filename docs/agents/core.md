@@ -29,7 +29,7 @@ filesystem policy** beyond atomic writes.
 | `generator.rs` | Passwords and passphrases (uniform sampling, word lists) |
 | `health.rs` | Strength (zxcvbn), reuse, age, what a login's site offers that it doesn't use (`Advice`), an email or account login that could be excluded from the browser and agents (`Advice::Critical`, U100), the k-anonymous breach query, and the one-factor floor (`holds_alone`, CRYPTO.md §3.3.1) |
 | `site_lists.rs` | The sites that offer one-time codes and those that take passkeys, lists bundled in `data/` (2FA Directory, Passkeys Directory) and compared offline; websites saved without HTTPS |
-| `app_address.rs` | Android package and signing certificate in saved and imported app addresses, distinct from website URLs |
+| `app_address.rs` | Android package and signing certificate in saved and imported app addresses, including the display package for exported certificates of an unsupported size |
 | `website_icons.rs` | Size limits, lookup and merge for compressed website icons in the sealed body (v15) |
 | `attempts.rs` | Unlock attempts on one device: the count, the growing wait, its two clocks (THREAT_MODEL.md); the same for the item lock's wrong answers, waiting from the third |
 | `sealed_export.rs` | An export sealed under a password of its own (`.vaultx`) |

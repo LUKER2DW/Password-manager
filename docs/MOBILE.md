@@ -342,10 +342,11 @@ adb install -r target/release/apk/vault-mobile-android.apk
 
 The APK is signed with the release key when there is one, else with the Android debug key
 (for trying it, never for publishing it). The release key is made once with
-`./apps/mobile-android/make-release-key.ps1`: a 4096-bit RSA key in
+`./apps/mobile-android/make-release-key.ps1`: an ECDSA P-256 key in
 `%APPDATA%\PasswordVault\signing\release.p12`, outside the repository, its password sealed
 for this Windows user (DPAPI) so `build.ps1` signs without asking. Android installs an update
-only when it carries the same key as the app on the phone, so back the key and its password up
+when it carries the same key as the app on the phone or a certificate in a proven signing
+lineage, so back the key and its password up
 offline: lost, no update installs over the app again; copied, whoever has it can sign an
 "update". The first APK signed with it doesn't install over one signed with the debug key: sync
 or export the vault, uninstall once, install again. Gradle needs a Java it supports (JDK 17 or
