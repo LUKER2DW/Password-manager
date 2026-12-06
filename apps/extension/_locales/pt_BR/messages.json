@@ -8,6 +8,71 @@
   "actionTitle": {
     "message": "Abrir o seu cofre"
   },
+  "httpTitle": { "message": "Conexão sem criptografia" },
+  "httpText": { "message": "$1 usa HTTP. Alguém na rede pode ler a senha. O login precisa estar salvo para o endereço e a porta exatos." },
+  "httpTrust": { "message": "Permitir neste endereço" },
+  "httpAsk": { "message": "Perguntar a cada preenchimento" },
+  "httpDeny": { "message": "Não preencher" },
+  "httpDenied": { "message": "O preenchimento de senhas está bloqueado neste endereço." },
+  "httpConfirm": { "message": "Preencher este login em $1 por uma conexão sem criptografia?" },
+  "httpReview": { "message": "Revisar no Vault" },
+  "address_name": {
+    "message": "Nome completo"
+  },
+  "address_given_name": {
+    "message": "Nome"
+  },
+  "address_family_name": {
+    "message": "Sobrenome"
+  },
+  "address_email": {
+    "message": "E-mail"
+  },
+  "address_tel": {
+    "message": "Telefone"
+  },
+  "address_mobile": {
+    "message": "Celular"
+  },
+  "address_bday": {
+    "message": "Data de nascimento"
+  },
+  "address_organization": {
+    "message": "Empresa"
+  },
+  "address_organization_title": {
+    "message": "Cargo"
+  },
+  "address_street_address": {
+    "message": "Endereço"
+  },
+  "address_address_line1": {
+    "message": "Rua"
+  },
+  "address_address_line2": {
+    "message": "Complemento"
+  },
+  "address_address_level1": {
+    "message": "Estado ou região"
+  },
+  "address_address_level2": {
+    "message": "Cidade"
+  },
+  "address_address_level3": {
+    "message": "Bairro"
+  },
+  "address_address_number": {
+    "message": "Número"
+  },
+  "address_postal_code": {
+    "message": "CEP"
+  },
+  "address_country": {
+    "message": "País"
+  },
+  "address_country_name": {
+    "message": "País"
+  },
   "checking": {
     "message": "Perguntando ao app…"
   },

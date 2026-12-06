@@ -18,12 +18,12 @@
 // login (entry.js), a new login (new-login.js), the settings (prefs.js), connecting
 // (pairing.js). The rules they share and test on their own are the small modules beside them.
 
-import { ask, pendingSave, selectConnection, setWindowConnection } from "./app.js";
-import { waitingConnection } from "./link.js";
+import { ask, originOf, pendingSave, selectConnection, setWindowConnection } from "./app.js";
+import { browserName, waitingConnection } from "./link.js";
 import { showCodes } from "./popup/codes.js";
 import { showEntry } from "./popup/entry.js";
 import { showGenerator } from "./popup/generator.js";
-import { drawIcons } from "./popup/icons.js";
+import { drawIcons, icon, ICONS } from "./popup/icons.js";
 import { showNewLogin } from "./popup/new-login.js";
 import { connect, offerPairing, stopWatching, waitForApp } from "./popup/pairing.js";
 import { showPrefs } from "./popup/prefs.js";
@@ -75,6 +75,9 @@ async function load() {
   const site = tab?.url ? await ask({ type: "logins", url: tab.url }) : { type: "error", code: "not_a_website" };
   here.site = site.type === "logins" && Array.isArray(site.items) ? site : undefined;
   here.siteProblem = site.code;
+  const origin = originOf(tab?.url);
+  here.httpOrigin = origin?.startsWith("http://") ? origin : undefined;
+  here.httpChoice = here.httpOrigin ? (await chrome.storage.local.get(`vault-http:${here.httpOrigin}`).catch(() => ({})))[`vault-http:${here.httpOrigin}`]?.choice : undefined;
   const pending = tab?.id ? await pendingSave(tab.id) : undefined;
   here.pending = pending?.connection === here.connection ? pending : undefined;
   // Said once: kept for this window while it is open (a reload keeps what it was told).
@@ -95,8 +98,19 @@ function drawFoot() {
   const locked = Boolean(status.locked);
   // Locked, a login may still be filled where the app fills with Windows Hello while locked.
   const helloFills = locked && Boolean(here.site?.hello || here.vault?.hello);
-  $("foot-text").textContent = locked ? t(helloFills ? "connectedLockedHello" : "connectedLocked") : status.name || t("connected");
-  $("head-vault").title = locked ? $("foot-text").textContent : status.name ? t("connectedTo", status.name) : t("connected");
+  const lockText = locked ? t(helloFills ? "connectedLockedHello" : "connectedLocked") : t("connected");
+  const name = typeof status.name === "string" ? status.name : "";
+  $("foot-text").textContent = name || lockText;
+  $("head-vault").title = name ? `${t("connectedTo", name)} · ${lockText}` : lockText;
+  const mark = $("vault-mark");
+  if (Object.hasOwn(ICONS, status.vault_icon)) mark.replaceChildren(icon(status.vault_icon));
+  else mark.textContent = Array.from(name)[0]?.toUpperCase() || "";
+  mark.hidden = !mark.firstChild;
+  const browser = { chrome: "Chrome", edge: "Edge", firefox: "Firefox", brave: "Brave", opera: "Opera", vivaldi: "Vivaldi" }[here.browser];
+  const code = typeof status.connection_code === "string" && /^[a-f0-9]{8}$/.test(status.connection_code)
+    ? status.connection_code : "";
+  $("head-connection").textContent = [browser, code].filter(Boolean).join(" · ");
+  $("head-connection").hidden = !$("head-connection").textContent || status.type !== "status";
   $("head-vault").classList.toggle("locked", locked);
   $("foot-lock").hidden = locked || !here.canLock;
 }
@@ -183,19 +197,21 @@ async function open({ reuse = false } = {}) {
     return explain(vault.code);
   }
   // On a page with nothing to fill, the vault itself is the useful place to land.
-  if (here.site?.items.length || here.pending) showSite();
+  if (here.site?.items.length || here.pending || here.httpOrigin) showSite();
   else showVault();
 }
 
 async function start() {
   wire();
   showUpdate();
-  const [tab, platform] = await Promise.all([
+  const [tab, platform, browser] = await Promise.all([
     chrome.tabs.query({ active: true, currentWindow: true }).then(([front]) => front),
     chrome.runtime.getPlatformInfo().catch(() => undefined),
+    browserName(),
   ]);
   here.tab = tab;
   here.os = platform?.os;
+  here.browser = browser;
   await open();
 }
 

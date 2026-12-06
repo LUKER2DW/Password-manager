@@ -49,16 +49,16 @@ export function cardFieldsHere() {
     const text = words(el);
     if (/card.?num|cc.?num|cardnumber|credit.?card.?(no|num)|card.?no\b|n[uú]mero.?(do.?)?cart/.test(text)) return "number";
     if (/\b(cvc|cvv|cvv2|csc|cid)\b|security.?code|card.?code|c[oó]digo.?de.?seguran/.test(text)) return "csc";
-    if (/expir|exp.?date|mm.?\/?.?yy|valid.?thru|validade|vencimento/.test(text)) return "exp";
     if (/exp.*month|card.?month|cc.?month/.test(text)) return "month";
     if (/exp.*year|card.?year|cc.?year/.test(text)) return "year";
+    if (/expir|exp.?date|mm.?\/?.?yy|valid.?thru|validade|vencimento/.test(text)) return "exp";
     if (/card.?holder|holder.?name|name.?on.?card|cc.?name|nameoncard|titular/.test(text)) return "name";
     return undefined;
   };
   for (const el of document.querySelectorAll("input, select")) {
     if (!usable(el)) continue;
     const type = (el.type || "").toLowerCase();
-    if (el.tagName === "INPUT" && !["text", "tel", "number", "", "password"].includes(type)) continue;
+    if (el.tagName === "INPUT" && !["text", "tel", "number", "month", "", "password"].includes(type)) continue;
     const kind = kindOf(el);
     if (kind) kinds[kind] = (kinds[kind] || 0) + 1;
   }
@@ -75,7 +75,7 @@ export function cardFieldsHere() {
  * @param {{ holder: string, number: string, month: number, year: number, security_code: string }} card
  * @returns {"filled" | "none" | "wrong_page" | "insecure_form"}
  */
-export function fillCard(origins, card) {
+export function fillCard(origins, card, offerId) {
   if (!Array.isArray(origins) || !origins.includes(window.location.origin) || window.origin !== window.location.origin) {
     return "wrong_page";
   }
@@ -116,9 +116,9 @@ export function fillCard(origins, card) {
     const text = words(el);
     if (/card.?num|cc.?num|cardnumber|credit.?card.?(no|num)|card.?no\b|n[uú]mero.?(do.?)?cart/.test(text)) return "number";
     if (/\b(cvc|cvv|cvv2|csc|cid)\b|security.?code|card.?code|c[oó]digo.?de.?seguran/.test(text)) return "csc";
-    if (/expir|exp.?date|mm.?\/?.?yy|valid.?thru|validade|vencimento/.test(text)) return "exp";
     if (/exp.*month|card.?month|cc.?month/.test(text)) return "month";
     if (/exp.*year|card.?year|cc.?year/.test(text)) return "year";
+    if (/expir|exp.?date|mm.?\/?.?yy|valid.?thru|validade|vencimento/.test(text)) return "exp";
     if (/card.?holder|holder.?name|name.?on.?card|cc.?name|nameoncard|titular/.test(text)) return "name";
     return undefined;
   };
@@ -174,11 +174,25 @@ export function fillCard(origins, card) {
     return `${two(card.month)}${sep}${year}`;
   };
 
+  const candidates = Array.from(document.querySelectorAll("input, select")).filter((el) =>
+    usable(el) && kindOf(el) && (el.tagName !== "INPUT" ||
+      ["text", "tel", "number", "month", "", "password"].includes((el.type || "").toLowerCase())));
+  const offer = window.top === window && offerId ? globalThis.VaultOffer : null;
+  if (window.top === window && offerId && (offer?.id !== offerId || !offer.field?.isConnected ||
+    offer.field.form !== offer.form)) return "wrong_page";
+  const active = offer?.field ?? document.activeElement;
+  let targets = candidates;
+  if (candidates.includes(active) && active.form) {
+    targets = candidates.filter((el) => el.form === active.form);
+  } else if (new Set(candidates.map((el) => el.form ?? null)).size > 1) {
+    return "none";
+  }
+  if (targets.some((el) => insecure(el.form))) return "insecure_form";
   let filled = 0;
-  for (const el of document.querySelectorAll("input, select")) {
+  for (const el of targets) {
     if (!usable(el)) continue;
     const type = (el.type || "").toLowerCase();
-    if (el.tagName === "INPUT" && !["text", "tel", "number", "", "password"].includes(type)) continue;
+    if (el.tagName === "INPUT" && !["text", "tel", "number", "month", "", "password"].includes(type)) continue;
     const kind = kindOf(el);
     if (!kind) continue;
     if (insecure(el.form)) return "insecure_form";
@@ -186,7 +200,7 @@ export function fillCard(origins, card) {
     if (kind === "number") value = card.number;
     else if (kind === "csc") value = card.security_code;
     else if (kind === "name") value = card.holder;
-    else if (kind === "exp" && card.month) value = expFor(el);
+    else if (kind === "exp" && card.month) value = type === "month" ? `${card.year}-${two(card.month)}` : expFor(el);
     else if (kind === "month" && card.month) value = el.tagName === "SELECT" ? card.month : two(card.month);
     else if (kind === "year" && card.year) value = yearFor(el);
     if (value === undefined || value === "") continue;

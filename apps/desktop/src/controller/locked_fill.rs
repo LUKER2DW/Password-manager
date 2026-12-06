@@ -293,9 +293,16 @@ pub(super) struct MemoryGate<'a> {
     pub(super) guard_key: Option<String>,
     /// The page's origin, when Windows refused its certificate.
     pub(super) untrusted: Option<String>,
+    pub(super) whole_vault: bool,
 }
 
 impl LockedGate for MemoryGate<'_> {
+    fn local_http(&self) -> bool {
+        true
+    }
+    fn whole_vault(&self) -> bool {
+        self.whole_vault
+    }
     fn untrusted(&self, origin: &str) -> bool {
         self.untrusted.as_deref() == Some(origin)
     }
@@ -586,6 +593,7 @@ mod tests {
             verified_with: Some(with.to_owned()),
             guard_key: guard.map(str::to_owned),
             untrusted: None,
+            whole_vault: false,
         };
         let password = gate.password(id).map(|p| p.as_str().to_owned());
         // One password per answer.
@@ -659,6 +667,7 @@ mod tests {
             verified_with: None,
             guard_key: guard,
             untrusted: None,
+            whole_vault: false,
         };
         assert!(gate.password(&open).is_none());
     }

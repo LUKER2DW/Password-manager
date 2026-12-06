@@ -69,7 +69,7 @@ export async function cardFrames(tabId) {
  * with payment fields that were left out for want of an approval, `reply` is the app's answer
  * when it refused.
  */
-export async function fillCardInTab(tab, id, rule, send = ask, securityCode = "", anyway = false) {
+export async function fillCardInTab(tab, id, rule, send = ask, securityCode = "", anyway = false, offerId) {
   const top = originOf(tab.url);
   const frames = await cardFrames(tab.id);
   const { allowed, waiting } = cardTargets(frames, top, rule?.card_frames ?? []);
@@ -97,7 +97,9 @@ export async function fillCardInTab(tab, id, rule, send = ask, securityCode = ""
     const ran = await chrome.scripting.executeScript({
       target: { tabId: tab.id, frameIds: allowed.map((frame) => frame.frameId) },
       func: fillCard,
-      args: [Array.from(new Set(allowed.map((frame) => frame.origin))), card],
+      args: offerId
+        ? [Array.from(new Set(allowed.map((frame) => frame.origin))), card, offerId]
+        : [Array.from(new Set(allowed.map((frame) => frame.origin))), card],
     });
     done = ran.some((one) => one?.result === "filled");
   } catch {

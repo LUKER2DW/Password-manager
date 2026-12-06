@@ -395,7 +395,7 @@ export async function agree(send, keep, pair) {
 }
 
 /** A label hint only. Chromium variants whose UA is identical to Chrome can report Chrome. */
-async function browserName() {
+export async function browserName() {
   const browser = globalThis.navigator;
   const ua = browser?.userAgent ?? "";
   try {

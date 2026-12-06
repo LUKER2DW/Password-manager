@@ -83,6 +83,21 @@ function globe(px) {
   return globes.get(px);
 }
 
+/** Stores only the browser's already cached favicon, as a small PNG. */
+export async function cachedPng(site, page) {
+  const src = await lookIcon(site, page, 32);
+  const img = src ? await load(src) : undefined;
+  if (!img) return undefined;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    canvas.getContext("2d").drawImage(img, 0, 0, 32, 32);
+    return canvas.toDataURL("image/png");
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The address of the icon the browser has for `site` (trying the pages `iconPages` gives,
  * `page` being the tab in front), or `undefined` when it has none but its globe.
@@ -94,6 +109,12 @@ export function lookIcon(site, page, px) {
     found.set(
       key,
       (async () => {
+        if (typeof site === "string" && site.startsWith("http://")) {
+          const origin = parseHttpOrigin(site);
+          const key = `vault-http:${origin}`;
+          const icon = (await chrome.storage.local.get(key).catch(() => ({})))[key]?.icon;
+          if (typeof icon === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(icon) && icon.length < 16 * 1024) return icon;
+        }
         const own = await appIcon(site);
         if (own) return own;
         if (pages.length === 0) return undefined;
@@ -110,4 +131,8 @@ export function lookIcon(site, page, px) {
     );
   }
   return found.get(key);
+}
+
+function parseHttpOrigin(site) {
+  try { return new URL(site).origin; } catch { return ""; }
 }

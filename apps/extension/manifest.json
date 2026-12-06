@@ -69,7 +69,8 @@
     },
     {
       "matches": [
-        "https://*/*"
+        "https://*/*",
+        "http://*/*"
       ],
       "js": [
         "agent.js",
@@ -87,7 +88,8 @@
         "inline.html"
       ],
       "matches": [
-        "https://*/*"
+        "https://*/*",
+        "http://*/*"
       ],
       "use_dynamic_url": true
     }

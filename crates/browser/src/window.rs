@@ -41,6 +41,13 @@ pub fn needs_window(kind: &str, request: &[u8]) -> bool {
     match kind {
         "vault" | "reveal" | "copy" | "icons" | "show_item" | "close_window" => true,
         "site_rule" => !card_frame_only(request),
+        "logins" | "fill" => match serde_json::from_slice::<crate::protocol::Request>(request) {
+            Ok(crate::protocol::Request::Logins { url })
+            | Ok(crate::protocol::Request::Fill { url, .. }) => {
+                crate::origin::Origin::of_local_http(&url).is_some()
+            }
+            _ => false,
+        },
         _ => false,
     }
 }

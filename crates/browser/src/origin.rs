@@ -2,7 +2,8 @@
 //!
 //! The rule is the browser's own same-origin rule: scheme, host and port must all be equal.
 //! `accounts.example.com` is not `example.com`, and a look-alike host is simply another host.
-//! Pages without HTTPS are never filled: on them anyone on the network can read what is typed.
+//! A verified toolbar can fill an exact local HTTP origin on explicit request. On HTTP
+//! anyone on the network can read what is typed.
 //!
 //! A login can be used on more sites only by the person's choice: every website saved in the
 //! item counts, and one written as `*.example.com` stands for `example.com` and every site
@@ -41,6 +42,24 @@ impl Origin {
             _ => return Err(PageProblem::NotAWebsite),
         }
         Self::of_https(&url).ok_or(PageProblem::NotAWebsite)
+    }
+
+    /// Explicit login fill from the verified toolbar window, for local-network HTTP only.
+    pub fn of_local_http(text: &str) -> Option<Self> {
+        let url = Url::parse(text).ok()?;
+        if url.scheme() != "http" || !url.username().is_empty() || url.password().is_some() {
+            return None;
+        }
+        let local = match url.host()? {
+            url::Host::Ipv4(ip) => ip.is_private() || ip.is_loopback(),
+            url::Host::Ipv6(ip) => ip.is_unique_local() || ip.is_loopback(),
+            url::Host::Domain(host) => host == "localhost" || host.ends_with(".localhost"),
+        };
+        if local { Self::of_https(&url) } else { None }
+    }
+
+    pub fn is_http(&self) -> bool {
+        self.text.starts_with("http://")
     }
 
     /// The host alone, as the browser writes it.
@@ -187,7 +206,22 @@ pub fn saved_matches(saved: &str, page: &Origin) -> bool {
 
 /// Whether any of an item's saved websites covers the page.
 pub fn item_matches<S: AsRef<str>>(saved: &[S], page: &Origin) -> bool {
+    if page.is_http() {
+        return saved
+            .iter()
+            .any(|url| Origin::of_local_http(url.as_ref()).as_ref() == Some(page));
+    }
     saved.iter().any(|url| saved_matches(url.as_ref(), page))
+}
+
+#[cfg(test)]
+#[test]
+fn local_http_passwords_require_the_exact_scheme_host_and_port() {
+    let page = Origin::of_local_http("http://192.168.10.20:8080/login").unwrap();
+    assert!(item_matches(&["http://192.168.10.20:8080/account"], &page));
+    assert!(!item_matches(&["http://192.168.10.20"], &page));
+    assert!(!item_matches(&["https://192.168.10.20:8080"], &page));
+    assert!(Origin::of_local_http("http://public.example").is_none());
 }
 
 /// Whether the `*.` entry `saved` covers a website known only by its host name, as a phone's

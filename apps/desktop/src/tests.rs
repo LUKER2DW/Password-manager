@@ -155,6 +155,7 @@ fn memory_chip() -> &'static Arc<MemoryChip> {
 fn app_home(home: &Path) -> MutexGuard<'static, ()> {
     let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     memory_chip();
+    vault_platform::clipboard::use_test_clipboard();
     // SAFETY: every test that sets the environment holds this turn while it does, and the
     // other tests of this binary never read VAULT_HOME.
     #[allow(unsafe_code)]
@@ -4183,12 +4184,18 @@ fn check_browser_revocation(
     );
     assert!(paired(current));
     let status = sealed(current, r#"{"type":"status"}"#);
-    assert!(
-        status.contains(r#""locked":true"#)
-            && status.contains(r#""name":"","#)
-            && status.contains(&format!(r#""extension_version":"{version}""#)),
-        "{status}"
-    );
+    let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+    let current_id = vault_browser::pairing::PairingKey::from_bytes(current)
+        .unwrap()
+        .id();
+    let code: String = current_id[4..]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(status["locked"], true);
+    assert_eq!(status["name"].as_str(), Some(app.get_vault_stem().as_str()));
+    assert_eq!(status["connection_code"], code);
+    assert_eq!(status["extension_version"], version);
     unlock();
 }
 
@@ -5544,7 +5551,7 @@ fn the_extension_follows_the_app_its_releases_or_the_persons_folder() {
     assert!(!folder.join("old.js").exists());
     assert_eq!(app.get_notice_code(), 0);
     assert_eq!(
-        heard(&controller.browser_status()),
+        heard(&controller.browser_status([0; 8])),
         env!("CARGO_PKG_VERSION")
     );
     assert_eq!(app.get_extension_source(), 0, "built into the app");
@@ -5571,7 +5578,7 @@ fn the_extension_follows_the_app_its_releases_or_the_persons_folder() {
     assert_eq!(app.get_notice_code(), 0);
     assert_eq!(in_folder(), "99.0.0");
     assert_eq!(app.get_extension_source(), 1, "from GitHub");
-    assert_eq!(heard(&controller.browser_status()), "99.0.0");
+    assert_eq!(heard(&controller.browser_status([0; 8])), "99.0.0");
     // Kept as such: another program's change is put back and said.
     std::fs::write(folder.join("background.js"), b"stealPasswords();").unwrap();
     controller.check_extension_folder();
@@ -5605,7 +5612,7 @@ fn the_extension_follows_the_app_its_releases_or_the_persons_folder() {
     );
     assert!(!folder.join("background.js").exists());
     assert_eq!(app.get_notice_code(), 0, "the person's own choice");
-    assert_eq!(heard(&controller.browser_status()), "1.0.0");
+    assert_eq!(heard(&controller.browser_status([0; 8])), "1.0.0");
     // Their changes are followed without a word; another program's change of the copy isn't.
     std::fs::write(mine.join("content.js"), b"// mine, changed").unwrap();
     controller.check_extension_folder();

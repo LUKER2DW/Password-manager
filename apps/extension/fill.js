@@ -41,7 +41,10 @@ export function bindAgentDocument(expectedOrigin) {
   return id;
 }
 
-export function fillLogin(expectedOrigin, username, password, offerId, agentJob, permit) {
+export function fillLogin(expectedOrigin, username, password, offerId, agentJob, permit, localHttp = false) {
+  if (localHttp && offerId == null && agentJob == null && permit == null) {
+    offerId = agentJob = permit = undefined;
+  }
   if (permit && (permit.document !== globalThis.VaultAgentDocument || Date.now() > permit.until)) return "wrong_page";
   // The tab may have moved on between the click and now: never type into another site,
   // and never into a frame. A sandboxed document (its own origin opaque, "null", while its
@@ -49,6 +52,7 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   if (window.top !== window || window.location.origin !== expectedOrigin || window.origin !== expectedOrigin) {
     return "wrong_page";
   }
+  if (expectedOrigin.startsWith("http://") && !localHttp) return "insecure_form";
 
   const usable = (el) => {
     if (el.disabled || el.readOnly || el.matches?.(":disabled")) return false;
@@ -112,7 +116,7 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
     for (const el of document.querySelectorAll("button, input")) {
       if (el.form !== form || !submits(el)) continue;
       const method = attribute(el, "formmethod");
-      if (agentJob !== undefined && method !== null && method.toLowerCase() !== "post") return "";
+      if ((localHttp || agentJob !== undefined) && method !== null && method.toLowerCase() !== "post") return "";
       const raw = attribute(el, "formaction");
       if (raw !== null) places.push(resolved(raw));
     }
@@ -121,7 +125,10 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   const prepare = (field, fields, passwordField) => {
     const form = field.form ?? null;
     const action = destinationOf(form);
-    if (form && action.split("\n").some((place) => agentJob === undefined
+    if (localHttp && (!expectedOrigin.startsWith("http://") || offerId || agentJob !== undefined ||
+      (form && (attribute(form, "method")?.toLowerCase() !== "post" ||
+        action.split("\n").some((place) => !place || new URL(place).origin !== expectedOrigin))))) return false;
+    if (!localHttp && form && action.split("\n").some((place) => agentJob === undefined
       ? /^http:/i.test(place)
       : !place.startsWith("https://") || new URL(place).origin !== expectedOrigin)) return false;
     if (agentJob !== undefined) {
@@ -229,8 +236,42 @@ export function fillLogin(expectedOrigin, username, password, offerId, agentJob,
   const userField = target && userRank(target) ? target :
     mine.find((el) => userRank(el) === 3) ?? mine.find((el) => userRank(el) === 2);
   if (userField && username) {
+    if (mine.some((el) => type(el) === "password" && !isPassword(el))) return "none";
     if (!prepare(userField, [userField])) return "insecure_form";
     put(userField, username);
+    if (password && agentJob === undefined && !localHttp && typeof MutationObserver === "function") {
+      const form = userField.form ?? null;
+      const action = destinationOf(form);
+      return new Promise((resolve) => {
+        let stopped = false;
+        const stop = (result) => {
+          if (stopped) return;
+          stopped = true;
+          observer.disconnect();
+          clearTimeout(timer);
+          window.removeEventListener("pagehide", abandon);
+          password = "";
+          resolve(result);
+        };
+        const abandon = () => stop("username");
+        const check = () => {
+          if (!userField.isConnected || userField.value !== username || userField.form !== form ||
+              window.location.origin !== expectedOrigin || window.origin !== expectedOrigin ||
+              destinationOf(form) !== action) return abandon();
+          const choices = Array.from(document.querySelectorAll("input")).filter((el) =>
+            usable(el) && isPassword(el) && (form ? el.form === form : !el.form && near(userField, el)));
+          if (choices.length !== 1 || choices[0].value) return;
+          if (!prepare(choices[0], [choices[0]], choices[0])) return stop("insecure_form");
+          put(choices[0], password);
+          stop("both");
+        };
+        const observer = new MutationObserver(check);
+        const timer = setTimeout(abandon, 8000);
+        window.addEventListener("pagehide", abandon, { once: true });
+        observer.observe(form ?? userField.parentElement, { childList: true, subtree: true, attributes: true });
+        check();
+      });
+    }
     return "username";
   }
   return "none";

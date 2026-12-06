@@ -426,23 +426,31 @@ impl Controller {
         self.timers.extension_check.stop();
     }
 
-    /// The answer to the connected extension's `status`: whether the vault is locked, its name
-    /// while it is open, and the version of the extension in use, which an older extension
-    /// reloads itself to take.
-    pub(crate) fn browser_status(&self) -> Zeroizing<Vec<u8>> {
+    /// Status for an authenticated pairing: the vault's display name or file stem, its lock
+    /// state and icon, and the short connection code shown in the desktop's browser settings.
+    pub(crate) fn browser_status(&self, pairing: [u8; 8]) -> Zeroizing<Vec<u8>> {
         let vault_id = self.window_vault_id();
         let state = self.state.borrow();
+        let app = self.app();
         let response = Response::Status {
             locked: state.session.is_none(),
             name: state
                 .session
                 .as_ref()
-                .map_or_else(String::new, |session| session.vault.settings().name.clone()),
+                .map(|session| session.vault.settings().name.clone())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| app.get_vault_stem().to_string()),
             vault_id,
             extension_version: Some(state.extension_version.clone()),
         };
+        let Ok(serde_json::Value::Object(mut fields)) = serde_json::to_value(response) else {
+            return Zeroizing::new(br#"{"type":"error","code":"bad_request"}"#.to_vec());
+        };
+        let id = super::browser::pairing_hex(pairing);
+        fields.insert("connection_code".into(), id[8..].into());
+        fields.insert("vault_icon".into(), app.get_vault_icon().as_str().into());
         Zeroizing::new(
-            serde_json::to_vec(&response)
+            serde_json::to_vec(&fields)
                 .unwrap_or_else(|_| br#"{"type":"error","code":"bad_request"}"#.to_vec()),
         )
     }

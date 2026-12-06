@@ -49,6 +49,16 @@ function load() {
 }
 const { typedLogin, sentScope } = load();
 
+test("an email in a sign-up form only gets a new-password suggestion on the password", () => {
+  const { isSignInField, isNewPasswordField } = load();
+  const form = new Element("FORM");
+  const email = new Element("INPUT", { type: "email", name: "email", form });
+  const password = new Element("INPUT", { type: "password", attributes: { autocomplete: "new-password" }, form });
+  assert.equal(isSignInField(email, [email, password]), false);
+  assert.equal(isNewPasswordField(password, [email, password]), true);
+  assert.equal(isSignInField(email, [email]), true);
+});
+
 /** A page with a body; `el(tag, parent, props)` adds an element to it. */
 function page() {
   const html = new Element("HTML");

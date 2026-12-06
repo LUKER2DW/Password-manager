@@ -80,7 +80,8 @@
     },
     {
       "matches": [
-        "https://*/*"
+        "https://*/*",
+        "http://*/*"
       ],
       "js": [
         "agent.js",
@@ -98,7 +99,8 @@
         "inline.html"
       ],
       "matches": [
-        "https://*/*"
+        "https://*/*",
+        "http://*/*"
       ]
     }
   ],

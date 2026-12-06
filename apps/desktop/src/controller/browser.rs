@@ -663,7 +663,7 @@ impl Controller {
         }
         // The same, locked or not: what the extension needs to know of the app.
         let answer = if kind == "status" {
-            self.browser_status()
+            self.browser_status(pairing)
         } else if kind == "site_rule" {
             self.browser_site_rule(request)
         } else if kind == "weigh" {
@@ -904,6 +904,7 @@ impl Controller {
                 generated: &mut access.generated,
                 pairing: None,
                 whole_vault: false,
+                local_http: false,
                 untrusted: None,
             };
             let session = state.session.as_mut()?;
@@ -1331,6 +1332,7 @@ impl Controller {
                 generated: &mut access.generated,
                 pairing: Some(pairing),
                 whole_vault: state.settings.browser_whole_vault,
+                local_http: !agent_save_approved && !desktop_review,
                 untrusted,
             };
             let vault = state.session.as_mut().map(|session| &mut session.vault);
@@ -1543,6 +1545,7 @@ impl Controller {
                 verified_with: device.and_then(Hello::present_with),
                 guard_key: fill.guard_hello_key(),
                 untrusted,
+                whole_vault: state.settings.browser_whole_vault,
             };
             vault_browser::locked::answer_locked(request, &logins, &mut gate)
         };
@@ -1990,6 +1993,7 @@ struct AppGate<'a> {
     pairing: Option<[u8; 8]>,
     /// The extension's window may list the whole vault (Settings).
     whole_vault: bool,
+    local_http: bool,
     /// The page's origin, when Windows refused its certificate.
     untrusted: Option<String>,
 }
@@ -1998,6 +2002,9 @@ struct AppGate<'a> {
 const HELD_GENERATED: usize = 8;
 
 impl Gate for AppGate<'_> {
+    fn local_http(&self) -> bool {
+        self.local_http
+    }
     fn pairing(&self) -> Option<[u8; 8]> {
         self.pairing
     }

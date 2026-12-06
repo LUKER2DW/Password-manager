@@ -59,30 +59,64 @@
   }
 
   const choices = new Map();
-  function describe(el) {
-    const field = classify(el);
+  const addressFields = new Set(["street-address", "address-line1", "address-line2", "address-level1",
+    "address-level2", "address-level3", "postal-code", "country", "country-name"]);
+  const contactFields = new Set(["name", "given-name", "family-name", "email", "tel", "bday",
+    "organization", "organization-title"]);
+  const namedAddress = [
+    [/^(?:(?:billing|shipping) )?(state|region|province|estado|uf)$/, "address-level1"],
+    [/^(?:(?:billing|shipping) )?(city|town|cidade|municipio)$/, "address-level2"],
+    [/^(?:(?:billing|shipping) )?(neighbourhood|neighborhood|bairro)$/, "address-level3"],
+    [/^(?:(?:billing|shipping) )?(cep|zip|zip code|postal code|postcode)$/, "postal-code"],
+    [/^(?:(?:billing|shipping) )?(country|pais)$/, "country"],
+    [/^(address number|street number|house number|numero)$/, "address-number"],
+    [/^(?:(?:billing|shipping) )?(street|address line 1|street address|endereco|logradouro)$/, "address-line1"],
+    [/^(?:(?:billing|shipping) )?(address line 2|complement|complemento)$/, "address-line2"],
+  ];
+  const tokens = (el) => (el.getAttribute("autocomplete") || "").trim().toLowerCase().split(/s+/);
+  function addressField(el) {
+    if (!el || !["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName) || el.disabled || el.readOnly) return;
+    const auto = tokens(el);
+    if (auto.some((word) => /^(cc-|username|.+password|one-time-code|webauthn)/.test(word))) return;
+    const address = auto.find((word) => addressFields.has(word));
+    if (address) return address;
+    const name = normalize(el.name || el.id);
+    const names = [normalize(el.name), normalize(el.id), normalize(el.getAttribute("aria-label")),
+      ...Array.from(el.labels || [], (label) => normalize(label.textContent))];
+    const fields = new Set(namedAddress.filter(([pattern]) => names.some((word) => pattern.test(word))).map(([, field]) => field));
+    if (fields.size === 1 && auto.every((word) => ["", "on", "off"].includes(word))) return fields.values().next().value;
+    const contact = auto.find((word) => contactFields.has(word));
+    if (!contact || !el.form) return;
+    const group = Array.from(el.form.querySelectorAll("input, select, textarea"));
+    if (group.some((input) => input.type === "password")) return;
+    if (!group.some((input) => tokens(input).some((word) => addressFields.has(word)))) return;
+    return contact === "tel" && /(mobile|celular)/.test(name) ? "mobile" : contact;
+  }
+
+  function describe(el, address = false) {
+    const field = address ? addressField(el) : classify(el);
     if (!field || !el.isConnected || !el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) return;
     const action = globalThis.VaultFields.destinationOf(el.form);
     if (el.form && !action) return;
     if (action && !action.split("\n").every((url) => {
       try { return url && new URL(url, document.baseURI).origin === location.origin; } catch { return false; }
     })) return;
-    return { el, field, form: el.form, action, url: location.href };
+    return { el, field, form: el.form, action, url: location.href, address, before: el.value };
   }
-  function remember(el) {
-    const current = describe(el);
+  function remember(el, address = false) {
+    const current = describe(el, address);
     if (!current) return;
     if (choices.size >= 128) choices.delete(choices.keys().next().value);
     const token = crypto.randomUUID();
     choices.set(token, current);
-    return { token, field: current.field, group: documents.has(current.field) ? "documents" : "bank" };
+    return { token, field: current.field, group: address ? "address" : documents.has(current.field) ? "documents" : "bank" };
   }
   function fill(origin, token, field, value) {
     const old = choices.get(token);
     choices.delete(token);
     if (window.top !== window || window.origin !== origin || location.origin !== origin || !old || old.field !== field) return false;
-    const now = describe(old.el);
-    if (!now || now.url !== old.url || now.field !== old.field || now.action !== old.action || now.form !== old.form) return false;
+    const now = describe(old.el, old.address);
+    if (!now || now.url !== old.url || now.field !== old.field || now.action !== old.action || now.form !== old.form || now.before !== old.before) return false;
     const el = old.el;
     if (el.tagName === "SELECT") {
       const local = field === "account_type" && ({Checking:"Corrente", Savings:"Poupança", Payment:"Pagamento", Salary:"Salário"})[value];
@@ -92,14 +126,15 @@
       el.value = opt.value;
     } else {
       if (el.maxLength >= 0 && value.length > el.maxLength) return false;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value);
+      const control = el.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement;
+      Object.getOwnPropertyDescriptor(control.prototype, "value").set.call(el, value);
       if (!el.value) return false;
     }
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   }
-  globalThis.VaultPersonal = { classify, remember, fill,
+  globalThis.VaultPersonal = { classify, remember, rememberAddress: (el) => remember(el, true), fill,
     page: () => {
       const offered = [];
       for (const el of document.querySelectorAll("input,select")) {

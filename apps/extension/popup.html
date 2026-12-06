@@ -29,8 +29,9 @@
       <header id="head" hidden>
         <div class="head-line">
           <h1 id="head-title"></h1>
-          <p id="head-vault"><span id="foot-dot" aria-hidden="true"></span><span id="foot-text"></span></p>
+          <p id="head-vault"><span id="foot-dot" aria-hidden="true"></span><span id="vault-mark" aria-hidden="true" hidden></span><span id="foot-text"></span></p>
         </div>
+        <p id="head-connection" hidden></p>
         <svg id="head-stroke" class="stroke" viewBox="0 0 200 8" preserveAspectRatio="none" aria-hidden="true" hidden>
           <path d="M2 5.2 C 28 2.4, 52 6.6, 84 4.1 S 150 2.2, 198 4.8" />
         </svg>
@@ -84,6 +85,9 @@
             <p id="site-untrusted-text"></p>
             <div class="row">
               <button id="site-untrusted-anyway" class="plain" type="button"></button>
+              <button id="site-http-ask" class="plain" type="button" hidden></button>
+              <button id="site-http-deny" class="quiet" type="button" hidden></button>
+              <button id="site-http-generator" class="quiet" type="button" hidden></button>
             </div>
           </div>
           <div id="list" class="logins"></div>

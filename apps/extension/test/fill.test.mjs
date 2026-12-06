@@ -131,6 +131,54 @@ function offerFor(field, id = "offer-1") {
 
 const fill = () => fillLogin("https://github.com", "octocat", "s3cret");
 
+test("local HTTP password fill requires its explicit mode and a same-origin destination", () => {
+  const origin = "http://192.168.10.20:8080";
+  const signIn = form("/login");
+  const [user, password] = page([
+    { autocomplete: "username", form: signIn },
+    { type: "password", autocomplete: "current-password", form: signIn },
+  ], { origin, focused: 0 });
+  assert.equal(fillLogin(origin, "test-user", "test-password"), "insecure_form");
+  signIn.attributes.action = "http://192.168.10.20:9090/login";
+  assert.equal(fillLogin(origin, "test-user", "test-password", null, null, null, true), "insecure_form");
+  assert.equal(password.value, "");
+  signIn.attributes.action = "/login";
+  assert.equal(fillLogin(origin, "test-user", "test-password", null, null, null, true), "both");
+  assert.equal(user.value, "test-user");
+  assert.equal(password.value, "test-password");
+});
+
+test("a password that appears after the username is filled only in the same form", async () => {
+  const signIn = form();
+  const otherForm = form();
+  const [user, password, other] = page([
+    { name: "login", autocomplete: "username", form: signIn },
+    { type: "password", autocomplete: "current-password", form: signIn, shown: false },
+    { type: "password", autocomplete: "current-password", form: otherForm, shown: false },
+  ], { focused: 0 });
+  let changed;
+  globalThis.MutationObserver = class {
+    constructor(callback) { changed = callback; }
+    observe() {}
+    disconnect() {}
+  };
+  window.addEventListener = () => {};
+  window.removeEventListener = () => {};
+  try {
+    const done = fill();
+    assert.equal(user.value, "octocat");
+    other.shown = true;
+    changed();
+    assert.equal(other.value, "");
+    password.shown = true;
+    changed();
+    assert.equal(await done, "both");
+    assert.equal(password.value, "s3cret");
+  } finally {
+    delete globalThis.MutationObserver;
+  }
+});
+
 test("fills the username and the password of a sign-in form", () => {
   const signIn = form();
   const [search, user, password] = page([
@@ -194,13 +242,13 @@ test("skips fields that are hidden, disabled or read-only", () => {
   assert.equal(password.value, "s3cret");
 });
 
-test("does not put the password into a new-password field", () => {
+test("does not put a saved username or password into a sign-up form", () => {
   const [user, fresh] = page([
     { type: "email", name: "email" },
     { type: "password", autocomplete: "new-password" },
   ]);
-  assert.equal(fill(), "username");
-  assert.equal(user.value, "octocat");
+  assert.equal(fill(), "none");
+  assert.equal(user.value, "");
   assert.equal(fresh.value, "");
   const [unmarked] = page([{ type: "password", name: "new-password" }]);
   assert.equal(fill(), "none");

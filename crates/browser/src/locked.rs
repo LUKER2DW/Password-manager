@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::{
     kit::holds_kit_key,
     lookalike::{display_host, lookalike},
-    origin::item_matches,
+    origin::{Origin, item_matches},
     protocol::{
         Check, CopyWhat, Credentials, ErrorCode, LoginEntry, Request, Response, Revealed, Shown,
         VaultEntry,
@@ -148,7 +148,12 @@ pub fn wants_password(
             anyway,
             ..
         } => {
-            let origin = page_origin(&url).ok()?;
+            let origin = page_origin(&url)
+                .ok()
+                .or_else(|| Origin::of_local_http(&url))?;
+            if origin.is_http() && !anyway {
+                return None;
+            }
             if !anyway && untrusted(origin.as_str()) {
                 return None;
             }
@@ -175,6 +180,13 @@ pub fn wants_password(
 pub trait LockedGate {
     /// The password of login `id`, when Windows Hello was verified for this request.
     fn password(&mut self, id: &str) -> Option<Zeroizing<String>>;
+    /// Whether the extension can enumerate every login rather than this origin's list.
+    fn whole_vault(&self) -> bool {
+        false
+    }
+    fn local_http(&self) -> bool {
+        false
+    }
     /// Whether Windows refused the certificate of `origin` when the app looked (as
     /// [`crate::service::Gate::untrusted`]).
     fn untrusted(&self, _origin: &str) -> bool {
@@ -222,6 +234,13 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
         return finish(error(ErrorCode::BadRequest), None, None);
     };
     let find = |id: &str| logins.iter().find(|login| login.id == id);
+    let local_http = gate.local_http();
+    let origin_for = |url: &str| {
+        if local_http && let Some(origin) = Origin::of_local_http(url) {
+            return Ok(origin);
+        }
+        page_origin(url)
+    };
     match request {
         Request::Status {} => finish(
             Response::Status {
@@ -234,7 +253,7 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
             None,
         ),
         Request::Logins { url } => {
-            let origin = match page_origin(&url) {
+            let origin = match origin_for(&url) {
                 Ok(origin) => origin,
                 Err(response) => return finish(response, None, None),
             };
@@ -279,10 +298,13 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
             anyway,
             ..
         } => {
-            let origin = match page_origin(&url) {
+            let origin = match origin_for(&url) {
                 Ok(origin) => origin,
                 Err(response) => return finish(response, None, None),
             };
+            if origin.is_http() && !anyway {
+                return finish(error(ErrorCode::InsecurePage), None, None);
+            }
             if !anyway && gate.untrusted(origin.as_str()) {
                 return finish(error(ErrorCode::UntrustedCertificate), None, None);
             }
@@ -303,9 +325,14 @@ pub fn answer_locked(message: &[u8], logins: &[LockedLogin], gate: &mut dyn Lock
                 None => finish(needs_hello(), None, None),
             }
         }
-        Request::Vault { .. } => {
+        Request::Vault { url } => {
+            let page = url.as_deref().and_then(|url| page_origin(url).ok());
             let mut items: Vec<VaultEntry> = logins
                 .iter()
+                .filter(|login| {
+                    gate.whole_vault()
+                        || page.as_ref().is_some_and(|origin| item_matches(&login.urls, origin))
+                })
                 .map(|login| VaultEntry {
                     id: login.id.clone(),
                     title: login.title.clone(),
@@ -441,9 +468,13 @@ mod tests {
     struct Hello {
         verified: bool,
         asked: u32,
+        whole_vault: bool,
     }
 
     impl LockedGate for Hello {
+        fn whole_vault(&self) -> bool {
+            self.whole_vault
+        }
         fn password(&mut self, id: &str) -> Option<Zeroizing<String>> {
             self.asked += 1;
             (self.verified && id == "a1").then(|| Zeroizing::new("kept-secret".to_owned()))
@@ -474,6 +505,23 @@ mod tests {
         serde_json::from_slice(&answer.bytes).unwrap()
     }
 
+    #[test]
+    fn the_locked_window_only_lists_the_active_site_without_whole_vault_access() {
+        let mut gate = Hello {
+            verified: false,
+            asked: 0,
+            whole_vault: false,
+        };
+        let reply = ask(
+            &mut gate,
+            json!({"type":"vault","url":"https://github.com/login"}),
+        );
+        assert_eq!(reply["items"].as_array().unwrap().len(), 1);
+        assert_eq!(reply["items"][0]["title"], "GitHub");
+        let reply = ask(&mut gate, json!({"type":"vault"}));
+        assert!(reply["items"].as_array().unwrap().is_empty());
+    }
+
     /// While locked: a lookalike page is told from the kept websites, a key of the kit is
     /// recognised, and whether a password is another site's can't be told (nor is it saved).
     #[test]
@@ -481,6 +529,7 @@ mod tests {
         let mut gate = Hello {
             verified: false,
             asked: 0,
+            whole_vault: false,
         };
         let fake = ask(
             &mut gate,
@@ -598,6 +647,7 @@ mod tests {
         let mut gate = Hello {
             verified: true,
             asked: 0,
+            whole_vault: false,
         };
         let listed = ask(
             &mut gate,
@@ -729,6 +779,7 @@ mod tests {
         let mut gate = Hello {
             verified: true,
             asked: 0,
+            whole_vault: true,
         };
         let vault = ask(&mut gate, json!({"type": "vault"}));
         assert_eq!(vault["items"][0]["title"], "Bank");

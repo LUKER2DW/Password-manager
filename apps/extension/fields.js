@@ -43,12 +43,14 @@
   /** Whether focusing `el` should offer the saved logins. */
   function isSignInField(el, inputs) {
     if (!el || el.tagName !== "INPUT" || !usable(el)) return false;
-    if (type(el) === "password") return isCurrentPassword(el);
+    if (type(el) === "password") return isCurrentPassword(el) && !isNewPasswordField(el, inputs);
     const rank = userRank(el);
     if (!rank) return false;
-    if (rank > 1) return true;
-    return inputs.some((other) => isCurrentPassword(other) && usable(other) &&
+    const passwords = inputs.filter((other) => type(other) === "password" && usable(other) &&
       other.form === el.form && (el.form || near(el, other)));
+    if (passwords.length > 0 && passwords.every((other) => isNewPasswordField(other, inputs))) return false;
+    if (rank > 1) return true;
+    return passwords.some(isCurrentPassword);
   }
 
   /**

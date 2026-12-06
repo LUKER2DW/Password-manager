@@ -378,7 +378,11 @@ pub enum Request {
     },
     /// The vault's identities (F7), offered for the address fields of the page at `url`: whose
     /// and a line that tells them apart (an email, a phone, a city), never a document number.
-    Identities { url: String },
+    Identities {
+        url: String,
+        #[serde(default)]
+        field: Option<String>,
+    },
     /// The details of identity `id` a form asks for (name, email, phone, address, city, region,
     /// postal code, country, company), to type into the page at `url` (its own origin only;
     /// never a frame of another site). Document numbers are never sent. The item lock and the
@@ -386,6 +390,8 @@ pub enum Request {
     IdentityFill {
         url: String,
         id: String,
+        #[serde(default)]
+        field: Option<String>,
         #[serde(default)]
         check: Option<Secret>,
         #[serde(default)]

@@ -477,7 +477,10 @@ test("offers of two tabs stored at once are both kept, and none outlives saving 
 
 // ---- the save card itself (inline.js), on a stand-in page ----
 
-const INLINE_SCRIPT = readFileSync(new URL("../inline.js", import.meta.url), "utf8");
+const CARD_MARK = readFileSync(new URL("../popup/card-mark.js", import.meta.url), "utf8")
+  .replace("export function cardMark", "function cardMark");
+const INLINE_SCRIPT = CARD_MARK + readFileSync(new URL("../inline.js", import.meta.url), "utf8")
+  .replace('import { cardMark } from "./popup/card-mark.js";', "");
 
 const AGENT_SCRIPT = readFileSync(new URL("../agent.js", import.meta.url), "utf8");
 

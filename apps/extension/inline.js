@@ -22,6 +22,8 @@
 // of sites, never a password) comes from the worker, not from this address, which the page
 // can change: a page can only make it show the tab's real warnings again.
 
+import { cardMark } from "./popup/card-mark.js";
+
 const t = (key, ...parts) => chrome.i18n.getMessage(key, parts) || key;
 const $ = (id) => document.getElementById(id);
 const say = (message) => chrome.runtime.sendMessage(message).catch(() => undefined);
@@ -328,19 +330,22 @@ function identityIcon() {
 // ---- the vault's identities, under an address field ----
 
 async function showIdentities() {
-  const personal = mode === "documents" || mode === "bank";
+  const address = mode === "address";
+  const personal = address || mode === "documents" || mode === "bank";
   const listed = await say(personal ? {kind: "frame-personal-list", offer, group: mode} : { kind: "frame-identities" });
   const items = listed?.items ?? [];
   if (!items.length) return say({ kind: "frame-dismiss", which });
   if (around && around[0] !== listed.origin) return say({ kind: "frame-dismiss", which });
   $("cards").hidden = false;
+  $("field-heading").hidden = !address;
+  if (address) $("field-heading").textContent = t("address_" + listed.field.replaceAll("-", "_"));
   const asks = opensWith(listed);
   const rows = items.map((entry) => {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "row";
     row.setAttribute("role", "option");
-    row.title = entry.title;
+    row.title = entry.name || entry.title;
     const lines = document.createElement("span");
     lines.className = "lines";
     const name = document.createElement("span");
@@ -349,7 +354,8 @@ async function showIdentities() {
     const sub = document.createElement("span");
     sub.className = "secret";
     sub.textContent = personal ? t(mode === "documents" ? "fillDocuments" : "fillBank") + " · " + t("personal_" + listed.field) : entry.summary || entry.title;
-    lines.append(name, sub);
+    lines.append(name);
+    if (!address) lines.append(sub);
     row.append(identityIcon(), lines);
     if (entry.locked) row.append(lockIcon(asks));
     row.addEventListener("click", async (event) => {
@@ -376,23 +382,19 @@ async function showCards() {
     row.type = "button";
     row.className = "row";
     row.setAttribute("role", "option");
-    row.title = entry.title;
+    row.title = entry.hint || t("cardRow");
     const lines = document.createElement("span");
     lines.className = "lines";
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = entry.hint || entry.title || t("cardRow");
-    const sub = document.createElement("span");
-    sub.className = "secret";
-    const expiry = entry.expiry ? t(entry.expired ? "cardExpired" : "cardExpires", entry.expiry) : "";
-    sub.textContent = [entry.holder, expiry].filter(Boolean).join(" · ") || entry.title;
-    lines.append(name, sub);
-    row.append(cardIcon(), lines);
+    lines.append(name);
+    row.append(entry.brand ? cardMark(entry.brand) : cardIcon(), lines);
     if (entry.locked) row.append(lockIcon(asks));
     row.addEventListener("click", async (event) => {
       if (!genuine(event)) return;
       for (const other of rows) other.disabled = true;
-      const outcome = await say({ kind: "frame-card", id: entry.id, connection: listed.connection });
+      const outcome = await say({ kind: "frame-card", id: entry.id, connection: listed.connection, offer });
       for (const other of rows) other.disabled = false;
       if (outcome?.waiting?.length) askApproval(outcome, listed.connection);
     });
@@ -675,6 +677,9 @@ async function redraw() {
 
 /** The words of the warning about `about`, from what the worker says of it; none for nothing. */
 function warningWords(about, info) {
+  if (about === "http" && info?.page?.startsWith("http://")) {
+    return { title: t("httpTitle"), text: t("httpText", info.page) };
+  }
   if (info?.kit) {
     return { title: t("kitTitle"), text: t(about === "kit-typed" ? "kitTypedText" : "kitText") };
   }
@@ -708,8 +713,8 @@ async function showWarning() {
   // The same click check as everywhere in this frame: a page that draws over the warning can't
   // have it dismissed by a click meant for the page.
   const ok = $("warn-ok");
-  ok.textContent = t(about === "pasted" ? "pastedKeep" : "warnOk");
-  ok.onclick = (event) => genuine(event) && close();
+  ok.textContent = t(about === "http" ? "httpReview" : about === "pasted" ? "pastedKeep" : "warnOk");
+  ok.onclick = (event) => genuine(event) && (about === "http" ? say({ kind: "frame-manage" }) : close());
   const remove = $("warn-other");
   remove.hidden = about !== "pasted";
   remove.textContent = t("pastedRemove");
@@ -727,6 +732,7 @@ const views = new Map([
   ["warn", showWarning],
   ["cards", showCards],
   ["identities", showIdentities],
+  ["address", showIdentities],
   ["documents", showIdentities],
   ["bank", showIdentities],
 ]);

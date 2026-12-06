@@ -198,6 +198,24 @@ button.place span::after {
   white-space: nowrap;
 }
 
+#head-connection {
+  margin: 3px 0 0;
+  text-align: right;
+  font-size: 11px;
+  color: var(--graphite);
+}
+
+#vault-mark {
+  flex: none;
+  width: 15px;
+  text-align: center;
+}
+
+#vault-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
 #foot-dot {
   flex: none;
   width: 7px;

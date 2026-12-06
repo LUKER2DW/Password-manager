@@ -107,10 +107,33 @@ section {
 
 /* ---- rows ---- */
 
-#list {
+#list,
+#card-list {
   max-height: 220px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
+
+.card-mark {
+  flex: none;
+  width: 32px;
+  height: 22px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #1a1f71;
+  background: #f4f4f2;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.card-mark svg { width: 24px; height: 16px; }
+.card-mark.americanexpress { background: #2e77bc; color: #fff; }
+.card-mark.elo { background: #111; color: #ffcb05; }
+.card-mark.hipercard { background: #b3131b; color: #fff; }
+.card-mark.plain { background: transparent; color: var(--ink); }
+.field-heading { margin: 4px 14px; color: var(--graphite); font-size: 12px; }
 
 .row {
   display: flex;

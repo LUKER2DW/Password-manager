@@ -57,6 +57,7 @@
   // and no program drives the browser (unknown counts as one: agent.js).
   const vouches = typeof IntersectionObserverEntry === "function" && "isVisible" in IntersectionObserverEntry.prototype;
   const driven = () => globalThis.VaultAgent?.driven() ?? true;
+  const plainHttp = location.protocol === "http:";
   let framed = vouches && !driven();
   const inputs = () => Array.from(document.querySelectorAll("input"));
   const frames = { logins: null, save: null, passkey: null };
@@ -100,6 +101,7 @@
   const dismissed = new WeakSet();
   // The lookalike warning comes once per page, under the first sign-in field focused.
   let lookalikeShown = false;
+  let httpWarned = false;
   /** Whether the frame under a field is a warning: it stays until dismissed. */
   const warning = () => about.get(frames.logins)?.which === "warn";
 
@@ -235,13 +237,22 @@
     if (retired) return;
     if (frames.logins && anchor === field) return;
     if (dismissed.has(field)) return;
+    if (plainHttp) {
+      const all = inputs();
+      if (httpWarned || driven() || (!isSignInField(field, all) && !isNewPasswordField(field, all))) return;
+      httpWarned = true;
+      if (framed) warnUnder(field, "http");
+      else await say({ kind: "http-warning" });
+      return;
+    }
     if (!framed) return warnOnly(field);
     const all = inputs();
     // A new password (sign-up, change of password) gets a strong suggestion instead.
     const fresh = isNewPasswordField(field, all);
     // A one-time code field (the second step of a sign-in) gets the logins that have a code.
     const code = !fresh && isCodeField(field);
-    const personal = !fresh && !code && globalThis.VaultPersonal?.remember(field);
+    const personal = !fresh && !code &&
+      (globalThis.VaultPersonal?.remember(field) ?? globalThis.VaultPersonal?.rememberAddress(field));
     const signIn = !personal && !fresh && !code && isSignInField(field, all);
     // The page waits for a field's suggestions: a sign-in field, or one marked for passkeys,
     // lists the site's passkeys too. The worker is told the request again (it may have been
@@ -319,7 +330,7 @@
     "paste",
     (event) => {
       const field = event.target;
-      if (!event.isTrusted || retired || !warns || field?.tagName !== "INPUT" || kindOf(field) !== "password") return;
+      if (plainHttp || !event.isTrusted || retired || !warns || field?.tagName !== "INPUT" || kindOf(field) !== "password") return;
       const text = event.clipboardData?.getData("text/plain") ?? "";
       if (!text || text.length > 1024) return;
       say({ kind: "pasted", password: text, framed }).then((answer) => {
@@ -370,7 +381,7 @@
         close("logins");
       }
       // Enter while a word is still being composed (an input method) sends nothing.
-      if (event.key === "Enter" && event.isTrusted && !event.isComposing) {
+      if (!plainHttp && event.key === "Enter" && event.isTrusted && !event.isComposing) {
         const scope = sentScope("enter", event.target, inputs());
         acted(scope?.tagName === "FORM" ? scope : null);
         if (scope?.tagName !== "FORM") report(scope);
@@ -461,7 +472,7 @@
   }
 
   function report(scope) {
-    if (retired || !(saving || warns) || scope === undefined) return;
+    if (plainHttp || retired || !(saving || warns) || scope === undefined) return;
     const typed = typedLogin(inputs(), scope);
     if (!typed) return;
     // The click or Enter already reported these fields. Its ensuing submit must not
@@ -478,7 +489,7 @@
   document.addEventListener(
     "click",
     (event) => {
-      if (!event.isTrusted) return;
+      if (plainHttp || !event.isTrusted) return;
       acted(clickedForm(event.target));
       report(sentScope("click", event.target, inputs()));
     },

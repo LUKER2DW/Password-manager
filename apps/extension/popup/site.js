@@ -5,6 +5,7 @@ import { fillCode, fillLogin } from "../fill.js";
 import { listAsks } from "./asks.js";
 import { showCardsHere } from "./cards-view.js";
 import { showRules } from "./rules.js";
+import { cachedPng } from "./favicons.js";
 import { guarded } from "./guard.js";
 import { here, routes } from "./state.js";
 import {
@@ -40,7 +41,7 @@ const SOME_ASK = {
 };
 
 export function showSite() {
-  const reply = here.site;
+  const reply = here.site ?? (here.httpOrigin ? { origin: here.httpOrigin, items: [] } : undefined);
   if (!reply) {
     mark("site");
     return explain(here.siteProblem || "not_a_website");
@@ -56,7 +57,8 @@ export function showSite() {
   showRules();
   showCardsHere(showSite);
   showUntrusted(reply);
-  const empty = reply.items.length === 0;
+  const denied = here.httpOrigin && here.httpChoice === "deny";
+  const empty = reply.items.length === 0 || denied;
   $("site-empty").hidden = !empty;
   $("list").hidden = empty;
   const asks = listAsks(reply.items, reply);
@@ -67,7 +69,7 @@ export function showSite() {
   $("site-empty").classList.toggle("warns", Boolean(looks));
   if (empty) {
     $("site-empty-title").textContent = t(looks ? "lookalikeTitle" : "noLoginsTitle");
-    $("site-empty-text").textContent = looks
+    $("site-empty-text").textContent = denied ? t("httpDenied") : looks
       ? t("lookalikeText", looks.page || siteName(reply.origin), looks.site)
       : t("noLoginsText", reply.origin);
     $("list").replaceChildren();
@@ -114,16 +116,51 @@ export function showSite() {
 function showUntrusted(reply) {
   const box = $("site-untrusted");
   const untrusted = reply.untrusted_certificate === true && !here.trustAnyway;
+  if (here.httpOrigin) {
+    showHttpWarning(box);
+    return;
+  }
+  for (const id of ["site-http-ask", "site-http-deny", "site-http-generator"]) $(id).hidden = true;
   box.hidden = !untrusted;
   if (!untrusted) return;
   $("site-untrusted-title").textContent = t("untrustedTitle");
   $("site-untrusted-text").textContent = t("untrustedText", siteName(reply.origin));
   const anyway = $("site-untrusted-anyway");
+  anyway.hidden = false;
   anyway.textContent = t("untrustedAnyway");
   anyway.onclick = () => {
     here.trustAnyway = true;
     showSite();
   };
+}
+
+function showHttpWarning(box) {
+  const origin = here.httpOrigin;
+  box.hidden = false;
+  $("site-untrusted-title").textContent = t("httpTitle");
+  $("site-untrusted-text").textContent = t("httpText", origin);
+  const choice = (id, text, value) => {
+    const button = $(id);
+    button.hidden = here.site?.origin !== origin;
+    button.textContent = t(text);
+    button.disabled = here.httpChoice === value;
+    button.onclick = async () => {
+      const stored = { choice: value };
+      const savedIcon = value === "trust" ? await cachedPng(origin, here.tab?.url) : undefined;
+      if (savedIcon) stored.icon = savedIcon;
+      await chrome.storage.local.set({ [`vault-http:${origin}`]: stored });
+      if (here.httpOrigin !== origin) return;
+      here.httpChoice = value;
+      showSite();
+    };
+  };
+  choice("site-untrusted-anyway", "httpTrust", "trust");
+  choice("site-http-ask", "httpAsk", "ask");
+  choice("site-http-deny", "httpDeny", "deny");
+  const generator = $("site-http-generator");
+  generator.hidden = false;
+  generator.textContent = t("place_gen");
+  generator.onclick = () => routes.gen();
 }
 
 function disableRows() {
@@ -135,12 +172,16 @@ function disableRows() {
 /** Fills `entry` into the page in front; `back` shows where the person was. */
 export async function fill(entry, back) {
   const tab = here.tab;
+  if (here.httpOrigin) {
+    if (here.httpChoice === "deny") return showSite();
+    if (here.httpChoice !== "trust" && !window.confirm(t("httpConfirm", here.httpOrigin))) return back();
+  }
   if (here.site?.untrusted_certificate === true && !here.trustAnyway) {
     $("site-untrusted-anyway")?.focus();
     return showSite();
   }
   const request = { type: "fill", url: tab.url, id: entry.id };
-  if (here.trustAnyway) request.anyway = true;
+  if (here.trustAnyway || here.httpOrigin) request.anyway = true;
   const reply = await guarded(entry, here.site, request, t("fillButton"), back);
   if (!reply) return;
   if (reply.code === "untrusted_certificate") {
@@ -157,7 +198,9 @@ export async function fill(entry, back) {
     const [ran] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: fillLogin,
-      args: [reply.origin, reply.username, reply.password],
+      args: here.httpOrigin
+        ? [reply.origin, reply.username, reply.password, null, null, null, true]
+        : [reply.origin, reply.username, reply.password],
     });
     result = ran?.result ?? "none";
   } catch {

@@ -98,6 +98,10 @@ impl std::fmt::Debug for Copy {
 
 /// The app's item lock, as the extension's requests meet it.
 pub trait Gate {
+    /// Allows the verified toolbar window to handle local HTTP password requests.
+    fn local_http(&self) -> bool {
+        false
+    }
     /// What opens locked logins.
     fn check(&self, vault: &Vault) -> Check;
     /// Whether this login's secrets are behind the lock right now.
@@ -723,6 +727,57 @@ pub(crate) fn save_fits(title: Option<&str>, username: &str, password: &Secret) 
         && password.as_str().len() <= 1024
 }
 
+fn address_field(item: &ItemData, field: &str) -> String {
+    let name = match field {
+        "name" => return item.username.clone(),
+        "given-name" => {
+            return item
+                .username
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+        }
+        "family-name" => {
+            return item
+                .username
+                .split_whitespace()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        "email" => identity::EMAIL,
+        "tel" => identity::PHONE,
+        "mobile" => identity::MOBILE,
+        "street-address" | "address-line1" => identity::ADDRESS,
+        "address-line2" => identity::COMPLEMENT,
+        "address-level1" => identity::REGION,
+        "address-level2" => identity::CITY,
+        "address-level3" => identity::NEIGHBOURHOOD,
+        "address-number" => identity::STREET_NUMBER,
+        "postal-code" => identity::POSTAL_CODE,
+        "country" | "country-name" => identity::COUNTRY,
+        "organization" => identity::COMPANY,
+        "organization-title" => identity::JOB_TITLE,
+        "bday" => identity::BIRTH_DATE,
+        _ => return String::new(),
+    };
+    let plain = |name: &str| {
+        item.custom_fields
+            .iter()
+            .find(|field| !field.sensitive && field.name.eq_ignore_ascii_case(name))
+            .map(|field| field.value.clone())
+            .unwrap_or_default()
+    };
+    let value = plain(name);
+    match field {
+        "address-line1" => value.lines().next().unwrap_or_default().to_owned(),
+        "tel" if value.is_empty() => plain(identity::MOBILE),
+        "mobile" if value.is_empty() => plain(identity::PHONE),
+        _ => value,
+    }
+}
+
 fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> Outcome {
     // The app locks the vault on this answer's `lock`.
     if matches!(request, Request::Lock {}) {
@@ -742,6 +797,11 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
     }
     // A page's address is judged before anything else, locked or not.
     let origin = match &request {
+        Request::Logins { url } | Request::Fill { url, .. }
+            if gate.local_http() && Origin::of_local_http(url).is_some() =>
+        {
+            Origin::of_local_http(url)
+        }
         Request::Logins { url }
         | Request::Fill { url, .. }
         | Request::Code { url, .. }
@@ -755,7 +815,7 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         | Request::Cards { url }
         | Request::PersonalItems { url, .. }
         | Request::PersonalFill { url, .. }
-        | Request::Identities { url }
+        | Request::Identities { url, .. }
         | Request::IdentityFill { url, .. }
         | Request::PasskeySignal { url, .. }
         | Request::CardFill { url, .. } => match page_origin(url) {
@@ -779,10 +839,11 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                         title: item.title.clone(),
                         username: item.username.clone(),
                         locked: item.is_locked() || gate.locked(vault, &item),
-                        has_code: item
-                            .sealed
-                            .as_ref()
-                            .map_or(!item.totp.is_empty(), |sealed| sealed.has_totp),
+                        has_code: !origin.is_http()
+                            && item
+                                .sealed
+                                .as_ref()
+                                .map_or(!item.totp.is_empty(), |sealed| sealed.has_totp),
                     });
                 }
                 saved.extend(item.urls.iter().cloned());
@@ -840,6 +901,9 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
             },
             Some(origin),
         ) => {
+            if origin.is_http() && !anyway {
+                return error(ErrorCode::InsecurePage).into();
+            }
             if !anyway && gate.untrusted(origin.as_str()) {
                 return error(ErrorCode::UntrustedCertificate).into();
             }
@@ -1104,7 +1168,11 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         }
         (request @ (Request::Identities { .. } | Request::PersonalItems { .. }), Some(origin)) => {
             let personal = matches!(request, Request::PersonalItems { .. });
-            let kind = match request {
+            let address = match &request {
+                Request::Identities { field, .. } => field.as_deref(),
+                _ => None,
+            };
+            let kind = match &request {
                 Request::PersonalItems { field, .. } => field.kind(),
                 _ => ItemKind::Identity,
             };
@@ -1113,28 +1181,47 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                 .item_ids()
                 .filter_map(|id| {
                     let item = vault.get_item(&id).ok()?;
-                    (item.kind == kind && vault.reaches_browser(&item, pairing)).then(|| {
-                        IdentityEntry {
-                            id: id.to_hex(),
-                            title: item.title.clone(),
-                            name: if personal {
-                                String::new()
-                            } else {
-                                item.username.clone()
-                            },
-                            summary: if personal {
-                                String::new()
-                            } else {
-                                identity::summary(&item)
-                            },
-                            locked: (personal && !gate.recently_verified())
-                                || item.is_locked()
-                                || gate.locked(vault, &item),
+                    if item.kind != kind || !vault.reaches_browser(&item, pairing) {
+                        return None;
+                    }
+                    if let Some(field) = address {
+                        if item.is_locked() || vault.guards(&item) {
+                            return None;
                         }
+                        let value = address_field(&item, field);
+                        return (!value.trim().is_empty()).then(|| IdentityEntry {
+                            id: id.to_hex(),
+                            title: String::new(),
+                            name: value,
+                            summary: String::new(),
+                            locked: gate.locked(vault, &item),
+                        });
+                    }
+                    Some(IdentityEntry {
+                        id: id.to_hex(),
+                        title: item.title.clone(),
+                        name: if personal {
+                            String::new()
+                        } else {
+                            item.username.clone()
+                        },
+                        summary: if personal {
+                            String::new()
+                        } else {
+                            identity::summary(&item)
+                        },
+                        locked: (personal && !gate.recently_verified())
+                            || item.is_locked()
+                            || gate.locked(vault, &item),
                     })
                 })
                 .collect();
-            items.sort_by_key(|entry| entry.title.to_lowercase());
+            if address.is_some() {
+                items.sort_by_key(|entry| (entry.name.trim().to_lowercase(), entry.locked));
+                items.dedup_by(|a, b| a.name.trim().to_lowercase() == b.name.trim().to_lowercase());
+            } else {
+                items.sort_by_key(|entry| entry.title.to_lowercase());
+            }
             Response::Identities {
                 origin: origin.as_str().to_owned(),
                 check: gate.check(vault),
@@ -1146,7 +1233,11 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
         }
         (
             Request::IdentityFill {
-                id, check, hello, ..
+                id,
+                check,
+                hello,
+                field,
+                ..
             },
             Some(origin),
         ) => {
@@ -1162,6 +1253,20 @@ fn respond(request: Request, vault: Option<&mut Vault>, gate: &mut dyn Gate) -> 
                 |_, _, item, _| item,
             );
             match read {
+                Ok(item) if field.is_some() => {
+                    let value = address_field(&item, field.as_deref().unwrap_or_default());
+                    if value.is_empty() {
+                        return error(ErrorCode::NoMatch).into();
+                    }
+                    Outcome {
+                        filled: Some(item.title.clone()),
+                        ..Response::PersonalFill {
+                            origin: origin.as_str().to_owned(),
+                            value: Zeroizing::new(value).into(),
+                        }
+                        .into()
+                    }
+                }
                 // Only the details a form asks for: never a document number.
                 Ok(item) => Outcome {
                     filled: Some(item.title.clone()),
@@ -3857,6 +3962,38 @@ mod tests {
         );
         assert_eq!(result["type"], "error");
         assert!(result.get("value").is_none());
+    }
+
+    #[test]
+    fn address_suggestions_deduplicate_and_return_only_the_selected_field() {
+        let (mut vault, _, _) = vault();
+        for (name, state) in [("First", "MG"), ("Second", "mg"), ("Third", "SP")] {
+            let mut item = identity::new(name);
+            item.username = name.into();
+            identity::set(&mut item, identity::REGION, state);
+            identity::set(&mut item, identity::EMAIL, "test@example.invalid");
+            vault.add_item(&item).unwrap();
+        }
+        let mut gate = TestGate::new(Check::Pin);
+        let url = "https://shop.example/address";
+        let (listed, _) = ask_with(
+            Some(&mut vault),
+            &mut gate,
+            json!({"type":"identities","field":"address-level1","url":url}),
+        );
+        let items = listed["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["name"].as_str().unwrap().to_uppercase(), "MG");
+        assert_eq!(items[0]["title"], "");
+        assert_eq!(items[0]["summary"], "");
+        let (filled, _) = ask_with(
+            Some(&mut vault),
+            &mut gate,
+            json!({"type":"identity_fill","field":"address-level1","url":url,"id":items[0]["id"]}),
+        );
+        assert_eq!(filled["type"], "personal_fill");
+        assert_eq!(filled["value"], items[0]["name"]);
+        assert!(filled.get("email").is_none());
     }
 
     #[test]

@@ -8,6 +8,71 @@
   "actionTitle": {
     "message": "Open your vault"
   },
+  "httpTitle": { "message": "Unencrypted connection" },
+  "httpText": { "message": "$1 uses HTTP. Someone on the network could read the password. Saved logins match the exact address and port." },
+  "httpTrust": { "message": "Allow this address" },
+  "httpAsk": { "message": "Ask before each fill" },
+  "httpDeny": { "message": "Do not fill" },
+  "httpDenied": { "message": "Password autofill is blocked for this address." },
+  "httpConfirm": { "message": "Fill this one login on $1 over an unencrypted connection?" },
+  "httpReview": { "message": "Review in Vault" },
+  "address_name": {
+    "message": "Full name"
+  },
+  "address_given_name": {
+    "message": "First name"
+  },
+  "address_family_name": {
+    "message": "Last name"
+  },
+  "address_email": {
+    "message": "Email"
+  },
+  "address_tel": {
+    "message": "Phone"
+  },
+  "address_mobile": {
+    "message": "Mobile"
+  },
+  "address_bday": {
+    "message": "Birth date"
+  },
+  "address_organization": {
+    "message": "Company"
+  },
+  "address_organization_title": {
+    "message": "Job title"
+  },
+  "address_street_address": {
+    "message": "Street address"
+  },
+  "address_address_line1": {
+    "message": "Street"
+  },
+  "address_address_line2": {
+    "message": "Address line 2"
+  },
+  "address_address_level1": {
+    "message": "State or region"
+  },
+  "address_address_level2": {
+    "message": "City"
+  },
+  "address_address_level3": {
+    "message": "Neighbourhood"
+  },
+  "address_address_number": {
+    "message": "Street number"
+  },
+  "address_postal_code": {
+    "message": "Postal code"
+  },
+  "address_country": {
+    "message": "Country"
+  },
+  "address_country_name": {
+    "message": "Country"
+  },
   "checking": {
     "message": "Asking the app…"
   },

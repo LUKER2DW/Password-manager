@@ -330,14 +330,14 @@ async function identityFromFrame(tab, id, connection) {
 const cardWaits = new Map();
 
 /** Fills card `id` (picked in the card under a payment field) into the tab's payment fields. */
-async function cardFromFrame(tab, id, connection) {
+async function cardFromFrame(tab, id, connection, offerId) {
   const cards = await cardsFor(tab, connection);
   const entry = cards.type === "cards" ? cards.items.find((item) => item.id === id) : undefined;
   if (!entry) return { done: false };
   const listed = await loginsFor(tab, connection);
   const rule = listed?.rule ?? {};
   const outcome = await fillCardInTab(tab, id, rule, (request) =>
-    ask({ ...request, hello: Boolean(entry.locked && cards.hello) }, { connection }),
+    ask({ ...request, hello: Boolean(entry.locked && cards.hello) }, { connection }), "", false, offerId,
   );
   if (outcome.waiting?.length) cardWaits.set(tab.id, { id, connection, origin: originOf(tab.url), waiting: outcome.waiting });
   else cardWaits.delete(tab.id);
@@ -587,6 +587,9 @@ async function handle(message, sender) {
 
   if (fromPage) {
     switch (message.kind) {
+      case "http-warning":
+        if (originOf(tab.url)?.startsWith("http://")) markWarning(tab.id);
+        return undefined;
       case "field-focused": {
         const listed = await loginsFor(tab);
         const connection = listed.connection ?? null;
@@ -604,7 +607,10 @@ async function handle(message, sender) {
           return { show: lookalikeOf(listed) ? "lookalike" : false };
         }
         if (message.personal) {
-          const list = await ask({ type: "personal_items", url: tab.url, field: message.personal.field }, { connection });
+          const list = await ask({
+            type: message.personal.group === "address" ? "identities" : "personal_items",
+            url: tab.url, field: message.personal.field,
+          }, { connection });
           return { show: list.type === "identities" && list.items.length > 0 };
         }
         if (message.address) {
@@ -719,14 +725,10 @@ async function handle(message, sender) {
         connection: cards.connection,
         hello: cards.hello,
         check: cards.check,
-        items: cards.items.map(({ id, title, holder, hint, brand, expiry, expired, locked }) => ({
+        items: cards.items.map(({ id, hint, brand, locked }) => ({
           id,
-          title,
-          holder,
           hint,
           brand,
-          expiry,
-          expired,
           locked,
         })),
       };
@@ -740,12 +742,13 @@ async function handle(message, sender) {
       if (!chosen || chosen.group !== message.group) return { items: [] };
       const connection = message.kind === "frame-personal-list"
         ? (await selectConnection()).connection ?? null : message.connection ?? null;
-      const listed = await ask({type: "personal_items", url: tab.url, field: chosen.field}, {connection});
+      const address = chosen.group === "address";
+      const listed = await ask({type: address ? "identities" : "personal_items", url: tab.url, field: chosen.field}, {connection});
       if (listed.type !== "identities") return { items: [] };
       if (message.kind === "frame-personal-list") return { ...listed, connection, field: chosen.field };
       const entry = listed.items.find((e) => e.id === message.id);
       if (!entry) return;
-      const reply = await ask({type: "personal_fill", url: tab.url, field: chosen.field,
+      const reply = await ask({type: address ? "identity_fill" : "personal_fill", url: tab.url, field: chosen.field,
         id: entry.id, hello: Boolean(entry.locked && listed.hello)}, {connection});
       if (reply.type === "personal_fill" && reply.origin === originOf(tab.url)) {
         await chrome.scripting.executeScript({target: {tabId: tab.id, frameIds: [0]},
@@ -776,7 +779,7 @@ async function handle(message, sender) {
       return outcome;
     }
     case "frame-card": {
-      const outcome = await cardFromFrame(tab, String(message.id), message.connection ?? null);
+      const outcome = await cardFromFrame(tab, String(message.id), message.connection ?? null, message.offer);
       // Payment fields left in a frame of another site wait for the person's approval: the
       // card stays to ask for it.
       if (!outcome.waiting?.length || outcome.done) tell(tab.id, { kind: "close", which: "logins" });
@@ -857,6 +860,7 @@ async function handle(message, sender) {
     case "frame-warning": {
       // What a warning frame shows: names of sites, never a password.
       const about = String(message.about ?? "");
+      if (about === "http" && originOf(tab.url)?.startsWith("http://")) return { page: originOf(tab.url) };
       if (about === "kit" || about === "kit-typed") return { kit: true };
       if (about === "lookalike") {
         const found = lookalikeOf(await loginsFor(tab));
