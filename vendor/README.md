@@ -32,3 +32,7 @@ The crates.io sources from archive SHA-256
 limit decoded database data to 64 MiB. KDBX 3 attachments compressed within the XML share
 a separate 64 MiB budget. Keep these checks when updating the crate and review upstream
 advisories for the pinned version.
+
+The fixed nonce in the legacy KDBX Salsa20 inner stream comes from the file format. Each database
+save generates a random protected-stream key and a separate outer IV. The app writes its KDBX
+exports with ChaCha20 for the inner stream and reads older Salsa20 files.

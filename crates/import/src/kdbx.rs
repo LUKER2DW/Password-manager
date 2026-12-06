@@ -476,7 +476,15 @@ mod tests {
     use super::*;
 
     fn sample_database(password: &str) -> Vec<u8> {
+        sample_database_with_cipher(password, keepass::config::InnerCipherConfig::ChaCha20)
+    }
+
+    fn sample_database_with_cipher(
+        password: &str,
+        inner_cipher: keepass::config::InnerCipherConfig,
+    ) -> Vec<u8> {
         let mut db = Database::new();
+        db.config.inner_cipher_config = inner_cipher;
         let mut root = db.root_mut();
         root.add_entry().edit(|e| {
             e.set_unprotected(fields::TITLE, "Mail");
@@ -501,6 +509,25 @@ mod tests {
         db.save(&mut buffer, DatabaseKey::new().with_password(password))
             .unwrap();
         buffer
+    }
+
+    #[test]
+    fn imports_a_database_with_legacy_salsa20_protected_fields() {
+        let password = "kdbx test password";
+        let bytes =
+            sample_database_with_cipher(password, keepass::config::InnerCipherConfig::Salsa20);
+        let report = import_kdbx(&bytes, password, None).unwrap();
+        let mail = report
+            .items
+            .iter()
+            .find(|item| item.title == "Mail")
+            .unwrap();
+        assert_eq!(mail.password, "kp-secret");
+        assert!(
+            mail.custom_fields
+                .iter()
+                .any(|field| { field.name == "PIN" && field.value == "4321" && field.sensitive })
+        );
     }
 
     #[test]

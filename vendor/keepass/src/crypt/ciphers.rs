@@ -132,6 +132,7 @@ pub(crate) struct Salsa20Cipher {
 impl Salsa20Cipher {
     pub(crate) fn new(key: &[u8]) -> Result<Self, CryptographyError> {
         let key = calculate_sha256(&[key]);
+        // codeql[rust/hard-coded-cryptographic-value] KDBX specifies this nonce for the inner Salsa20 stream. Its key is derived from the file's protected-stream key, and the outer database cipher uses its own IV.
         let iv = GenericArray::from([0xE8, 0x30, 0x09, 0x4B, 0x97, 0x20, 0x5D, 0x2A]);
 
         Ok(Salsa20Cipher {

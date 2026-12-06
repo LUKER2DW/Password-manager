@@ -223,7 +223,12 @@ pub(crate) fn import_csv(bytes: &[u8]) -> Result<ImportReport, ImportError> {
             _ => ItemKind::Login,
         };
         let title = title
-            .or_else(|| url.as_deref().and_then(host_of))
+            .or_else(|| {
+                let url = url.as_deref()?;
+                vault_core::app_address::display_package(url)
+                    .map(str::to_owned)
+                    .or_else(|| host_of(url))
+            })
             .unwrap_or_else(|| "Untitled".into());
 
         let mut item = ItemData::new(kind, &title);
@@ -504,6 +509,37 @@ mod tests {
         assert_eq!(report.items[0].password, "pa,ss\"word");
         assert_eq!(report.items[1].title, "example.org");
         assert_eq!(report.items[1].notes, "multi\nline");
+    }
+
+    #[test]
+    fn csv_export_keeps_websites_and_both_android_facet_lengths() {
+        use vault_core::app_address::{credential_facet, display_package, signed_identity};
+
+        let signed = credential_facet("com.example.Signed", &[7; 32]).unwrap();
+        let long_digest = "AAAA".repeat(16);
+        let opaque = format!("android://{long_digest}@com.example.Imported/");
+        let csv = format!(
+            "name,url,username,password,note\n\
+             Website,https://example.com/login,web-user,test-web,website note\n\
+             App,{signed},app-user,test-app,\n\
+             ,{opaque},other-user,test-other,app note\n"
+        );
+        let report = import_csv(csv.as_bytes()).unwrap();
+        assert_eq!(report.items.len(), 3);
+        assert_eq!(report.items[0].urls, ["https://example.com/login"]);
+        assert_eq!(report.items[0].notes, "website note");
+        assert_eq!(report.items[1].urls, [signed]);
+        assert_eq!(
+            signed_identity(&report.items[1].urls[0]),
+            Some(("com.example.Signed", [7; 32]))
+        );
+        assert_eq!(report.items[2].urls, [opaque]);
+        assert_eq!(report.items[2].title, "com.example.Imported");
+        assert_eq!(report.items[2].password, "test-other");
+        assert_eq!(report.items[2].notes, "app note");
+        let address = &report.items[2].urls[0];
+        assert_eq!(display_package(address), Some("com.example.Imported"));
+        assert_eq!(signed_identity(address), None);
     }
 
     #[test]
