@@ -136,7 +136,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # Windows Hello (WinRT KeyCredentialManager: TPM-backed key, user verification by the OS).
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Data_Pdf",
     "Foundation",
     "Graphics_Imaging",
