@@ -5,7 +5,7 @@
 # Both stages on Debian 12 (bookworm): a binary built against a newer C library than the
 # runtime image has would not start. Each image is pinned by its digest (Dependabot moves
 # the pins), so a tag moved on the registry changes nothing here until it is reviewed.
-FROM rust:1-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS build
+FROM rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS build
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p vault-server \
