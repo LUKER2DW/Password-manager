@@ -81,7 +81,7 @@ keyring = "4"
 # On Android: the clipboard over JNI, and the credential store as SharedPreferences
 # encrypted with a key in the Android Keystore.
 [target.'cfg(target_os = "android")'.dependencies]
-android-native-keyring-store = "1"
+android-native-keyring-store = "2"
 jni = "0.21"
 ndk-context = "0.1"
 
